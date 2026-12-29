@@ -20,6 +20,7 @@ from nn.operations.efficiency.tests.use_summary_fakes__common import (
     Machine,
     bash_call,
     doc_id,
+    loaded_doc,
     mini_agent_run,
     price_of_text,
     read_doc,
@@ -89,12 +90,6 @@ def skill_call(call_id: str, skill: str, *, at: str = IN_WEEK, entrypoint: str =
         *tool_call(call_id, "Skill", {"skill": skill}, at=at, entrypoint=entrypoint),
         {**skill_text(skill, at, entrypoint), "sourceToolUseID": call_id},
     ]
-
-
-def loaded_doc(title: str, text: str) -> JSONObject:
-    """A doc that Claude Code loads by itself."""
-    file = {"type": "file", "filename": f"/repo/src/nn/x/docs/{title}.md", "content": {"file": {"content": text}}}
-    return {"type": "attachment", "timestamp": IN_WEEK, "entrypoint": "cli", "attachment": file}
 
 
 def compaction() -> JSONObject:
@@ -452,16 +447,19 @@ def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(mach
     assert summary["doc"]["read_just_before_a_compaction"]["later_price"] == 0
 
 
-def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests(machine: UseSummaryMachine) -> None:
+def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests_and_their_advisor(machine: UseSummaryMachine) -> None:
     usage = {
         "input_tokens": 1_000,
         "cache_creation_input_tokens": 200_000,
         "cache_read_input_tokens": 3_000_000,
         "output_tokens": 40_000,
     }
+    advisor = {"input_tokens": 500_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 60_000}
+    advisor_model = "claude-fable-5-2"
+    advised = {**usage, "iterations": [{**usage, "type": "message"}, {**advisor, "type": "advisor_message", "model": advisor_model}]}
     parent = tool_call("parent", "Read", {"file_path": "/repo/src/nn/x/docs/once__AA.md"}, usage=usage)
     machine.add_transcript("tools_manager", "s1", parent)
-    machine.add_subagent("tools_manager", "s1", "agent-a1", "fork", [*parent, *bash_call("own", "true", usage=usage)])
+    machine.add_subagent("tools_manager", "s1", "agent-a1", "fork", [*parent, *bash_call("own", "true", usage=advised)])
     machine.add_subagent("tools_manager", "s1", "agent-a2", "only_copied", parent)
 
     assert machine.summarize(FakeRun(["once__AA"])) == 0
@@ -469,8 +467,8 @@ def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests
     summary = machine.summary()
     assert uses(summary, "doc") == {"once__AA": 1}
     assert uses(summary, "subagent") == {"fork": 1}
-    assert summary["subagent"]["fork"]["tokens_each"] == 3_241_000
-    assert summary["subagent"]["fork"]["price"] == round(price_turn(MODEL, usage), 2)
+    assert summary["subagent"]["fork"]["tokens_each"] == 3_801_000
+    assert summary["subagent"]["fork"]["price"] == round(price_turn(MODEL, usage) + price_turn(advisor_model, advisor), 2)
 
 
 def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(machine: UseSummaryMachine) -> None:

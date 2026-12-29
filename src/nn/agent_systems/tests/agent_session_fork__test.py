@@ -292,24 +292,31 @@ def response(message_id, model="claude-sonnet-5-5", **usage):
 
 
 def test_fork_own_usage_counts_only_new_responses_once_each(tmp_path):
+    """A response's own counts hold only its requests of type "message", so those of the advisor tool are added, at the advisor's price."""
     source, fork = tmp_path / "source.jsonl", tmp_path / "fork.jsonl"
+    own = {"input_tokens": 4, "cache_read_input_tokens": 184_881, "output_tokens": 40}
+    advisor = {"input_tokens": 1_000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200, "output_tokens": 100}
+    requests = [
+        {"type": "message", "input_tokens": 2, "cache_read_input_tokens": 92_000, "output_tokens": 10},
+        {"type": "advisor_message", "model": "claude-fable-5-2", **advisor},
+        {"type": "message", "input_tokens": 2, "cache_read_input_tokens": 92_881, "output_tokens": 30},
+    ]
     write_transcript(source, [response("old", input_tokens=5, output_tokens=999_999)])
     write_transcript(
         fork,
         [
             response("old", input_tokens=5, output_tokens=999_999),  # replayed from the source
             response("new", cache_read_input_tokens=184_881, output_tokens=1),  # first record of a response
-            response("new", cache_read_input_tokens=184_881, output_tokens=40),  # its last record: the final count
+            response("new", **own, iterations=requests),  # its last record: the final count
             {"type": "user", "message": {"id": "u", "usage": {"input_tokens": 7}}},
             response("placeholder", model="<synthetic>", input_tokens=3, output_tokens=10),  # Claude Code's own: no model call
         ],
     )
     usage, warnings = measure_fork_own_usage(fork, source)
     assert warnings == []
-    assert usage["requests"] == 1 and usage["cache_read_input_tokens"] == 184_881 and usage["output_tokens"] == 40
-    assert usage["input_tokens"] == 0 and usage["cost_usd"] == pytest.approx(
-        round(price_turn("claude-sonnet-5-5", {"cache_read_input_tokens": 184_881, "output_tokens": 40}), 4)
-    )
+    assert usage["requests"] == 1 and usage["cache_read_input_tokens"] == 185_081 and usage["output_tokens"] == 140
+    assert usage["input_tokens"] == 1_004 and usage["cache_creation_input_tokens"] == 30
+    assert usage["cost_usd"] == pytest.approx(price_turn("claude-sonnet-5-5", own) + price_turn("claude-fable-5-2", advisor), abs=1e-4)
     assert 0 < usage["cost_usd"] < 0.1
 
 
@@ -320,6 +327,12 @@ def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
     usage, warnings = measure_fork_own_usage(fork, source)
     assert (usage["requests"], usage["output_tokens"], usage["cost_usd"]) == (1, 10, 0)
     assert len(warnings) == 1 and "claude-made-up-9" in warnings[0]
+    advisor = {"type": "advisor_message", "model": "claude-made-up-8", "input_tokens": 1_000, "output_tokens": 500}
+    write_transcript(fork, [response("b", output_tokens=40_000, iterations=[{"type": "message", "output_tokens": 40_000}, advisor])])
+    usage, warnings = measure_fork_own_usage(fork, source)
+    assert (usage["requests"], usage["input_tokens"], usage["output_tokens"]) == (1, 1_000, 40_500)
+    assert usage["cost_usd"] == pytest.approx(price_turn("claude-sonnet-5-5", {"output_tokens": 40_000}), abs=1e-4)
+    assert len(warnings) == 1 and "claude-made-up-8" in warnings[0]
 
 
 def test_fork_own_usage_without_a_source_counts_every_response_but_claude_codes_own_placeholders(tmp_path):

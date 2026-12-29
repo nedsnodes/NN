@@ -17,6 +17,7 @@ from nn.operations.efficiency.tests.use_summary_fakes__common import (
     FakeRun,
     JSONObject,
     Machine,
+    loaded_doc,
     mini_agent_run,
     price_of_text,
     read_doc,
@@ -238,9 +239,10 @@ def test_a_message_that_may_have_arrived_is_not_sent_again(machine: IssueMachine
     assert len(machine.run.sent) == 1
 
 
-def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine) -> None:
-    for day in (MONDAY, TUESDAY, WEDNESDAY, THURSDAY):
-        machine.add_failures(day, BROKEN, 10, 100)
+@pytest.mark.parametrize("failed_later", [10, 40], ids=["as bad as before", "clearly worse"])
+def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine, failed_later: int) -> None:
+    for day, failed in ((MONDAY, 10), (TUESDAY, 10), (WEDNESDAY, 10), (THURSDAY, failed_later), (FRIDAY, failed_later)):
+        machine.add_failures(day, BROKEN, failed, 100)
     assert machine.send(TUESDAY) == [BROKEN]
     machine.set_state(WEDNESDAY, BROKEN, "fixed")
 
@@ -251,6 +253,7 @@ def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machi
 
     assert machine.send(FRIDAY) == [BROKEN]
     assert machine.issues()[BROKEN]["state"] == "new"
+    assert machine.send(SATURDAY) == []
     assert len(machine.run.sent) == 2
 
 
@@ -308,7 +311,8 @@ def test_the_weekly_list_has_the_open_and_the_newly_fixed_issues_and_stays_due_u
         part = parts[name]
         for expected in (issues[name]["state"], issues[name]["reason"], issues[name]["what"]):
             assert expected in part
-        assert re.search(rf"\b{(NEXT_TUESDAY - first_day).days}\b", part.replace(issues[name]["what"], ""))
+        without_dates = re.sub(r"\d{4}-\d\d-\d\d", "", part.replace(issues[name]["what"], ""))
+        assert re.search(rf"\b{(NEXT_TUESDAY - first_day).days}\b", without_dates)
 
     assert machine.send(NEXT_TUESDAY + timedelta(1)) == []
     assert len(machine.run.sent) == sent + 2
@@ -447,7 +451,8 @@ def test_runs_of_tests_and_what_has_no_name_are_left_out(machine: IssueMachine) 
     machine.add_quiet_days(TUESDAY)
     at = f"{TUESDAY}T10:00:00.000Z"
     text = "x" * characters_that_cost(12.0)
-    machine.add_transcript("tools_manager", "s1", [*read_doc("listed__AA", text, at=at), *read_doc("not_listed__AA", text, at=at)])
+    loaded = [loaded_doc(f"loaded_{number}__AA", text, at) for number in range(2)]
+    machine.add_transcript("tools_manager", "s1", [*loaded, *read_doc("listed__AA", text, at=at), *read_doc("not_listed__AA", text, at=at)])
     machine.run = FakeRun(["listed__AA"])
     usage = {"input_tokens": 0, "cache_creation_input_tokens": characters_that_cost(12.0) // 4, "cache_read_input_tokens": 0, "output_tokens": 0}
     assert price_turn(MODEL, usage) >= 10

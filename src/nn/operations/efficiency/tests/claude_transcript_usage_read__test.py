@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from nn.operations.efficiency.claude_log_read import read_claude_log
+from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError
 
 USER = {"type": "user", "timestamp": "2026-12-08T10:00:00Z"}
@@ -35,7 +35,7 @@ def read(tmp_path):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("".join(json.dumps(r) + "\n" for r in file_records), encoding="utf-8")
         path.write_text("\n\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
-        reading = read_claude_log(path)
+        reading = read_claude_transcript_usage(path)
         assert (reading.harness, reading.window, reading.source_log) == ("claude-code", None, str(path))
         return reading
 
@@ -78,6 +78,22 @@ def test_same_message_id_with_another_request_id_is_another_call(read):
     second = call("1", "10:00:02", usage(5, output=1))
     second["requestId"] = "req-other"
     assert read([call("1", "10:00:01", usage(5, output=1)), second]).calls == 2
+
+
+def test_a_call_that_used_the_advisor_adds_its_tokens_and_has_the_context_of_its_last_message(read):
+    def advised(first, advisor, last):
+        own = {name: first[name] + last[name] for name in first}
+        others = {"type": "advisor_message", "model": "claude-fable-5-2"}
+        return own | {"iterations": [first | {"type": "message"}, advisor | others, last | {"type": "message"}]}
+
+    start = advised(usage(1, 10, 1000, 5), usage(7000, 100, 300, 600), usage(2, 20, 1010, 6))
+    end = advised(usage(3, 30, 1100, 7), usage(9000, 0, 0, 800), usage(4, 40, 1130, 8))
+    records = [call("1", "10:00:00", start), call("2", "10:00:01", usage(5, 50, 1500, 9))]
+    reading = read([*records, call("3", "10:00:02", end), call("3", "10:00:03", end)])
+    tokens = reading.tokens
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (16015, 250, 6040, 1435)
+    assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (1032, 1174, 1555)
+    assert (reading.calls, reading.model) == (3, "claude-opus-5-5")
 
 
 def test_subagent_calls_count_only_as_tokens(read):
@@ -224,7 +240,7 @@ def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, sepa
     records = [call("1", "10:00:01", usage(1, output=3)), call("2", "10:00:02", usage(1, output=3))]
     lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    reading = read_claude_log(path)
+    reading = read_claude_transcript_usage(path)
     assert (reading.calls, reading.tokens.output) == (2, 6)
 
 
@@ -233,9 +249,9 @@ def test_line_that_is_not_an_object_is_located(tmp_path, bad):
     path = tmp_path / "session.jsonl"
     path.write_text(json.dumps(call("1", "10:00:00", usage(1))) + f"\n\n{bad}\n", encoding="utf-8")
     with pytest.raises(HarnessLogError, match=r"session\.jsonl\D*3"):
-        read_claude_log(path)
+        read_claude_transcript_usage(path)
 
 
 def test_missing_file_is_named(tmp_path):
     with pytest.raises(HarnessLogError, match=r"gone\.jsonl"):
-        read_claude_log(tmp_path / "gone.jsonl")
+        read_claude_transcript_usage(tmp_path / "gone.jsonl")

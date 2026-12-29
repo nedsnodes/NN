@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.common.claude_api_price__common import price_turn
+from nn.common.claude_api_price__common import list_extra_requests, price_turn
 from nn.common.transcript_read__common import EventKind, join_text, list_record_events
 
 CHARACTERS_PER_TOKEN = 4
@@ -164,7 +164,8 @@ def _read_record(record: dict[str, Any], session: _Session) -> None:
         _read_attachment(record, session)
     elif kind == "assistant" and message.get("id") and message.get("model") != "<synthetic>":
         model, usage = message.get("model") or "", message.get("usage") or {}
-        tokens = sum(usage.get(key) or 0 for key in _TOKEN_COUNTS)
+        spent = [usage, *(extra for _, extra in list_extra_requests(model, usage))]
+        tokens = sum(counts.get(key) or 0 for counts in spent for key in _TOKEN_COUNTS)
         begun = session.requests.get(message["id"])  # each block of an answer has a record of its own
         asked_at = begun.asked_at if begun else session.last_input_at
         session.requests[message["id"]] = ModelRequest(model, record.get("timestamp") or "", tokens, price_turn(model, usage), asked_at)

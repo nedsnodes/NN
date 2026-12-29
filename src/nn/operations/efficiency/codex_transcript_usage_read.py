@@ -31,7 +31,7 @@ from nn.operations.efficiency.run_record__common import (
 _COUNTERS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
 
 
-def read_codex_log(path: Path) -> HarnessLogReading:
+def read_codex_transcript_usage(path: Path) -> HarnessLogReading:
     timestamps: list[str] = []
     filled: list[int] = []
     before: dict | None = None  # what the session had spent before its first counted response
