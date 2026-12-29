@@ -102,8 +102,10 @@ def read_quotable_starts(path: Path) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def checked() -> Iterator[ReaderCheck]:
-    """Runs the command, which starts its readers side by side. Each reader that is due gets BRIEF instead of the command's own brief."""
+def checked(root_with_one_glossary: Path) -> Iterator[ReaderCheck]:
+    """Runs the command, which starts its readers side by side. Each reader that is due gets BRIEF instead of the command's own brief.
+
+    The list of glossaries has only NN_glossary, because the fake nn-gdocs gives no other one."""
     STATE_FOLDER.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="glossary-readers-check-", dir=STATE_FOLDER) as folder:
         check = ReaderCheck(Path(folder))
@@ -128,12 +130,14 @@ def checked() -> Iterator[ReaderCheck]:
                 return check.records[reader]
 
             glossary = json.dumps({"text": "| Term | Meaning |\n| --- | --- |\n| #live | It is in use. |\n"})
-            main(
-                ["--cases", "-"],
-                stdin=io.StringIO(json.dumps(CASES)),
-                runner=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, glossary, ""),
-                job_runner=ask_reader,
-            )
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr("nn.pinfo.prose_review.glossary_read__common.REPO_ROOT", root_with_one_glossary)
+                main(
+                    ["--cases", "-"],
+                    stdin=io.StringIO(json.dumps(CASES)),
+                    runner=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, glossary, ""),
+                    job_runner=ask_reader,
+                )
         yield check
 
 
