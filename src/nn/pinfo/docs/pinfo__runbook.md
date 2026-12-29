@@ -30,7 +30,7 @@ The sections come in this order, so that a reader always knows where to look: Su
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 
-When a doc for agents passes 4,000 words, our limit in [pinfo\_\_AA](../pinfo__AA.md), don't cut facts that some job needs only to get below the number: in a test in December 2026, agents then missed 8% of the points that their jobs needed, against 1% to 3% when the doc grew or had child docs. Cut repetition, and what nobody needs any more. Ask pinfo\_manager before you split a doc for its length. A small design above 500 words moves to a doc of its own, as said above, without asking. To split a doc, move each section that most of its readers don't need to a doc of its own, the child, named as the table says. The doc that the section comes from is the parent.
+When a doc for agents passes 4,000 words, move the long sections that most of its readers don't need to docs of their own, as [pinfo\_\_AA](../pinfo__AA.md) says. If most readers need every section, let the doc grow. Don't cut facts that some job needs only to get below the number: in a test in December 2026, agents then missed 8% of the points that their jobs needed, against 1% to 3% when the doc grew or had child docs. Cut repetition, and what nobody needs any more. A small design above 500 words moves to a doc of its own, as said above. The doc that a section moves to is the child, named as the table says. The doc that the section comes from is the parent.
 
 The child holds the full text. In the parent, leave one paragraph in place of the section: a short summary that holds only the rules that nobody may miss, says who should open the child and when, and ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
 
@@ -91,7 +91,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 
 ## Put Something in Its Place
 
-1. Look for it first, as described in "Find Something". If it is already written down, change that text, or suggest the change if the doc is `#suggest` and the change isn't `PAC`. Repeat it elsewhere only where that helps, and cite the canonical place.
+1. Look for it first, as described in "Find Something". If it is already written down, change that text, or suggest the change if the doc is `#suggest` and the change isn't `PAC`. On AGENTS, suggest `PAC` too. Repeat it elsewhere only where that helps, and cite the canonical place.
 2. If it is in the table below, put it where the table says.
 3. Otherwise, find the subsystem it is about. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) explains how to choose when it is about several.
 4. In that subsystem, put it in the section of the subsystem's page that fits, or in that section's own doc if it has moved to one. Some things are always files of their own, such as a skill, a contract or a test plan. [NN\_glossary](../glossaries/docs/NN_glossary.md) lists the kinds of file, and [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where they go.

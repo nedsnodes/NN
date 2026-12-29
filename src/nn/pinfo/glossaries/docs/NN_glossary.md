@@ -124,10 +124,10 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `fix_round` | One commit, or set of commits, answering a review's findings. |
 | `#follow_up` | Work to do after this change, and when. |
 | `GHI` | An issue on GitHub that records a bug, task or design item. |
+| `#guard_not_worth_adding` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `hand_merge` | Merging main into a PR branch and settling the conflicts by hand, changing nothing else. |
 | `head_commit` | The newest commit on a branch. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
-| `#guard_not_worth_adding` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `root_cause` | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. See [root\_cause](../../../common/docs/root_cause.md). |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each pull request. |
 | `topic_branch` | A branch made from main for one pull request, which can join several tasks. |
@@ -185,6 +185,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | **Term** | **Meaning** |
 | --- | --- |
 | `$blocked` | A rule or a condition stopped the step before it changed anything. If a person has to decide, use `$needs_human`. If it crashed, use `$no_answer`. |
+| `block_until_agent_complies` | A block the agent clears itself, by first doing what the message asks, such as running a check. Trying again isn't enough. `one_of` `block_type`. |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
 | `__common` | A Python file of code that several files use, either in one subsystem or, in src/nn/common/, in several top-level subsystems. |
@@ -202,6 +203,5 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `block_type` | Ways to block an agent's action before it happens, strictest first. `ordered_one_of`: `hard_block`, `only_user_can_unblock`, `block_until_agent_complies`, `reminder_block`. Default: `reminder_block`. |
 | `reminder_block` | A block that only reminds: it stops the first try and shows a reminder, then lets the agent try again and stays quiet for a while. `one_of` `block_type`. |
 | `__schema` | A JSON file that defines what valid data looks like. |
-| `block_until_agent_complies` | A block the agent clears itself, by first doing what the message asks, such as running a check. Trying again isn't enough. `one_of` `block_type`. |
 | `$timed_out` | The step ran out of time. |
 | `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
