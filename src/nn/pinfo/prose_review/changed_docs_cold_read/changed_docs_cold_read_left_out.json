@@ -4,7 +4,6 @@
   "citation_check__HLD",
   "code_to_design__AA",
   "cold_read__HLD",
-  "cold_read_pack_and_cache_tests__HLD",
   "directory_structure__AA",
   "docs_system__AA",
   "efficiency__AA",
@@ -13,17 +12,11 @@
   "maintenance__AA",
   "meta_tools__AA",
   "pinfo__AA",
-  "prose_code_data__HLD",
   "python_tooling__HLD",
   "setup__AA",
   "test_systems__AA",
   "tools__AA",
   "tools__list"
- ],
- "goes_away": [
-  "agent_memory_to_docs__HLD",
-  "agent_reincarnation__runbook",
-  "agent_session_continuity__HLD"
  ],
  "changes_all_the_time": [
   "agent_jobs__list",
