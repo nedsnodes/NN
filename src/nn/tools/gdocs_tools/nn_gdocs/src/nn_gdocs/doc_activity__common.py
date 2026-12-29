@@ -17,23 +17,20 @@ if TYPE_CHECKING:
 def list_thread_posts(
     client: GoogleDocsClient, doc_id: str, suggestion_threads: list[dict[str, Any]], *, only_written: bool = False
 ) -> list[tuple[dict[str, Any] | None, str]]:
-    """The author and the time of every comment, reply and suggestion of a doc, in settled threads too. An edited reply is there twice.
+    """The author and the time of every comment, reply and suggestion of a doc, in settled threads too. An edited one is there twice.
 
     Google also lists a resolve, a reopen, an accept or a reject as a reply. ``only_written`` leaves out those that came without words.
     """
-
-    def replies_in(thread: dict[str, Any]) -> list[dict[str, Any]]:
-        return [reply for reply in thread.get("replies") or [] if not only_written or str(reply.get("content") or "").strip()]
-
+    threads = [(comment, comment, "createdTime", "modifiedTime") for comment in client.list_comments_since(doc_id)]
+    threads += [(thread, thread["headPost"], "createTime", "updateTime") for thread in suggestion_threads]  # Drive's comments leave these out
     posts: list[tuple[dict[str, Any] | None, str]] = []
-    for comment in client.list_comments_since(doc_id):
-        posts.append((comment.get("author"), comment["createdTime"]))  # its modifiedTime also moves when someone else replies
-        for reply in replies_in(comment):
-            posts += [(reply.get("author"), time) for time in (reply["createdTime"], reply.get("modifiedTime")) if time]
-    for thread in suggestion_threads:  # Drive's comments leave these out
-        posts.append((thread["headPost"].get("author"), thread["headPost"]["createTime"]))
-        for reply in replies_in(thread):
-            posts += [(reply.get("author"), time) for time in (reply["createTime"], reply.get("updateTime")) if time]
+    for thread, first, created, edited in threads:
+        replies = [(reply, time) for reply in thread.get("replies") or [] for time in (reply[created], reply.get(edited)) if time]
+        posts.append((first.get("author"), first[created]))
+        # Each reply also moves the first post's time to its own, so only a later time is an edit of the first post.
+        if (time := first.get(edited)) and all(datetime.fromisoformat(time) > datetime.fromisoformat(other) for _, other in replies):
+            posts.append((first.get("author"), time))
+        posts += [(reply.get("author"), time) for reply, time in replies if not only_written or str(reply.get("content") or "").strip()]
     return posts
 
 
