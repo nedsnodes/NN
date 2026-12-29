@@ -124,7 +124,31 @@ class NedBox:
         self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat(), "output_state": "error"}))
 
     def digest(self, hours: float) -> None:
-        self.write(self.own / "failed-calls-digest.jsonl", json.dumps({"time": self.ago(hours).isoformat()}))
+        """The digest's next search has been due for this long: its last round was the sixth empty one, after which it waits 64 hours."""
+        self.digest_rounds(*[hours + 64 + 10 * later for later in range(5, -1, -1)])
+        self.digest_runs((hours + 64, 0.02))
+
+    def digest_rounds(self, *hours: float) -> None:
+        """Empty rounds, the oldest first: after one, the digest waits 2 hours, and after each more twice as long."""
+        times = [self.ago(age).isoformat() for age in hours]
+        self.write(self.own / "failed-calls-digest-rounds.jsonl", *[json.dumps({"round": time, "at": time, "result": "empty"}) for time in times])
+
+    def digest_runs(self, *runs: tuple[float, float | None], signs: float | None = 27 - A_BIT) -> None:
+        """Runs that searched the failed calls: how long ago, and what the model cost, or None if it wasn't asked.
+        Another run searched only for signs, that long ago, or never."""
+        lines = []
+        for age, cost in runs:
+            model = None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}
+            lines.append((age, {"window": {"minutes": 1440}, "model": model, "sign_hits": None}))
+        if signs is not None:
+            lines.append((signs, {"window": None, "model": None, "sign_hits": {}}))
+        lines.sort(key=lambda line: -line[0])  # the oldest first
+        self.write(self.own / "failed-calls-digest.jsonl", *[json.dumps({"time": self.ago(age).isoformat(), **fields}) for age, fields in lines])
+
+    def late_signs(self, signs: float | None) -> None:
+        """The digest still waits for 10 hours, and has run since the last search for signs."""
+        self.digest(-10)
+        self.digest_runs((54, 0.02), (1, None), signs=signs)
 
     def moments(self, hours: float) -> None:
         """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
@@ -207,7 +231,7 @@ class NedBox:
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
         self.sweep(3 - A_BIT)
-        self.digest(24 - A_BIT)
+        self.digest(3 - A_BIT)
         self.moments(24 - A_BIT)
         self.btrbk_success(2 - A_BIT)
         self.snapshot(12 - A_BIT)
@@ -372,10 +396,12 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "other settings in a folder": (lambda box: box.write(box.units / "nn-.service.d/NN_job.conf", "# old"), "NN_job.conf"),
     "an old sweep": (lambda box: box.sweep(3 + A_BIT), "transcript-sweep.jsonl"),
     "no sweep": (lambda box: (box.own / "transcript-sweep.jsonl").unlink(), "transcript-sweep.jsonl"),
-    "an old digest": (lambda box: box.digest(24 + A_BIT), "failed-calls-digest.jsonl"),
+    "a late digest": (lambda box: box.digest(3 + A_BIT), "failed-calls-digest.jsonl"),
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
+    "a late search for signs": (lambda box: box.late_signs(27 + A_BIT), "signs"),
+    "no search for signs": (lambda box: box.late_signs(None), "signs"),
     "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
     "no snapshot": (lambda box: shutil.rmtree(box.timeshift), "imeshift"),
     "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
@@ -421,6 +447,7 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a push log whose last line is cut off": (lambda box: box.cut_off_push(), "mac-transcripts-push.log"),
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
     "code that isn't Python": (lambda box: box.add_code("orders", "a", "(", file="broken.py"), "broken.py"),
+    "the digest's rounds aren't JSON": (lambda box: box.write(box.own / "failed-calls-digest-rounds.jsonl", "{half"), "digest"),
     "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
 
@@ -580,6 +607,24 @@ def test_a_round_is_due_when_its_time_has_come_or_after_many_new_repeats(box: Ne
     check_round(box, 19, is_told=True)
 
 
+def test_a_few_repeats_wait_until_the_ordinary_wait_is_over(box: NedBox) -> None:
+    box.add_code("orders", "a", "b")
+    box.add_code("settings", "c", "d")
+    box.judge("leave_apart", groups=1)  # a round that is cut off leaves the first wait, 7 days
+    check_round(box, 2, is_told=False)
+    for wait, is_told in ((7 * DAY - timedelta(minutes=1), False), (timedelta(minutes=1), True)):
+        box.now += wait
+        box.refresh()
+        check_round(box, 2, is_told=is_told)
+
+
+def test_after_a_search_that_asked_no_model_the_digest_is_late_3_hours_later(box: NedBox) -> None:
+    box.digest_rounds(32)
+    for last_run, is_late in ((3 - A_BIT, False), (3 + A_BIT, True)):  # the next search was due at once
+        box.digest_runs((32, 0.02), (last_run, None))
+        assert len(box.check("--dry-run")[1]["problems"]) == is_late
+
+
 def test_a_due_round_is_told_once_until_there_is_another_round(box: NedBox) -> None:
     box.add_code("orders", *"abcdef")
     box.add_code("settings", *"ghijkl")
@@ -602,7 +647,11 @@ def test_a_due_round_for_tests_goes_to_test_systems_manager_alone(box: NedBox, f
     code, output = box.check()
     assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
     assert set(box.messages) == {"maintenance_manager", "test_systems_manager"}
-    assert ROUND_FOR_TESTS in box.messages["test_systems_manager"] and ROUND_FOR_TESTS not in box.messages["maintenance_manager"]
+    for receiver, message in box.messages.items():
+        program = "uv run --project ~/NN python -m nn.operations.maintenance.repeated_code_find"
+        tests = " --tests" if receiver == "test_systems_manager" else ""
+        commands = [line.strip() for line in message.splitlines() if program in line]
+        assert commands == [f"{program} list{tests}", f"{program} record_verdicts FILE{tests}"]
     assert "failed-calls-digest.jsonl" not in box.messages["test_systems_manager"]
     box.failures.clear()
     assert len(box.new_problems()) == (2 if failing == "maintenance_manager" else 1)

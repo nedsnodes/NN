@@ -17,6 +17,7 @@ QUESTIONS = "user_tasks__list"
 HEADING = "Decide whether managers may read the tests"
 ASKED = f'Question: "{HEADING}" on [[user_tasks__list]]. Then tell alpha'
 UNASKED = "Waits for the user's yes"
+NN_GDOCS = "/programs/nn-gdocs"  # where NN_GDOCS_BIN says that it is
 ADDRESS = "https://docs.google.com/document/d/1abcDEF_-9/edit"
 CONFIG = {"agents": {"alpha": {}, "beta": {}, "maintenance_manager": {}}, "mac_agents": ["agy"]}
 TABLE_TOP = """Parent: [[agent_systems__AA]] · Owner: nn-leader
@@ -73,7 +74,7 @@ class Pages:
                 raise failure
             return subprocess.CompletedProcess(command, failure[0], failure[1], "")
         page = command[-1]
-        assert command == [str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", self.account, "read", page] and page in (TASKS, QUESTIONS)
+        assert command == [NN_GDOCS, "--account", self.account, "read", page] and page in (TASKS, QUESTIONS)
         answer = self.answers.get(page, json.dumps({"text": self.tasks if page == TASKS else self.questions}))
         if isinstance(answer, Exception):
             raise answer
@@ -137,7 +138,8 @@ class Pages:
 
 
 @pytest.fixture
-def pages(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Pages:
+def pages(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> Pages:
+    monkeypatch.setenv("NN_GDOCS_BIN", NN_GDOCS)
     return Pages(tmp_path, capsys)
 
 

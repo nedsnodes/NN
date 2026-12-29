@@ -35,10 +35,16 @@ _NN_FOLDER = re.compile(r"-(?:(?!-NN).)*-NN(-worktrees(-.*)?)?")  # of ~/NN and 
 # The hook's shapes, but any of them from 20 characters on: a false alarm costs nothing here, a leak does. The widest sk- comes first.
 _SECRET_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]
 _CREDENTIAL_FIELD = re.compile(r"(?:password|passwd|secret|token|api_?key)$", re.IGNORECASE)
-_PRIVATE_KEY = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.DOTALL
-)  # one cut off has no end
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)  # one cut off has no end
 _SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_SECRET_SHAPES) + rb")")
+# A variable or a field that holds a credential, by its name: a password has no shape of its own, so _SECRET can't know it. What a command works
+# out, such as "$(cat FILE)", is no secret.
+_CREDENTIAL_WORD = "[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)"
+_HIDDEN = r"\[REDACTED\]"
+_SHELL_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+"""  # quoted and unquoted parts can stand side by side
+_CREDENTIAL_IN_JSON = re.compile(rf'("(?i:{_CREDENTIAL_WORD})"\s*:\s*)"(?:[^"\\]|\\.)*"')
+_CREDENTIAL_LINE = re.compile(rf'^({_CREDENTIAL_WORD}=)(?!"?\$[({{]|{_HIDDEN}).+$', re.MULTILINE)  # as env prints it
+_CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?))(?!"?\$[({{\w]|{_HIDDEN}){_SHELL_VALUE}""", re.DOTALL)
 
 
 class EventKind(StrEnum):
@@ -124,8 +130,18 @@ def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[i
 
 
 def redact(text: str) -> str:
+    """Without private keys and tokens, which have a shape of their own. hide_secrets hides passwords too."""
     without_keys = _PRIVATE_KEY.sub("[REDACTED]", text)
     return _SECRET.sub(b"[REDACTED]", without_keys.encode(errors="replace")).decode(errors="replace")
+
+
+def hide_secrets(text: str, *, is_shell_command: bool = False) -> str:
+    """Without private keys, tokens, and what stands after a credential's name, such as PASSWORD=. This hides the usual forms; whoever reads the
+    transcripts themselves sees everything."""
+    text = _CREDENTIAL_IN_JSON.sub(r"\1[REDACTED]", redact(text))
+    if not is_shell_command:  # in one, another command can follow the value on the same line
+        text = _CREDENTIAL_LINE.sub(r"\1[REDACTED]", text)
+    return _CREDENTIAL.sub(r"\1[REDACTED]", text)
 
 
 def join_text(content: Any) -> str:

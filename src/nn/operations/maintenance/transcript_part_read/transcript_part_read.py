@@ -20,13 +20,12 @@ from nn.common.transcript_read__common import (
     EventKind,
     TranscriptEvent,
     default_roots,
+    hide_secrets,
     list_record_events,
     list_transcripts,
     read_records,
-    redact,
     shorten_session_id,
 )
-from nn.operations.maintenance.transcript_search.transcript_search import hide_credentials
 
 TOOL_NAME = "transcript_part_read"
 COMMAND = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
@@ -105,7 +104,7 @@ def choose_beside(events: list[PlacedEvent], line: int, beside: int) -> list[Pla
 
 def show_event(placed: PlacedEvent, session: str, longest: int) -> str:
     event = placed.event
-    text = hide_credentials(redact(event.text), is_shell_command=event.tool == "Bash")
+    text = hide_secrets(event.text, is_shell_command=event.tool == "Bash")
     if len(text) > longest:
         text = f"{text[:longest]}\n… ({len(text) - longest} more characters; --event_characters shows more)"
     who = event.speaker or event.tool
