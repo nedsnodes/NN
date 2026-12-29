@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from collections.abc import Mapping
@@ -10,11 +11,12 @@ from typing import Any
 
 
 def append_json_line(path: Path, record: Mapping[str, Any]) -> None:
-    """Add record to the file as one line, in one write, so that the lines of programs that run at the same time don't mix."""
+    """Add record to the file as one line of its own, also while other programs add theirs."""
     # json's own ASCII escapes: they can hold any text, also a file name that isn't UTF-8, and no character that splitlines takes for a line's end.
     line = (json.dumps(record) + "\n").encode("ascii")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as lines:
+        fcntl.flock(lines, fcntl.LOCK_EX)  # else the last line can be one that another program is still writing; closing the file frees it
         if lines.seek(0, os.SEEK_END):
             lines.seek(-1, os.SEEK_END)
             if lines.read(1) != b"\n":  # as after an edit that left out the last newline: keep the record off that line
