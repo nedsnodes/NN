@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ FOLDER_ID = "FOLDER"
 INSTRUCTIONS_ID = "INSTRUCTIONS"
 TASKS_ID = "TASKS"
 START_DOCS_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
+GLOSSARIES_LIST = "src/nn/pinfo/glossaries/glossaries_list.json"
 MODULES = "nn.agent_systems.named_agents."
 SHARED_TEXTS = {  # the made-up shared texts that go into a standing text: the one for all named agents, and one for each kind
     "named_agent": "FOR ALL AGENTS: you are {name}.\n\n- It has a list.",
@@ -181,9 +183,10 @@ class Machine:
         self.git("commit", "-q", "--allow-empty", "-m", "files", folder=self.repository)
         self.git("push", "-q", "origin", "main", folder=self.repository)
 
-    def push_start_docs(self, docs: dict[str, str | None], kinds: dict[str, list[dict]]) -> None:
-        """These docs and the list of what each kind of agent gets are on origin's main, and every agent gets them."""
-        self.push_to_main({START_DOCS_LIST: json.dumps({"kinds": kinds}), **docs})
+    def push_start_docs(self, docs: dict[str, str | None], kinds: dict[str, list[dict]], glossaries: Sequence[dict] = ()) -> None:
+        """These docs, the list of what each kind of agent gets and the list of glossaries are on origin's main, and every agent gets them."""
+        lists = {START_DOCS_LIST: json.dumps({"kinds": kinds}), GLOSSARIES_LIST: json.dumps({"glossaries": list(glossaries)})}
+        self.push_to_main({**lists, **docs})
         self.give_start_docs_to("all")
 
     def give_start_docs_to(self, agents) -> None:
