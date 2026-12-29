@@ -251,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             f"Compare a doc with the record of its last cold read, kept on ned-box in {RECORDS_FOLDER}. Prints output_state: current, "
             f"changed (more than {MAX_WORDS_CHANGED} words, counting pending suggestions but not the header), never, exempt (a kind of doc that "
-            "needs no cold read, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
+            "needs no cold read, one whose header has the line cold_read_frequency: never, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
             "decided first, before the record is read, and the NN folder is looked up only for changed or never. "
             "fingerprint stands for the text that this compares; pass it to doc_full_review_record after a full review of that text. "
             f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}) and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "

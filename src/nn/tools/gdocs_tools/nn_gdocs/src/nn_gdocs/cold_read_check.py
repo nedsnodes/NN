@@ -19,7 +19,7 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.doc_header_edit import is_below_paragraphs_only
-from nn_gdocs.doc_header_lines__common import _extract_header_elements, _first_horizontal_rule_index, find_header_lines
+from nn_gdocs.doc_header_lines__common import _accepted_lines, _extract_header_elements, _first_horizontal_rule_index, find_header_lines
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_agents_config import scratchpad_id
 
@@ -28,7 +28,9 @@ MAX_WORDS_CHANGED = 30
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|writers_own_notes)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|writers_own_notes)(?![\w-])")
+# The header line with which a doc says how often it is cold-read. So far, only "never" counts.
+_FREQUENCY_LINE_RE = re.compile(r"cold_read_frequency:(.*)", re.IGNORECASE | re.DOTALL)
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 
@@ -68,6 +70,15 @@ def first_tab_header_text(raw: dict[str, Any]) -> str:
     return _build_char_index_map_with_links(header, skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
 
 
+def _cold_read_frequencies(raw: dict[str, Any]) -> list[str]:
+    """What the first tab's header gives as cold_read_frequency, in accepted text only: normally nothing or one value."""
+    body = _tab_bodies(raw)[0]
+    header = _split_header(body)[0]
+    # Without a horizontal rule, a title or other text can stand above the header lines.
+    lines = [text for text, _ in (_accepted_lines(header) if _extract_header_elements(body) else find_header_lines(body)) if text] if header else []
+    return [found[1].strip() for line in lines if (found := _FREQUENCY_LINE_RE.match(line))]
+
+
 def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -> int:
     """Count the words added, removed or replaced, up to limit + 1, which means "more than limit".
 
@@ -100,7 +111,7 @@ def _is_exempt(raw: dict[str, Any]) -> bool:
     if raw.get("documentId") == scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     # Accepted text only: a suggested tag doesn't count until the user accepts it.
-    return bool(_EXEMPT_TAG_RE.search(first_tab_header_text(raw)))
+    return bool(_EXEMPT_TAG_RE.search(first_tab_header_text(raw))) or "never" in _cold_read_frequencies(raw)
 
 
 def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:
@@ -108,13 +119,17 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
 
     output_state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
     called only when the answer would be "changed" or "never"; None means it can't tell. words_changed stops at
-    MAX_WORDS_CHANGED + 1. line is the sentence to show an
-    agent, or None.
+    MAX_WORDS_CHANGED + 1. line is the sentence to show an agent, or None. reasons also names a cold_read_frequency that doesn't count.
     """
     records = records or RECORDS_FOLDER
+    not_counted = [
+        f"the header line cold_read_frequency: {' '.join(value.split()) or '(no value)'} counts for nothing: only never counts"
+        for value in _cold_read_frequencies(raw)
+        if value != "never"
+    ]
 
     def answer(state: str, *, words: int | None = None, read_at: str | None = None, line: str | None = None, reason: str | None = None) -> dict[str, Any]:
-        return {"output_state": state, "words_changed": words, "read_at": read_at, "line": line, "reasons": [reason] if reason else []}
+        return {"output_state": state, "words_changed": words, "read_at": read_at, "line": line, "reasons": ([reason] if reason else []) + not_counted}
 
     if _is_exempt(raw):
         return answer("exempt", reason="this kind of doc needs no cold read")

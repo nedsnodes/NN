@@ -988,6 +988,7 @@ def test_check_table_widths_looks_only_in_the_folder_it_is_given(folder, run_com
 
 
 OLD_TEXT = "Some words that were read before. " * 5
+NEVER = "cold_read_frequency: never\n"
 MORE = "And here is another sentence that nobody has read yet. " * 4
 
 
@@ -998,15 +999,21 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page", False, "never", 1),
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
-        ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
-        ("#dynamic\n", "Page", False, "exempt", 0),
+        (HEADER + NEVER, "Page", False, "exempt", 0),
+        ("#live · #edit\n" + NEVER, "Page", False, "exempt", 0),
+        ("Parent: some_page\n" + NEVER, "Page", False, "exempt", 0),
+        (HEADER + "Ordinary text.\n" + NEVER, "Page", False, "never", 1),
+        (HEADER + "cold_read_frequency: fast_only\n", "Page", False, "never", 1),
+        (HEADER + "cold_read_frequency: never #live\n", "Page", False, "never", 1),
+        ("Owner: x · #dynamic\n", "Page", False, "never", 1),
         (HEADER, "Page__cold_read", False, "exempt", 0),
         (HEADER, "Page__candidate__AA", False, "never", 1),
-        (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
     ids=[
-        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags"),
-        *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
+        *("current", "never", "candidate", "placeholder"),
+        *("never_line", "never_line_below_only_tags", "never_line_below_no_tag"),
+        *("never_line_in_the_text", "another_value", "more_than_never", "old_tag"),
+        *("cold_read", "candidate_inside_the_title"),
     ],
 )
 def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
@@ -1015,6 +1022,17 @@ def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title
     _save_cold_read(folder.doc_id if saved else "Another", OLD_TEXT)
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, exit_code), result
+    for value in ("fast_only", "never #live"):
+        if f": {value}\n" in header:
+            assert any(value in reason and "never" in reason.replace(value, "") for reason in result.out["reasons"]), result
+
+
+def test_a_line_against_cold_reads_that_is_only_suggested_exempts_no_doc(folder, run_command) -> None:
+    doc = folder.add(folder.text(HEADER), folder.text(NEVER, inserted_by="suggest.a"), folder.text("Text.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "never"
 
 
 @pytest.mark.parametrize(
@@ -1025,6 +1043,17 @@ def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title
 def test_a_tag_under_a_builds_line_counts_only_above_an_early_horizontal_line(folder, run_command, above_the_line, below_it, state) -> None:
     header = folder.text(f"{HEADER}Builds: some_tool\nStatus of the tool: new. {above_the_line}\n")
     folder.add(header, folder.horizontal_line(), folder.text(f"Text. {below_it}\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+@pytest.mark.parametrize(("in_first_tab", "state"), [(True, "exempt"), (False, "never")], ids=["first_tab", "another_tab"])
+def test_a_line_against_cold_reads_counts_only_in_the_first_tab_above_its_early_horizontal_line(folder, run_command, in_first_tab, state) -> None:
+    header = f"{HEADER}Builds: some_tool\nStatus of the tool: new.\n"
+    first, second = (header + NEVER, header) if in_first_tab else (header, header + NEVER)
+    doc = folder.add(folder.text(first), folder.horizontal_line(), folder.text("Text.\n"))
+    folder.add_tab(doc, folder.text(second), folder.horizontal_line(), folder.text("Text.\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read("Another", "")
     assert run_command("check_cold_read", folder.doc_id).state == state
 
@@ -1209,7 +1238,7 @@ def test_every_result_says_that_a_cold_read_is_due(google, cold_read_line, name)
         (HEADER, None, True),
         (HEADER, "Quite other words. " * 20, True),
         (HEADER, "Some beta.\n", False),
-        ("Owner: x · #edit · #dynamic\n", None, False),
+        (HEADER + NEVER, None, False),
         ("", None, False),
     ],
     ids=["never", "changed", "current", "exempt", "no_header"],
