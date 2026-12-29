@@ -46,6 +46,14 @@ def price_review(review: dict[str, Any]) -> float:
     return _price_tokens(family, str(review.get("find_model")), find_usage) + _price_tokens(family, str(review.get("model")), check_usage)
 
 
+def _name_review_models(review: dict[str, Any]) -> str:
+    """The models that ran, in order. A review whose first pass suspected nothing has no second pass, and then candidates is null."""
+    find_model, model = review.get("find_model"), review.get("model") or ""
+    if not find_model or find_model == model:
+        return model
+    return find_model if review.get("candidates") is None else f"{find_model}, {model}"
+
+
 def _price_tokens(family: str, model: str, usage: dict[str, Any]) -> float:
     price_input, price_cached, price_output = _PRICES.get(model) or _PRICES.get(family, (0, 0, 0))
     fresh, output = usage.get("input_tokens") or 0, usage.get("output_tokens") or 0
@@ -105,7 +113,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 session="",
                 branch=f"PR {review.get('number')}",
                 led_by=f"program {review['tool']}" if review.get("tool") else "",
-                model=str(review.get("model") or ""),
+                model=_name_review_models(review),
                 effort=str(review.get("effort") or ""),
                 tokens=sum(value for key, value in (usage or review).items() if key in _USAGE_FIELDS and isinstance(value, int)),
                 price=price_review(review) if family else review.get("cost_usd") or 0.0,

@@ -152,6 +152,7 @@ def test_a_reviewer_runs_once_when_it_finds_nothing(setting, family):
     reviewers = FakeReviewers(**{family: [answer(summary="Not needed.")]})
     (outcome,) = setting.run(family, reviewers).reviewers
     assert (outcome.output_state, outcome.summary, outcome.candidates, len(reviewers.calls)) == ("approve", "Not needed.", None, 1)
+    assert outcome.find_usage == outcome.usage
 
 
 # What it reads
