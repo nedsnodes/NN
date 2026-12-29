@@ -31,11 +31,12 @@ def test_the_file_is_replaced_whole_and_gets_its_mode(tmp_path: Path) -> None:
     path = tmp_path / "new" / "folder" / "file.txt"
     write_file_atomically(path, "old é\n", 0o600)
     assert [get_mode(path.parent), get_mode(path)] == [0o700, 0o600]
+    path.parent.chmod(0o755)  # a folder that is there already keeps its mode
     with path.open(encoding="utf-8") as reader:  # it opened the file before the change, and reads it after
         write_file_atomically(path, "new 😀\n", 0o666)
         assert reader.read() == "old é\n"
     assert path.read_bytes() == "new 😀\n".encode()
-    assert get_mode(path) == 0o666
+    assert [get_mode(path.parent), get_mode(path)] == [0o755, 0o666]
     assert list(path.parent.iterdir()) == [path]
 
 
