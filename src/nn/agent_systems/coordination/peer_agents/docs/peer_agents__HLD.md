@@ -2,7 +2,9 @@ Owner: coordination_manager
 
 Parent: [coordination\_\_AA](../../coordination__AA.md)
 
-Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md)
+Read to use: [coordination\_\_AA](../../coordination__AA.md)
+
+Read to change: [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 

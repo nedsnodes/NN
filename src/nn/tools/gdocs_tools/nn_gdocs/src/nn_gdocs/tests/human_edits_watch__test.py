@@ -1015,8 +1015,8 @@ def test_the_entry_of_notified_agents_raises_no_alert(before: str, after: str, o
 
 
 def test_a_line_of_only_tags_does_not_hide_the_header_line_below_it() -> None:
-    assert header_lines_in_text(["#raw", "Words.", "Owner: x · #edit"]) == range(2, 3)
-    assert header_lines_in_text(["#raw", "---", "Owner: x · #edit"]) == range(1)
+    assert header_lines_in_text(["#not_user_approved", "Words.", "Owner: x · #edit"]) == range(2, 3)
+    assert header_lines_in_text(["#not_user_approved", "---", "Owner: x · #edit"]) == range(1)
 
 
 def test_the_same_words_below_the_header_do_raise_an_alert() -> None:

@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
+from nn.pinfo.prose_review.reader_report.report_owners__common import find_recipient, read_recipients
 from nn.pinfo.prose_review.reader_report.report_records__common import (
     GROUPS,
     RECORDS_FOLDER,
@@ -34,10 +36,9 @@ from nn.pinfo.prose_review.reader_report.report_records__common import (
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 NOTICE_FILE = Path(__file__).with_name("reader_report_notice__prompt.md")
 SENDER = "reader_report"
-DEFAULT_OWNER = "pinfo_manager"
 MAX_SENT_A_DAY, MAX_SENT = 2, 14  # from each group
-# What a browser signed in to several accounts, or a Workspace domain, adds to a doc's address. nn-gdocs refuses such an address.
-ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/)(?:a/[^/]+/)?document/(?:u/\d+/)?")
+# What a browser signed in to several accounts adds to a doc's address. nn-gdocs refuses such an address.
+ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/document/)u/\d+/")
 PACIFIC_TIME = ZoneInfo("America/Los_Angeles")
 
 
@@ -104,6 +105,7 @@ class Sending:
     output: dict[str, Any]
 
     def run(self) -> None:
+        recipients = read_recipients(self.home)
         reports = read_reports(self.home)
         found, failed_lookups = self._look_up_docs(reports)
         chosen: list[DistinctReport] = []
@@ -113,7 +115,7 @@ class Sending:
             note_docs(records, reports, found)
             chosen.extend(self._choose(join_same_reports(reports, records), records, failed_lookups))
             for report in chosen:
-                by_owner.setdefault(records.find_owner(report.first) or DEFAULT_OWNER, []).append(report)
+                by_owner.setdefault(find_recipient(records.find_owner(report.first), recipients), []).append(report)
 
         self.change(note_docs_and_choose)
         for owner, theirs in by_owner.items():
@@ -127,7 +129,7 @@ class Sending:
         may_go = [report for one in distinct if room[one.first.group] and not one.find_in(records.sent) for report in one.reports]
         found: dict[str, FoundDoc | None] = {}
         failed: set[str] = set()
-        for where in dict.fromkeys(report.where for report in may_go if report.is_doc):
+        for where in dict.fromkeys(report.where for report in may_go if report.needs_lookup):
             try:
                 found[where] = self._look_up_doc(where)
             except NnGdocsError as error:
@@ -138,9 +140,7 @@ class Sending:
     def _look_up_doc(self, where: str) -> FoundDoc | None:
         try:
             # --link_addresses marks a read by a program: another trial counts the reads of the agent that runs this.
-            doc = run_nn_gdocs(
-                ["read", ACCOUNT_IN_URL.sub("document/", where), "--link_addresses"], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner
-            )
+            doc = run_nn_gdocs(["read", ACCOUNT_IN_URL.sub("", where), "--link_addresses"], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner)
         except NnGdocsError as error:
             if error.output is None:
                 raise
@@ -151,7 +151,7 @@ class Sending:
             raise NnGdocsError(f"nn-gdocs gave the output_state {doc.get('output_state')}: {'; '.join(doc.get('reasons') or [])}")
         if doc.get("drive_values_error"):  # the text could be read, but not whose it is
             raise NnGdocsError(f"nn-gdocs doesn't know its owner: {doc['drive_values_error']}")
-        return FoundDoc(doc.get("title") or where, doc["document_id"], doc.get("owner") or "")
+        return FoundDoc(doc.get("title") or where, doc["document_id"], normalize_agent_name(doc.get("owner") or ""))
 
     def _count_room(self, distinct: list[DistinctReport], records: Records) -> Counter[Group]:
         """How many more reports of each group may go out now."""
@@ -171,7 +171,9 @@ class Sending:
             waiting = [
                 report
                 for report in distinct
-                if report.first.group == group and not report.find_in(records.sent) and failed_lookups.isdisjoint(same.where for same in report.reports)
+                if report.first.group == group
+                and not report.find_in(records.sent)
+                and failed_lookups.isdisjoint(same.where for same in report.reports if same.needs_lookup)
             ]
             first = [report for report in waiting if report.find_in(records.failed)][: room[group]]
             others = [report for report in waiting if not report.find_in(records.failed)]
@@ -181,9 +183,13 @@ class Sending:
     def _send(self, owner: str, reports: list[DistinctReport]) -> None:
         text = build_notice(reports, self.command)
         ids = [report.first.id for report in reports]
-        problem = None if self.dry_run else run_send_named_agent_message(SENDER, owner, text, self.runner, can_wait=True).problem
-        if problem:
-            self.output["reasons"].append(f"the message to {owner} with {', '.join(ids)} didn't go out, so the next run tries it first: {problem}")
+        outcome = None if self.dry_run else run_send_named_agent_message(SENDER, owner, text, self.runner, can_wait=True)
+        problem = outcome.problem if outcome else None
+        if outcome and problem:
+            what_happened = (
+                "wasn't sent. The next run tries it first" if outcome.refused else "may not have been sent. The next run tries it first, which can repeat it"
+            )
+            self.output["reasons"].append(f"the message to {owner} with {', '.join(ids)} {what_happened}: {problem}")
         else:
             self.output["sent"] += ids
             self.output["owners"].append(owner)
@@ -213,9 +219,14 @@ def note_docs(records: Records, reports: list[Report], found: dict[str, FoundDoc
     for report in reports:
         if report.id in records.left_out or report.id in records.sent:
             continue
-        is_missing = report.where in found and found[report.where] is None
+        is_missing = report.needs_lookup and report.where in found and found[report.where] is None
         if is_missing or records.find_owner(report) == report.reporter:
             records.left_out.append(report.id)
+
+
+def mark_as_quoted(text: str) -> str:
+    """Each line with a mark, because a quote is often an instruction, which the owner must not take for one of the notice."""
+    return "\n".join(f"> {line}" for line in text.splitlines())
 
 
 def build_notice(reports: list[DistinctReport], command: str) -> str:
@@ -224,10 +235,12 @@ def build_notice(reports: list[DistinctReport], command: str) -> str:
         first = report.first
         lines = [
             f"## {first.id}",
-            f"- Where: {first.where}{' (Google Doc)' if first.is_doc else ''}",
-            f"- Quote: {first.quote}",
-            f"- What the reporter took it to mean, or what is wrong: {first.problem}",
+            f"- Where: {first.where}{' (Google Doc)' if first.needs_lookup else ''}",
             f"- Reports of the same: {len(report.reports)}",
+            "- Quote:",
+            mark_as_quoted(first.quote),
+            "- What the reporter took it to mean, or what is wrong:",
+            mark_as_quoted(first.problem),
         ]
         parts.append("\n".join(lines))
     ids = " ".join(report.first.id for report in reports)

@@ -20,11 +20,11 @@ a time (a lock file); teardown kills tmux sessions NAME, NAME-park and NAME-wake
 For each park or hand-off, the driver types the exact named_agent_park command into the agent's tmux session, so the
 agent only runs a command it was given. Messages reach the agent as real ones do, through send_named_agent_message.
 
-Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
+Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl. On fail, step_malfunctioned or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
 TEST_ALERT_RECIPIENT. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
-code or setup is wrong), "no_answer" (something outside was unavailable, such as claude or git fetch, so no
+code or setup is wrong), "step_malfunctioned" (something outside was unavailable, such as claude or git fetch, so no
 verdict), "busy" (another run holds the lock; nothing was done) or "error" (bad inputs, or the driver itself
 crashed). Exit 0 for pass, 1 for fail, 2 otherwise. --dry-run runs the preflight checks only, starts nothing
 and sends nothing.
@@ -154,8 +154,8 @@ class EndToEndTestStepFailed(Exception):
     """A step's pass condition was not met: NN's code or setup is wrong ($fail)."""
 
 
-class EndToEndTestNoAnswer(Exception):
-    """Something outside NN was unavailable, so the step could not reach a verdict ($no_answer)."""
+class EndToEndTestStepMalfunctioned(Exception):
+    """Something outside NN was unavailable, so the step could not reach a verdict ($step_malfunctioned)."""
 
 
 class EndToEndTestInputError(Exception):
@@ -188,7 +188,7 @@ class EndToEndTestRun:
         try:
             return self.run(command, capture_output=True, text=True, timeout=timeout, env=env)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise EndToEndTestNoAnswer(f"{command[0]} failed to run: {error}") from error
+            raise EndToEndTestStepMalfunctioned(f"{command[0]} failed to run: {error}") from error
 
     def nn_tool(self, module: str, arguments: list[str], *, timeout: float = 120) -> subprocess.CompletedProcess:
         """Run an NN tool from the checkout under test, never from ~/NN."""
@@ -273,7 +273,7 @@ class EndToEndTestRun:
 
 
 def is_finished_model_turn(line: bytes) -> bool:
-    """Whether a transcript line ends a turn the model answered; raise EndToEndTestNoAnswer if it is an API error.
+    """Whether a transcript line ends a turn the model answered; raise EndToEndTestStepMalfunctioned if it is an API error.
 
     Claude Code writes its own notes and API errors (a rate limit, a lapsed subscription) as model <synthetic>.
     """
@@ -285,7 +285,7 @@ def is_finished_model_turn(line: bytes) -> bool:
         return False
     message = entry["message"]
     if entry.get("isApiErrorMessage"):
-        raise EndToEndTestNoAnswer(f"the trial session's model call failed: {json.dumps(message.get('content'))[:300]}")
+        raise EndToEndTestStepMalfunctioned(f"the trial session's model call failed: {json.dumps(message.get('content'))[:300]}")
     return message["model"] != "<synthetic>" and message["stop_reason"] == "end_turn"
 
 
@@ -392,14 +392,14 @@ def move_end_to_end_test_checkout(live: EndToEndTestRun) -> None:
     checkout_folder = str(live.paths.checkout)
     fetch = live.command(["git", "-C", checkout_folder, "fetch", "--quiet", "origin"], timeout=120)
     if fetch.returncode != 0:
-        raise EndToEndTestNoAnswer(f"git fetch in {checkout_folder} failed: {fetch.stderr.strip()[-300:]}")
+        raise EndToEndTestStepMalfunctioned(f"git fetch in {checkout_folder} failed: {fetch.stderr.strip()[-300:]}")
     target = live.settings.sha or "origin/main"
     checkout = live.command(["git", "-C", checkout_folder, "checkout", "--quiet", "--detach", target])
     if checkout.returncode != 0:
         raise EndToEndTestInputError(f"can't check out {target} in {checkout_folder}: {checkout.stderr.strip()[-300:]}")
     sync = live.command(["uv", "sync", "--quiet", "--project", checkout_folder], timeout=300)
     if sync.returncode != 0:
-        raise EndToEndTestNoAnswer(f"uv sync in {checkout_folder} failed: {sync.stderr.strip()[-300:]}")
+        raise EndToEndTestStepMalfunctioned(f"uv sync in {checkout_folder} failed: {sync.stderr.strip()[-300:]}")
 
 
 # --- steps -------------------------------------------------------------------
@@ -596,7 +596,7 @@ def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str)
     if output.get("output_state") != "sent":
         unknown = output.get("unknown") or {}
         problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
-        kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
+        kind = EndToEndTestStepMalfunctioned if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
     live.timings[f"{live.step}_message_sent_s"] = round(live.clock.now() - started, 1)  # with the wait until NAME could receive it
     live.timings[f"{live.step}_first_turn_s"] = live.wait_until(
@@ -697,8 +697,8 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
             output.update(output_state="pass")
         except EndToEndTestStepFailed as error:
             output.update(output_state="fail", failed_step=live.step, reasons=[str(error)])
-        except EndToEndTestNoAnswer as error:
-            output.update(output_state="no_answer", failed_step=live.step, reasons=[str(error)])
+        except EndToEndTestStepMalfunctioned as error:
+            output.update(output_state="step_malfunctioned", failed_step=live.step, reasons=[str(error)])
         except EndToEndTestInputError as error:
             output.update(output_state="error", failed_step=live.step, reasons=[str(error)])
         finally:
@@ -712,7 +712,7 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
 
 
 def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner) -> None:
-    """Append the results line; on fail, no_answer or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
+    """Append the results line; on fail, step_malfunctioned or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
     alert = write_test_result(output, paths.results_folder, END_TO_END_TEST_SUITE)
     if alert is None:
         return

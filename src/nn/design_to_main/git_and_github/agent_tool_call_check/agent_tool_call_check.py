@@ -19,15 +19,15 @@ shfmt, an open source shell parser, parses the commands. Install it once on each
 The check follows cd, simple variables and subshells. It can't see a file written by a program (python, a script), a
 path that is only known when the command runs, or a command sent over ssh.
 
-Once per session, when an agent first changes a script (.py, .sh or .mjs) in an NN checkout, it also reminds the agent to read
-tool_and_meta_tool_writing__AA, unless the session has already read it. Claude Code and Codex get the text beside the call's result.
-Antigravity can't add text to a call that goes ahead, so there the first such call is refused once. For shell commands, what changes a
-script is a rough match, because a reminder too many costs one line.
-
-Also once per session, when an agent in Claude Code first searches past sessions' transcripts by hand with grep or rg, it names
+Once per session, when an agent in Claude Code first searches past sessions' transcripts by hand with grep or rg, it names
 transcript_search beside the call's result. It never does so in Codex or Antigravity.
 
-The sessions that have had a reminder, or needed none, are in ~/.local/state/agent_tool_call_check/.
+During the one-week trial reader_report, it also asks half of the named agents' sessions in Claude Code, once each, to report NN pages and code
+that send them the wrong way: when a session's shell commands have opened a third different one. The trial runs only between the start and the
+end in ~/.config/nn-agents/reader_report_trial.json. After the trial, its code goes out again:
+what has reader_report in its name, and what only that code uses.
+
+Which sessions have had which text is in ~/.local/state/agent_tool_call_check/.
 
 It stops slips that agents have really made, not every way to write a command: add a form only when an agent has run it.
 
@@ -37,6 +37,7 @@ in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and r
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -57,21 +58,31 @@ NAMED, NUMBERED, OTHER = "\0\1\2"  # in an rm path's shape: $VAR; $1 or $@; anyt
 UNGUARDED_RM_PATH = re.compile(rf"[{NAMED}{NUMBERED}]/+(?:[*?\[]|\{{[^}}{NAMED}{NUMBERED}{OTHER}]*(?:,|\.\.)|{NAMED}(?:/|$))")  # $VAR/*, $VAR/{a,b}, $VAR/$NAME
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 
-TOOL_WRITING_PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
-TOOL_WRITING_REMINDER = (
-    f"If you are writing or changing a tool or a script, first read {TOOL_WRITING_PAGE}, then check what you have already written against it. "
-    "Reviews send back many PRs for rules on that page."
-)
-SCRIPT_PATH = r"[\w./~+-]+\.(?:py|sh|mjs)\b"
-WRITES_NAMED_SCRIPT = re.compile(rf"(?:>\s*|\btee\s+(?:-a\s+)?)[\"']?({SCRIPT_PATH})")  # a redirect or tee, straight into the script
-WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-(?![MmI])[a-zA-Z0-9]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
-
 TRANSCRIPT_SEARCH = 'uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "WORDS" --days 3 --agent NAME'
 TRANSCRIPT_FOLDER = re.compile(r"\.claude/projects|mac-transcripts")
 SEARCH_PROGRAMS = {"grep", "egrep", "rg", "zgrep"}
 RUNS_ANOTHER_PROGRAM = {"nice", "timeout", "xargs"}
 COUNTS_OR_LISTS = re.compile(r"-[a-zA-Z]*c[a-zA-Z]*|--count|--files")
 SEARCHES_JSON_STRUCTURE = re.compile(r"""\\*"\w+\\*"(?:\s*:|\W*$)|compact_boundary|Exit code|tool_use|isMeta""")  # "KEY":, or "VALUE" at the end
+
+READER_REPORT_SETTINGS = ".config/nn-agents/reader_report_trial.json"
+READER_REPORT_TEXT = (
+    "If an NN page or NN code sends you the wrong way in this session, or is plainly wrong, report it and go on: "
+    "uv run --project ~/NN python -m nn.pinfo.prose_review.reader_report save --where FILE_OR_DOC --quote 'EXACT WORDS' "
+    "--problem 'WHAT YOU TOOK IT TO MEAN, OR WHAT IS WRONG'. Don't look for problems, and leave out style and whatever you are changing or "
+    "reviewing yourself. If you can't go on safely, message the owner."
+)
+READER_REPORT_OPENED_FILES = 3
+READER_REPORT_NOT_ASKED = {"nn-lifecycle-trial"}  # a test agent
+HEADLESS_ENTRYPOINT = "sdk-cli"  # CLAUDE_CODE_ENTRYPOINT of claude -p, which runs forks and other tests under a named agent's name
+VIEWS_FILES = re.compile(r"(?:^|[;&|(\n]|\bdo )\s*(?:cat|sed -n|head|tail|less|nl|awk)\b([^;|&\n<>]*)")
+READS_DOC = re.compile(r"(?:nn-gdocs|\$\{?\w+\}?)(?: --account \S+)? read (?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>)]+))")
+PAGE_OR_CODE = {".md", ".py", ".sh", ".mjs", ".js", ".ts"}
+LISTS = {  # by title and by ID: read all the time, and no pages that explain something
+    *("agent_tasks__list", "1soEP6eO4_YDuW_UIstUeK_8eqD76O47MftW0zzQamAI"),
+    *("user_tasks__list", "1JwVH2cK_q--speeqpTgHwq6h-EL6-wSd0vu5blJsS_A"),
+    *("agents_roster", "1E0LQ0sSd0QGLGxeWw-xxqinn7EcZW8-yRqug-B7SE3Y"),
+}
 
 
 class Checkouts:
@@ -439,31 +450,10 @@ def correct_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder
     )
 
 
-def changes_script(call: dict, home: Path, hook_folder: str = "") -> bool:
-    """Whether this tool call seems to change a script in one of NN's checkouts."""
-    tool, arguments, cwd = call_parts(call)
-    if tool in ("Bash", "run_command"):
-        command = arguments.get("command") or arguments.get("CommandLine") or ""
-        paths = re.findall(SCRIPT_PATH, command) if WRITES_SOME_FILE.search(command) else WRITES_NAMED_SCRIPT.findall(command)
-    else:
-        paths = [path for path in edited_paths(tool, arguments) if re.fullmatch(r".+\.(?:py|sh|mjs)", path)]
-    checkouts = Checkouts(home, None, [])
-    folder = cwd or hook_folder
-    return any(checkouts.is_nn(Path(os.path.normpath(os.path.join(folder, re.sub(r"^~(?=/)", str(home), path))))) for path in paths)
-
-
-def has_read_page(transcript: str | None, page: Path) -> bool:
-    """Whether the page's first section heading is in the session's transcript. The page's name alone proves nothing: AGENTS.md has it."""
-    if not transcript or not os.path.isfile(transcript):
-        return False
-    heading = next(line for line in page.read_text(encoding="utf-8").splitlines() if line.startswith("## "))
-    return heading.encode() in Path(transcript).read_bytes()
-
-
-def session_marker(call: dict, home: Path, ending: str = "") -> Path | None:
-    """The file that records that this session has had a reminder, or None without a session ID. A subagent counts as a session of its own."""
-    session = "__".join(filter(None, (call.get("session_id") or call.get("conversationId"), call.get("agent_id"))))
-    return home / ".local" / "state" / "agent_tool_call_check" / f"{session}{ending}" if session else None
+def session_marker(call: dict, home: Path, ending: str) -> Path | None:
+    """The file that records something about this session, or None without a session ID. A subagent counts as a session of its own."""
+    session = "__".join(filter(None, (call.get("session_id"), call.get("agent_id"))))
+    return home / ".local" / "state" / "agent_tool_call_check" / f"{session}__{ending}" if session else None
 
 
 def record_session(marker: Path) -> bool:
@@ -476,23 +466,12 @@ def record_session(marker: Path) -> bool:
     return True
 
 
-def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | None:
-    """The reminder for a session's first change to a script, or None; records the session."""
-    marker = session_marker(call, home)
-    if not marker or marker.exists() or not changes_script(call, home, hook_folder):
-        return None
-    # In Claude Code, a subagent's input names its parent's transcript, which doesn't show what the subagent has read.
-    transcript = None if call.get("agent_id") else call.get("transcript_path") or call.get("transcriptPath")
-    has_read = has_read_page(transcript, home / "NN" / TOOL_WRITING_PAGE)
-    return TOOL_WRITING_REMINDER if record_session(marker) and not has_read else None
-
-
 def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: str | None, platform: str = sys.platform) -> str | None:
     """The reminder for a session's first search of transcripts by hand, or None; records the session. Only in Claude Code."""
     if not is_claude_code_shell_call(call, environ) or shfmt is None:
         return None
     command = call["tool_input"].get("command") or ""
-    marker = session_marker(call, home, "__transcript_search")
+    marker = session_marker(call, home, "transcript_search")
     if not TRANSCRIPT_FOLDER.search(command) or "transcript_search" in command or not marker or marker.exists():
         return None
     tree = ShellCheck(Checkouts(home, None, []), shfmt, SHFMT_TIME_LIMIT_S).parse(command)
@@ -505,6 +484,58 @@ def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: s
         "To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). "
         "If you need counts or raw records, go on by hand."
     )
+
+
+def half_of_session(session_id: str) -> str:
+    """A or B: a copy of reader_report's function, because this file runs on the standard library alone."""
+    return "B" if hashlib.sha256(f"reader_report_trial:{session_id}".encode()).digest()[0] % 2 else "A"
+
+
+def reader_report_trial_runs(home: Path) -> bool:
+    """Whether the trial's week is going on. Raises an exception if its settings can't be used."""
+    settings_file = home / READER_REPORT_SETTINGS
+    if not settings_file.exists():
+        return False
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    return datetime.fromisoformat(settings["start"]) <= datetime.now(timezone.utc) < datetime.fromisoformat(settings["end"])  # noqa: UP017 - python 3.9
+
+
+def opened_pages_and_code(command: str, home: Path) -> set[str]:
+    """The NN pages and code files that a shell command seems to open: a rough match on its text."""
+    opened = set()
+    for word in " ".join(VIEWS_FILES.findall(command)).split():
+        path = re.sub(r"^(?:~|\$HOME|\$\{HOME\})(?=/)", str(home), word.strip("\"'"))
+        path = os.path.normpath(re.sub(rf"^{re.escape(str(home))}/(?:NN|NN-worktrees/[^/]+)/", "", path))
+        name, ending = os.path.splitext(os.path.basename(path))
+        if ending in PAGE_OR_CODE and not os.path.isabs(path) and (home / "NN" / path).is_file():
+            is_page = ending == ".md" and name not in ("README", "SKILL")
+            opened.add(name if is_page else os.path.realpath(home / "NN" / path))  # .claude/skills is a link to .agents/skills
+    for doc in map("".join, READS_DOC.findall(command)):
+        if not doc.startswith(("-", "$")):
+            opened.add(re.sub(r".*/document/d/([\w-]+).*", r"\1", doc))
+    return opened - LISTS
+
+
+def reader_report_request_or_none(call: dict, home: Path, environ) -> str | None:
+    """The trial's request, once per session of half A, when its commands have opened a third page or code file; records what they opened."""
+    session, agent = call.get("session_id"), environ.get(AGENT_NAME_VARIABLE)
+    if not is_claude_code_shell_call(call, environ) or not session or call.get("agent_id") or not agent or agent in READER_REPORT_NOT_ASKED:
+        return None
+    if environ.get("CLAUDE_CODE_ENTRYPOINT") == HEADLESS_ENTRYPOINT:
+        return None
+    asked = session_marker(call, home, "reader_report")
+    if half_of_session(session) == "B" or not reader_report_trial_runs(home) or asked.exists():
+        return None
+    opened = opened_pages_and_code(call["tool_input"].get("command") or "", home)
+    if not opened:
+        return None
+    record = session_marker(call, home, "reader_report_opened")
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with record.open("a", encoding="utf-8") as lines:  # each call adds its lines in one write, so calls checked at the same time lose none
+        lines.write("".join(f"{name}\n" for name in sorted(opened)))
+    if len(set(record.read_text(encoding="utf-8").splitlines())) < READER_REPORT_OPENED_FILES:
+        return None
+    return READER_REPORT_TEXT if record_session(asked) else None
 
 
 def write_log(home: Path, entry: dict) -> None:
@@ -561,28 +592,21 @@ def main() -> int:
         log_failure(home, error)
     if refusal and not correction:
         return 0
-    reminders = []
-    try:  # on its own, so that a command shfmt can't parse still gets its reminder
-        reminder = reminder_or_none(call, home, os.getcwd())
-        if reminder:
-            reminders.append(reminder)
-            write_log(home, log_entry("reminded", call, TOOL_WRITING_PAGE))
-    except Exception as error:  # noqa: BLE001 - fail open, as above
-        log_failure(home, error)
-    if reminders and "toolCall" in call:
-        refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminders[0]} Then run it again: it will go through.")
-        return 0
-    try:
-        reminder = transcript_search_reminder_or_none(call, home, os.environ, shfmt)
-        if reminder:
-            reminders.append(reminder)
-            write_log(home, log_entry("reminded", call, "transcript_search"))
-    except Exception as error:  # noqa: BLE001 - fail open, as above
-        log_failure(home, error)
-    if correction or reminders:
+    texts = [correction[1]] if correction else ["NN's agent_tool_call_check didn't stop this call."]
+    for reason, text_or_none in (
+        ("transcript_search", lambda: transcript_search_reminder_or_none(call, home, os.environ, shfmt)),
+        ("reader_report", lambda: reader_report_request_or_none(call, home, os.environ)),
+    ):
+        try:
+            text = text_or_none()
+            if text:
+                texts.append(text)
+                write_log(home, log_entry("reminded", call, reason))
+        except Exception as error:  # noqa: BLE001 - fail open, as above
+            log_failure(home, error)
+    if correction or len(texts) > 1:
         changed = {"updatedInput": correction[0]} if correction else {}
-        opening = f"{correction[1]}\n" if correction else "NN's agent_tool_call_check didn't stop this call. "
-        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", **changed, "additionalContext": opening + "\n".join(reminders)}})
+        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", **changed, "additionalContext": "\n".join(texts)}})
     return 0
 
 

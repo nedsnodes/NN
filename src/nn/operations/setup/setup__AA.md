@@ -52,7 +52,7 @@ ned-box, checked 2026-12-27:
 - Computer: an EliteMini mini PC, made by Micro Computer (HK) Tech Limited, with an AMD Ryzen 9 PRO 8945HS processor (8 cores, 16 threads), its built-in Radeon 780M graphics and 64 GB of memory.
 - Main disk: a 1 TB WD\_BLACK SN7100 NVMe SSD, which holds the system, /home and /tmp, all in one btrfs subvolume. The swap file has a subvolume of its own, /swap, because btrfs can't snapshot a subvolume with an active swap file.
 - Backup disk: a 4 TB WD hard disk on USB, at /mnt/backup.
-- Snapshots and backups: maintenance\_manager\_\_runbook (Drive only), section 8, describes them. To get a file back, follow file\_restore\_\_runbook (Drive only).
+- Snapshots and backups: [maintenance\_manager\_\_runbook](../maintenance/docs/maintenance_manager__runbook.md), section 8, describes them. To get a file back, follow [file\_restore\_\_runbook](../maintenance/docs/file_restore__runbook.md).
 - Operating system: Ubuntu 26.04 LTS. uname -r shows the kernel.
 - Programs: claude --version, codex --version and agy --version show the versions that nedlern's account runs.
 

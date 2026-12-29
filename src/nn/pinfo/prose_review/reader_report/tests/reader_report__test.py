@@ -24,6 +24,8 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     GUIDE_ACCOUNT_URL,
     GUIDE_ID,
     GUIDE_URL,
+    HYPHEN_OWNER,
+    LEADER_PAGE,
     LOW_TEMP,
     NAMING,
     RED_TEST,
@@ -34,6 +36,7 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     SKILL_DOC,
     START,
     TOP_TEMP,
+    UNLISTED_OWNER,
     UNOWNED,
     WHEEL,
     WHEEL_TEST,
@@ -256,9 +259,9 @@ def test_send_takes_two_from_each_group_a_day_and_nothing_twice(trial):
 
 
 def test_a_day_is_one_in_pacific_time(trial):
-    """The two times are the same day in UTC."""
+    """The two times are the same day in UTC, and after the end of the week, in which the reports were saved."""
     trial.save_several(5, CAR)
-    trial.time = START.replace(hour=23, minute=30)
+    trial.time = END.replace(hour=23, minute=30)
     assert len(trial.send()) == 2
     trial.time += timedelta(hours=1)
     assert len(trial.send()) == 2
@@ -325,7 +328,7 @@ def check_messages(trial, reports):
         (owner, trial.save(where, quote, f"Problem {number}.", half=half), where, f"Problem {number}.")
         for number, (owner, where, quote, half) in enumerate(reports)
     ]
-    assert sorted(trial.send()) == sorted(report for _, report, _, _ in saved)
+    assert sorted(trial.send()) == sorted(report for _, report, _, _ in saved) and trial.count("left_out") == {}
     texts = dict(trial.messages)
     assert len(trial.messages) == len(texts) and set(texts) == {owner for owner, *_ in reports}
     for owner, text in texts.items():
@@ -335,12 +338,12 @@ def check_messages(trial, reports):
 
 
 def test_each_owner_gets_one_message_with_its_own_reports(trial):
-    trial.docs |= {"Lonely guide": ("1Lonely", None), "Pool guide": ("1Pool", "sea_manager")}
+    trial.docs["Lonely guide"] = ("1Lonely", None)
     reports = [
         ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
         ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
         ("sea_manager", GUIDE, "each walrus in its own small pool.", "A"),  # only seven words of the rules
-        ("code_review_system_manager", "Pool guide", "keep  each WALRUS in its own small pool.", "B"),  # eight words, in other capitals and spaces
+        ("code_review_system_manager", "task_to_pull_request", "keep  each WALRUS in its own small pool.", "B"),  # eight words, and no such doc
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
         ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
@@ -348,11 +351,14 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
     check_messages(trial, reports)
 
 
-def test_a_report_on_a_test_or_on_common_code_goes_to_its_owner(trial):
+def test_who_gets_a_report_on_a_test_on_common_code_or_with_an_odd_owner(trial):
     """This home has no code_writer_rules_trial.py, whose rules would otherwise be looked at first."""
     (trial.home / "NN" / RULES_FILE).unlink()
     reports = [
         ("nn-leader", COMMON_PAGE, "A page of common code.", "A"),
+        ("nn-leader", LEADER_PAGE, "Its header says nn_leader.", "B"),
+        ("docs_manager", HYPHEN_OWNER, "Its header says docs-manager.", "B"),
+        ("pinfo_manager", UNLISTED_OWNER, "Its header names an agent that nn-agents.json doesn't list.", "A"),
         ("nn-leader", COMMON_TEST, "A test of common code.", "A"),
         ("red_test_manager", RED_TEST, "The nearest page's agent has a test manager.", "A"),
         ("red_test_manager", WHEEL_TEST, "Only the agent of the next page further up has one.", "B"),
@@ -380,12 +386,34 @@ def test_decisions_are_counted_also_after_the_week(trial):
     assert [trial.count(field) for field in ("fixed", "mistaken", "undecided")] == decided
 
 
-def test_a_broken_file_of_what_was_sent_is_an_error_and_stays(trial):
-    report = trial.save(CAR)
-    trial.write(trial.reports_file, "no JSON")
-    for argv in (["send"], ["decide", report, "--decision", "mistaken"], ["count"]):
-        trial.run(*argv, code=2, state="error")
-    assert trial.messages == [] and trial.reports_file.read_bytes() == b"no JSON"
+@pytest.mark.parametrize(
+    ("file", "content", "commands"),
+    [
+        pytest.param("reports_file", "no JSON", ["send", "decide", "count"], id="what was sent isn't JSON"),
+        pytest.param("agents_file", None, ["send"], id="no list of agents"),
+        pytest.param("agents_file", "no JSON", ["send"], id="the list of agents isn't JSON"),
+        pytest.param("agents_file", "{}", ["send"], id="the list of agents has no agents"),
+    ],
+)
+def test_a_broken_file_is_an_error_and_stays_and_nothing_is_sent(trial, file, content, commands):
+    """When the file is as it was before, the next send sends the reports."""
+    ids, path = [trial.save(CAR), trial.save(GUIDE)], getattr(trial, file)
+
+    def text():
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def put(new):
+        path.unlink(missing_ok=True)
+        if new is not None:
+            trial.write(path, new)
+
+    good = text()
+    put(content)
+    for command in commands:
+        trial.run(command, *([ids[0], "--decision", "mistaken"] if command == "decide" else []), code=2, state="error")
+    assert trial.messages == [] and text() == content
+    put(good)
+    assert sorted(trial.send()) == sorted(ids)
 
 
 def test_only_sessions_of_named_agents_that_began_in_the_week_are_counted(trial):

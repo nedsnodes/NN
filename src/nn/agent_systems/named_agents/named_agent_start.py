@@ -34,6 +34,10 @@ The first prompt of a new session holds the previous session's handoff note, a f
 names another one by its transcript, and implies --fresh. If start_docs_agents in nn-agents.json names the agent, the prompt also names copies of the
 pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
 
+--resume_without_prompt is for a program that ended an idle session on purpose, such as a restart of ned-box. It resumes that session
+without a first prompt, so no turn starts and the agent waits for a message. It never starts a new session: if NAME parked, or there is no
+session to resume, it changes nothing and says so.
+
 --first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
 previous dialog and the start docs beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
 session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
@@ -50,8 +54,8 @@ claude.ai Remote Control.
 Output is one JSON object on stdout: output_state "started" (with name,
 account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file and the standing text were written and whether the worktree moved), "first_prompt_written"
 (--first_prompt_only; with first_prompt_file and previous_transcript), "already_running"
-(NAME's tmux session exists; nothing changed) or "error" (with the reasons).
-Exit 0 for started and first_prompt_written, 1 for already_running, 2 for error; each failure is also
+(NAME's tmux session exists; nothing changed), "nothing_to_resume" (--resume_without_prompt; nothing changed) or "error" (with the reasons).
+Exit 0 for started and first_prompt_written, 1 for already_running and nothing_to_resume, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
 session, reports whether it would write the git author or the presets and the
 tmux command it would run, and writes and starts nothing. Its plan names the worktree move with its condition, unchecked. The --inside-tmux run prints nothing.
@@ -84,7 +88,14 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     start_named_agent_park_helper,
 )
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_last_session_transcript, would_write_previous_dialog
-from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_newest_session_transcript, plan_session, write_session_record
+from nn.agent_systems.named_agents.named_agent_session_record import (
+    NothingToResumeError,
+    SessionPlan,
+    find_newest_session_transcript,
+    plan_resume_without_prompt,
+    plan_session,
+    write_session_record,
+)
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
 from nn.agent_systems.named_agents.named_agent_start_docs import read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
@@ -116,7 +127,7 @@ from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
-NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1}
+NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1, "nothing_to_resume": 1}
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
 
@@ -143,16 +154,22 @@ def start_named_agent(
     dry_run: bool = False,
     fresh: bool = False,
     previous_transcript: Path | None = None,
+    resume_without_prompt: bool = False,
 ) -> NamedAgentStartResult:
     """Check the inputs, set the worktree's git author, write the Claude Code presets, move the worktree to main, and start NAME's tmux session.
 
     If NAME's last session crashed, resume it and leave the worktree alone, unless fresh. previous_transcript is the
     transcript of the session that the new one follows, if it isn't the last one in NAME's session list; with it, the session is always new.
+    With resume_without_prompt, resume the last session with no first prompt, or raise NothingToResumeError before anything is written.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
     """
     check_named_agent_can_start(name, account, paths, run)
+    if resume_without_prompt:
+        session = plan_resume_without_prompt(paths.session_record(name), paths.claude_projects_folder)
+    else:
+        session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh or previous_transcript is not None)
     role, git_author_written = set_named_agent_git_author(name, account, paths, run, python, dry_run=dry_run)
     try:
         presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
@@ -169,7 +186,6 @@ def start_named_agent(
             NamedAgentStartChanges(git_author_written=git_author_written),
         ) from error
 
-    session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh or previous_transcript is not None)
     if not session.is_resume:
         previous_transcript = previous_transcript or find_last_session_transcript(paths.session_list(name), paths.claude_projects_folder)
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
@@ -321,7 +337,7 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
         prog=NAMED_AGENT_START_COMMAND,
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
-            "session is already running, 2 if it could not start it. Starts a named NN agent in "
+            "session is already running or, with --resume_without_prompt, there is no session to resume, 2 if it could not start it. Starts a named NN agent in "
             "Claude Code in a detached tmux session, with no typing. When it reopens the parked session of a "
             "coder or test_coder, it leaves a second tmux session running, NAME-automatic-park, which parks NAME "
             "again once it is quiet, unless park_quiet_wait_s in nn-agents.json is 0. With --first_prompt_only, exit 0 "
@@ -346,6 +362,12 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
         "the Claude desktop app. It follows the newest session in NAME's worktree, other than the one that runs this; previous_transcript in the output "
         "names its transcript. If that is the wrong session, run this again with --previous_transcript",
     )
+    parser.add_argument(
+        "--resume_without_prompt",
+        action="store_true",
+        help="resume the session that ended without named_agent_park, but give it no prompt, so that it does nothing until somebody writes to it: for a "
+        "program that ended an idle session on purpose. Never starts a new session. Not with --fresh, --previous_transcript or --first_prompt_only",
+    )
     return parser
 
 
@@ -356,7 +378,10 @@ def main(arguments: Sequence[str], paths: NamedAgentStartPaths | None = None, ru
         exec_named_agent_claude(name, account, paths, session=session)
         return 0
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
-    args = build_named_agent_start_parser().parse_args(arguments)
+    parser = build_named_agent_start_parser()
+    args = parser.parse_args(arguments)
+    if args.resume_without_prompt and (args.fresh or args.previous_transcript or args.first_prompt_only):
+        parser.error("--resume_without_prompt can't be used with --fresh, --previous_transcript or --first_prompt_only")
     output = {
         "output_state": "error",
         "name": args.name,
@@ -374,6 +399,8 @@ def main(arguments: Sequence[str], paths: NamedAgentStartPaths | None = None, ru
             start_and_report(args, paths, run, output)
     except NamedAgentAlreadyRunningError as error:
         output.update(output_state="already_running", reasons=[str(error)])
+    except NothingToResumeError as error:
+        output.update(output_state="nothing_to_resume", reasons=[f"{error}. No session was started"])
     except NamedAgentStartError as error:
         output.update(error.changes, changed=any(error.changes.values()), reasons=[str(error)])
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
@@ -419,7 +446,16 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
 def start_and_report(args: argparse.Namespace, paths: NamedAgentStartPaths, run: Runner, output: dict[str, object]) -> None:
     """Start the agent or, with --dry-run, plan it, and put that into output."""
     name = args.name
-    result = start_named_agent(name, args.account, paths, run=run, dry_run=args.dry_run, fresh=args.fresh, previous_transcript=args.previous_transcript)
+    result = start_named_agent(
+        name,
+        args.account,
+        paths,
+        run=run,
+        dry_run=args.dry_run,
+        fresh=args.fresh,
+        previous_transcript=args.previous_transcript,
+        resume_without_prompt=args.resume_without_prompt,
+    )
     output.update(
         output_state="started",
         changed=True,
@@ -458,7 +494,11 @@ def plan_start_actions(name: str, account: str, paths: NamedAgentStartPaths, res
     actions.append(f"end a park helper of {name} that still waits, if there is one")
     if result.gets_start_docs:
         actions.append(f"write {paths.start_docs(name)}/")
-    resuming = f", resuming {'parked' if session.was_parked else 'crashed'} session {session.session_id}" if session.is_resume else ""
+    resuming = (
+        f", resuming {'parked' if session.was_parked else 'crashed'} session {session.session_id}{' without a prompt' if session.is_without_prompt else ''}"
+        if session.is_resume
+        else ""
+    )
     actions.append(f"start tmux session {name} running claude in {worktree}{resuming}")
     if result.automatic_park_wait_s:
         actions.append(f"start a park helper, which parks {name} again once it has been quiet for at least {result.automatic_park_wait_s}s")

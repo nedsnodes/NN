@@ -79,11 +79,11 @@ def test_an_output_keeps_what_fits_and_gives_defaults_for_the_rest() -> None:
 
 
 def test_the_exit_codes() -> None:
-    assert {state: EXTERNAL_TOOL_EXIT_CODES[state] for state in ("pass", "fail", "blocked", "needs_human", "no_answer", "timed_out")} == {
+    assert {state: EXTERNAL_TOOL_EXIT_CODES[state] for state in ("pass", "fail", "blocked", "needs_human", "step_malfunctioned", "timed_out")} == {
         "pass": 0,
         "fail": 1,
         "blocked": 1,
         "needs_human": 1,
-        "no_answer": 2,
+        "step_malfunctioned": 2,
         "timed_out": 2,
     }

@@ -590,7 +590,7 @@ def test_all_other_text_stays_the_same() -> None:
 
 OWNER_LINE = "Owner: docs_manager\n\n"
 OWNED = {  # the text of a doc whose owner in Drive is docs_manager, and that of its copy
-    "above the fields": ("Parent: x · Status: #raw\n\n---\n\nText.\n", OWNER_LINE + "Parent: x · Status: #raw\n\n---\n\nText.\n"),
+    "above the fields": ("Parent: x · Status: #not_user_approved\n\n---\n\nText.\n", OWNER_LINE + "Parent: x · Status: #not_user_approved\n\n---\n\nText.\n"),
     "below a title": ("# Title\n\nParent: x\n\n---\n\nText.\n", f"# Title\n\n{OWNER_LINE}Parent: x\n\n---\n\nText.\n"),
     "above a line of tags": ("# Title\n\n#live · #suggest\n\nText.\n", f"# Title\n\n{OWNER_LINE}#live · #suggest\n\nText.\n"),
     "above tags and a horizontal line": ("Words.\n\n**#live**\n\n---\n\nText.\n", f"Words.\n\n{OWNER_LINE}**#live**\n\n---\n\nText.\n"),
@@ -598,8 +598,11 @@ OWNED = {  # the text of a doc whose owner in Drive is docs_manager, and that of
     "no field or tags in the header": ("# Title\n\nWords.\n\n---\n\nText.\n", f"{OWNER_LINE}# Title\n\nWords.\n\n---\n\nText.\n"),
     "no header": ("Only text.\n", f"{OWNER_LINE}Only text.\n"),
     "a mention of a tag": ("Use #live here.\n", f"{OWNER_LINE}Use #live here.\n"),
-    "another Owner": ("Parent: x · Owner: old_manager · #raw\n\n---\n\nText.\n", "Parent: x · Owner: docs_manager · #raw\n\n---\n\nText.\n"),
-    "the right Owner": ("Owner: docs_manager · #raw\n\nText.\n", "Owner: docs_manager · #raw\n\nText.\n"),
+    "another Owner": (
+        "Parent: x · Owner: old_manager · #not_user_approved\n\n---\n\nText.\n",
+        "Parent: x · Owner: docs_manager · #not_user_approved\n\n---\n\nText.\n",
+    ),
+    "the right Owner": ("Owner: docs_manager · #not_user_approved\n\nText.\n", "Owner: docs_manager · #not_user_approved\n\nText.\n"),
     "a bold Owner": ("Parent: x\n**Owner:** old-manager\n\n---\n\nText.\n", "Parent: x\n**Owner:** docs_manager\n\n---\n\nText.\n"),
     "an Owner only in the text": ("Parent: x\n\n---\n\nOwner: old_manager\n", f"{OWNER_LINE}Parent: x\n\n---\n\nOwner: old_manager\n"),
     "an Owner in both": ("Owner: old_manager\n\n---\n\nOwner: old_manager\n", "Owner: docs_manager\n\n---\n\nOwner: old_manager\n"),
