@@ -37,6 +37,7 @@ from nn_gdocs.build_thread_requests__common import (
 )
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
+from nn_gdocs.doc_activity__common import read_doc_activity
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, extract_doc_id, extract_folder_id, is_doc_title
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, select_tab
 from nn_gdocs.doc_change_parts__common import _overlaps
@@ -752,8 +753,11 @@ class GoogleDocsClient:
             json={"properties": properties},
         )
 
-    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
-        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt."""
+    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False, with_activity: bool = False) -> dict[str, Any]:
+        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt.
+
+        ``with_activity`` adds ``activity``, when the doc was last changed and commented on (see ``read_doc_activity``).
+        """
         doc_id = extract_doc_id(doc_id_or_url)
         raw = self.get_raw_doc(doc_id, include_comments=True)
 
@@ -771,7 +775,12 @@ class GoogleDocsClient:
             "revision_id": raw.get("revisionId"),
             "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
-        return {**result, "text": cold_read_text(raw)} if with_text else result
+        if with_text:
+            result["text"] = cold_read_text(raw)
+        if with_activity:
+            result["activity"], why_unknown = read_doc_activity(self, doc_id, raw.get("suggestions") or [], agent_account_matcher)
+            result["reasons"] = [*result["reasons"], *why_unknown]
+        return result
 
     def _folder_of(self, doc_id: str) -> str:
         meta = self._request(
