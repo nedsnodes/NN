@@ -12,7 +12,8 @@ ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read run
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
-# At worst 13 batches, 4 at a time, with three calls of 15 minutes each, and then the notices.
+# Far more than a run needs: at most 10 batches of about 30 model calls each, 10 calls at a time, and a call usually takes under a minute.
+# The batches that a stopped run has finished are saved, and the next run reads the rest.
 TimeoutStartSec=4h
 Nice=10
 IOSchedulingClass=idle
