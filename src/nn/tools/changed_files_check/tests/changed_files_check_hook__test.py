@@ -534,23 +534,37 @@ def test_a_failure_of_the_hook_is_said_once_with_what_git_said(session: Session)
     assert "Moved" in session.call()
 
 
-def test_when_git_is_too_slow_the_hook_is_silent_and_the_next_call_judges_the_files(
-    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    file = session.write(f"{TOOLS}/sort-lines.py")
+def _call_while_git_is_too_slow(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     slow_git = tmp_path / "slow" / "git"
     slow_git.parent.mkdir()
     slow_git.write_text("#!/bin/sh\nexec sleep 20\n")
     slow_git.chmod(0o755)
     with monkeypatch.context() as patch:
         patch.setenv("PATH", str(slow_git.parent), prepend=os.pathsep)
-        assert session.call() == "" and file.exists()
+        assert session.call(command=command) == ""
     assert [finding["action"] for finding in session.findings()] == ["git_too_slow"]
+
+
+def test_when_git_is_too_slow_the_hook_is_silent_and_the_next_call_judges_the_files(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    _call_while_git_is_too_slow(session, tmp_path, monkeypatch, "x")
+    assert file.exists()
     assert "Moved" in session.call() and not file.exists()
     assert run_command(["rule_counts"], session.worktree, session.home) == 0
     counts = json.loads(capsys.readouterr().out)
     [rule] = [rule for rule in counts["rules"] if rule["rule"] == "path_rules.file_name"]
     assert (counts["unreadable_lines"], rule["put_right_by_the_check"], rule["open"]) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("command", ["tmux new-session -d server", "systemd-run --user server"])
+def test_a_command_whose_processes_cant_be_seen_counts_also_when_git_was_too_slow(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    _call_while_git_is_too_slow(session, tmp_path, monkeypatch, command)
+    assert "It was not moved" in session.call() and file.exists()
 
 
 @pytest.fixture
