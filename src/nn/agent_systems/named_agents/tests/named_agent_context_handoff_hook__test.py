@@ -24,6 +24,15 @@ def assistant(tokens: int, sidechain: bool = False) -> str:
     return json.dumps({"type": "assistant", "isSidechain": sidechain, "message": {"usage": usage}})
 
 
+def assistant_after_advice(first: int, last: int) -> str:
+    """An entry that covers two requests, with a question to the advisor between them. Its usage holds the sum of the two."""
+    one, two = (json.loads(assistant(tokens))["message"]["usage"] for tokens in (first, last))
+    advisor = {"input_tokens": first + 5_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 7_000}
+    requests = [{"type": "message", **one}, {"type": "advisor_message", **advisor}, {"type": "message", **two}]
+    usage = {key: one[key] + two[key] for key in one} | {"iterations": requests}
+    return json.dumps({"type": "assistant", "isSidechain": False, "message": {"usage": usage}})
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     for name in LIMITS:
@@ -88,6 +97,11 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
     assert re.search(r"\bagain\b[^.]*\buser\b[^.]*\btype[sd]?\b", refused)  # and not at another agent's message
     asking = [sentence for sentence in text.split(". ") if re.search(r"\bask(s|ing)?\b", sentence)]
     assert all(re.search(r"\b(nothing|not|never|without)\b|n't\b", sentence) for sentence in asking), asking
+
+
+def test_an_entry_with_several_requests_counts_only_the_last_one(home):
+    assert run(home, write_transcript(home, assistant_after_advice(320_000, 329_999))) == ""
+    assert "35%" in run(home, write_transcript(home, assistant_after_advice(20_000, 350_000)))
 
 
 def test_past_threshold_reminds_once_per_session(home):

@@ -1082,6 +1082,16 @@ def said(tokens, **fields):
     }
 
 
+def said_after_advice(first, last):
+    """An entry that covers two requests, with a question to the advisor between them. Its usage holds the sum of the two."""
+    one, two = said(first)["message"]["usage"], said(last)["message"]["usage"]
+    advisor = {"input_tokens": first + 5_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 7_000}
+    requests = [{"type": "message", **one}, {"type": "advisor_message", **advisor}, {"type": "message", **two}]
+    entry = said(last)
+    entry["message"]["usage"] = {key: one[key] + two[key] for key in one} | {"iterations": requests}
+    return entry
+
+
 USER = {"type": "user", "message": {"role": "user", "content": "Go on."}}
 WITH_ROOM, FULL = said(299_999), said(300_000)
 API_ERROR = {  # Claude Code writes this entry itself when a request fails
@@ -1133,6 +1143,8 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
         ([WITH_ROOM, API_ERROR], True),
         ([FULL, API_ERROR], False),
         ([API_ERROR], False),
+        ([FULL, said_after_advice(298_000, 299_999)], True),
+        ([WITH_ROOM, said_after_advice(20_000, 300_000)], False),
         ([said(20_000, isSidechain=True)], False),
         ([USER], False),
         ([], False),
@@ -1144,6 +1156,8 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
         "room, then an API error",
         "full, then an API error",
         "only an API error",
+        "two requests in one entry, the last with room",
+        "two requests in one entry, the last full",
         "only a subagent",
         "no assistant entry",
         "an empty transcript",
