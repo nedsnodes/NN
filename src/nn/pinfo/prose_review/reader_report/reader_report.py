@@ -148,14 +148,15 @@ def build_parser() -> ToolArgumentParser:
         "--decision",
         required=True,
         choices=DECISIONS,
-        help="fixed: you corrected the text; fixed_later: it is right, but you may not change the text yet; right_but_not_worth_it: it is right, but not "
-        "worth a change; already_known: you knew it before the report; mistaken: the text is right as it is",
+        help="the first of these that fits: already_known: you knew of the problem before the report, or the text was corrected before you read it; "
+        "fixed: because of the report, the text is corrected, or the correction is suggested in a #suggest doc; fixed_later: it is right, and you will "
+        "correct the text, but may not change it yet; right_but_not_worth_it: it is right, but not worth a change; mistaken: the text was right and clear",
     )
     decide.add_argument("--reason", metavar="TEXT", help="why, in a sentence. With fixed it is required, and names the pull request or the doc")
     commands.add_parser(
         "count",
         help="count the reports of each group",
-        description="Exit 0 with the counts for pages and code, each from both halves of the sessions, or 2 on an error. It reads all transcripts, which takes about half a minute.",
+        description="Exit 0 with the counts for pages and code, each from both halves of the sessions, or 2 on an error. It reads all transcripts, which takes some seconds.",
     )
     return parser
 
