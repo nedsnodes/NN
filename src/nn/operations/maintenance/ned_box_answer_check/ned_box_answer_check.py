@@ -1,0 +1,141 @@
+"""On the Mac, tell the user when ned-box has stopped answering, because then no program on ned-box can.
+
+It stays quiet when the reason may be the Mac's: it has no network, isn't at home, or has just woken up. At home means that the Mac uses the
+same router as when ned-box last answered.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+
+TOOL_NAME = "ned_box_answer_check"
+PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
+NED_BOX = "ned-box"
+STATE_FILE = Path(".local/state/nn-agents/ned-box-answer-check.json")
+TELL_AFTER = timedelta(minutes=15)
+LONGEST_GAP = timedelta(minutes=8)  # launchd looks every 5 minutes; after a longer gap the Mac slept
+# A shared connection of an agent could be a dead one, so this asks by itself.
+ASK = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlPath=none", NED_BOX, "true"]
+SSH_COULD_NOT_CONNECT = 255  # also when ned-box answered and refused the sign-in, which these words show
+REFUSALS = ("Permission denied", "Host key verification failed")
+COMMAND_TIMEOUT_S = 30
+ALERT_STAYS_S = 3600
+ALERT_SCRIPT = f"on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as critical giving up after {ALERT_STAYS_S}\nend run"
+ALERT_TITLE = "ned-box doesn't answer"
+ALERT_TEXT = """It last answered before {since}. Until it is back, NN's agents on it can't work.
+
+Please go to ned-box and look at its screen.
+1. If it shows the Ubuntu desktop, ned-box runs and only its network is down: check its network cable or Wi-Fi.
+2. If the screen is black or shows only text that doesn't change, hold the power button for 10 seconds, until it is off. Then press it once, and wait 3 minutes.
+3. If this doesn't help, or you aren't sure, tell nn-leader in Claude what the screen shows."""
+EXIT_CODES = {"answers": 0, "not_judged": 0, "no_answer_yet": 0, "told": 0, "told_before": 0}
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass(frozen=True)
+class LookState:
+    home_router: str | None = None  # its hardware address, when ned-box last answered
+    last_look: str | None = None
+    silent_since: str | None = None  # the first look of this row without an answer
+    told: bool = False
+
+
+def read_state(file: Path) -> LookState:
+    try:
+        return LookState(**json.loads(file.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return LookState()
+
+
+def find_router(run: Runner) -> str | None:
+    """The hardware address of the router that the Mac uses now, or None without a network. Its IP address is the same in many homes."""
+    route = run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
+    gateway = re.search(r"gateway: (\S+)", route.stdout)
+    if not gateway:
+        return None
+    table = run(["arp", "-n", gateway[1]], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
+    address = re.search(r" at ([0-9a-f]+(?::[0-9a-f]+){5}) ", table.stdout, re.IGNORECASE)
+    return address[1] if address else None
+
+
+def does_ned_box_answer(run: Runner) -> bool:
+    try:
+        done = run(ASK, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode != SSH_COULD_NOT_CONNECT or any(refusal in done.stderr for refusal in REFUSALS)
+
+
+def show_alert(since: datetime, run: Runner) -> None:
+    text = ALERT_TEXT.format(since=f"{since.astimezone():%H:%M}")
+    run(["osascript", "-e", ALERT_SCRIPT, ALERT_TITLE, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=True)
+
+
+def look(state: LookState, now: datetime, run: Runner) -> tuple[str, LookState]:
+    """The output_state, and what to remember. An outage is told once, however often the Mac sleeps or leaves home meanwhile."""
+    seen = replace(state, last_look=now.isoformat())
+    if does_ned_box_answer(run):
+        return "answers", LookState(home_router=find_router(run) or state.home_router, last_look=seen.last_look)
+    router = find_router(run)
+    if router is None or router != state.home_router:
+        return "not_judged", replace(seen, silent_since=None)
+    if state.told:
+        return "told_before", seen
+    has_slept = state.last_look is None or now - datetime.fromisoformat(state.last_look) > LONGEST_GAP
+    if has_slept or state.silent_since is None:
+        return "no_answer_yet", replace(seen, silent_since=now.isoformat())
+    if now - datetime.fromisoformat(state.silent_since) < TELL_AFTER:
+        return "no_answer_yet", seen
+    return "told", replace(seen, told=True)
+
+
+def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bool) -> dict[str, Any]:
+    output_state, state = look(read_state(file), now, run)
+    if not dry_run:
+        write_file_atomically(file, json.dumps(asdict(state)) + "\n", 0o600)  # first, because the alert stays until somebody clicks
+        if output_state == "told" and state.silent_since:
+            show_alert(datetime.fromisoformat(state.silent_since), run)
+    return {"output_state": output_state, "dry_run": dry_run, "changed": not dry_run, "silent_since": state.silent_since}
+
+
+def run_ned_box_answer_check_cli(
+    argv: Sequence[str] | None = None, *, home: Path | None = None, now: datetime | None = None, run: Runner = subprocess.run
+) -> int:
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
+        prog=PROGRAM,
+        description=(
+            f"On the Mac: ask whether ned-box answers, and show the user one alert once it hasn't for {TELL_AFTER.seconds // 60} minutes. launchd "
+            "runs it every 5 minutes. It says nothing if the Mac has no network, isn't at home or has just woken up. Exit 0 if it could look, 2 if not."
+        ),
+    )
+    parser.add_argument("--dry-run", action="store_true", help="only look: remember nothing and show nothing")
+    parser.add_argument("--show_alert", action="store_true", help="only show the alert, to try it")
+    args = parser.parse_args(argv)
+    moment = now or datetime.now(UTC)
+    try:
+        if args.show_alert:
+            show_alert(moment, run)
+            output: dict[str, Any] = {"output_state": "told", "dry_run": False, "changed": False}
+        else:
+            output = run_ned_box_answer_check((home or Path.home()) / STATE_FILE, moment, run, args.dry_run)
+    except Exception as error:  # noqa: BLE001
+        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
+    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+
+
+if __name__ == "__main__":
+    print(f"{TOOL_NAME}: Run the package instead: {PROGRAM}", file=sys.stderr)
+    sys.exit(2)
