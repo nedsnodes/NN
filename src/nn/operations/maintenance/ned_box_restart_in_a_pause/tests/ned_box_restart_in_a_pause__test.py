@@ -265,6 +265,12 @@ def test_what_cannot_be_looked_at_is_a_blocker_and_the_rest_is_still_looked_at(b
     assert kinds.count("unknown") == 1 and {"session_busy", "update", other} <= set(kinds)
 
 
+def test_when_the_list_of_agents_cannot_be_read_it_is_no_pause(box: QuietBox) -> None:
+    box.write(".config/nn-agents/nn-agents.json", "{half")
+    box.run_program("apt", "upgrade", uid=ROOT)
+    assert {"unknown", "update"} <= {blocker["kind"] for blocker in box.blockers()}
+
+
 @pytest.mark.parametrize("failure", [3, FileNotFoundError("gone")], ids=["exit code 3", "missing"])
 def test_when_livepatch_fails_the_reason_is_unknown_and_it_is_still_a_pause(box: QuietBox, failure: int | Exception) -> None:
     if isinstance(failure, int):
