@@ -28,6 +28,9 @@ GIT_TIMEOUT_S = 60
 _TEST_FILE = re.compile(r"(^|/)tests/|_test\.py$|(^|/)conftest\.py$")
 
 
+type _SyntaxByNode = dict[ast.AST, tuple[str, frozenset[str]]]
+
+
 @dataclass(frozen=True)
 class Function:
     id: str  # PATH::QUALIFIED_NAME
@@ -78,24 +81,26 @@ def list_python_files(repo: Path, *, tests: bool) -> list[str]:
 def find_repeats(repo: Path, *, tests: bool) -> list[Repeat]:
     trees = {path: ast.parse((repo / path).read_text(encoding="utf-8"), filename=path) for path in list_python_files(repo, tests=tests)}
     functions = [function for path, tree in trees.items() for function in _list_functions(path, tree)]
-    return [*_find_similar_functions(functions), *_find_repeated_blocks(trees)]
+    return sorted([*_find_similar_functions(functions), *_find_repeated_blocks(trees)], key=lambda repeat: repeat.key)
 
 
-def _walk_with_names(path: str, tree: ast.Module) -> Iterator[tuple[ast.AST, str]]:
+def _walk_with_names(path: str, tree: ast.Module) -> list[tuple[ast.AST, str]]:
     """Each node with the ID of the function that holds it or that it is. A second function of the same name in a file gets #2."""
     seen: Counter[str] = Counter()
+    named = []
 
-    def walk(node: ast.AST, name: str, function: str) -> Iterator[tuple[ast.AST, str]]:
+    def walk(node: ast.AST, name: str, function: str) -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             name = f"{name}.{node.name}" if name else node.name
             if not isinstance(node, ast.ClassDef):
                 seen[name] += 1
                 function = f"{path}::{name}" + (f"#{seen[name]}" if seen[name] > 1 else "")
-        yield node, function
+        named.append((node, function))
         for child in ast.iter_child_nodes(node):
-            yield from walk(child, name, function)
+            walk(child, name, function)
 
-    return walk(tree, "", f"{path}::(top level)")
+    walk(tree, "", f"{path}::(top level)")
+    return named
 
 
 def _list_functions(path: str, tree: ast.Module) -> Iterator[Function]:
@@ -154,13 +159,14 @@ def _find_similar_functions(functions: list[Function]) -> Iterator[Repeat]:
 def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
     found: dict[str, list[_Block]] = defaultdict(list)
     for path, tree in trees.items():
+        syntax: _SyntaxByNode = {}
         for node, function in _walk_with_names(path, tree):
             if isinstance(node, ast.Module | ast.ClassDef):
                 continue
             for field in ("body", "orelse", "finalbody"):
                 statements = getattr(node, field, None)
                 if isinstance(statements, list):
-                    for shape, block in _list_blocks(path, function, statements):
+                    for shape, block in _list_blocks(path, function, statements, syntax):
                         found[shape].append(block)
     kept: list[list[_Block]] = []
     repeated = ((shape, blocks) for shape, blocks in found.items() if len(blocks) > 1)
@@ -176,27 +182,28 @@ def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
         yield Repeat(f"block {content_hash[:12]}: {' | '.join(functions)}", content_hash, functions, tuple(block.place for block in blocks), None)
 
 
-def _list_blocks(path: str, function: str, statements: list[ast.stmt]) -> Iterator[tuple[str, _Block]]:
+def _list_blocks(path: str, function: str, statements: list[ast.stmt], syntax: _SyntaxByNode) -> Iterator[tuple[str, _Block]]:
     """Every run of 2 or more statements that is large enough, with its shape: node types only, whatever is named or called."""
-    shapes = [_show_types(statement) for statement in statements]
+    found = [_find_syntax(statement, syntax) for statement in statements]
+    sizes = [shape.count("(") for shape, _ in found]
     for first in range(len(statements)):
         for last in range(first + 1, min(len(statements), first + MAX_BLOCK_STATEMENTS)):
-            shape = "|".join(shapes[first : last + 1])
-            size = shape.count("(")
+            size = sum(sizes[first : last + 1])
             if size >= MIN_BLOCK_NODES:
-                calls = frozenset(name for statement in statements[first : last + 1] for name in _list_calls(statement))
+                calls = frozenset().union(*(calls for _, calls in found[first : last + 1]))
+                shape = "|".join(shape for shape, _ in found[first : last + 1])
                 yield shape, _Block(function, path, statements[first].lineno, statements[last].end_lineno or 0, size, calls)
 
 
-def _show_types(node: ast.AST) -> str:
-    children = ",".join(_show_types(child) for child in ast.iter_child_nodes(node) if not isinstance(child, ast.expr_context))
-    return f"{type(node).__name__}({children})"
-
-
-def _list_calls(statement: ast.stmt) -> Iterator[str]:
-    for node in ast.walk(statement):
+def _find_syntax(node: ast.AST, known: _SyntaxByNode) -> tuple[str, frozenset[str]]:
+    """The types of the node and all nodes in it, as one text, and the names of what they call. known keeps each, as a block in a block needs it again."""
+    if node not in known:
+        children = [_find_syntax(child, known) for child in ast.iter_child_nodes(node) if not isinstance(child, ast.expr_context)]
+        calls = frozenset().union(*(calls for _, calls in children))
         if isinstance(node, ast.Call):
-            yield node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "?")
+            calls |= {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "?")}
+        known[node] = f"{type(node).__name__}({','.join(shape for shape, _ in children)})", calls
+    return known[node]
 
 
 if __name__ == "__main__":
