@@ -511,6 +511,19 @@ def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_work
     assert machine.git(machine.nn, "status", "--porcelain").stdout == "A  strangers\n"
 
 
+def test_changes_that_do_not_fit_the_agents_worktree_stay_whole_in_the_shared_checkout(machine):
+    machine.prepare_commit(machine.worktree, "the agent's own line")
+    (machine.nn / "f").write_text("changed\n")
+    (machine.nn / "new").write_text("new\n")
+    machine.git(machine.nn, "add", "f", "new")
+    done = machine.git(machine.nn, "commit", "-qm", "x", agent=ME, check=False)
+    changes = machine.git(machine.nn, "diff", "--cached", "HEAD").stdout
+    with pytest.raises(subprocess.CalledProcessError):
+        run_step(machine, done, r"git .*diff HEAD --binary -- FILES \| .*", machine.nn, FILES="f new")
+    assert not machine.git(machine.worktree, "status", "--porcelain").stdout
+    assert machine.git(machine.nn, "diff", "--cached", "HEAD").stdout == changes and (machine.nn / "f").read_text() == "changed\n"
+
+
 def test_the_refusal_of_a_merge_in_the_shared_checkout_ends_the_merge(machine):
     machine.prepare_commit(machine.worktree)
     before = machine.head(machine.nn)
@@ -1015,10 +1028,10 @@ def test_without_the_messages_file_what_is_refused_stays_refused_and_no_secret_s
     (machine.nn / CHECK).parents[1].joinpath(MESSAGES).unlink()
     done = machine.commit(machine.nn, check=False)
     assert refused(done, "pre-commit") and done.returncode == 1 and MISSING in done.stderr
-    commit_files(machine, **{f"backup{SECRET}.json": SECRET})
+    commit = commit_files(machine, **{f"backup{SECRET}.json": SECRET})
     for branch in (f"{ME}/task", f"{ME}/x{SECRET}", f"{OTHER}/x{SECRET}"):
         done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
-        assert refused_for_a_secret(done, "git_and_github_manager") and MISSING in done.stderr and not machine.remote(branch)
+        assert refused_for_a_secret(done, commit[:7], "git_and_github_manager") and MISSING in done.stderr and not machine.remote(branch)
 
 
 def test_without_the_messages_file_no_private_name_shows_and_what_is_allowed_goes_on(private_machine):
