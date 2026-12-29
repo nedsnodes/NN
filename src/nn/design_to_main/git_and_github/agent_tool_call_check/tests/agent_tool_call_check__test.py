@@ -653,8 +653,10 @@ def trial(home) -> Path:
 def asked(run_command, home):
     """Whether each command, run in Claude Code, brought half A's line. Every call must go ahead."""
 
-    def run(commands: list[str], session: str | None = SESSION_A, agent: str | None = ME, project: str | None = MINE, **fields: str) -> list[bool]:
-        environ = {"CLAUDE_PROJECT_DIR": str(home / project)} if project else {}
+    def run(
+        commands: list[str], session: str | None = SESSION_A, agent: str | None = ME, project: str | None = MINE, entrypoint: str = "cli", **fields: str
+    ) -> list[bool]:
+        environ = {"CLAUDE_PROJECT_DIR": str(home / project), "CLAUDE_CODE_ENTRYPOINT": entrypoint} if project else {}
         answers = [
             run_command(bash(home, command) | ({"session_id": session} if session else {}) | fields, agent=agent, environ=environ) for command in commands
         ]
@@ -701,8 +703,8 @@ def test_outside_the_trials_week_or_without_a_usable_settings_file_nobody_is_ask
 
 @pytest.mark.parametrize(
     "who",
-    [{"agent": None}, {"agent": "nn-lifecycle-trial"}, {"agent_id": "a1"}, {"project": None}, {"session": None}],
-    ids=["no session name", "the test agent", "a subagent", "codex", "no session ID"],
+    [{"agent": None}, {"agent": "nn-lifecycle-trial"}, {"agent_id": "a1"}, {"entrypoint": "sdk-cli"}, {"project": None}, {"session": None}],
+    ids=["no session name", "the test agent", "a subagent", "claude -p", "codex", "no session ID"],
 )
 def test_who_is_left_out_of_the_trial_is_not_asked(asked, home, trial, who):
     assert asked(OPEN_THREE, **who) == [False] * 3
