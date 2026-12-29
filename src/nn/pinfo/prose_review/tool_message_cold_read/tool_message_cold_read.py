@@ -17,7 +17,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -26,12 +25,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.page_owner_find__common import find_owner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
@@ -67,7 +67,6 @@ SYMBOLIC_LINK_MODE = "120000"  # as git ls-tree shows it
 GIT_TIMEOUT_S = 120
 DECISIONS = ("accepted", "declined", "mistaken")
 EXIT_CODES = {"clean": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_listed": 1, "not_found": 1}
-_OWNER = re.compile(r"\bOwner:[\s*`]*([a-z][\w-]*)")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -128,20 +127,6 @@ class Main:
     @property
     def pieces(self) -> set[str]:
         return {piece for program in self.programs.values() for piece in program.pieces}
-
-    def find_owner(self, program: str) -> str:
-        """The owner in the header of the nearest __AA page at or above the program's folder, up to src/nn."""
-        for folder in PurePosixPath(program).parents:
-            if folder == PurePosixPath("src"):
-                break
-            pages = [path for path in self.paths if PurePosixPath(path).parent == folder and path.endswith("__AA.md")]
-            if pages:
-                # A folder can hold a second __AA page, such as naming__AA: the folder's own is named after it.
-                page = min(pages, key=lambda path: (not PurePosixPath(path).name.startswith(folder.name), path))
-                header = re.split(r"^---+\s*$", self.read(page).replace("\\", ""), maxsplit=1, flags=re.MULTILINE)[0]
-                match = _OWNER.search(header)
-                return match[1] if match else DEFAULT_OWNER
-        return DEFAULT_OWNER
 
 
 # --- Which batches are next ---
@@ -308,7 +293,7 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
     by_owner: dict[str, list[dict[str, Any]]] = {}
     for finding in chosen:
         shown = show_finding(finding, main, sightings)
-        by_owner.setdefault(main.find_owner(shown["program"]), []).append(shown)
+        by_owner.setdefault(find_owner(shown["program"], main.paths, main.read) or DEFAULT_OWNER, []).append(shown)
     for owner, findings in by_owner.items():
         problem = main.outside.send(owner, build_notice(findings))
         sent_ids = {finding["id"] for finding in findings}
