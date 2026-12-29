@@ -1,4 +1,4 @@
-"""Run one cold reader on a GPT model, in a headless codex. run_cold_read calls it; it is no command.
+"""Run one reader on a GPT model, in a headless codex. run_cold_read and glossary_definition_check call it; it is no command.
 
 run_codex_reader takes what run_mini_agent_job takes for a Claude model, and returns a record with the same fields. The
 context pack and the brief go to codex as one message. codex gets no tools, no web search, no settings of the user and no
@@ -43,7 +43,7 @@ _TOOLS_OFF = (
 )
 _ITEMS_WITHOUT_TOOLS = frozenset({"agent_message", "reasoning", "error"})
 # $ per 1M tokens: input, input from the cache, input written to the cache, output.
-_PRICES = {"gpt-6.2-sol": (2, 0.1, 2.5, 10)}
+_PRICES = {"gpt-6.2-sol": (2, 0.1, 2.5, 10), "gpt-6.3-astra": (8, 0.4, 10, 40)}
 
 ProcessRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
 

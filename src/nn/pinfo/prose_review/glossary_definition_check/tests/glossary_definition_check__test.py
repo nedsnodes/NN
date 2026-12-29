@@ -1,7 +1,6 @@
 """Tests of prose_review__contract, section 4, through the command and the fakes that the contract names."""
 
 import copy
-import functools
 import io
 import json
 import re
@@ -13,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 GLOSSARY_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
-NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
+READERS = {"claude-": "claude", "gpt-": "codex", "gemini-": "agy"}  # by the start of the model's name
+EVERY_READER = ("agy", "claude", "codex")
+NO_ANSWER = {"output_state": "error", "reasons": ["it is not signed in"]}
 UNPARSED_ANSWER = {"output_state": "unparsed_answer", "reasons": ["the answer is not a JSON object"], "result": "Sorry, no.", "cost_usd": 0.1, "wall_s": 1}
-INTRO = "This page is for everyone who writes here."
 ROWS = {
     "cold_read": "A review by a reader who sees only the text.",
     "cold_read_tier": "How thorough such a review is.",
@@ -30,13 +29,23 @@ ROWS = {
     "__HLD": "A page that says how something works.",
     "deep_check": "A check that starts with a cold_read.",
     "cosmetic_change, #cosmetic_change": "A change to layout only.",
-    "unused": "Nothing in these tests calls for this row.",
+    "last_one": "It stands at the end of the first table.",
 }
+SECOND_TABLE = {"further_down": "It stands in a table of its own."}
+WORDINGS = ["Only the layout changes.", "No word changes its meaning.", "The page looks different and says the same."]
 
 
-def glossary(rows):
-    lines = "".join(f"| {names} | {meaning} |\n" for names, meaning in rows.items())
-    return f"Owner: someone\n\n{INTRO}\n\n## Common\n| Term | Meaning |\n| --- | --- |\n{lines}\nThe end.\n"
+def glossary(rows, second_table=SECOND_TABLE):
+    first, second = ("".join(f"| {names} | {meaning} |\n" for names, meaning in table.items()) for table in (rows, second_table))
+    head = "| Term | Meaning |\n| --- | --- |\n"
+    return (
+        f"Owner: someone\n\nThis page is for everyone who writes here.\n\n## Common\n{head}{first}"
+        f"\nThis line stands between two tables.\n\n## More\n{head}{second}\nThe end.\n"
+    )
+
+
+def without_empty_lines(text):
+    return "\n".join(line for line in text.split("\n") if line.strip())
 
 
 def case(term, definition=None, *, new=False, examples=2, **more):
@@ -58,18 +67,51 @@ def read_examples(brief):
     return {match[1]: json.loads(match[2]) for match in re.finditer(r"^(\d+): (\{.*\})$", brief, re.MULTILINE)}
 
 
+def meaning_in(brief, term):
+    """What the glossary in the brief says of a term."""
+    rows = re.findall(r"^\| (.+?) \| (.+) \|$", brief, re.MULTILINE)
+    return next((meaning for names, meaning in rows if term in re.split(r"[,\s]+", names)), "nothing")
+
+
+def entry_of(reader, term, meaning):
+    """What a reader says of a term by default. It shows the reader and the wording that it saw."""
+    return {
+        "term": term,
+        "explained": f"{reader} explains: {meaning}",
+        "two_meanings": [{"words": f"{reader} doubts: {meaning}", "meanings": ["one thing", "another"]}],
+        "confused_with": [{"entry": "deep_check", "why": f"{reader} mixes up: {meaning}"}],
+    }
+
+
+def definition_of(term, meaning, *, answered_by=EVERY_READER, wrong_answers=0, examples=()):
+    """The object of definitions for one tested wording, when the readers say what entry_of gives."""
+    entries = {reader: entry_of(reader, term, meaning) for reader in answered_by}
+    by_reader = {field: {reader: entry[field] for reader, entry in entries.items()} for field in ("explained", "two_meanings", "confused_with")}
+    return {"term": term, "definition": meaning, "answered_by": sorted(answered_by), "wrong_answers": wrong_answers, "examples": list(examples), **by_reader}
+
+
+def example_of(one, number, *, wrong=(), unclear=()):
+    """The object in examples for the example with this number, counted from 1. unclear holds readers, which say what Tool gives."""
+    shown = one["examples"][number - 1]
+    return {**shown, "wrong_readers": sorted(wrong), "unclear": [{"reader": reader, "text": f"{reader} is unsure."} for reader in sorted(unclear)]}
+
+
 class Tool:
-    """Runs the command with fakes. By default the three readers of a batch answer everything right. changes holds what the first, second or third
-    reader of each batch does instead: a function that changes its answers, or the record that it gives."""
+    """Runs the command with fakes. By default each reader answers everything right.
+
+    wrong and unclear hold (reader, text of an example), or (reader, text of an example, wording that the reader saw).
+    changes holds what a reader gives instead, by reader: a record, or a function that changes its answer and may return a record.
+    """
 
     def __init__(self, tmp_path, capsys):
         self.folder, self.home, self.capsys = tmp_path, tmp_path / "home", capsys
         self.home.mkdir()
         self.text = glossary(ROWS)
         self.nn_gdocs_answer = None  # instead of the glossary: what the process gives, or an exception
-        self.changes = {}
+        self.wrong, self.unclear, self.changes = set(), set(), {}
+        self.costs = dict.fromkeys(EVERY_READER, 0.1)  # a reader that isn't in it gives no cost_usd
         self.right = {}
-        self.briefs, self.packs = [], []
+        self.calls, self.packs = [], []  # calls holds (brief, reader)
         self.running = self.most_running = 0
         self.wait_s = 0
         self.lock = threading.Lock()
@@ -82,56 +124,65 @@ class Tool:
         return self.nn_gdocs_answer or subprocess.CompletedProcess(cmd, 0, json.dumps({"text": self.text, "title": "NN Glossary"}), "")
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
+        [reader] = [name for start, name in READERS.items() if setup.model.startswith(start)]
         with self.lock:
-            place = self.briefs.count(brief) + 1
-            self.briefs.append(brief)
+            self.calls.append((brief, reader))
             self.packs.append(pack.text)
             self.running += 1
             self.most_running = max(self.most_running, self.running)
         time.sleep(self.wait_s)
         with self.lock:
             self.running -= 1
-        given = read_examples(brief)
-        answers = [{"id": key, "covered": self.right[shown["term"], shown["example"]], "unclear": None} for key, shown in given.items()]
-        change = self.changes.get(place)
-        if isinstance(change, dict):
-            return copy.deepcopy(change)
-        answer = {"output_state": "answered", "answers": answers}
-        if change:
-            change(answer)
-        return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "cost_usd": 0.1, "wall_s": 1}
+        answer = {"output_state": "answered", "entries": [], "answers": []}
+        for key, shown in read_examples(brief).items():
+            term, example = shown["term"], shown["example"]
+            meaning = meaning_in(brief, term)
+            if term not in [entry["term"] for entry in answer["entries"]]:
+                answer["entries"].append(entry_of(reader, term, meaning))
+            marks = {(reader, example), (reader, example, meaning)}
+            covered = self.right[term, example] != bool(marks & self.wrong)
+            answer["answers"].append({"id": key, "covered": covered, "unclear": f"{reader} is unsure." if marks & self.unclear else None})
+        change = self.changes.get(reader)
+        instead = change(answer) if callable(change) else change
+        if isinstance(instead, dict) and "output_state" in instead:
+            return copy.deepcopy(instead)
+        cost = {"cost_usd": self.costs[reader]} if reader in self.costs else {}
+        return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "wall_s": 1, **cost}
 
-    def start(self, *argv, stdin=""):
-        self.briefs, self.packs = [], []
-        return main(list(argv), stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
+    def run_text(self, text, *options):
+        """Runs the command with this text as CASES, from stdin."""
+        return self.start("-", *options, stdin=text)
 
-    def read_output(self, code, dry_run=False):
+    def run(self, *cases, options=(), from_stdin=False):
+        self.right = {(one["term"], shown["example"]): shown["covered"] for one in cases for shown in one["examples"]}
+        if from_stdin:
+            return self.run_text(json.dumps(cases), *options)
+        path = self.folder / "cases.json"
+        path.write_text(json.dumps(cases), encoding="utf-8")
+        return self.start(str(path), *options)
+
+    def start(self, cases, *options, stdin=""):
+        self.calls, self.packs = [], []
+        code = main(["--cases", cases, *options], stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert result["output_state"] == {0: "planned" if dry_run else "clean", 1: "findings_listed", 2: "error"}[code], result
+        assert result["output_state"] == {0: "planned" if "--dry_run" in options else "clean", 1: "findings_listed", 2: "error"}[code], result
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
+        for one in result.get("definitions", []):  # the contract promises no order of the readers
+            one["answered_by"].sort()
+            for example in one["examples"]:
+                example["wrong_readers"].sort()
+                example["unclear"].sort(key=lambda said: said["reader"])
         return code, result
-
-    def run(self, *cases, options=()):
-        self.right = {(one["term"], shown["example"]): shown["covered"] for one in cases for shown in one["examples"]}
-        path = self.folder / "cases.json"
-        path.write_text(json.dumps(cases), encoding="utf-8")
-        return self.read_output(self.start("--cases", str(path), *options), dry_run="--dry_run" in options)
 
     def plan(self, *cases):
         """The briefs of a dry run."""
         code, result = self.run(*cases, options=["--dry_run"])
-        assert code == 0 and self.briefs == []
+        assert code == 0 and self.calls == [] and result["dry_run"] is True
+        assert (result["terms"], result["examples"]) == (len(cases), sum(len(one["examples"]) for one in cases))
         return result["briefs"]
-
-    def rows_in(self, brief, rows=None):
-        """The names of the glossary's rows that a brief has. Each must be there once, as a definition."""
-        found = {names: meaning for names, meaning in (rows or ROWS).items() if meaning in brief}
-        for names, meaning in found.items():
-            assert brief.count(meaning) == 1 and f"- {names}: {meaning}" in brief.splitlines()
-        return set(found)
 
 
 @pytest.fixture
@@ -140,216 +191,146 @@ def tool(tmp_path, capsys, monkeypatch):
     return Tool(tmp_path, capsys)
 
 
-def answer_first_wrong(answer):
-    answer["answers"][0]["covered"] = not answer["answers"][0]["covered"]
-
-
 # A lost answer is never a pass
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("reader", "change"),
     [
-        pytest.param(NO_ANSWER, id="no answer"),
-        pytest.param(UNPARSED_ANSWER, id="unparsed answer"),
-        pytest.param(lambda answer: answer["answers"].pop(), id="leaves out an id"),
-        pytest.param(lambda answer: answer["answers"].append(answer["answers"][0]), id="repeats an id"),
-        pytest.param(lambda answer: answer["answers"].append(answer["answers"][0] | {"id": "99"}), id="invents an id"),
-        pytest.param(lambda answer: answer["answers"][0].update(id=1), id="an id is a number"),
-        pytest.param(lambda answer: answer["answers"][0].pop("unclear"), id="unclear is missing"),
-        pytest.param(lambda answer: answer["answers"][0].update(unclear=False), id="unclear is no text"),
-        pytest.param(lambda answer: answer["answers"][0].update(covered="yes"), id="covered is a text"),
-        pytest.param(lambda answer: answer["answers"][0].pop("covered"), id="covered is missing"),
-        pytest.param(lambda answer: answer.update(answers="all covered"), id="answers is a text"),
-        pytest.param(lambda answer: answer.pop("answers"), id="answers is missing"),
-        pytest.param(lambda answer: answer["answers"][0].update(note="x"), id="an unknown field in an entry"),
-        pytest.param(lambda answer: answer.update(note="x"), id="an unknown field"),
-        pytest.param(lambda answer: answer.update(output_state="unsure"), id="another output_state"),
+        pytest.param("claude", NO_ANSWER, id="an error"),
+        pytest.param("codex", {"output_state": "answered", "answer": "", "result": "", "cost_usd": 0.1, "wall_s": 1}, id="an empty text"),
+        pytest.param("agy", {"output_state": "answered", "answer": None, "result": "", "cost_usd": 0.1, "wall_s": 1}, id="null"),
+        pytest.param("codex", UNPARSED_ANSWER, id="unparsed answer"),
+        pytest.param("claude", lambda answer: answer["answers"].pop(), id="leaves out an id"),
+        pytest.param("codex", lambda answer: answer["answers"].append(answer["answers"][0]), id="repeats an id"),
+        pytest.param("agy", lambda answer: answer["answers"].append(answer["answers"][0] | {"id": "99"}), id="invents an id"),
+        pytest.param("claude", lambda answer: answer["answers"][0].update(id=1), id="an id is a number"),
+        pytest.param("codex", lambda answer: answer["answers"][0].pop("unclear"), id="unclear is missing"),
+        pytest.param("agy", lambda answer: answer["answers"][0].update(unclear=False), id="unclear is no text"),
+        pytest.param("claude", lambda answer: answer["answers"][0].update(covered="yes"), id="covered is a text"),
+        pytest.param("codex", lambda answer: answer["answers"][0].pop("covered"), id="covered is missing"),
+        pytest.param("agy", lambda answer: answer["answers"][0].update(note="x"), id="an unknown field in an item"),
+        pytest.param("claude", lambda answer: answer.update(answers="all covered"), id="answers is a text"),
+        pytest.param("codex", lambda answer: answer.pop("answers"), id="answers is missing"),
+        pytest.param("agy", lambda answer: answer["entries"].pop(), id="leaves out a term"),
+        pytest.param("claude", lambda answer: answer["entries"].append(answer["entries"][0]), id="repeats a term"),
+        pytest.param("codex", lambda answer: answer["entries"].append(answer["entries"][0] | {"term": "deep_check"}), id="invents a term"),
+        pytest.param("agy", lambda answer: answer["entries"][0].pop("explained"), id="explained is missing"),
+        pytest.param("claude", lambda answer: answer["entries"][0].update(explained="  "), id="explained is only spaces"),
     ],
 )
-def test_a_lost_answer_is_never_a_pass(tool, change):
-    tool.changes = {2: change}
-    code, result = tool.run(case("#live"))
-    assert code == 2 and len(tool.briefs) == 3 and result["findings"] == []
-
-
-def test_the_findings_of_the_readers_that_answered_are_listed_beside_a_lost_answer(tool):
-    def is_large(answer):
-        return len(answer["answers"]) == 16
-
-    def first(answer):
-        answer["answers"][0 if is_large(answer) else 1].update(unclear="Reader 1 is unsure.")
-        second(answer)
-
-    def second(answer):
-        wrong = answer["answers"][0 if is_large(answer) else 1]
-        wrong["covered"] = not wrong["covered"]
-
-    def third(answer):
-        if not is_large(answer):
-            answer["answers"].pop()
-
-    tool.changes = {1: first, 2: second, 3: third}
-    code, result = tool.run(*fillers(9))
-    large, small = sorted({brief: read_examples(brief) for brief in tool.briefs}.values(), key=len, reverse=True)
-    expected = [
-        {**shown, "covered": tool.right[shown["term"], shown["example"]], "wrong": 2, "answers": answers, "unclear": ["Reader 1 is unsure."]}
-        for shown, answers in ((large["1"], 3), (small["2"], 2))
+def test_a_lost_answer_is_never_a_pass_and_costs_nothing_else(tool, reader, change):
+    others = [name for name in EVERY_READER if name != reader]
+    tool.changes = {reader: change}
+    tool.wrong = {(others[0], "Example 1 of #live")}
+    live = case("#live")
+    code, result = tool.run(live, case("cold_read"))
+    assert code == 2 and len(tool.calls) == 3
+    assert result["definitions"] == [
+        definition_of("#live", ROWS["#live"], answered_by=others, wrong_answers=1, examples=[example_of(live, 1, wrong=others[:1])]),
+        definition_of("cold_read", ROWS["cold_read"], answered_by=others),
     ]
-    assert code == 2 and sorted(result["findings"], key=str) == sorted(expected, key=str)
-    assert result["cost_usd"] == pytest.approx(0.6)
-    [reason] = result["reasons"]  # it names the terms of the failed batch, and says to run the same cases again and then whom to tell
-    assert set(re.findall(r"filler\d", reason)) == {small["1"]["term"]} and "prose_review_system_manager" in reason
-    assert re.search(r"\bagain\b.*\bsame cases\b", reason)
+    reasons = " ".join(result["reasons"])
+    assert [word for word in (reader, "#live", "cold_read") if word not in reasons] == []
+    assert change is not NO_ANSWER or NO_ANSWER["reasons"][0] in reasons
 
 
 def test_without_any_answer_the_exit_is_2(tool):
-    tool.changes = dict.fromkeys((1, 2, 3), NO_ANSWER)
-    assert tool.run(case("#live"))[0] == 2
+    tool.changes = dict.fromkeys(EVERY_READER, NO_ANSWER)
+    code, result = tool.run(case("#live"))
+    assert code == 2 and result["definitions"] == [definition_of("#live", ROWS["#live"], answered_by=[])]
+
+
+def test_reasons_says_which_batch_to_run_again(tool):
+    tool.changes = {"codex": lambda answer: NO_ANSWER if len(answer["entries"]) == 1 else None}  # only in the second batch
+    code, result = tool.run(*fillers(9))
+    reasons = " ".join(result["reasons"])
+    assert code == 2 and set(re.findall(r"filler\d", reasons)) == {"filler8"} and "prose_review_system_manager" in reasons
+
+
+def test_reasons_says_which_wording_to_run_again(tool):
+    tool.changes = {"agy": lambda answer: NO_ANSWER if WORDINGS[1] in answer["entries"][0]["explained"] else None}
+    code, result = tool.run(case("cosmetic_change", wordings=WORDINGS))
+    reasons = " ".join(result["reasons"])
+    assert code == 2 and "definition" in reasons and (WORDINGS[1] in reasons or re.search(r"\b(2|2nd|second)\b", reasons))
+    assert WORDINGS[0] not in reasons and WORDINGS[2] not in reasons
+    assert result["definitions"] == [
+        definition_of("cosmetic_change", wording, answered_by=("claude", "codex") if wording == WORDINGS[1] else EVERY_READER) for wording in WORDINGS
+    ]
+
+
+def test_a_mistake_in_a_side_answer_never_makes_a_reader_fail(tool):
+    good = {"words": "running", "meanings": ["in use", "moving fast"]}
+    six = [{"words": f"phrase {n}", "meanings": ["one", "two", "three"][: 3 if n == 4 else 2]} for n in (4, 2, 6, 1, 5, 3)]
+
+    def claude(answer):
+        answer["entries"][0]["two_meanings"] = [good, {"words": "approved", "meanings": ["agreed to"]}, {"meanings": ["one", "two"]}, "user"]
+
+    def codex(answer):
+        del answer["entries"][0]["confused_with"]
+
+    def agy(answer):
+        answer["entries"][0].update(two_meanings=six, confused_with="none")
+
+    tool.changes = {"claude": claude, "codex": codex, "agy": agy}
+    code, result = tool.run(case("#live"))
+    [tested] = result["definitions"]
+    assert code == 0 and tested["answered_by"] == list(EVERY_READER)
+    assert tested["two_meanings"] == {"claude": [good], "codex": entry_of("codex", "#live", ROWS["#live"])["two_meanings"], "agy": six}
+    assert tested["confused_with"] == {"claude": entry_of("claude", "#live", ROWS["#live"])["confused_with"], "codex": [], "agy": []}
+    warnings = " ".join(result["warnings"])
+    assert [word for word in (*EVERY_READER, "#live") if word not in warnings] == []
 
 
 # What a reader gets
 
 
-def test_the_readers_never_get_the_right_answers(tool):
-    cases = [case("#live", examples=6), case("topic", "Something new to test.", new=True)]
+@pytest.mark.parametrize(
+    ("one", "row"),
+    [
+        pytest.param(case("#live"), {}, id="no wording"),
+        pytest.param(
+            case("#cosmetic_change", "Only the layout\nchanges."), {"cosmetic_change, #cosmetic_change": "Only the layout changes."}, id="a new wording"
+        ),
+        pytest.param(case("topic", "It is new here.", names=["topic", "#topic"]), {"topic, #topic": "It is new here."}, id="a new term"),
+    ],
+)
+def test_the_readers_get_the_whole_glossary_with_the_new_wording_in_it(tool, one, row):
+    [brief] = tool.plan(one)
+    assert without_empty_lines(glossary(ROWS | row)) in without_empty_lines(brief)  # a new term's row is the last one of the first table
+    old = [ROWS[names] for names in row if names in ROWS]
+    assert [meaning for meaning in old if meaning in brief] == [] and all(brief.count(meaning) == 1 for meaning in row.values())
+
+
+def test_both_batches_have_all_new_wordings_and_none_of_the_old_ones(tool):
+    first, second = ({names: f"The new meaning of {names}." for names in table} for table in (ROWS, SECOND_TABLE))
+    briefs = tool.plan(*(case(names.split(", ")[0], meaning) for names, meaning in (first | second).items()))
+    assert len(briefs) == 2
+    for brief in briefs:
+        assert without_empty_lines(glossary(first, second)) in without_empty_lines(brief)
+        assert [meaning for meaning in (*ROWS.values(), *SECOND_TABLE.values()) if meaning in brief] == []
+
+
+def test_the_readers_get_the_examples_unchanged_and_no_right_answer(tool):
+    cases = [case("#live", examples=6), case("topic", "It is new here.", new=True)]
+    cases[0]["examples"][0]["example"] = text = 'It says "done",\nand links to [[some_page]].'
+    briefs = tool.plan(*cases)
+    assert [shown["example"] for shown in read_examples(briefs[0]).values()].count(text) == 1
     turned_around = copy.deepcopy(cases)
     for shown in (shown for one in turned_around for shown in one["examples"]):
         shown["covered"] = not shown["covered"]
-    assert tool.plan(*cases) == tool.plan(*turned_around)
+    assert tool.plan(*turned_around) == briefs
+    assert tool.run(*cases)[0] == 0 and {brief for brief, _ in tool.calls} == set(briefs)
+    rules = [line for line in (REPO / "AGENTS.md").read_text(encoding="utf-8").splitlines() if len(line) > 30]
+    assert [line for line in rules for given in (*briefs, *tool.packs) if line in given] == []
 
 
-def test_the_readers_get_nothing_else_of_the_glossary_or_of_nn(tool):
-    assert tool.run(case("#live"))[0] == 0
-    [brief] = set(tool.briefs)
-    assert tool.rows_in(brief) == {"#live"}
-    others = [INTRO, *(line for line in (REPO / "AGENTS.md").read_text(encoding="utf-8").splitlines() if len(line) > 30)]
-    assert [text for text in others for given in (brief, *tool.packs) if text in given] == []
-
-
-@pytest.mark.parametrize("word", ["one_of", "ordered_one_of", "any_of"])
-def test_a_group_comes_whole(tool, word):
-    group = {
-        "state": f"How far a page is. {word}: #raw, #done, full (read by two people). Default: #raw.",
-        "#raw": "Nobody has read it yet.",
-        "done, #done": "Everybody has read it.",
-        "#late": f"It should have been read. {word} state.",
-    }
-    tool.text = glossary(ROWS | group)
-    for one in (case("topic", f"Something to read. {word} state.", new=True), case("state"), case("#late"), case("#raw"), case("#done")):
-        [brief] = tool.plan(one)
-        assert tool.rows_in(brief, ROWS | group) == set(group)
-    new = "It has no reader so far."
-    briefs = tool.plan(case("topic", f"Something to read. {word} state.", new=True), *fillers(7), case("#raw", new))
-    assert len(briefs) == 2
-    for brief in briefs:  # topic is in the first one, and #raw in the second
-        assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
-
-
-STATE_GROUP = {
-    "state": "How far a page is. one_of: #raw, #done.",
-    "#raw": "Nobody has read it yet.",
-    "#done": "Everybody has read it.",
-    "#late": "It should have been read. one_of state.",
-}
-
-
-@pytest.mark.parametrize(
-    ("one", "rows"),
-    [
-        (case("topic", "Something to read. `one_of` `state`.", new=True), set(STATE_GROUP)),
-        (case("state", "How far it is. `one_of`: `#raw`, `cold_read`."), {"#raw", "#late", "cold_read"}),
-    ],
-    ids=["a member", "a group"],
-)
-def test_backticks_in_a_new_wording_do_not_matter_for_its_group(tool, one, rows):
-    tool.text = glossary(ROWS | STATE_GROUP)
-    [brief] = tool.plan(one)
-    assert tool.rows_in(brief, ROWS | STATE_GROUP) == rows
-
-
-@pytest.mark.parametrize(
-    ("member", "group", "rows_with_member", "rows_with_group"),
-    [
-        pytest.param(case("#raw"), case("state", "How far it is. one_of: #done."), {"#raw"}, {"#done", "#late"}, id="the group leaves it out"),
-        pytest.param(case("#late", "Nobody read it in time."), case("state"), set(), {"state", "#raw", "#done"}, id="it no longer names the group"),
-    ],
-)
-def test_new_wordings_decide_who_is_a_member(tool, member, group, rows_with_member, rows_with_group):
-    tool.text = glossary(ROWS | STATE_GROUP)
-    first, second = tool.plan(member, *fillers(7), group)
-    assert tool.rows_in(first, STATE_GROUP) == rows_with_member and "- state:" not in first
-    assert tool.rows_in(second, STATE_GROUP) == rows_with_group and f"- {member['term']}:" not in second
-
-
-@pytest.mark.parametrize("used", ["#raw", "#late"], ids=["listed by the group", "naming the group"])
-def test_a_term_that_a_wording_only_uses_does_not_bring_its_group(tool, used):
-    tool.text = glossary(ROWS | STATE_GROUP)
-    [brief] = tool.plan(case("topic", f"A page that is {used} now.", new=True))
-    assert tool.rows_in(brief, ROWS | STATE_GROUP) == {used}
-
-
-def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
-    tool.text = glossary(ROWS | {"state": "How far a page is. one_of: #raw.", "#raw": "Nobody has read it yet."})
-    briefs = tool.plan(case("state"), *fillers(7), case("#kept", "It is no longer changed. one_of state.", new=True))
-    assert len(briefs) == 2
-    for brief in briefs:  # the group is in the first one, and its new member's own wording in the second
-        lines = brief.splitlines()
-        assert lines.count("- #kept: It is no longer changed. one_of state.") == 1 and lines.count("- #raw: Nobody has read it yet.") == 1
-
-
-@pytest.mark.parametrize(
-    ("wording", "rows"),
-    [
-        ("Start with a cold_read of it.", {"cold_read"}),
-        ("Start with a cold read of it.", {"cold_read"}),
-        ("Start with two cold reads of it.", {"cold_read"}),
-        ("Start with a cold-read of it.", {"cold_read"}),
-        ("Start with two cold_reads of it.", {"cold_read"}),
-        ("A page that is #live now.", {"#live"}),
-        ("A page that is live now.", set()),
-        ("Look at the $cost of it.", {"$cost"}),
-        ("Look at the cost of it.", set()),
-        ("Look at the __HLD of it.", {"__HLD"}),
-        ("Look at the HLD of it.", set()),
-        ("Start with a deep_check of it.", {"deep_check"}),
-        ("Start with a `cold_read` of a `#live` page.", {"cold_read", "#live"}),
-        ("Start with a Cold_Read of it.", set()),
-        ("Look at the cold_read_tier of it.", {"cold_read_tier"}),
-        ("Look at the cold read tier of it.", {"cold_read_tier"}),
-        ("Look at the cold-read-tier of it.", {"cold_read_tier"}),
-        ("Look at the cold_read_list of it.", set()),
-        ("Find a cold reader for it.", set()),
-        ("A cosmetic change to a page that is #live.", {"cosmetic_change, #cosmetic_change", "#live"}),
-    ],
-)
-def test_the_rows_that_a_wording_uses_come_along(tool, wording, rows):
-    [brief] = tool.plan(case("topic", wording, new=True))
-    assert f"- topic: {wording}" in brief.splitlines() and tool.rows_in(brief) == rows
-
-
-def test_a_row_that_two_terms_use_is_there_once(tool):
-    [brief] = tool.plan(case("one", "A cold_read.", new=True), case("two", "No cold_read.", new=True), case("deep_check"))
-    assert tool.rows_in(brief) == {"cold_read", "deep_check"}
-
-
-@pytest.mark.parametrize("terms_between", [0, 7], ids=["in its own batch", "in another batch"])
-def test_a_new_wording_stands_wherever_its_term_is_used(tool, terms_between):
-    briefs = tool.plan(case("deep_check"), *fillers(terms_between), case("cold_read", "A review by a stranger."))
-    assert len(briefs) == (2 if terms_between else 1) and set().union(*(tool.rows_in(brief) for brief in briefs)) == {"deep_check"}
-    for brief in briefs:
-        assert brief.splitlines().count("- cold_read: A review by a stranger.") == 1
-
-
-def test_every_name_of_a_new_term_counts(tool):
-    first, second = tool.plan(
-        case("one", "A page that is #kept.", new=True), *fillers(7), case("kept_page", "It stays as it is.", names=["kept_page", "#kept"])
-    )
-    [line] = [line for line in second.splitlines() if line.startswith("- ") and line.endswith(": It stays as it is.")]
-    assert "kept_page" in line and "#kept" in line and line in first.splitlines()
-
-
-# How the glossary is read
+def test_a_reader_of_one_wording_gets_no_hint_of_the_others(tool):
+    briefs = tool.plan(case("cosmetic_change", wordings=WORDINGS))
+    # The brief of a wording that is given alone can't show another one.
+    assert briefs == [brief for wording in WORDINGS for brief in tool.plan(case("cosmetic_change", wording))]
+    rows = [f"| cosmetic_change, #cosmetic_change | {wording} |" for wording in WORDINGS]
+    assert len({brief.replace(row, "THE ROW") for brief, row in zip(briefs, rows, strict=True)}) == 1
 
 
 def test_how_the_glossary_is_read(tool):
@@ -357,44 +338,46 @@ def test_how_the_glossary_is_read(tool):
         "small_change, #small_change": "A change to [[some_page]] only.",
         "edited": "It is [-SUGGESTED_DEL:never ]read[+SUGGESTED_INS: often] and kept.",
         "linked": "Read[+SUGGESTED_INS: [[other_page]] and then] this.",
+        "with_links": "Read [the page](https://example.com/a), [+SUGGESTED_LINK:[that one](https://example.com/b)] or [-SUGGESTED_LINK:this one].",
+        "[-SUGGESTED_DEL:old_page]": "It is gone from here.",
+        "kept_page,\x0b#kept\x0b__kept": "It stays\x0bas it is.",
     }
-    rows["with_links"] = "Read [the page](https://example.com/a), [+SUGGESTED_LINK:[that one](https://example.com/b)] or [-SUGGESTED_LINK:this one]."
-    rows["[-SUGGESTED_DEL:old_page]"] = "It is gone from here."
-    rows["kept_page,\x0b#kept\x0b__kept"] = "It stays\x0bas it is."
-    tool.text = glossary(ROWS | rows) + "\n## More\n| Term | Meaning |\n| --- | --- |\n| second_table | It stands further down. |\n"
-    [brief] = tool.plan(
-        case("#small_change"), case("edited"), case("linked"), case("with_links"), case("topic", "Every term in a second table of an old_page.", new=True)
-    )
-    lines = [
-        line for line in brief.splitlines() if line.startswith(("- small", "- edited", "- linked", "- with_links", "- second", "- topic", "- Term", "- ---"))
-    ]
-    assert sorted(lines) == [
-        "- edited: It is read often and kept.",
-        "- linked: Read other_page and then this.",
-        "- second_table: It stands further down.",
-        "- small_change, #small_change: A change to some_page only.",
-        "- topic: Every term in a second table of an old_page.",
-        "- with_links: Read the page, that one or this one.",
-    ]
-    assert "It is gone from here." not in brief
+    tool.text = glossary(ROWS | rows)
+    [brief] = tool.plan(case("#small_change"), case("edited"), case("linked"), case("with_links"), case("further_down"))
+    lines = brief.split("\n")
+    for line in (
+        "| small_change, #small_change | A change to some_page only. |",
+        "| edited | It is read often and kept. |",
+        "| linked | Read other_page and then this. |",
+        "| with_links | Read the page, that one or this one. |",
+    ):
+        assert lines.count(line) == 1
+    assert "It is gone from here." not in brief and "SUGGESTED_" not in brief
     for name in ("kept_page", "#kept", "__kept"):
-        [brief] = tool.plan(case(name))
-        shown = " ".join(brief.split())  # how a brief shows a line break inside a cell isn't promised
-        assert [part for part in ("kept_page", "#kept", "__kept", "It stays as it is.") if part not in shown] == []
+        [brief] = tool.plan(case(name, "Nobody changes it."))
+        shown = " ".join(brief.split())  # how a brief shows a line break between names isn't promised
+        assert re.search(r"\| kept_page, ?#kept,? __kept \| Nobody changes it\. \|", shown) and "It stays" not in shown
 
 
-# Batches and examples
+# Batches
 
 
-@pytest.mark.parametrize(("terms", "batches"), [(8, 1), (9, 2)])
-def test_a_batch_has_up_to_8_terms_and_3_readers(tool, terms, batches):
-    code, result = tool.run(*fillers(terms))
-    assert code == 0 and result["terms"] == terms and result["examples"] == 2 * terms
-    assert [tool.briefs.count(brief) for brief in set(tool.briefs)] == [3] * batches
-    for brief in set(tool.briefs):
+@pytest.mark.parametrize(
+    ("cases", "batches"),
+    [(fillers(8), 1), (fillers(9), 2), ([case("#live", wordings=[*WORDINGS, "It is in use.", "People rely on it."])], 5)],
+    ids=["8 terms", "9 terms", "5 wordings"],
+)
+def test_each_batch_goes_once_to_each_reader_and_at_most_ten_run_at_once(tool, cases, batches):
+    tool.wait_s = 0.05
+    code, result = tool.run(*cases)
+    briefs = {brief for brief, _ in tool.calls}
+    assert code == 0 and len(briefs) == batches and 1 < tool.most_running <= 10
+    assert sorted(tool.calls) == sorted((brief, reader) for brief in briefs for reader in EVERY_READER)
+    assert (result["terms"], result["examples"]) == (len(cases), 2 * len(cases))
+    for brief in briefs:
         given = read_examples(brief)
         assert list(given) == [str(number) for number in range(1, len(given) + 1)]
-    assert len({shown["example"] for brief in tool.briefs for shown in read_examples(brief).values()}) == 2 * terms
+    assert len({shown["example"] for brief in briefs for shown in read_examples(brief).values()}) == 2 * len(cases)
 
 
 def test_the_examples_are_shuffled_in_the_same_way_each_time(tool):
@@ -406,118 +389,62 @@ def test_the_examples_are_shuffled_in_the_same_way_each_time(tool):
     assert shown != given and sorted(shown) == sorted(given)
 
 
-def test_at_most_ten_readers_run_at_the_same_time(tool):
-    tool.wait_s = 0.05
-    assert tool.run(*fillers(4 * 8))[0] == 0
-    assert len(tool.briefs) == 12 and 1 < tool.most_running <= 10
-
-
 # Results
 
 
-def test_all_answers_right_and_nothing_unclear_is_clean(tool):
-    code, result = tool.run(case("#live"), case("cold_read", examples=4))
-    assert code == 0 and result["findings"] == [] and (result["terms"], result["examples"]) == (2, 6)
-    assert result["cost_usd"] == pytest.approx(0.3)
+@pytest.mark.parametrize("from_stdin", [False, True])
+def test_all_answers_right_and_nothing_unclear_is_clean(tool, from_stdin):
+    tool.changes = {"codex": lambda answer: answer["answers"][0].update(unclear="")}  # it counts as null
+    code, result = tool.run(case("#live"), case("cold_read", examples=4), from_stdin=from_stdin)
+    assert code == 0 and (result["terms"], result["examples"]) == (2, 6)
+    assert result["cost_usd"] == pytest.approx(0.3) and result["cost_unknown"] == [] and result["warnings"] == []
+    assert result["definitions"] == [definition_of(term, ROWS[term]) for term in ("#live", "cold_read")]
 
 
-def test_a_wrong_answer_is_a_finding(tool):
-    tool.changes = {2: answer_first_wrong}
-    code, result = tool.run(case("#live", examples=4))
-    first = read_examples(tool.briefs[0])["1"]
+def test_wrong_answers_are_listed_under_their_term_in_the_order_of_cases(tool):
+    tool.wrong = {("codex", "Example 9 of #live"), ("claude", "Example 2 of #live"), ("agy", "Example 2 of #live")}
+    live = case("#live", examples=10)
+    code, result = tool.run(live, case("cold_read"))
+    listed = [example_of(live, 2, wrong=["agy", "claude"]), example_of(live, 9, wrong=["codex"])]
     assert code == 1
-    assert result["findings"] == [{**first, "covered": tool.right["#live", first["example"]], "wrong": 1, "answers": 3, "unclear": []}]
+    assert result["definitions"] == [definition_of("#live", ROWS["#live"], wrong_answers=3, examples=listed), definition_of("cold_read", ROWS["cold_read"])]
 
 
-def test_an_unclear_example_is_a_finding_even_if_every_answer_is_right(tool):
-    tool.changes = {place: lambda answer, place=place: answer["answers"][1].update(unclear=f"Reader {place} is unsure.") for place in (1, 3)}
+@pytest.mark.parametrize(("wrong", "unclear"), [(["codex"], []), ([], ["agy"])], ids=["a wrong answer", "an unclear example"])
+def test_one_wrong_answer_or_one_unclear_example_is_a_finding(tool, wrong, unclear):
+    live = case("#live")
+    tool.wrong, tool.unclear = ({(reader, "Example 2 of #live") for reader in readers} for readers in (wrong, unclear))
+    code, result = tool.run(live)
+    listed = [example_of(live, 2, wrong=wrong, unclear=unclear)]
+    assert code == 1 and result["definitions"] == [definition_of("#live", ROWS["#live"], wrong_answers=len(wrong), examples=listed)]
+
+
+def test_each_result_stands_under_its_own_wording(tool):
+    one = case("cosmetic_change", wordings=WORDINGS)
+    first, second = (shown["example"] for shown in one["examples"])
+    tool.wrong = {("claude", first, WORDINGS[0]), ("agy", second, WORDINGS[2])}
+    tool.unclear = {("codex", first, WORDINGS[1])}
+    code, result = tool.run(one)
+    assert code == 1 and (result["terms"], result["examples"]) == (1, 2)
+    assert result["definitions"] == [
+        definition_of("cosmetic_change", WORDINGS[0], wrong_answers=1, examples=[example_of(one, 1, wrong=["claude"])]),
+        definition_of("cosmetic_change", WORDINGS[1], examples=[example_of(one, 1, unclear=["codex"])]),
+        definition_of("cosmetic_change", WORDINGS[2], wrong_answers=1, examples=[example_of(one, 2, wrong=["agy"])]),
+    ]
+
+
+@pytest.mark.parametrize("unknown", [{"agy": None}, {}], ids=["null", "no field"])
+def test_an_unknown_cost_is_named_and_left_out_of_the_sum(tool, unknown):
+    tool.costs = {"claude": 0.1, "codex": 0.2, **unknown}
     code, result = tool.run(case("#live"))
-    [finding] = result["findings"]
-    assert code == 1 and finding["example"] == read_examples(tool.briefs[0])["2"]["example"]
-    assert (finding["wrong"], finding["answers"], sorted(finding["unclear"])) == (0, 3, ["Reader 1 is unsure.", "Reader 3 is unsure."])
-
-
-def test_an_empty_unclear_counts_as_null(tool):
-    tool.changes = {2: lambda answer: answer["answers"][0].update(unclear="")}
-    code, result = tool.run(case("#live"))
-    assert code == 0 and result["findings"] == []
-
-
-def test_the_output_of_a_dry_run(tool):
-    code, result = tool.run(case("#live"), case("cold_read", examples=4), options=["--dry_run"])
-    assert code == 0 and result["dry_run"] is True and (result["terms"], result["examples"], len(result["briefs"])) == (2, 6, 1)
-
-
-# With the real program that starts a reader
-
-
-@pytest.mark.parametrize("too_slow", [False, True])
-def test_a_reader_is_a_run_of_claude(tool, too_slow):
-    module = "nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check"
-    setup = json.loads((REPO / "src" / module.replace(".", "/")).with_name("glossary_definition_check__mini_agent_setup.json").read_text(encoding="utf-8"))
-    commands = []
-
-    def claude(cmd, **kwargs):
-        with tool.lock:
-            commands.append(cmd)
-            is_first = len(commands) == 1
-        assert kwargs["timeout"] == setup["timeout_s"]
-        assert cmd[cmd.index("--tools") + 1] == "" and list(Path(kwargs["cwd"]).iterdir()) == []  # so it can read no file of NN
-        prompt = Path(cmd[cmd.index("--system-prompt-file") + 1])
-        assert prompt.is_relative_to(tool.home / ".local/state/nn-agents/mini-agent-packs") and prompt.read_text(encoding="utf-8").strip()
-        if too_slow and is_first:
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        answers = [
-            {"id": key, "covered": tool.right[shown["term"], shown["example"]], "unclear": None} for key, shown in read_examples(kwargs["input"]).items()
-        ]
-        reply = json.dumps({"output_state": "answered", "answers": answers})
-        return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
-
-    tool.job_runner = functools.partial(run_mini_agent_job, runner=claude)
-    code, result = tool.run(case("#live"))
-    assert code == (2 if too_slow else 0) and result["findings"] == []
-    assert len(commands) == 3 and all(cmd[0] == "claude" and "haiku" in cmd[cmd.index("--model") + 1] for cmd in commands)
+    assert code == 0 and result["cost_usd"] == pytest.approx(0.3) and result["cost_unknown"] == ["agy"]
 
 
 # Errors, and what it writes
 
 
-def test_cases_from_stdin(tool):
-    cases = [case("#live")]
-    tool.right = {(cases[0]["term"], shown["example"]): shown["covered"] for shown in cases[0]["examples"]}
-    code, result = tool.read_output(tool.start("--cases", "-", stdin=json.dumps(cases)))
-    assert code == 0 and result["terms"] == 1 and len(tool.briefs) == 3
-
-
-ONLY_COVERED = [{"example": "One", "covered": True}, {"example": "Two", "covered": True}]
-ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
-
-
-# fields: what the reason must mention to tell the agent what to do, for the mistakes for which the contract promises that
-@pytest.mark.parametrize(
-    ("cases", "fields"),
-    [
-        pytest.param([case("#live"), case("#live")], ("examples",), id="a term twice"),
-        pytest.param([case("cosmetic_change"), case("#cosmetic_change")], ("examples",), id="a term twice, under two names"),
-        pytest.param([case("#live") | {"examples": ONLY_COVERED}], (), id="no example that isn't covered"),
-        pytest.param([case("#live") | {"examples": ONLY_NOT_COVERED}], (), id="no example that is covered"),
-        pytest.param([case("topic", new=True)], (), id="names without a definition"),
-        pytest.param([case("topic", "Something new.")], ("names", "definition"), id="no row and no names"),
-        pytest.param([case("topic", "Something new.", names=["subject"])], (), id="a term that isn't in its names"),
-        pytest.param([case("#live", "Something new.", new=True)], ("names",), id="names for a term with a row"),
-        pytest.param([case("#live", "Something new.", names=["#live", "$cost"])], ("names",), id="names for a term with a row, one of another row"),
-        pytest.param([case("topic", "Something new.", names=["topic", "#live"])], ("names", "#live"), id="a name that has a row"),
-        # Every run has a case of cold_read, too.
-        pytest.param([case("topic", "Something new.", names=["topic", "cold_read"])], ("names", "cold_read"), id="a name that has a row and a case"),
-        pytest.param([case("#live", note="x")], (), id="an unknown field"),
-        pytest.param([case("#live") | {"examples": [shown | {"note": "x"} for shown in case("#live")["examples"]]}], (), id="an unknown field in an example"),
-    ],
-)
-def test_cases_that_break_a_rule_reach_no_reader(tool, cases, fields):
-    for options in ([], ["--dry_run"]):
-        code, result = tool.run(case("cold_read"), *cases, options=options)
-        [reason] = result["reasons"]
-        assert code == 2 and tool.briefs == [] and cases[-1]["term"] in reason and all(field in reason for field in fields)
+def new_term(definition="Something new.", **more):
+    return case("topic", definition, new=True) | more
 
 
 def with_first_example(**fields):
@@ -526,11 +453,68 @@ def with_first_example(**fields):
     return one
 
 
+ONLY_COVERED = [{"example": "One", "covered": True}, {"example": "Two", "covered": True}]
+ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
+
+
+# mentioned: texts that the reasons must have besides the last case's term, such as the fields to change, where the contract promises that
+@pytest.mark.parametrize(
+    ("cases", "mentioned"),
+    [
+        pytest.param([case("#live"), case("#live")], ["examples"], id="a term twice"),
+        pytest.param([case("cosmetic_change"), case("#cosmetic_change")], ["examples"], id="a term twice, under two names"),
+        pytest.param([case("#live") | {"examples": ONLY_COVERED}], [], id="no example that isn't covered"),
+        pytest.param([case("#live") | {"examples": ONLY_NOT_COVERED}], [], id="no example that is covered"),
+        pytest.param([new_term(None)], [], id="names without a wording"),
+        pytest.param([new_term(names=["subject"])], [], id="a term that isn't in its names"),
+        pytest.param([case("topic", "Something new.")], ["names", "definition"], id="no row and no names"),
+        pytest.param([case("Term")], ["names", "definition"], id="the head of a table is no row"),
+        pytest.param([case("---")], ["names", "definition"], id="the line below the head is no row"),
+        pytest.param([case("#live", "Something new.", new=True)], ["names"], id="names for a term with a row"),
+        pytest.param([new_term(names=["topic", "#live"])], ["#live"], id="a name that has a row"),
+        # cold_read is tested beside each of these cases
+        pytest.param([new_term(names=["topic", "cold_read"])], ["cold_read"], id="a name that has a row and a case"),
+        pytest.param([new_term(names=["topic", "#topic", "#topic"])], [], id="a name twice"),
+        pytest.param([case("subject", "New.", names=["subject", "#both"]), new_term(names=["topic", "#both"])], [], id="a name of two terms"),
+        pytest.param([new_term(names=["topic", "one, two"])], [], id="a name with a comma"),
+        pytest.param([new_term(names=["topic", "one|two"])], [], id="a name with a |"),
+        pytest.param([case("#live", "This | that.")], [], id="a wording with a |"),
+        pytest.param([case("#live", note="x")], [], id="an unknown field"),
+        pytest.param([with_first_example(note="x")], [], id="an unknown field in an example"),
+        pytest.param([case("#live", wordings=WORDINGS)], [], id="wordings beside a second term"),
+    ],
+)
+def test_cases_that_break_a_rule_reach_no_reader(tool, cases, mentioned):
+    code, result = tool.run_text(json.dumps([case("cold_read"), *cases]))
+    reasons = " ".join(result["reasons"])
+    assert code == 2 and tool.calls == [] and [text for text in (cases[-1]["term"], *mentioned) if text not in reasons] == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"wordings": WORDINGS, "definition": "It is in use."},
+        {"wordings": WORDINGS[:1]},
+        {"wordings": [f"Wording {n}." for n in range(6)]},
+        {"wordings": ["It is in use.", "It  is in use. "]},
+        {"wordings": ["It is in use.", "It is\nin use."]},
+        {"wordings": None},
+        {"wordings": "It is in use."},
+        {"wordings": ["It is in use.", None]},
+        {"wordings": ["It is in use.", "  "]},
+    ],
+    ids=json.dumps,
+)
+def test_wordings_that_break_a_rule_reach_no_reader(tool, fields):
+    code, result = tool.run_text(json.dumps([case("#live") | fields]))
+    assert code == 2 and tool.calls == [] and "#live" in " ".join(result["reasons"])
+
+
 @pytest.mark.parametrize(
     "bad",
     [
         *(case("#live") | {field: value} for field in ("term", "definition") for value in (None, "  ", 5)),
-        *(case("topic", "Something new.") | {"names": names} for names in (None, "topic", ["topic", None], ["topic", " "])),
+        *(new_term(names=names) for names in (None, "topic", ["topic", None], ["topic", " "])),
         *(case("#live") | {"examples": examples} for examples in (None, "One", [None, *case("#live")["examples"]])),
         *(with_first_example(example=value) for value in (None, "  ", 5)),
         *(with_first_example(covered=value) for value in (None, "true", 1)),
@@ -538,10 +522,9 @@ def with_first_example(**fields):
     ids=lambda bad: json.dumps({key: value for key, value in bad.items() if value != case("#live").get(key)}),
 )
 def test_a_field_without_a_real_value_reaches_no_reader(tool, bad):
-    for options in ([], ["--dry_run"]):
-        code, result = tool.read_output(tool.start("--cases", "-", *options, stdin=json.dumps([case("cold_read"), bad])))
-        assert code == 2 and tool.briefs == []
-        assert bad["term"] not in ("#live", "topic") or bad["term"] in " ".join(result["reasons"])
+    code, result = tool.run_text(json.dumps([case("cold_read"), bad]))
+    name = bad["term"] if bad["term"] in ("#live", "topic") else "2"  # without a usable term, its place in the list
+    assert code == 2 and tool.calls == [] and name in " ".join(result["reasons"])
 
 
 @pytest.mark.parametrize("content", [None, "not JSON", '{"term": "#live"}', "[]"], ids=["missing", "not JSON", "not a list", "an empty list"])
@@ -550,40 +533,23 @@ def test_cases_that_cannot_be_read_reach_no_reader(tool, content):
     if content is not None:
         path.write_text(content, encoding="utf-8")
     for options in ([], ["--dry_run"]):
-        code, result = tool.read_output(tool.start("--cases", str(path), *options))
-        assert code == 2 and tool.briefs == [] and (content in ('{"term": "#live"}', "[]") or str(path) in " ".join(result["reasons"]))
+        code, result = tool.start(str(path), *options)
+        assert code == 2 and tool.calls == [] and (content in ('{"term": "#live"}', "[]") or str(path) in " ".join(result["reasons"]))
 
 
 @pytest.mark.parametrize(
-    "answer",
+    ("answer", "cause"),
     [
-        subprocess.CompletedProcess([], 1, "", "not signed in\n"),
-        subprocess.CompletedProcess([], 0, "not JSON", ""),
-        subprocess.CompletedProcess([], 0, json.dumps({"text": glossary({})}), ""),
-        subprocess.TimeoutExpired("nn-gdocs", 120),
-        FileNotFoundError("nn-gdocs"),
+        pytest.param(subprocess.CompletedProcess([], 1, "", "not signed in\n"), "not signed in", id="fails"),
+        pytest.param(subprocess.CompletedProcess([], 0, "not JSON", ""), "", id="prints no JSON"),
+        pytest.param(subprocess.CompletedProcess([], 0, json.dumps({"text": glossary({}, {})}), ""), "tables", id="no term's row"),
+        pytest.param(subprocess.TimeoutExpired("nn-gdocs", 120), "", id="too slow"),
     ],
-    ids=["fails", "prints no JSON", "no term's row", "too slow", "not installed"],
 )
-def test_without_the_glossary_no_reader_runs(tool, answer):
+def test_without_the_glossary_no_reader_runs(tool, answer, cause):
     tool.nn_gdocs_answer = answer
-    for options in ([], ["--dry_run"]):
-        code, result = tool.run(case("topic", "Something new.", new=True), options=options)
-        assert code == 2 and tool.briefs == []
-        if isinstance(answer, subprocess.CompletedProcess):
-            assert (answer.stderr.strip() or "tables" * ("text" in answer.stdout)) in " ".join(result["reasons"])
-
-
-@pytest.mark.parametrize(
-    "argv", [(), ("--cases",), ("--cases", "-", "--dry-run-now"), ("--cases", "-", "--dry")], ids=["no cases", "no value", "unknown option", "shortened option"]
-)
-def test_bad_arguments_print_usage(tool, argv):
-    try:
-        code = tool.start(*argv)
-    except SystemExit as stopped:  # argparse stops this way
-        code = stopped.code
-    shown = tool.capsys.readouterr()
-    assert code == 2 and shown.out == "" and "usage" in shown.err.lower() and tool.briefs == []
+    code, result = tool.run(new_term())
+    assert code == 2 and tool.calls == [] and cause in " ".join(result["reasons"])
 
 
 def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):
@@ -598,42 +564,77 @@ def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):
     assert all(path.is_relative_to(tool.home / ".local/state/nn-agents/mini-agent-packs") for path in new)
 
 
-# On a copy of the repo, whose setup file or system prompt file is missing or broken
+# As a process, on a copy of the repo, with fake programs
 
 FOLDER = "src/nn/pinfo/prose_review/glossary_definition_check"
+AGY_SIGN_IN = ".gemini/antigravity-cli/antigravity-oauth-token-unified"
+CLAUDE = """#!{python}
+import json, os, re, sys
+with open({log!r}, "a") as log:
+    print(json.dumps([os.getcwd(), os.listdir()]), file=log)
+shown = [(key, json.loads(text)) for key, text in re.findall(r"^(\\d+): (\\{{.*\\}})$", sys.stdin.read(), re.MULTILINE)]
+answers = [{{"id": key, "covered": one["example"] in {covered!r}, "unclear": None}} for key, one in shown]
+entries = [{{"term": term, "explained": "claude explains " + term, "two_meanings": [], "confused_with": []}} for term in {{one["term"] for _, one in shown}}]
+reply = json.dumps({{"output_state": "answered", "entries": entries, "answers": answers}})
+print(json.dumps(json.loads({printed!r}) | {{"result": reply}}))
+"""
+AGY = """#!{python}
+import json, os, pathlib
+for sign_in in [*pathlib.Path.home().glob({sign_in!r} + "*")] or [None]:
+    sign_in.write_text('{{"token": "another"}}')  # fails, and so logs no start, if agy got no sign-in
+with open({log!r}, "a") as log:
+    print(json.dumps([os.getcwd(), os.listdir()]), file=log)
+"""
 
 
-def write_program(path, script):
-    path.parent.mkdir(parents=True)
-    path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+def write_program(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
 
 
 def run_copy(root, folder, *options):
-    """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary, and the only claude on its PATH is one that fails."""
-    home, programs = folder / "home", folder / "programs"
-    write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"cat '{folder}/glossary.json'")
-    write_program(programs / "claude", f"touch '{folder}/claude_ran'\nexit 1")
+    """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary. On its PATH, claude answers everything right,
+    agy overwrites the sign-in in its own HOME and prints nothing, and there is no codex. The last value returned holds, by program, where each start of it began: the folder and what was in it."""
+    home, programs, one = folder / "home", folder / "programs", case("#live")
+    logs = {name: folder / f"{name}_starts" for name in ("claude", "agy")}
+    covered = [shown["example"] for shown in one["examples"] if shown["covered"]]
+    write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"#!/bin/sh\ncat '{folder}/glossary.json'\n")
+    write_program(programs / "claude", CLAUDE.format(python=sys.executable, log=str(logs["claude"]), covered=covered, printed=claude_output("")))
+    write_program(programs / "agy", AGY.format(python=sys.executable, log=str(logs["agy"]), sign_in=AGY_SIGN_IN))
+    for signed_in in (".codex/auth.json", AGY_SIGN_IN):  # codex and agy fail without them
+        (home / signed_in).parent.mkdir(parents=True, exist_ok=True)
+        (home / signed_in).write_text("{}", encoding="utf-8")
+    (home / f"{AGY_SIGN_IN}-session").touch()  # agy can leave an empty one, which must not stop the others
     (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
-    (folder / "cases.json").write_text(json.dumps([case("#live")]), encoding="utf-8")
+    (folder / "cases.json").write_text(json.dumps([one]), encoding="utf-8")
     env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     cmd = [sys.executable, "-m", "nn.pinfo.prose_review.glossary_definition_check", "--cases", str(folder / "cases.json"), *options]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
-    return done.returncode, json.loads(done.stdout), (folder / "claude_ran").exists()
+    starts = {name: [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] for name, log in logs.items() if log.exists()}
+    return done.returncode, json.loads(done.stdout), starts
 
 
-@pytest.mark.parametrize(("options", "code", "state", "claude_runs"), [([], 2, "error", True), (["--dry_run"], 0, "planned", False)])
-def test_with_all_its_files_the_command_gets_as_far_as_the_readers(repo_copy, tmp_path, options, code, state, claude_runs):
-    got, result, claude_ran = run_copy(repo_copy, tmp_path, *options)
-    assert (got, result["output_state"], claude_ran) == (code, state, claude_runs)
+def test_with_the_programs_of_the_readers(repo_copy, tmp_path):
+    code, result, starts = run_copy(repo_copy, tmp_path, "--dry_run")
+    assert (code, result["output_state"], starts) == (0, "planned", {})
+    code, result, starts = run_copy(repo_copy, tmp_path)
+    [tested] = result["definitions"]
+    assert (code, result["output_state"], tested["answered_by"], tested["explained"]) == (2, "error", ["claude"], {"claude": "claude explains #live"})
+    assert tested["wrong_answers"] == 0 and [name for name in ("codex", "agy") if name not in " ".join(result["reasons"])] == []
+    claude, agy = ({Path(where) for where, _ in starts[name]} for name in ("claude", "agy"))
+    assert claude.isdisjoint(agy) and not any(where.is_relative_to(repo_copy) for where in claude | agy)
+    assert [names for started in starts.values() for _, names in started if "AGENTS.md" in names] == []
+    sign_in = tmp_path / "home" / AGY_SIGN_IN
+    assert {path.name: path.read_bytes() for path in sign_in.parent.iterdir()} == {sign_in.name: b"{}", f"{sign_in.name}-session": b""}
 
 
 @pytest.mark.parametrize(
     ("name", "content", "options"),
     [
-        ("glossary_definition_check__mini_agent_setup.json", None, ["--dry_run"]),
-        ("glossary_definition_check__mini_agent_setup.json", b"not JSON", []),
+        ("glossary_definition_check_codex__mini_agent_setup.json", None, ["--dry_run"]),
+        ("glossary_definition_check_agy__mini_agent_setup.json", b"not JSON", []),
         ("glossary_definition_check_reader__prompt.md", None, []),
         ("glossary_definition_check_reader__prompt.md", b"\xff\xfe\x00", ["--dry_run"]),
     ],
@@ -647,8 +648,8 @@ def test_a_missing_or_broken_setup_or_system_prompt_file_reaches_no_reader(repo_
             target.unlink()
         else:
             target.write_bytes(content)
-        code, result, claude_ran = run_copy(repo_copy, tmp_path, *options)
+        code, result, starts = run_copy(repo_copy, tmp_path, *options)
     finally:
         target.write_bytes(good)
-    assert (code, result["output_state"], claude_ran) == (2, "error", False)
+    assert (code, result["output_state"], starts) == (2, "error", {})
     assert f"{FOLDER}/{name}" in " ".join(result["reasons"])
