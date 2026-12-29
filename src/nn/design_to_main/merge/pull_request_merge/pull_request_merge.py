@@ -253,7 +253,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if review is not None and review["state"] == "APPROVED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}")
         elif review is None:
-            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
+            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN} of the head {head[:7]}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}")
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review.get("commit_id") == head:
