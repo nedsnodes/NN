@@ -169,7 +169,7 @@ def test_codex_is_offered_no_connector_of_the_chatgpt_account(tmp_path):
     offered: list[list[str]] = []  # by each run of codex
 
     def runner(argv, stdin_text, env, cwd, asked_s):
-        argv = ["gpt-6-luna" if arg == "gpt-6.3-astra" else arg for arg in argv if arg != "--ephemeral"]  # so that codex keeps its session file
+        argv = ["gpt-6-luna" if arg.startswith("gpt-") else arg for arg in argv if arg != "--ephemeral"]  # so that codex keeps its session file
         code, out, err = run_reviewer(argv, "Approve, with no findings. Use no tool.", env, cwd, 120)
         lines = [json.loads(line) for file in (cwd.parent / "codex-home" / "sessions").rglob("*.jsonl") for line in file.read_text().splitlines()]
         states = [line["payload"].get("state") or {} for line in lines if line.get("type") == "world_state"]

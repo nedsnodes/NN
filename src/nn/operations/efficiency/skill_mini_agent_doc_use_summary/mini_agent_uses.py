@@ -21,7 +21,8 @@ EXPERT_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
 TEST_PROGRAMS = ("agent_eval_run", "pull_request_review_replay")  # their runs try a prompt out
 TIMER_KINDS = "tool-message-"  # in ordinary use only a timer runs these; an agent does to try a prompt out
 # $ per 1M tokens: input, input from the cache, output. From third-party price lists, 2026-12-28; NN pays a flat rate for both.
-_PRICES = {"gpt": (8, 0.4, 40), "gemini": (3, 0.15, 15)}
+# A model without a row of its own has its family's price.
+_PRICES = {"gpt": (8, 0.4, 40), "gpt-6.2-sol": (2, 0.1, 10), "gemini": (3, 0.15, 15)}
 
 
 def read_log(path: Path) -> Iterator[dict[str, Any]]:
@@ -38,8 +39,23 @@ def read_log(path: Path) -> Iterator[dict[str, Any]]:
                 yield entry
 
 
-def price_review(family: str, usage: dict[str, Any]) -> float:
-    price_input, price_cached, price_output = _PRICES.get(family, (0, 0, 0))
+def price_review(review: dict[str, Any]) -> float:
+    """The list price of a review by codex or agy. Its usage covers both passes, and find_usage is the first one's share."""
+    family, usage, find_usage = str(review["family"]), review.get("usage") or {}, review.get("find_usage") or {}
+    check_usage = {key: count - (find_usage.get(key) or 0) for key, count in usage.items() if isinstance(count, int)}
+    return _price_tokens(family, str(review.get("find_model")), find_usage) + _price_tokens(family, str(review.get("model")), check_usage)
+
+
+def _name_review_models(review: dict[str, Any]) -> str:
+    """The models that ran, in order. A review whose first pass suspected nothing has no second pass, and then candidates is null."""
+    find_model, model = review.get("find_model"), review.get("model") or ""
+    if not find_model or find_model == model:
+        return model
+    return find_model if review.get("candidates") is None else f"{find_model}, {model}"
+
+
+def _price_tokens(family: str, model: str, usage: dict[str, Any]) -> float:
+    price_input, price_cached, price_output = _PRICES.get(model) or _PRICES.get(family, (0, 0, 0))
     fresh, output = usage.get("input_tokens") or 0, usage.get("output_tokens") or 0
     if family == "gpt":  # codex counts the cached tokens in input_tokens too
         cached = usage.get("cached_input_tokens") or 0
@@ -97,10 +113,10 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 session="",
                 branch=f"PR {review.get('number')}",
                 led_by=f"program {review['tool']}" if review.get("tool") else "",
-                model=str(review.get("model") or ""),
+                model=_name_review_models(review),
                 effort=str(review.get("effort") or ""),
                 tokens=sum(value for key, value in (usage or review).items() if key in _USAGE_FIELDS and isinstance(value, int)),
-                price=price_review(family, usage) if family else review.get("cost_usd") or 0.0,
+                price=price_review(review) if family else review.get("cost_usd") or 0.0,
                 seconds=review.get("wall_s"),
                 state=str(review.get("verdict") or review.get("output_state") or _name_failed_review(review)),
             )
