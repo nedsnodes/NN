@@ -3368,6 +3368,8 @@ def test_an_agent_is_told_its_manager_and_its_team_from_the_roster_on_main(box, 
             has_area_of[AREA_WORDS[part]] = next(name for name in reversed(parts[:place]) if name in named)
     team = {"lone_manager"} if agent_name == "lone_coder" else TEAM - {agent_name}
     assert named - {agent_name} == team
+    called_manager = next(part for part in parts[parts.index("manager") :] if part in named)  # the first agent named after the word itself
+    assert called_manager == ("lone_manager" if agent_name == "lone_coder" else "trial_manager")
     assert {name for name in has_area_of if name != agent_name} == team & set(ROSTER)
     assert all(name == last_named for name, last_named in has_area_of.items())
     assert "trial_manager" not in team or ("the trial_page" in text and "trial.md" not in text)
