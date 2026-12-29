@@ -39,6 +39,7 @@ _TERM_NOT_AFTER_IN_MARKDOWN = _TERM_NOT_AFTER + r"(?<![`\\])(?<!\w\*)(?<!\w\*\*)
 _TERM_NOT_BEFORE_IN_MARKDOWN = r"(?!`|\*+\w|\\?[\w/\-]|\\?[.@]\w)"
 _MARKDOWN_HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$|^[^\n]*\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
 _BARE_URL_RE = re.compile(r"https?://[^\s|<>]+", re.IGNORECASE)
+_TYPED_BOLD_RE = re.compile(r"\*\*(?![\s*])[^\n\x0b]*?(?<![\s*])\*\*")
 _BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
 # In Markdown: [words], with the (address) or [reference] after them, and <address> or an HTML tag.
 _MARKDOWN_BRACKETS_RE = re.compile(
@@ -320,7 +321,7 @@ class DocNameLinker:
         self.load_error: str | None = None
 
     @functools.cached_property
-    def _doc_ids_by_title(self) -> dict[str, list[str]]:
+    def _doc_ids_by_any_title(self) -> dict[str, list[str]]:
         assert self._load_titles is not None
         try:
             titles = self._load_titles()
@@ -330,9 +331,13 @@ class DocNameLinker:
             return {}
         by_title: dict[str, list[str]] = {}
         for doc_id, title in titles.items():
-            if _may_be_title(title):
-                by_title.setdefault(title, []).append(doc_id)
+            by_title.setdefault(title, []).append(doc_id)
         return by_title
+
+    @functools.cached_property
+    def _doc_ids_by_title(self) -> dict[str, list[str]]:
+        """Only the titles that become links by themselves."""
+        return {title: doc_ids for title, doc_ids in self._doc_ids_by_any_title.items() if _may_be_title(title)}
 
     def _name_pattern(self, *, markdown: bool) -> re.Pattern[str] | None:
         """Matches any title, the longest first. In Markdown, a punctuation mark in it may have a backslash before it."""
@@ -410,7 +415,7 @@ class DocNameLinker:
         if len(doc_ids) != 1 and not self.load_error and self._forget_titles:
             self._forget_titles()
             self._forget_titles = None
-            del self._doc_ids_by_title
+            del self._doc_ids_by_any_title, self._doc_ids_by_title
             doc_ids = self._doc_ids_by_title.get(title, [])
         return doc_ids
 
@@ -419,15 +424,24 @@ class DocNameLinker:
 
         Raises ValueError if the titles can't be loaded or not exactly one doc has that title, because the brackets would then land in the doc.
         Brackets stay if the replaced text of the doc has them too, as many times, or if they are wholly in code, given what the text lands in.
+        All new text that isn't a comment comes through here, so this also warns of ** that agents take for bold. Drive makes real bold of it.
         """
-        if not SHORT_LINK_RE.search(text):
+        may_have_stars = "**" in text and not markdown
+        if not may_have_stars and not SHORT_LINK_RE.search(text):
             return text
         code = markdown_code_spans(text) if markdown else _code_spans(text, around)
         in_code_font = around.is_code and not self.takes_green(around)
+        if may_have_stars and not in_code_font:
+            self._warn_of_stars(text, code)
 
         def as_link(match: re.Match[str]) -> str:
             title = _without_backslashes(match[1]) if markdown else match[1]
-            if not _may_be_title(title) or (markdown and _overlaps_any(*match.span(), code)):
+            is_in_code = in_code_font or _overlaps_any(*match.span(), code)
+            if not _may_be_title(title):
+                if self._links_names and not is_in_code and text != replaced:
+                    self._warn_of_title_without_link(match[0], title)
+                return match[0]
+            if markdown and is_in_code:
                 return match[0]
             if self._load_titles is None:
                 self._warn_once(
@@ -450,6 +464,27 @@ class DocNameLinker:
             )
 
         return SHORT_LINK_RE.sub(as_link, text)
+
+    def _warn_of_stars(self, text: str, code: list[tuple[int, int]]) -> None:
+        without_code = text
+        for start, end in code:
+            without_code = without_code[:start] + "x" * (end - start) + without_code[end:]
+        bold = [text[m.start() : m.end()] for m in _TYPED_BOLD_RE.finditer(without_code) if any(c.isalnum() for c in m[0])]
+        if bold:
+            first = bold[0] if len(bold[0]) <= 60 else f"{bold[0][:57]}..."
+            more = f" and {len(bold) - 1} more like it" if len(bold) > 1 else ""
+            self._warn_once(
+                f"The stars in {first!r}{more} are in the doc as characters, not as bold: nn-gdocs can't make bold. Take the stars out, unless they are meant."
+            )
+
+    def _warn_of_title_without_link(self, typed: str, title: str) -> None:
+        """Say so when [[WORDS]] was meant as a link, but isn't one for a title such as AGENTS. The kept list is good enough here."""
+        doc_ids = self._doc_ids_by_any_title.get(title, [])
+        if len(doc_ids) == 1:
+            self._warn_once(
+                f"{typed} stays as typed, although a doc has that title: double square brackets make a link only if the title holds an underscore "
+                f"or starts with NN and a space. For a link, write [{title}]({_address(doc_ids[0])}) in their place."
+            )
 
     def _may_link(self, text: str, code: list[tuple[int, int]]) -> bool:
         """Whether the text outside ``code``, whose spans are in order, could hold a name, so that the titles are worth loading."""

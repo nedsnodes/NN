@@ -205,6 +205,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             ),
         ]
         changes = [*found.changes, *comments]
+        if changes and not raw.get("revisionId"):
+            raise ValueError(
+                f"Google gives the account {client.account} no revision ID of doc {doc_id}, as for an account that may not edit the doc, so nothing was written. "
+                "Run doc_draft_apply again with --account and an account that may edit it. That must be your own agent account (agy, claude or codex), never the user's. "
+                "If your own account may not edit the doc, tell whoever gave you the task."
+            )
         if changes:
             try:
                 planned = apply(changes, dry_run=True)

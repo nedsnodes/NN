@@ -1719,7 +1719,10 @@ class GoogleDocsClient:
                 raise SuggestionAcceptRefusedError(f"Refusing: {sid} is not a pending suggestion on {doc_id}.")
             if not is_agent(authors[sid]):
                 who = authors[sid].get("displayName") or "an unknown account"
-                raise SuggestionAcceptRefusedError(f"Refusing: {sid} was made by {who}, not an agent account; only its author or the user settles it.")
+                raise SuggestionAcceptRefusedError(
+                    f"Refusing: {sid} was made by {who}, not an agent account; only its author or the user settles it. "
+                    "Nothing was accepted. Leave that suggestion pending, and if you gave other IDs, run the command again with only those."
+                )
         body = _tab_body(raw, None, False)
         in_text = [sid for sid in sids if not suggestion_is_header_only(raw, body, sid)]
         mode, reason = resolve_write_mode(raw, "auto", None, False)
@@ -1727,11 +1730,13 @@ class GoogleDocsClient:
             if in_text:
                 raise SuggestionAcceptRefusedError(
                     f"Refusing to accept suggestions on {doc_id}: its header carries #suggest, so only the user accepts changes outside the header "
-                    f"({', '.join(in_text)})."
+                    f"({', '.join(in_text)}). Nothing was accepted. Leave these pending, and if you gave other IDs, run the command again with only those."
                 )
             if not may_accept_in_header(body, sids):
                 raise SuggestionAcceptRefusedError(
-                    f"Refusing to accept suggestions on {doc_id}: together they would change its #suggest tag or its header lines, which only the user does."
+                    f"Refusing to accept suggestions on {doc_id}: together they would change its #suggest tag or its header lines, which only the user does. "
+                    "Nothing was accepted. Leave those that change the tag or the header lines for the user, and run the command again with only the others, if there are any. "
+                    "If you can't tell which ones do, leave out all that touch the tag or a header line."
                 )
             reason = HEADER_DIRECT_REASON
         if dry_run:
@@ -2021,7 +2026,7 @@ def thread_settle_refusals(raw: dict[str, Any], *, comment_ids: Iterable[str] = 
         else:
             why = f"{author.get('displayName') or 'an unknown account'} started it, not an agent account"
         action, instead = (
-            ("resolve comment thread", "Reply without resolve and leave the thread open")
+            ("resolve comment thread", "Neither the reply nor the resolution was posted. Send the reply again without resolve, and leave the thread open")
             if kind == "comment"
             else ("reject suggestion", "Reply on the suggestion and leave it pending")
         )

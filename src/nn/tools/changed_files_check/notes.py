@@ -60,8 +60,10 @@ def write_ending(entries: list[dict]) -> str:
     owners = " and ".join(sorted({finding["owner"] for entry in entries for finding in entry["findings"]}))
     has_ids = any("id" in finding for entry in entries for finding in entry["findings"])
     return (
-        "Keep a file against a rule only if you know the rule and have a reason. Give it in one sentence, and commit the file that keep_file then names.\n"
-        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says{', with the ID of the finding' if has_ids else ''}."
+        "keep_file is only for a file that has a reason to break the rule. Give that reason in one sentence, and commit the file that keep_file then names.\n"
+        "If you think that the rule, or this check of it, is wrong, don't use keep_file. Leave the file where it is now, and go on with your work; "
+        "if a commit is refused because of the file, commit without it. "
+        f"And tell {owners} at once, as the call-agent skill says{', with the ID of the finding' if has_ids else ''}."
     )
 
 

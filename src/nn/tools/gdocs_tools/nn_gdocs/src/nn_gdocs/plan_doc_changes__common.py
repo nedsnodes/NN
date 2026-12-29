@@ -287,13 +287,23 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "overlaps_pending_suggestion", str(PendingSuggestionRefusedError(find, ids))))
             continue
         if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
-            plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
+            reason = (
+                "the doc is #suggest, and it changed after this change was checked: this is no longer a change to its header alone, so it was not made. "
+                "Send this change again, unchanged, and it becomes a suggestion. If it has an occurrence, first check in the doc that the number still fits"
+            )
+            plan.results.append(_refuse(i, op, "not_in_header", reason))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
+            reason = (
+                f"overlaps change {other} in this batch (the first change is 0), so this change was not made. In a dry run: merge the two into one change. "
+                f"Otherwise, see what became of change {other}. If it was applied as a direct edit, send only this change again, written for the doc's new text. "
+                "If it was applied as a suggestion, withdraw that with delete-suggestion, and send one change that holds both. "
+                "If it was refused, correct what its own reason names, and then merge the two into one change"
+            )
+            plan.results.append(_refuse(i, op, "overlaps_other_change", reason))
             continue
         if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
             losing_font[verdict.line_start] = verdict.staying

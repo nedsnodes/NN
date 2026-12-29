@@ -32,7 +32,8 @@ EDIT_MODE_HELP = (
 _CHANGE_LIST_COMMAND = "doc_change_list_apply"
 _OPS_WITHOUT_COMMAND = ("table_row_insert", "table_row_delete", "table_cell_set", "insert_before", "paragraph_kind_set")
 _IN_ALL_DOCS = "read DOC --lines_with WORDS (one doc) or docs_text_find TEXT (all docs)"
-_FIXED_ANSWERS = {"list_comments": "read DOC --include-comments", "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
+_READ_COMMENTS = "read DOC --include-comments"
+_FIXED_ANSWERS = {"list_comments": _READ_COMMENTS, "comments": _READ_COMMENTS, "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
 _LEAST_NEARNESS = 0.6
 _SAME_WORDS = {"add": "insert", "remove": "delete"}
 
@@ -57,6 +58,11 @@ def _draft_file(value: str) -> Path:
     if not value.endswith(".md"):
         raise argparse.ArgumentTypeError(f"{value!r} doesn't end in .md, so it can't be the draft's file; for the folder of the files, give --dir")
     return Path(value)
+
+
+def _read_format(value: str) -> str:
+    """Agents guess markdown for the doc's text, which is Markdown."""
+    return "text" if value == "markdown" else value
 
 
 class StoreOnce(argparse.Action):
@@ -300,6 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rd.add_argument(
         "--format",
+        type=_read_format,
         choices=["json", "text"],
         help="'json' gives JSON with --lines_with too: lines (the lines found) and text (what is otherwise printed). 'text' prints only the doc's text, "
         "or the part that --section, --tail-chars or --outline-only asks for. Default: text with --lines_with, else json.",
