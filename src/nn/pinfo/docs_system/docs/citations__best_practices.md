@@ -2,7 +2,9 @@ Owner: docs_manager
 
 Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
-Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [naming\_\_AA](../../naming__AA.md) · citation\_check\_\_HLD (Drive only)
+Read to use: [NN\_glossary](../../glossaries/docs/NN_glossary.md)
+
+Read to change: citation\_check\_\_HLD (Drive only)
 
 ---
 
@@ -24,7 +26,7 @@ The table shows how to name each kind of source. When the citation is about what
 | definition | the term, linked to its glossary | `NN_cost` in [NN\_glossary](../../glossaries/docs/NN_glossary.md) |
 | file | repo-relative path | src/nn/pinfo/naming\_\_AA.md › 4. A name is good, plain English: "starts with its verb" |
 | `GHI` | `GHI` + linked title | `GHI` \<linked issue title\> |
-| Google Doc | linked doc title | [NN\_principles](../../../common/docs/NN_principles.md) › 5. Keep everything small and simple, and prune it: "Clean up right away, as part of the work that made the mess" |
+| Google Doc | linked doc title | [NN\_principles](../../../common/docs/NN_principles.md) › 5. Keep everything small and simple, and pruned: "Clean up right away, as part of the work that made the mess" |
 | PR | PR + linked title | PR \<linked PR title\> |
 | session | the agent's name + session ID | pinfo\_manager, session SESSION\_ID: "QUOTE" |
 | skill | the skill name with its leading slash | /cold-read |
@@ -35,7 +37,7 @@ The table shows how to name each kind of source. When the citation is about what
 
 This holds for every kind of source. Give the heading above the quote, if there is one, and a short exact quote. Leave out line numbers, because they change with every edit. If the version of a file matters, add the commit after the path, in the form of the table's first row: PATH, commit b2caf54 "SUBJECT LINE".
 
-Before you write a citation with a quote, or rely on someone else's, check it with citation\_check: uv run --project \~/NN python -m nn.pinfo.docs\_system.citation\_check SOURCE --quote "TEXT". SOURCE is a file path, a link to a Google Doc, a GitHub link (to a PR, a `GHI`, a commit, or one comment or review), a session ID, or an agent's name for all its sessions. Add --commit HASH for a file as it was at a commit, --only\_user for only what the user wrote in a session, or --since DATE to leave out older messages. If TEXT has a $ or a backtick, put it in single quotes, or the shell changes it. If it has an apostrophe as well, write it to a file and give --quote - \< FILE. It can't read web pages or a PR's changed files, so check a quote from those yourself. Exit 0: the source has the words, and the output shows where, with the text around them. Exit 1: it doesn't have them, so read the source. Correct the quote if the source still supports the claim; if it doesn't, don't rely on the citation, and tell the owner of the text that has the citation. Exit 2: the tool couldn't tell, so look yourself. A yes proves only that the words are there, so read the text around them.
+Before you write a citation with a quote, or rely on someone else's, check it with citation\_check: uv run --project \~/NN python -m nn.pinfo.docs\_system.citation\_check SOURCE --quote "TEXT". SOURCE is a file path, a link to a Google Doc, a GitHub link (to a PR, a `GHI`, a commit, or one comment or review), a session ID, or an agent's name for all its sessions. Add --commit HASH for a file as it was at a commit, --only\_user for only what the user wrote in a session, or --since DATE to leave out older messages. If TEXT has a $ or a backtick, put it in single quotes, or the shell changes it. If it has an apostrophe as well, write it to a file and give --quote - \< FILE. It can't read web pages or a PR's changed files, so check a quote from those yourself. Exit 0: the source has the words, and the output shows where, with the text around them. Exit 1: it doesn't have them, so read the source. Correct the quote if the source still supports the claim; if it doesn't, don't rely on the citation, and tell the owner of the text that has the citation. Exit 2: the tool couldn't tell, so look yourself. A yes proves only that the words are there, so read the text around them. The quote must be whole words, and stand inside one file, one tab of a doc, or one message, comment, title or description. The tool searches a session's messages, but not the agent's thinking or its tool calls, and a doc's text, comments and replies, but not its footnotes. It doesn't count words that a pending suggestion would add. If the quote stands in several spots, use a longer one, or say which spot you mean.
 
 ## 4. Open Questions
 

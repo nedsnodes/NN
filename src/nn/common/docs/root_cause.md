@@ -2,7 +2,7 @@ Owner: code_review_system_manager
 
 Parent: [NN\_\_AA](../../../../NN__AA.md)
 
-Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
+Read to use: [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md) (what to do with a review's findings)
 
 ---
 
@@ -16,10 +16,11 @@ NN's rule: always fix the root cause. If the cause is something we can't change,
 
 | **Kind of fix** | **What it changes** | **When it is allowed** | **Tag** |
 | --- | --- | --- | --- |
-| kept simple on purpose | Not a defect fix: a part kept simple on purpose, as `#kiss` is defined in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) | When its gaps and limits are listed | `#kiss` |
 | point fix | Only the case in front of you, not the cause | To correct a plain slip that has no deeper cause, to stop an active outage until the root-cause fix, or to repair what is still broken after that fix | `none` |
 | root-cause fix | The cause itself, so this defect and its siblings cannot recur | Always the default | `none` |
 | workaround | Neither the case nor the cause, though we could change the cause: it avoids triggering the defect (skip, retry, alternate path) | Only temporarily, and paired with a GitHub issue (`GHI`) for the root-cause fix | `none` |
+
+Some gaps get no fix. That holds for a failure for which nobody can show a real case ([NN\_principles](./NN_principles.md), section 2), and for a guard that would cost more than the failure it prevents ([tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6). Code that does the wrong thing in ordinary use is never such a gap: fix it. If others would report the gap again, list it beside the part that has it, with the tag `#kiss` (kept simple on purpose). Don't report a gap that is listed like that, unless you can show what the list didn't know: that the failure really happens, or that it costs more than was thought.
 
 "Patch" is not an NN kind of fix. In Git and Unix a patch is a diff, so the word is ambiguous. Name the kind of fix from the table instead.
 
@@ -27,9 +28,9 @@ What to do depends on where the cause is. You don't need to say which of these r
 
 | **Where the cause is** | **What to do** |
 | --- | --- |
-| Something we can change: code, tools, docs, instructions, data, settings, or a decision nobody has made | Fix it there. If only the user can (a payment, a sign-in, an account), tell nn-leader at once, and look for a change that makes it unnecessary next time |
-| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner once the user has approved the message (AGENTS) |
-| Something outside that is down for now, such as GitHub or a service whose credits ran out | Tell the user through nn-leader, and do other work until it is over. Cope with it in our code only if it keeps happening |
+| Something we can change: code, tools, docs, instructions, data, settings, or a decision nobody has made | Fix it there. If only the `user` can (a payment, also when a service's credits have run out, a sign-in, an account), tell nn-leader at once, and look for a change that makes it unnecessary next time |
+| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected and isn't only down for now, as the next row defines it | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner once the user has approved the message (AGENTS) |
+| Something outside that is down for now, such as GitHub. The part that we need worked before, and now fails even in its simplest use, such as the smallest call, and not because of our own login. If that lasts more than a day, or its owner says that it is gone for good, go by the row above | Tell the `user` through nn-leader, and do other work until that simplest use works again. Cope with it in our code only if it has been down before, and if waiting for it would cost more over 1000 days than the code (`NN_value` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)) |
 
 ## 3. How to Find a Root Cause
 

@@ -13,14 +13,14 @@ A subsystem has two main docs, one for each thing that a reader may be about to 
 - SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has one.
 - SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
 
-An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, after "Read to change:". Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
+The table under "Which Kind of Page Is for Whom" below has the other kinds. An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, in the line for those who change the subsystem ([docs\_system\_\_AA](../docs_system/docs_system__AA.md), section 5). Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
 
 The sections come in this order, so that a reader always knows where to look: Summary to Subsystems in the `__AA`, and Design to Notes in the `__HLD`. Leave out any that would be empty.
 
 | **Section** | **What a reader finds there** | **Its own doc, if the section is split off** |
 | --- | --- | --- |
 | Summary | What the subsystem is for, what it doesn't do, and its limits | None: shorten it instead |
-| Runbook | How to do each job in using it, step by step | SUBSYSTEM\_\_runbook |
+| Runbook | How to do each job in using it, step by step. The manager's various jobs in running it stand in SUBSYSTEM\_manager\_\_runbook instead | SUBSYSTEM\_\_runbook |
 | Tools | Its tools, meta-tools and skills, and when to use each | SUBSYSTEM\_tools\_\_list |
 | Best practices | What works well in using it, and what to avoid | SUBSYSTEM\_\_best\_practices |
 | Subsystems | The smaller subsystems inside this one: a sentence for each, and a link if it has a page | None |
@@ -30,15 +30,36 @@ The sections come in this order, so that a reader always knows where to look: Su
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 
-When a doc for agents passes 4,000 words, our limit in [pinfo\_\_AA](../pinfo__AA.md), shorten it. Split it only when many sessions read all of it but need only a part. Length alone is no reason to split, apart from the 500 words for a small design above, because agents read most of our long docs section by section. Ask pinfo\_manager before you split one: it can count how the doc is read, and sees that the summary and the child are compared after each change. To split a doc, move each section that most of its readers don't need to a doc of its own, the child, named as the table says. The doc that the section comes from is the parent.
+When a doc for agents passes 4,000 words, our limit in [pinfo\_\_AA](../pinfo__AA.md), don't cut facts that some job needs only to get below the number: in a test in December 2026, agents then missed 8% of the points that their jobs needed, against 1% to 3% when the doc grew or had child docs. Cut repetition, and what nobody needs any more. Ask pinfo\_manager before you split a doc for its length. A small design above 500 words moves to a doc of its own, as said above, without asking. To split a doc, move each section that most of its readers don't need to a doc of its own, the child, named as the table says. The doc that the section comes from is the parent.
 
-The child holds the full text. In the parent, leave one paragraph in place of the section: a short summary that ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
+The child holds the full text. In the parent, leave one paragraph in place of the section: a short summary that holds only the rules that nobody may miss, says who should open the child and when, and ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
 
 Whoever changes the summary or the child reads the other one too, and changes both at once if they no longer agree. If they already disagree, go by the child.
 
 A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
 The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+
+### Which Kind of Page Is for Whom
+
+Except for the texts in the last row, each kind of page is read either to use a subsystem or to change it. Running a subsystem, such as handling its alerts or restoring a backup, counts as using it.
+
+| **Kind of page** | **Read it to** | **Who reads it** |
+| --- | --- | --- |
+| SUBSYSTEM\_\_AA | use | Every agent that uses the subsystem |
+| SUBSYSTEM\_\_runbook, or a runbook named after its task, such as [contract\_writing\_\_runbook](../../test_systems/docs/contract_writing__runbook.md) | use | Any agent that does the job. A runbook for one job is named after the job, whoever does it, and its first lines say who that is |
+| SUBSYSTEM\_manager\_\_runbook | use | The subsystem's manager. It holds the manager's various jobs in running the subsystem, so other agents can skip it |
+| \_\_best\_practices | use | Any agent that is about to do what the page is about, such as writing a check |
+| \_\_list, except the one below | use | The agents that work from the list, such as [tools\_\_list](../../tools/tools__list.md) |
+| Pages without a subtype, such as [NN\_glossary](../glossaries/docs/NN_glossary.md), [NN\_principles](../../common/docs/NN_principles.md), [root\_cause](../../common/docs/root_cause.md) and [agents\_roster](../../agent_systems/named_agents/agents_roster.md) | use | Every agent, unless the first lines name a smaller group |
+| \_\_HLD | change | Whoever changes the subsystem, or reviews or tests its code |
+| SUBSYSTEM\_\_deferred | change | The same agents as for the `__HLD` |
+| \_\_contract | change | The same agents as for the \_\_HLD |
+| \_\_test\_plan | change | Whoever decides on the subsystem's tests or writes them. [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) says who may not read it |
+| SUBSYSTEM\_risky\_cases\_\_list | change | Whoever changes the subsystem or decides on its tests. [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) says who reads it when |
+| \_\_instructions, \_\_path\_scoped\_rules, \_\_prompt, \_\_skills | neither | The agent or model that a program gives it to, and whoever changes it. Nobody else looks things up in it |
+
+Whoever changes a subsystem, or reviews or tests its code, reads its pages for use too: its `__AA`, and the runbooks and lists that the change touches. If the change makes something on those pages untrue, they change with it.
 
 ## Get Agents to Follow a Rule
 
@@ -52,7 +73,7 @@ Agents forget most of what they read once on a page. So before you write a rule 
 
 4\. A page says it: the `__AA` of its subsystem, the `__HLD` if the rule is only for those who change the subsystem, or AGENTS.md if every named agent needs the rule for all its work.
 
-A message that code sends to agents needs as much care as a page. When more than 30 words of it are new or changed since its last cold read, cold-read it. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
+A message that code sends to agents needs as much care as a page. When more than 30 words of it are new or changed since its last cold read, cold-read it, as the cold-read skill says. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
 
 To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md).
 
@@ -70,7 +91,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 
 ## Put Something in Its Place
 
-1. Look for it first, as described in "Find Something". If it is already written down, change that text, or suggest the change if the doc is `#suggest`. Repeat it elsewhere only where that helps, and cite the canonical place.
+1. Look for it first, as described in "Find Something". If it is already written down, change that text, or suggest the change if the doc is `#suggest` and the change isn't `PAC`. Repeat it elsewhere only where that helps, and cite the canonical place.
 2. If it is in the table below, put it where the table says.
 3. Otherwise, find the subsystem it is about. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) explains how to choose when it is about several.
 4. In that subsystem, put it in the section of the subsystem's page that fits, or in that section's own doc if it has moved to one. Some things are always files of their own, such as a skill, a contract or a test plan. [NN\_glossary](../glossaries/docs/NN_glossary.md) lists the kinds of file, and [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where they go.
@@ -95,6 +116,6 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |
 | A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first. [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 6, says how |
 
-If you still can't tell, ask documentation\_expert.
+If you still can't tell, ask pinfo\_manager.
 
-To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md). Once you have handled a doc's comments and suggestions, delete the dead threads: in your worktree, run uv run python -m nn.pinfo.docs\_system.dead\_thread\_sweep --account ACCOUNT --doc DOC\_ID to see which would go, and again with --apply to delete them. A daily job catches those that agents started with the claude account and nobody deleted.
+To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md). Once you have handled a doc's comments and suggestions, delete the dead threads: in your worktree, run uv run python -m nn.pinfo.docs\_system.dead\_thread\_sweep --account ACCOUNT --doc DOC\_ID to see which would go, and again with --apply to delete them. A daily job catches those that agents started with the claude, codex and agy accounts and nobody deleted.

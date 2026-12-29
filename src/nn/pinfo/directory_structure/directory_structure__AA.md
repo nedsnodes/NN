@@ -2,7 +2,9 @@ Owner: directory_structure_manager
 
 Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live · #suggest #stable
 
-Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md) · [path\_rules\_\_HLD](./docs/path_rules__HLD.md)
+Read to use: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) (what is where on our machines)
+
+Read to change: [path\_rules\_\_HLD](./docs/path_rules__HLD.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 
@@ -25,7 +27,7 @@ To check a path before you make the file, run this in your worktree, with a PATH
 
 ## Who owns a file?
 
-The manager of the lowest subsystem whose directory it is in, or for tests/ that subsystem's test\_manager, if the roster lists one. nn-leader owns src/nn/common/ with its tests, and misc\_manager owns what is outside every subsystem. [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists them all.
+The manager of the lowest subsystem whose directory it is in, or for tests/ that subsystem's test\_manager, if the roster lists one, otherwise its parent subsystem's test\_manager, and if there is none either, test\_systems\_manager. nn-leader owns src/nn/common/ with its tests, and misc\_manager owns what is outside every subsystem. [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists them all.
 
 ## Outside the repo
 

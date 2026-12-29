@@ -2,15 +2,15 @@ Owner: pinfo_manager
 
 Parent: [glossaries\_\_AA](../glossaries__AA.md) · #live · #suggest
 
-Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
+Read to use: [naming\_\_AA](../../naming__AA.md) (how terms are written) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
 ---
 
 This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
-Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Common section and your own subsystem's section, and look up other words when you meet them.
+Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Project-wide section and your own subsystem's section, and look up other words when you meet them.
 
-## Common
+## Project-wide
 
 | **Term** | **Meaning** |
 | --- | --- |
@@ -21,15 +21,16 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `block_and_retry` | Before an agent's tool call runs, code parses it, such as a shell command. If it breaks a rule, the code blocks it, tells the agent the rule, and lets it try again. The block is one of the `block_type` kinds. It can miss cases. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
 | `#blocked_by` | Can't proceed until the named item is done. |
 | `build_slice` | One numbered step of a build plan, small enough to build, review and merge by itself. |
-| `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. [pinfo\_\_runbook](../../docs/pinfo__runbook.md) says which place that is. If it still isn't clear, ask documentation\_expert, the agent that has read our docs. |
+| `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. [pinfo\_\_runbook](../../docs/pinfo__runbook.md) says which place that is. If it still isn't clear, ask pinfo\_manager. |
 | `citation_type` | The first part of an `NN_citation`, naming the kind of source it points to, such as a doc, issue, PR, commit or session. Other kinds are allowed. |
 | `cold_read, __cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. A `__cold_read` file holds the reader's report, and isn't cold-read itself. |
 | `cold_read_tier` | How thorough a cold read is, most thorough first. `ordered_one_of`: full (at least two companies' models), fast (one quick pass), none (this kind of file isn't cold-read). Default: fast. [prose\_review\_\_AA](../../prose_review/prose_review__AA.md), step 2, says which kinds get which. |
 | `context_pack`, `context pack` | The files that every `mini_agent` of one kind gets first, always the same ones in the same order. So the AI provider can reuse them from its cache, which costs less. The `task_brief` comes after them. |
-| `__contract` | The list of everything a subsystem promises to do. |
+| `__contract` | The list of everything a subsystem promises to do. Read it to change the subsystem, or to review or test its code. |
 | `cosmetic_change, #cosmetic_change` | A change to formatting or layout, never to meaning. `any_of` `PAC`. |
 | `CPC, __CPC` | Code-prompt-code: a prompt or skill turned into code plus focused prompts. Code does the mechanical work, and the model only makes judgments. Its steps form a state machine, however simple. It replaces instructions an agent would follow; a `meta_tool` replaces tool calls. A `__CPC` file is its main Python file. |
 | `CPC_node` | An `NN_node` of a `CPC` or a `smart_meta_tool`, in which code runs one focused prompt and checks the answer. |
+| `dangerous` | Could realistically cause serious harm that can't be undone, even though useful files are backed up, such as letting an unauthorized outsider into the `user`'s computer or letting a working secret key get out. That is rare in `NN`, where almost everything can be undone. AI agents are trained to see danger almost everywhere, so when you call something dangerous, name the harm and say why it can't be undone. |
 | `doc_change_list` | A list of changes to make to a doc: edits, suggestions and comments. A cold read writes one, and nn-gdocs can apply a whole list to Google Docs at once. What a code reviewer wants changed is called findings instead. |
 | `doc_readiness` | How far along a doc or item is, most ready first. `ordered_one_of`: `#live`, `#aspirational`, `#raw`, `#placeholder`. Default: `#raw`. |
 | `#edit` | Agents may edit this doc directly. This is the default, so a doc's header leaves it out. `one_of` `edit_permission`. |
@@ -41,6 +42,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
 | `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
 | `merge_gate`, `merge gate` | The launcher on ned-box that agents use to run our review and merge tools. It runs them as a Unix user of its own, so that no agent holds the keys that approve or merge a pull request. The merge skill says what a pull request needs before it may merge. |
+| \_\_messages | A file of messages to agents, one in each section. A program sends an agent only the section that it needs, never the whole file. |
 | `meta_tool`, `__meta_tool` | One command that replaces several tool calls an agent would otherwise make itself. It returns one short result, or a clear problem. An AI step is optional. A `__meta_tool` file is its main Python file. |
 | `mini_agent` | An agent given one job and only the context and tools that job needs. |
 | `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
@@ -57,6 +59,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#revisit_after`: 2027-01-15. |
+| `NN_user, user` | The person whom `NN`'s agents work for. An agent that uses a tool, page or system isn't a user: call it an agent. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
@@ -70,10 +73,12 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `reusable_prompt, __prompt` | A prompt kept in a file or in code and used many times. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
-| `__runbook` | Steps to follow for a job, and when to use them. The steps for running a subsystem, such as handling its alerts, go in a `__runbook` for its manager. |
+| `__runbook` | Steps to follow for a job, and when to use them. Read it to use a subsystem. The manager's various jobs in running a subsystem, such as handling its alerts, go in a `__runbook` of their own, named SUBSYSTEM\_manager\_\_runbook. A `__runbook` for one job is named after the job, whoever does it. |
 | `smart_meta_tool, __smart_meta_tool` | A `meta_tool` in which at least one step asks an AI model for a judgment. A `mini_agent` alone isn't one, but is often a step in one. A `__smart_meta_tool` file is its main Python file. |
 | `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
+| `subsystem_consumer` | An agent that uses a subsystem without changing it or checking how it works inside. It needs the subsystem's `__AA` and its other pages for use, not its `__HLD`. Whether an agent is a consumer or a subsystem\_producer depends on the subsystem and the task: the same agent can be a consumer of one subsystem and a producer of another. |
+| `subsystem_producer` | An agent that changes a subsystem's code, prompts or rules, or reviews or tests how it works. It reads the subsystem's `__HLD` as well as its pages for use. The same agent is a subsystem\_consumer of every subsystem that it only uses. |
 | `#suggest` | In a doc with this tag, agents edit the header and make `PAC` directly. They only suggest any other change, or raise it in a comment. A one-line change that alters a rule counts as `PAC` here only if the user approved it. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
 | `__test` | A Python file of tests that run by default. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
@@ -81,6 +86,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `trivial_change, #trivial_change` | A change to a single line that alters no rule. `any_of` `PAC`. |
 | `undo_and_fix` | Detect a mistake after it happens, undo it, and fix it. Code detects it, or a `mini_agent` where that takes judgment. Code makes the fix if only one is right; otherwise the agent does. Inside `NN`, where almost every change can be undone, `undo_and_fix` is the first choice, with a `block_and_retry` added where a block is easy to build. It can't undo what has left `NN` or was deleted for good, so a costlier block can be worth it for that. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
 | `#unstable` | Changes too often for careful review, like a task list. `one_of` `doc_stability`. |
+| `unusual_event` | Code reached a place that it shouldn't, or dropped an error that isn't an ordinary case, and went on without telling its caller. The program logs it with log\_unusual\_event. See [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
 | `user_task` | Something that needs the user: a question, a decision, a review, a concern, or a job only they can do. Not one of Claude Code's own tasks. |
 | `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is cold-read when it changes, so that someone who knows nothing about it understands it. See [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md). |
@@ -121,7 +127,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `hand_merge` | Merging main into a PR branch and settling the conflicts by hand, changing nothing else. |
 | `head_commit` | The newest commit on a branch. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
-| `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
+| `#guard_not_worth_adding` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `root_cause` | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. See [root\_cause](../../../common/docs/root_cause.md). |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each pull request. |
 | `topic_branch` | A branch made from main for one pull request, which can join several tasks. |
@@ -130,13 +136,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `__best_practices` | How to use or do something well, and what to avoid. It can be about anything, such as a tool, skill, API, AI model, subsystem or kind of writing. |
+| `__best_practices` | How to use or do something well, and what to avoid. It can be about anything, such as a tool, skill, API, AI model, subsystem or kind of writing. It is for agents that use or do that thing. How the thing works inside is in an `__HLD`. |
 | `__candidate` | A proposed replacement waiting for approval. |
 | `doc_stability` | How often a doc changes, which decides how carefully it is reviewed. `one_of`: `#stable`, `#unstable`, `#dynamic`, `#one_shot`. Default: `#stable`. |
 | `#dynamic` | Changes constantly, like a log. Not reviewed or kept in Git. `one_of` `doc_stability`. |
 | `__glossary` | A list of terms and their meanings. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
-| `__list` | A list that agents or tools use exactly as written. |
+| `__list` | A list that agents or tools use exactly as written. Read it to use a subsystem. The one exception is a \_risky\_cases\_\_list, which is for whoever changes a subsystem or decides on its tests. |
 | pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
@@ -169,7 +175,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `end_to_end_test` | A test that runs a whole NN tool against the real programs, on test copies of docs and worktrees. Not run by default. |
 | `outside_dependency_test, __outside_dependency_test` | A test that checks whether a real outside program or online service, such as git or Google Docs, still behaves as our code expects. It may call it through one of our tools. A test that checks whether our own tool does its job is an `end_to_end_test`, and one that checks how well a model follows our prompt is an `agent_eval`. Not run by default. |
 | `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
-| `__test_plan` | A document that says how a subsystem is tested, with all of its test cases. |
+| `__test_plan` | A document that says how a subsystem is tested, with all of its test cases. It is for whoever decides on the tests or writes them. [test\_systems\_\_runbook](../../../test_systems/docs/test_systems__runbook.md) says who may not read it. |
 | `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |
 | `test_sandbox` | A closed-off environment that limits what tests can see or change. |
 | `test_suite` | All the tests for one project or subsystem, run together. NN has its own, and so will each project NN builds. |
@@ -193,9 +199,9 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `$no_answer` | The step gave no usable result, because it crashed, an error kept it from starting, or its answer couldn't be used. If a rule or a condition stopped it, use `$blocked`. |
 | `only_user_can_unblock` | A block only the user can clear. The agent adds it to user\_tasks\_\_list (Drive only) as an important item that says who and what is blocked, and does other work until the user answers. `one_of` `block_type`. |
 | `$pass` | The step succeeded. |
-| `block_type` | Ways to block an agent's action before it happens, strictest first. `ordered_one_of`: `hard_block`, `only_user_can_unblock`, `soft_block`, `reminder_block`. Default: `reminder_block`. |
+| `block_type` | Ways to block an agent's action before it happens, strictest first. `ordered_one_of`: `hard_block`, `only_user_can_unblock`, `block_until_agent_complies`, `reminder_block`. Default: `reminder_block`. |
 | `reminder_block` | A block that only reminds: it stops the first try and shows a reminder, then lets the agent try again and stays quiet for a while. `one_of` `block_type`. |
 | `__schema` | A JSON file that defines what valid data looks like. |
-| `soft_block` | A block the agent clears itself, by first doing what the message asks, such as running a check. Trying again isn't enough. `one_of` `block_type`. |
+| `block_until_agent_complies` | A block the agent clears itself, by first doing what the message asks, such as running a check. Trying again isn't enough. `one_of` `block_type`. |
 | `$timed_out` | The step ran out of time. |
 | `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
