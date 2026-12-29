@@ -63,9 +63,8 @@ def read_roster_table(roster: str) -> tuple[dict[str, str], set[str]]:
             areas[agent] = cells[area_column]
             if cells[columns.index(_LIVE_COLUMN)].lower() == "yes":
                 live_agents.add(agent)
-        if areas:
-            return areas, live_agents
-    raise ValueError(f'it has no table of agents with the columns "{_NAME_COLUMN}", "{_AREA_COLUMN_START}..." and "{_LIVE_COLUMN}"')
+        return areas, live_agents
+    raise ValueError(f'it has no table with the columns "{_NAME_COLUMN}", "{_AREA_COLUMN_START}..." and "{_LIVE_COLUMN}"')
 
 
 def find_manager(name: str, areas: dict[str, str]) -> str | None:
