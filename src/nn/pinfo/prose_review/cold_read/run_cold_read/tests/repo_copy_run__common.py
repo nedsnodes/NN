@@ -46,13 +46,15 @@ class CopyRun:
         return {row["reader"]: row for row in self.result["readers"]}
 
 
-def run_on_copy(root, home, *argv, read=None, answers=None):
+def run_on_copy(root, home, *argv, read=None, answers=None, snapshot_meanwhile=None):
     """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding.
 
     In a full read, "second defect_hunt" is the answer of the later of the two defect_hunt calls, if it differs from the first one's.
+    snapshot_meanwhile is the text of a snapshot that another read of DOC9 saves while the readers run.
     """
     calls_file = home / "calls.json"
     case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
+    case["snapshot_meanwhile"] = snapshot_meanwhile
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     done = subprocess.run([sys.executable, "-m", MODULE], input=json.dumps(case), check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert done.stdout and "Traceback" not in done.stderr, f"no result: {done.stderr.splitlines()[-1:]}"
@@ -88,6 +90,8 @@ def main():
         with lock:
             is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
+        if case["snapshot_meanwhile"]:
+            (home / "snapshots" / "DOC9.json").write_text(case["snapshot_meanwhile"], encoding="utf-8")
         findings = case["answers"].get(reader, [])
         if is_second_hunt:
             findings = case["answers"].get("second defect_hunt", findings)
