@@ -2,7 +2,7 @@
 
 NN runs several named agents (Claude Code sessions such as nn-leader, tools_manager, docs_manager, efficiency_manager, maintenance_manager) on two machines, ned-box (Linux) and a Mac. They call tools: Bash, file tools, and NN's own CLIs and MCP tools (nn-gdocs for Google Docs, `uv run python -m nn.SYSTEM.TOOL` for NN tools, gh, git).
 
-Your brief lists one day's failed tool calls, grouped by signature. A signature is `COMMAND | KIND | STABLE ERROR TEXT`, computed by code. Each group has a count, the agents, and up to 3 examples with the call's input and the error's head and tail.
+Your brief lists recent failed tool calls, grouped by signature. A signature is `COMMAND | KIND | STABLE ERROR TEXT`, computed by code. Each group has a count, the agents, and up to 3 examples with the call's input and the error's head and tail.
 
 Your job: find the repeats, meaning the same failure 2 or more times or by 2 or more agents, and suggest for each the smallest change that would prevent it, unless it needs no fix.
 

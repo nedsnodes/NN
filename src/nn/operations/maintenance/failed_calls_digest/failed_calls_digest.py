@@ -11,9 +11,9 @@ it was given, and code recounts every repeat.
 
 A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. It holds a key coarser than the signature
 (build_known_key), so a mistake already judged stays quiet when its wording drifts. One message lists the new repeats, and the transcripts with lines
-that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day it also has what the search for the signs of solved root
-causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its owner, and records with --judged whether one was worth fixing, which
-sets the pace. Each run that searched appends one line to failed-calls-digest.jsonl.
+that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no search
+is due, it has what the search for the signs of solved root causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its owner, and records with --judged whether one was worth fixing, which
+sets the pace. Each run that searched for either appends one line to failed-calls-digest.jsonl.
 """
 
 from __future__ import annotations
@@ -496,9 +496,7 @@ def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry
         problem = f"The search for signs of solved root causes failed: {type(error).__name__}: {error}"
         result["warnings"].append(problem)
         if problem not in message.known:
-            message.add(
-                f"{problem}\nFind out why. Until it works again, each search of the digest tries it.", "report that the search for signs failed", [problem]
-            )
+            message.add(f"{problem}\nFind out why. Until it works again, each hourly run tries it.", "report that the search for signs failed", [problem])
         return
     message.planned.append(f"add this search to {signs.counts_file}")
     if entry:
@@ -524,6 +522,10 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         )
         if text not in known:
             message.add(text, "say that the spending limit is reached", [text])
+    search_signs_if_due(paths, pace, now, dry_run, message, result)  # whatever the pace says, because it asks no model
+    is_logged = is_search or "sign_hits" in result
+    if is_logged:
+        message.planned.append(f"append a run line to {paths.runs_log}")
     if paths.unsent_file.exists():
         unsent = paths.unsent_file.read_text(encoding="utf-8")
         message.add(
@@ -531,7 +533,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         )
     if message.parts:
         result["output_state"] = "posted"
-    elif not is_search:
+    elif not is_logged:
         result["output_state"] = "not_due"
     if dry_run:
         result["planned"] = message.planned
@@ -545,7 +547,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
     if round_result:
         pace.rounds.set_round_result(stamp, round_result, now)
-    if is_search:
+    if is_logged:
         logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
         line = {"time": stamp, **{k: result.get(k) for k in logged}}
         append_json_line(paths.runs_log, line)
@@ -566,7 +568,7 @@ def search_failed_calls(
     result: dict[str, Any],
 ) -> RoundResult | None:
     """Put what the search finds into message and result, and return the round's result, or None if there was nothing to judge."""
-    since = now - timedelta(hours=hours) if hours is not None else min(now - SHORTEST_LOOK_BACK, pace.find_last_run() or now)
+    since = now - timedelta(hours=hours) if hours is not None else min(now - SHORTEST_LOOK_BACK, pace.find_last_search() or now)
     sweep = sweep_transcripts(default_roots(paths.home), math.ceil((now - since) / timedelta(minutes=1)), now, include_failed_calls=True)
     failures = build_failures(sweep["failed_calls"])
     counts = summarize_counts(failures)
@@ -587,8 +589,6 @@ def search_failed_calls(
     if skipped := [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in message.known]:
         planned = f"report {len(skipped)} transcripts with unreadable lines"
         message.add(build_skipped_lines_entry(skipped), planned, [skipped_lines_key(s) for s in skipped])
-    search_signs_if_due(paths, pace, now, dry_run, message, result)
-    message.planned.append(f"append a run line to {paths.runs_log}")
     if not has_repeat:
         return None
     return "open" if new else "empty"
@@ -625,7 +625,7 @@ def run_failed_calls_digest_cli(
             "Group the failed tool calls of the last 24 hours, or since the last run if that is longer, in ned-box and Mac NN transcripts, have a "
             "cheap model name the repeats (the same mistake 2+ times or by 2+ agents) that it hasn't judged in the last 14 days, and send those that "
             "need a fix to maintenance_manager. The message also has the number of transcript lines that couldn't be read in each file and, once a "
-            "day, what the search for signs of solved root causes finds (root_cause_signs). It searches only when its wait is over: 1 hour at "
+            "day, what the search for signs of solved root causes finds (root_cause_signs). It searches the failed calls only when its wait is over: 1 hour at "
             "first, twice as long after each round without a real find, half as long after each round with one. "
             "Exit 0 if there was nothing to send, no search is due, or a round's result was recorded; 1 if something was sent (or, with --dry-run, "
             "would be), or --judged named an unknown round; 2 if it could not search, send or record."
