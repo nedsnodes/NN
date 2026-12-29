@@ -684,6 +684,7 @@ class Command:
         self.install(self.folder)
         self.unanswered_state, self.agents_config = folder / "told.json", folder / "agents.json"
         self.decisions_state, self.notified_state = folder / "decisions.json", folder / "notified_idle.json"
+        self.kept_lists = folder / "folder_docs"
         self.agents_config.write_text(json.dumps({"agents": {name: {} for name in AGENTS}}))
         self.messages: list[str] = []
         self.unreachable: set[str] = set()  # agents that no message reaches
@@ -756,7 +757,7 @@ class Command:
     def run(self, *arguments: str, folder: str = "FOLDER", named: bool = True) -> tuple[int, dict[str, Any]]:
         (self.folder / "calls.log").write_text("")
         self.show_docs(folder)
-        options = ["--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])]
+        options = ["--config", str(self.config), "--kept_lists", str(self.kept_lists), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])]
         code = run_comment_thread_sweep_cli([*arguments, *options], run_message=self.send, now=lambda: self.now)
         captured = self.capsys.readouterr()
         if code == 2:
@@ -765,6 +766,10 @@ class Command:
 
     def calls(self, program: str) -> list[list[str]]:
         return [call[1:] for call in self.all_calls() if call[0] == program]
+
+    def listed(self) -> bool:
+        """Whether the last run asked nn-gdocs which docs are in the folder."""
+        return any("list-folder" in call for call in self.calls("nn-gdocs"))
 
     def all_calls(self) -> list[list[str]]:
         """The calls of both programs in order, each with the program's name first."""
@@ -807,9 +812,35 @@ def test_the_command_closes_a_thread_that_names_an_accepted_suggestion(command: 
 
 
 def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
-    code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE", "--doc", "NOWHERE")
-    assert (code, output["output_state"], command.calls("python")) == (1, "not_found", [])
-    assert "ELSEWHERE" in " ".join(output["reasons"]) and "NOWHERE" in " ".join(output["reasons"])
+    for list_is_kept in (False, True):
+        assert command.kept_lists.exists() is list_is_kept
+        code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE", "--doc", "NOWHERE")
+        assert (code, output["output_state"], command.calls("python")) == (1, "not_found", [])
+        assert "ELSEWHERE" in " ".join(output["reasons"]) and "NOWHERE" in " ".join(output["reasons"])
+        shutil.rmtree(command.kept_lists, ignore_errors=True)
+        command.run("--apply", "--doc", "DOC_2")
+
+
+def test_a_run_on_one_doc_uses_the_kept_list_for_an_hour_and_only_if_it_has_the_doc(command: Command) -> None:
+    def run(*arguments: str, after: float = 0) -> tuple[int, bool]:
+        """The exit code, and whether the run asked which docs are in the folder."""
+        command.now += timedelta(minutes=after)
+        return command.run(*arguments)[0], command.listed()
+
+    one = ("--doc", "DOC_1")
+    assert run(*one) == run(*one) == (0, True)  # a dry run keeps no list
+    assert not command.kept_lists.exists()
+    assert run("--apply", *one) == (0, True)
+    assert (command.kept_lists / "FOLDER.json").exists()
+    assert run("--apply", *one, after=59) == run(*one) == (0, False)
+    assert run() == run("--apply") == (0, True)  # a run on all docs
+    del command.drive.docs["DOC_2"]
+    command.drive.add(doc_id="DOC_3", title="Page 3")
+    assert run("--apply", *one, "--doc", "DOC_3") == (0, True)  # a doc that is newer than the list
+    assert run("--apply", *one, "--doc", "DOC_3", after=59) == (0, False)  # the hour counts from the newer list
+    assert run("--apply", "--doc", "DOC_2") == (1, True)  # moved out of the folder before that list was kept
+    del command.drive.docs["DOC_3"]
+    assert run("--apply", "--doc", "DOC_3", after=61) == (1, True)
 
 
 def test_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command) -> None:
