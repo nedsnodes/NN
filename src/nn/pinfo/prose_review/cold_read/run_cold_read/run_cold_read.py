@@ -66,6 +66,10 @@ On such a machine each report, of a --file too, is also saved in the log of all 
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
 docs that aren't public, so never put them in Git.
 
+A read that saves a snapshot, has a context pack and is run by a named agent in a Claude session also adds a line to cold_read_rounds.jsonl
+beside COLD_READ_SNAPSHOTS_DIR, which counts the agent's reads in a row of a doc that find problems (cold_read_rounds.py). In
+the third one, next begins by naming the root-cause skill.
+
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
 including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
@@ -104,6 +108,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.doc_header__common import is_tag_line
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import ROOT_CAUSE_POINTER, ROUNDS_LOG_NAME, add_cold_read_round
 from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
@@ -179,6 +184,7 @@ class ColdReadTarget:
     title: str
     revision_id: str | None
     doc_id: str | None = None  # the bare ID, when doc is a URL or a title
+    tab_id: str | None = None  # the tab of the Google Doc that text is from
     before_rule: str | None = None  # what stands above a Google Doc's first horizontal rule, as nn-gdocs gave it. text has this part too, but not the rule
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
 
@@ -420,6 +426,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
         doc_id=data.get("document_id"),
+        tab_id=data.get("tab_id"),
         before_rule=data.get("header_before_first_hr") or None,
         suggested=suggested,
     )
@@ -591,6 +598,8 @@ def _run(
         read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else None
     )
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_text_snapshot else None
+    agent, session_id = os.environ.get("NN_AGENT_NAME"), os.environ.get("CLAUDE_CODE_SESSION_ID")
+    rounds_file = snapshots_dir.with_name(ROUNDS_LOG_NAME) if snapshot_file and not args.zero_context and agent and session_id else None
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
@@ -600,6 +609,8 @@ def _run(
             planned.append(f"save a copy of each report in {snapshots_dir.with_name('cold_read_reports')}")
         if snapshot_file:
             planned.append(f"save what was read to {snapshot_file}")
+        if rounds_file:
+            planned.append(f"add a line for this read to {rounds_file}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     def run_reader(reader: str) -> dict:
@@ -667,8 +678,9 @@ def _run(
         "unplaced": unplaced,
         "doc_change_list_file": str(args.doc_change_list_file.resolve()),
     }
+    output_state = "findings_listed" if changes or unplaced else "clean"
+    names_root_cause = False
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
-        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if args.full:
             full_read = build_full_read_fields(cold_read_text_snapshot, session_id)
         else:
@@ -683,6 +695,24 @@ def _run(
         }
         _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
         result["snapshot_file"] = str(snapshot_file)
+        if rounds_file:
+            try:
+                names_root_cause = add_cold_read_round(
+                    rounds_file,
+                    agent=agent,
+                    session_id=session_id,
+                    doc_id=cold_read_text_snapshot["doc_id"],
+                    tab_id=target.tab_id,
+                    title=target.title,
+                    revision_id=target.revision_id,
+                    text=target.text,
+                    found_problems=output_state == "findings_listed",
+                ).root_cause_named
+            except OSError as error:
+                warnings.append(
+                    f"the log of rounds, {rounds_file}, couldn't be read or written: {error.strerror or error}. So this read isn't counted among your reads in a row of this doc. "
+                    "The read itself counts, so don't run it again for this. Tell prose_review_system_manager."
+                )
     # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
     it_counts = "" if reasons else " The read counts, so don't run it again for this."
     if excused_failure:
@@ -706,8 +736,8 @@ def _run(
                 finish += f"If the read led to no fix, FINGERPRINT is {read_fingerprint}, which stands for the text that the readers saw. After fixes, it is what {check} prints then."
             else:
                 finish += f"FINGERPRINT is what {check} prints after your fixes."
-    if not changes and not unplaced:
-        return {**result, "output_state": "clean", "next": finish}
+    if output_state == "clean":
+        return {**result, "output_state": output_state, "next": finish}
     if target.doc:
         apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} doc_change_list_apply {target.doc} --changes {args.doc_change_list_file}`."
     else:
@@ -715,11 +745,12 @@ def _run(
             f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
             "If the file is exported from a Google Doc, change that doc instead."
         )
+    pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
     result["next"] = (
-        "First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"{pointer}First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
         f"ones, and turn clear fixes into replace changes. {apply} {finish}"
     )
-    return {**result, "output_state": "findings_listed"}
+    return {**result, "output_state": output_state}
 
 
 def run_cold_read_cli(
