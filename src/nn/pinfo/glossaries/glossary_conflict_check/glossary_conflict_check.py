@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,7 @@ NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 TRIES = 2
 VERDICTS = ("two_meanings", "same_thing", "contradiction", "easily_confused")
+ENTRY_ID = re.compile(r"\be\d+\b")  # as build_brief writes it
 EXIT_CODES = {"clean": 0, "planned": 0, "conflicts_listed": 1}
 
 JobRunner = Callable[..., dict[str, Any]]
@@ -84,6 +86,13 @@ def build_brief(entries: Sequence[GlossaryEntry], only: Collection[int] | None) 
     return read_prompt_file(PROMPT_FILE, scope=scope, entries="\n".join(shown))
 
 
+def replace_IDs(text: str, entries: Sequence[GlossaryEntry]) -> str:
+    """The text with the first name of an entry in place of its ID, which only the brief explains. If several entries have that name, its place follows."""
+    count = Counter(name for entry in entries for name in set(entry.names))
+    shown = {f"e{e.number}": e.names[0] if count[e.names[0]] == 1 else f"{e.names[0]} ({e.place})" for e in entries}
+    return ENTRY_ID.sub(lambda match: shown.get(match[0], match[0]), text)
+
+
 def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: Collection[int] | None) -> list[Conflict]:
     """The conflicts that the mini-agent lists; raise UnusableAnswerError if one of them hasn't the form that the prompt asks for."""
     answer = record.get("answer")
@@ -106,7 +115,7 @@ def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: 
             raise UnusableAnswerError(f"its conflict {ids} needs a verdict from {', '.join(VERDICTS)}, and a text in what_goes_wrong and fix")
         a, b = by_id[ids[0]], by_id[ids[1]]
         if only is None or not {a.number, b.number}.isdisjoint(only):
-            conflicts.append(Conflict((a, b), item["verdict"], item["what_goes_wrong"], item["fix"]))
+            conflicts.append(Conflict((a, b), item["verdict"], replace_IDs(item["what_goes_wrong"], entries), replace_IDs(item["fix"], entries)))
     return conflicts
 
 
@@ -131,7 +140,7 @@ def find_conflicts(
 
 
 def count_own_terms(entries: Sequence[GlossaryEntry]) -> dict[str, int]:
-    """For each section, how many terms it has that are no #tag, $state or file subtype: from 10, a subsystem gets a glossary of its own (glossaries__AA)."""
+    """For each section, how many terms it has that are no #tag, $state or file subtype: from five, a subsystem gets a glossary of its own (glossaries__AA)."""
     return dict(Counter(entry.place for entry in entries if not entry.names[0].startswith(("#", "$", "__"))))
 
 
