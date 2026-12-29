@@ -124,8 +124,6 @@ class FakeNnGdocs:
             self.body = f"{self.body}\n{text}" if self.replace_appends else text
         elif args[0] == "edit-append":
             self.body += args[args.index("--text") + 1]
-        elif args[0] == "entry-post":
-            self.body += f"\n[2026-12-08 07:00 PST — {args[3]} → {args[5]}] {args[6]}"
         return self._ok(cmd)
 
     @staticmethod
@@ -136,7 +134,7 @@ class FakeNnGdocs:
 def test_the_doc_round_trip_passes_and_replaces_the_body(tmp_path) -> None:
     fake = FakeNnGdocs()
     validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
-    assert "old" not in fake.body and [call[0] for call in fake.calls] == ["read", "edit-replace-all", "edit-append", "entry-post", "read"]
+    assert "old" not in fake.body and [call[0] for call in fake.calls] == ["read", "edit-replace-all", "edit-append", "read"]
     validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S2", fake)
     assert "S1" not in fake.body
 
@@ -146,7 +144,6 @@ def test_the_doc_round_trip_passes_and_replaces_the_body(tmp_path) -> None:
     [
         (FakeNnGdocs(fail_on="edit-append"), OutsideDependencyStepMalfunctioned),
         (FakeNnGdocs(fail_on="read", failure="HTTP 429 rate"), OutsideDependencyStepMalfunctioned),
-        (FakeNnGdocs(fail_on="entry-post", failure="Read timed out"), OutsideDependencyStepMalfunctioned),
         (FakeNnGdocs(fail_on="read", failure="HTTP 404 NOT_FOUND"), OutsideDependencyFailed),
         (FakeNnGdocs(fail_on="edit-replace-all", failure="invalid_grant: token revoked"), OutsideDependencyFailed),
         (FakeNnGdocs(replace_appends=True), OutsideDependencyFailed),
@@ -616,7 +613,7 @@ def test_a_program_that_cant_start_or_is_too_slow(program_folder, name, error) -
         check(run, program_folder)
 
 
-@pytest.mark.parametrize("command", ["edit-replace-all", "edit-append", "entry-post"])
+@pytest.mark.parametrize("command", ["edit-replace-all", "edit-append"])
 def test_a_later_nn_gdocs_command_that_is_too_slow_is_step_malfunctioned(tmp_path, command) -> None:
     fake = FakeNnGdocs()
 

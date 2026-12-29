@@ -21,7 +21,6 @@ from nn_gdocs.doc_body_elements__common import _flatten_tabs, select_tab
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, text_snippet
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
-from nn_gdocs.link_doc_names import SCRATCHPAD_ARCHIVE_TITLE
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
@@ -146,7 +145,7 @@ def _fix_links(client: GoogleDocsClient, titles: dict[str, _Titles], folder: str
         except (RuntimeError, httpx.HTTPError):  # Drive doesn't export a doc with big pictures
             return True
 
-    docs = [file for file in docs_to_search(client, folder) if not file["name"].startswith(SCRATCHPAD_ARCHIVE_TITLE)]
+    docs = docs_to_search(client, folder)
     with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
         to_read = [file for file, needed in zip(docs, pool.map(needs_a_read, docs), strict=True) if needed]
     for file in to_read:

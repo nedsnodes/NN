@@ -22,7 +22,6 @@ from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.doc_header_edit import is_below_paragraphs_only
 from nn_gdocs.doc_header_lines__common import _accepted_lines, _extract_header_elements, _first_horizontal_rule_index, find_header_lines
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links
-from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 100  # with more since the last read of the whole doc, it is read as a whole again
@@ -112,7 +111,7 @@ def count_words_changed(old: str, new: str, *, limit: int) -> int:
 
 
 def _is_exempt(raw: dict[str, Any]) -> bool:
-    if raw.get("documentId") == scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
+    if _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     # Accepted text only: a suggested tag doesn't count until the user accepts it.
     return bool(_EXEMPT_TAG_RE.search(first_tab_header_text(raw))) or "never" in _cold_read_frequencies(raw)

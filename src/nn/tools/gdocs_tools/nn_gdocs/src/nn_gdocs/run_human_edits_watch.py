@@ -1,4 +1,4 @@
-"""Run the nn-gdocs commands watch, human-edits-watch and entry-post."""
+"""Run the nn-gdocs command human-edits-watch."""
 
 from __future__ import annotations
 
@@ -8,64 +8,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.coordination_doc_entries_watch import READ_ERRORS, WatchState, print_first_read_error, watch
-from nn_gdocs.coordination_doc_entries_watch import default_state_file_path as default_watch_state_file_path
-from nn_gdocs.coordination_doc_entry_post import check_recipient_count, normalize_entry_body, normalize_recipients, post_entry, validate_sender
 from nn_gdocs.doc_and_folder_ids__common import extract_doc_and_tab
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
-from nn_gdocs.human_edits_watch import print_first_human_edits_read_error, watch_human_edits
+from nn_gdocs.human_edits_watch import READ_ERRORS, print_first_human_edits_read_error, watch_human_edits
 from nn_gdocs.human_edits_watch_state__common import build_state_snapshot, default_state_file_path
 from nn_gdocs.ignored_accounts__common import resolve_ignored_accounts
-from nn_gdocs.print_cli_result__common import _print_json, _replace_titles_by_ids, _with_output_state
-
-
-def _run_watch(args: argparse.Namespace) -> int:
-    """Run ``watch`` with a fresh client per read, so hour-long OAuth tokens refresh."""
-    if not math.isfinite(args.interval) or args.interval < 0:
-        raise ValueError("--interval must be a finite number of seconds, 0 or more.")
-    if args.max_errors < 1:
-        raise ValueError("--max-errors must be 1 or more.")
-    if args.recipient is not None and not args.recipient.strip():
-        raise ValueError("--to must not be empty.")
-    if args.sender is not None and not args.sender.strip():
-        raise ValueError("--from must not be empty.")
-
-    if args.no_state_file and args.state_file is not None:
-        raise ValueError("Cannot pass both --state-file and --no-state-file.")
-    sender = args.sender.strip() if args.sender is not None else None
-    recipient = args.recipient.strip() if args.recipient is not None else None
-    try:
-        _replace_titles_by_ids(args)
-    except READ_ERRORS as exc:
-        print_first_read_error(exc, sys.stdout)
-        return 1
-    state = None
-    if not args.no_state_file:
-        # The tab a read uses: --tab, else a ?tab= in the URL, so watches on two tabs never share state.
-        doc_id, url_tab = extract_doc_and_tab(args.doc)
-        tab = args.tab or url_tab
-        scope = {"doc": doc_id, "tab": tab, "from": sender, "to": recipient}
-        path = args.state_file or default_watch_state_file_path(doc_id, tab, sender, recipient)
-        state = WatchState(path, scope)
-
-    def read_text() -> str:
-        with GoogleDocsClient(account=args.account) as client:
-            return str(client.read_doc(args.doc, tab_id=args.tab)["text"])
-
-    try:
-        return watch(
-            read_text,
-            sender=sender,
-            recipient=recipient,
-            interval=args.interval,
-            once=args.once,
-            max_errors=args.max_errors,
-            out=sys.stdout,
-            state=state,
-        )
-    except KeyboardInterrupt:
-        return 130
+from nn_gdocs.print_cli_result__common import _print_json, _replace_titles_by_ids
 
 
 def _run_human_edits_watch(args: argparse.Namespace) -> int:
@@ -154,34 +103,6 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
         return 130
 
 
-def _run_entry_post(args: argparse.Namespace) -> int:
-    """Append a dated addressed coordination entry and print one JSON line."""
-    recipients = normalize_recipients(args.recipients)
-    check_recipient_count(recipients, all_must_act=args.all_must_act)
-    sender = validate_sender(args.sender) if args.sender is not None else None
-    if args.text is None or args.text == "-":
-        if args.text is None and sys.stdin.isatty():
-            raise ValueError("Entry body is required: pass TEXT or pipe body on stdin.")
-        raw_body = sys.stdin.read()
-    else:
-        raw_body = args.text
-    body = normalize_entry_body(raw_body)
-    _replace_titles_by_ids(args)
-    with GoogleDocsClient(account=args.account) as client:
-        result = post_entry(
-            client,
-            args.doc,
-            recipients=recipients,
-            body=body,
-            sender=sender,
-            tab_id=args.tab,
-            dry_run=args.dry_run,
-            all_must_act=args.all_must_act,
-        )
-    _print_json(_with_output_state(result), compact=True)
-    return 0
-
-
 if __name__ == "__main__":
-    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs human-edits-watch --help\n")
     sys.exit(2)

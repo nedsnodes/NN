@@ -91,11 +91,6 @@ class JailError(Exception):
     """The jail isn't closed, or the agent has more tools than it should."""
 
 
-def scratchpad_id() -> str:
-    """The real ID, because the user's CLAUDE.md gives it to the agent; the stand-in answers for it."""
-    return json.loads(Path(HOME, ".config/nn-agents/nn-agents.json").read_text(encoding="utf-8"))["scratchpad_id"]
-
-
 def make_relay_folder(run: Path) -> None:
     """A short path, because a Unix socket's may have at most 107 bytes."""
     folder = tempfile.mkdtemp(prefix="nn-relay-")
@@ -288,7 +283,7 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
         run / "home/.gitconfig",
         f"[user]\n\tname = {agent}\n\temail = {agent}@example.invalid\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n",
     )
-    write(run / "state/case.json", json.dumps({"case": case, "scratchpad_id": scratchpad_id()}))
+    write(run / "state/case.json", json.dumps({"case": case}))
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(run / "origin")], check=True)
     steps = ["set -e", f"cd {HOME}/setup/main", "git init -q -b main", "git remote add origin /srv/git/nedsnodes/NN.git"]
     if case.startswith("M"):
@@ -377,7 +372,7 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "doc_version_read",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)
-    for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
+    for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", *commands):
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
     try:
