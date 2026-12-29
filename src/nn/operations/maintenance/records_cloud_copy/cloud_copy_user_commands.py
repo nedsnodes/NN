@@ -35,7 +35,7 @@ OLDEST_AGE_VERSION = (1, 3)
 TRIES = 5
 NEW_KEY_CHECKS = 4  # Backblaze can need a moment until it knows a new key
 NEW_KEY_WAIT_S = 10
-KEY_REFUSED = ("bad_auth_token", "unable to authorize account", "unauthorized")
+KEY_REFUSED = ("bad_auth_token", "(unauthorized)")  # not "unable to authorize account", which b2 also says without a network
 
 
 class UserTerminal:

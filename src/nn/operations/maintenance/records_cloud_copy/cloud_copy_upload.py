@@ -131,11 +131,10 @@ class CloudCopyUpload:
             ]
         if any("; the job now uploads it again" in text for text in texts):
             lines += [
-                "About a file that the job uploads again: the copy needs nothing from you.",
-                "- If it was hidden, that is all.",
+                "About a file that the job uploads again:",
                 (
-                    "- If it is gone or has changed, ask nn-leader whether the user did that at Backblaze, because the job's key can't. If not, tell "
-                    "identity_and_security_manager at once."
+                    "- If it is gone or has changed, ask nn-leader whether the user did that at Backblaze, because the job's key can't. "
+                    "If not, tell identity_and_security_manager at once."
                 ),
             ]
         lines.append(f"The job runs again tomorrow at 05:00. To run it sooner, ask nn-leader to run this on the Mac, in ~/NN: {COMMAND} upload")
