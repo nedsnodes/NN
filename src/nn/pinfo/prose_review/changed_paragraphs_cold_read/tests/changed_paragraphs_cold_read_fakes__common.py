@@ -11,11 +11,12 @@ from pathlib import Path
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, REPO, live_glossary, nn_gdocs_result
 
-STATES = {0: "clean", 1: "findings_listed", 2: "error"}
+STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "new_names"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
 NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
+PAGE_READER = "changed-paragraphs-page"
 KNOWN_NAMES = "my_big_lion, __init__, zebra_edit, walrus_manager and walrus_glossary"  # those in the texts of the tests that aren't about new names
 NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 
@@ -91,8 +92,9 @@ class Ran:
     code: int
     result: dict
     err: str
-    calls: list[str]  # the brief of each start of a reader, without the name reader
+    calls: list[str]  # the brief of each start of a reader, without the name reader and the page reader
     name_calls: list[str]  # the brief of each start of the name reader
+    page_calls: list[str]  # what the page reader gets at each start, with its context
     logs: list[dict]  # those that this run wrote
 
     def __getitem__(self, field):
@@ -122,8 +124,8 @@ def no_name_reader(brief, start):
 
 
 class Tool:
-    """answer(brief, start) is what the fake reader gives, and name_answer what the name reader gives. start is 1 at the first start with a brief, and 2
-    at the second. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
+    """answer(brief, start) is what the fake reader gives, name_answer what the name reader gives, and page_answer what the page reader gives. start is 1
+    at the first start with a brief, and 2 at the second. doc is the Google Doc that --doc reads, by its ID, DOC9. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
 
     def __init__(self, folder: Path, capsys, repo: Path | None):
         self.folder, self.capsys, self.repo = folder, capsys, repo
@@ -132,6 +134,9 @@ class Tool:
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
         self.name_answer: Callable[[str, int], dict] = no_name_reader
+        self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
+        self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
+        self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
         self.git_failure: Exception | subprocess.CompletedProcess | None = None  # what each git call raises or returns, in place of the real git's result
         self.runner_calls: list[list[str]] = []
@@ -139,6 +144,8 @@ class Tool:
         self.contexts: list[str] = []
         self.name_calls: list[str] = []
         self.name_contexts: list[str] = []
+        self.page_calls: list[str] = []
+        self.page_contexts: list[str] = []
         self.running = self.most_running = 0
         self.lock = threading.Lock()
 
@@ -150,14 +157,21 @@ class Tool:
                 return nn_gdocs_result(cmd, self.git_failure)
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
+        if cmd[3:] == ["check_cold_read", "DOC9", "--with_text"]:
+            return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
+        if cmd[3:] == ["read", "DOC9", "--link_addresses"]:
+            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": self.doc["text"], "owner": None})
         assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
         glossary = live_glossary()
         glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
         return nn_gdocs_result(cmd, self.glossary_failure or glossary)
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
-        names = setup.kind == NAME_READER
-        calls, contexts = (self.name_calls, self.name_contexts) if names else (self.calls, self.contexts)
+        by_kind = {
+            NAME_READER: (self.name_calls, self.name_contexts, self.name_answer),
+            PAGE_READER: (self.page_calls, self.page_contexts, self.page_answer),
+        }
+        calls, contexts, answer = by_kind.get(setup.kind, (self.calls, self.contexts, self.answer))
         with self.lock:
             calls.append(brief)
             contexts.append(pack.text)
@@ -165,7 +179,7 @@ class Tool:
             self.running += 1
             self.most_running = max(self.most_running, self.running)
         try:
-            return (self.name_answer if names else self.answer)(brief, start)
+            return answer(brief, start)
         finally:
             with self.lock:
                 self.running -= 1
@@ -180,8 +194,12 @@ class Tool:
             argv += ["--old_file", "-" if on_stdin else self.write("old.md", old)]
         return self.start(*argv, *options, stdin=old if on_stdin else "")
 
+    def run_doc(self, *options):
+        return self.start("--doc", "DOC9", *options)
+
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
+        self.page_calls, self.page_contexts = [], []
         before = self.log_files()
         outside = {"home": self.home, "runner": self.runner, "job_runner": self.job_runner} | ({"repo": self.repo} if self.repo else {})
         code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), **outside)
@@ -190,11 +208,12 @@ class Tool:
         result = json.loads(shown.out)
         assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or self.git_failure is not None), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
-        assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
-        if code == 2:
+        assert result["output_state"] in STATES[code] and ("reasons" in result) == (code == 2 or result["output_state"] == "whole_read_due"), result
+        if "reasons" in result:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
-        return Ran(code, result, shown.err, self.calls, self.name_calls, logs)
+        page_calls = [context + brief for context, brief in zip(self.page_contexts, self.page_calls, strict=True)]
+        return Ran(code, result, shown.err, self.calls, self.name_calls, page_calls, logs)
 
     def run_changes(self, paragraphs, changed, *options):
         """The paragraphs stand in NEW. In OLD, the changed ones, given by number, had other words."""

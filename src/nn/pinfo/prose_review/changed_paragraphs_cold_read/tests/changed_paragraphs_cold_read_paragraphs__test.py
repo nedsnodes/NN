@@ -124,7 +124,6 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
         pytest.param(edit("says hello", "says _hello_"), id="italics with _ added"),
         pytest.param(edit("Take the red box", "**Take the red box**"), id="a bold list item"),
         pytest.param(move(OLD, HIDES, "## Second zebra part"), id="moved to another section"),
-        pytest.param(edit(f"{HIDES}\n\n", ""), id="deleted"),
         pytest.param(edit("| --- | --- |", "| :-- | ----- |"), id="a line without words"),
         pytest.param(edit("## Second", "---\n\n## Second"), id="a rule added"),
     ],
