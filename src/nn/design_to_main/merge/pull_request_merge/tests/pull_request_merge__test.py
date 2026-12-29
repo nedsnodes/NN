@@ -471,6 +471,21 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     assert any("no approval from nn-review1[bot]" in b for b in find_reasons(pr(), [impostor], [check()]))
 
 
+@pytest.mark.parametrize(
+    ("app_reviews", "is_new_review_needed"),
+    [
+        ([], True),
+        ([review(BOT, "COMMENTED")], True),
+        ([review(BOT, "APPROVED", commit="b" * 40)], True),
+        ([review(BOT, "CHANGES_REQUESTED", commit="b" * 40)], True),
+        ([review(BOT, "CHANGES_REQUESTED")], False),  # no reviewer reviews a commit twice, so the command would do nothing
+    ],
+)
+def test_a_missing_review_app_approval_names_the_head_and_the_command_for_a_review_only_if_the_head_has_none(app_reviews, is_new_review_needed):
+    reasons = [reason for reason in find_reasons(pr(), [SECOND_APPROVAL, *app_reviews], [check()]) if BOT in reason and HEAD[:7] in reason]
+    assert reasons and any("nn-merge-gate run_reviews 7" in reason for reason in reasons) == is_new_review_needed, reasons
+
+
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     reviews = [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit="b" * 40, at="2026-12-08T09:00:00Z")]
     assert any(f"{BOT} requested changes" in b for b in find_reasons(pr(), reviews, [check()]))
