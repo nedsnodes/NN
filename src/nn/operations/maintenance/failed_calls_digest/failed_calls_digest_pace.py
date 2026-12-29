@@ -61,12 +61,15 @@ class DigestPace:
         self.runs: list[dict[str, Any]] = [json.loads(line) for line in text.split("\n") if line]
         self.rounds = ReviewedItems(paths.rounds_file)
 
-    def find_last_run(self) -> datetime | None:
-        return datetime.fromisoformat(self.runs[-1]["time"]) if self.runs else None
+    def find_last_search(self) -> datetime | None:
+        """The last run that read the failed calls. One that only searched for signs has no window."""
+        return self._find_last_time("window")
 
     def find_last_signs_search(self) -> datetime | None:
-        times = [run["time"] for run in self.runs if run.get("sign_hits") is not None]
-        return datetime.fromisoformat(times[-1]) if times else None
+        return self._find_last_time("sign_hits")
+
+    def _find_last_time(self, field_name: str) -> datetime | None:
+        return next((datetime.fromisoformat(run["time"]) for run in reversed(self.runs) if run.get(field_name) is not None), None)
 
     def find_last_round(self) -> datetime | None:
         return max((past.ended_at for past in self.rounds.rounds.values()), default=None)

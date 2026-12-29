@@ -173,9 +173,9 @@ class Check:
         """Its pace changes, so what counts is how long ago it should have searched."""
         log = DigestPaths(self.paths.home).runs_log
         pace = DigestPace(DigestPaths(self.paths.home))
-        last = pace.find_last_run()
+        last = pace.find_last_search()
         if last is None:
-            yield Problem("failed-calls digest", f"No run of the failed-calls digest was found ({log}).")
+            yield Problem("failed-calls digest", f"No search of the failed-calls digest was found ({log}).")
             return
         due = max(filter(None, (last, pace.find_next_search())))
         if self.now - due > LATE_DIGEST:
