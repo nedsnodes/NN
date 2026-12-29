@@ -5,7 +5,7 @@ and the new session's first prompt tells it to read that file (named_agent_sessi
 
 read_session_dialog reads the whole dialog, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
 SendMessage texts. Queued messages that the old session never read come last. It leaves out tool calls and results,
-thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts.
+thinking, subagents, task notifications, skill texts, compaction summaries, launch prompts and other lines that a program typed.
 
 The file holds only the talk between the user and the agent (keep_user_talk), because the messages between agents distract the new session from what
 the user wants, and the old session's handoff note says what is still open with other agents. If it left a note and there is no such
@@ -27,12 +27,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.prompt_file__common import read_prompt_file
-from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
+from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPORT_OPENING
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
-LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
@@ -100,7 +98,7 @@ def read_typed_text(text: str) -> str:
     return "" if not IMAGE_MARKER_PATTERN.sub("", typed).strip() or BARE_SLASH_COMMAND_PATTERN.fullmatch(typed) else typed
 
 
-def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, agent_turn: int = 0, *, is_human: bool = False) -> Turn | None:
+def read_incoming_turn(text: str, timestamp: str, agent_turn: int = 0, *, is_human: bool = False) -> Turn | None:
     """The turn for text that reached the session from outside: the user's or another agent's; None for text that a program wrote.
 
     is_human: Claude Code recorded that the user typed it, so text they pasted from a program or an agent stays theirs.
@@ -112,7 +110,7 @@ def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, agent_
     if text.startswith(("<command-name>", "<command-message>")):
         name, arguments = SLASH_COMMAND_PATTERN.search(text), SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
         text = f"{name.group(1).strip() if name else ''} {arguments.group(1).strip() if arguments else ''}".strip()
-    if not text or text.endswith(launch_provenance) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
+    if not text or PROGRAM_TEXT_ENDING.search(text) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
         return None
     return Turn("USER", text, timestamp, agent_turn)
 
@@ -126,7 +124,6 @@ def read_sent_time(record: dict[str, Any]) -> str:
 
 def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
-    launch_provenance = read_prompt_file(LAUNCH_PROVENANCE_PROMPT_FILE)
     peer_names: dict[str, str] = {}  # a reply goes to the sender's address, so this turns it back into a name
     queued_since_user_turn: list[Turn] = []  # the user's messages whose next USER turn is still to come
     agent_turn, stopped = 0, True  # stopped: the agent's turn is over, so what comes in next starts another
@@ -151,7 +148,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
                     dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
                 is_enqueued = record.get("operation") == "enqueue"
-                turn = read_incoming_turn(join_text(record.get("content")), timestamp, launch_provenance) if is_enqueued else None
+                turn = read_incoming_turn(join_text(record.get("content")), timestamp) if is_enqueued else None
                 if turn:
                     dialog.unread.append(turn)
                     queued_since_user_turn += [turn] if turn.speaker == "USER" else []
@@ -171,7 +168,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 agent_turn, stopped = agent_turn + 1, False
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
-            turn = read_incoming_turn(text, timestamp, launch_provenance, agent_turn, is_human=origin.get("kind") == "human")
+            turn = read_incoming_turn(text, timestamp, agent_turn, is_human=origin.get("kind") == "human")
             if origin.get("kind") == "peer" and origin.get("name"):  # also from a subagent's report, which is no turn
                 peer_names[str(origin.get("from"))] = str(origin["name"])
             if turn:

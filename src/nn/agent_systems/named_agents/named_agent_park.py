@@ -18,6 +18,7 @@ reports a failed park).
 
 A park then keeps the session open until it has been quiet for NAMED_AGENT_PARK_QUIET_WAIT_S, because the next message
 often comes within minutes and would cost a new start. After a message from the user it waits NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
+  - While the usage limit has NAME stopped in the middle of its work, no quiet time counts.
   - While it waits, the helper's session is called NAME-quiet-park, and messages reach NAME as usual. A new turn in NAME
     doesn't cancel the park: the helper waits for it to end, and for a background command that it left running, and then
     starts the quiet wait again. named_agent_context_handoff_hook tells NAME at each prompt that the park goes on.
@@ -98,7 +99,7 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
 )
 from nn.agent_systems.named_agents.named_agent_session_dialog import Turn, read_session_dialog
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_open_pull_requests
-from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
+from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, find_usage_limit_line, write_parked_session_record
 from nn.agent_systems.named_agents.named_agent_start import start_named_agent
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
     NamedAgentAlreadyRunningError,
@@ -352,9 +353,9 @@ def wait_until_ready_to_close(
 
     def is_quiet() -> bool:
         status = read_session_status(name, paths)
-        if status == SESSION_BACKGROUND_COMMAND_STATUS:
-            return ignores_background_command or not had_new_turn
-        return status not in SESSION_BUSY_STATUSES
+        if status in SESSION_BUSY_STATUSES or (status == SESSION_BACKGROUND_COMMAND_STATUS and had_new_turn and not ignores_background_command):
+            return False
+        return not is_stopped_by_usage_limit(name, paths)
 
     def stays_quiet(seconds: int) -> bool:
         for _ in range(seconds):
@@ -426,6 +427,14 @@ def choose_quiet_wait_s(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths
     earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
     user_wrote = any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
     return NAMED_AGENT_PARK_USER_QUIET_WAIT_S if user_wrote else quiet_wait_s
+
+
+def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths) -> bool:
+    """Whether NAME is in the middle of its work, until named_agents_reconnect_and_continue tells it to go on."""
+    try:
+        return find_usage_limit_line(find_running_session_transcript(name, paths)) is not None
+    except (OSError, ValueError, KeyError, TypeError):  # choose_quiet_wait_s logs a transcript that can't be read
+        return False
 
 
 def was_sent_since(turn: Turn, earliest_ts: float) -> bool:
