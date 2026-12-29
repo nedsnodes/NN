@@ -73,7 +73,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
-from nn.agent_systems.named_agents.named_agent_advisor_trial import build_advisor_trial_record, read_is_advisor_trial_on
+from nn.agent_systems.named_agents.named_agent_advisor_trial import find_advisor_trial_half, read_is_advisor_trial_on
 from nn.agent_systems.named_agents.named_agent_github_app import NamedAgentGitHubAppError, named_agent_github_app_role, prepare_named_agent_github_app
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
@@ -250,15 +250,14 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
     try:
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
-        instructions, config = paths.instructions(name), paths.nn_agents_config
-        advisor_trial = {} if session.is_resume else build_advisor_trial_record(name, session.session_id, config, instructions)
+        half = None if session.is_resume else find_advisor_trial_half(name, session.session_id, paths.nn_agents_config, paths.instructions(name))
         add_session_list_line(
             paths.session_list(name),
             "start",
             session_id=session.session_id,
             resumed=session.is_resume,
             previous_session_id=previous_session_id,
-            **advisor_trial,
+            **({"advisor_trial_half": half} if half else {}),
         )
     except OSError as error:
         warning = (
