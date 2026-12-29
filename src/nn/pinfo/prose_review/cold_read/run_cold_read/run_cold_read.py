@@ -652,8 +652,8 @@ def _run(
         else ""
     )
     result["next"] = (
-        f"{pointer}First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
-        f"ones, and turn clear fixes into replace changes. {about_repeated}{apply} {finish}"
+        f"{pointer}First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop only "
+        f"those that it lets you drop, and turn clear fixes into replace changes. {about_repeated}{apply} {finish}"
     )
     return {**result, "output_state": output_state}
 
