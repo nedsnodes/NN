@@ -1,6 +1,10 @@
 Owner: meta_tools_manager
 
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md)
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md)
+
+Read to use: [meta\_tools\_\_AA](../meta_tools__AA.md)
+
+Read to change: [meta\_tools\_\_HLD](./meta_tools__HLD.md)
 
 ---
 

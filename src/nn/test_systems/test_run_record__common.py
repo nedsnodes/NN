@@ -1,7 +1,7 @@
 """Record an end_to_end_test or outside_dependency_test run and alert TEST_ALERT_RECIPIENT on failure (test_systems__contract, section 4).
 
 Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl.
-On fail, no_answer or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
+On fail, step_malfunctioned or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
 when the message fails) and sends TEST_ALERT_RECIPIENT one message.
 """
 
@@ -15,10 +15,10 @@ from pathlib import Path
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 
 TEST_ALERT_RECIPIENT = "maintenance_manager"  # it passes each failure to the agent who can fix it
-TEST_ALERT_STATES = ("fail", "no_answer", "error")
+TEST_ALERT_STATES = ("fail", "step_malfunctioned", "error")
 TEST_ALERT_KINDS = {
     "fail": "FAILED",
-    "no_answer": "could not reach a verdict (no_answer: something outside NN was unavailable, so this is not a code regression)",
+    "step_malfunctioned": "could not reach a verdict (step_malfunctioned: something outside NN was unavailable, so this is not a code regression)",
     "error": "could not run (error: its inputs or setup on ned-box are broken)",
 }
 
@@ -30,7 +30,7 @@ def recorded_results_file(results_folder: Path, suite: str) -> Path:
 
 
 def write_test_result(output: dict, results_folder: Path, suite: str) -> Path | None:
-    """Append the results line; on fail, no_answer or error, write and return an alert file."""
+    """Append the results line; on fail, step_malfunctioned or error, write and return an alert file."""
     results_folder.mkdir(parents=True, exist_ok=True)
     with recorded_results_file(results_folder, suite).open("a", encoding="utf-8") as results:
         results.write(json.dumps(output) + "\n")

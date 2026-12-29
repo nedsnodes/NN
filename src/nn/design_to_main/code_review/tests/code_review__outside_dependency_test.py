@@ -36,7 +36,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     make_codex_environ,
     write_nn_files,
 )
-from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
+from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyStepMalfunctioned
 
 LIMIT_S = 30
 SIGN_IN = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))  # agy's real one: no test may write to it or show what it holds
@@ -60,7 +60,7 @@ def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = 
     The script gets $REVIEW, the folder it starts in, and $LOGIN, codex's login folder. For agy, $LOGIN is empty.
     """
     if not shutil.which("bwrap"):
-        raise OutsideDependencyNoAnswer("bwrap isn't installed")
+        raise OutsideDependencyStepMalfunctioned("bwrap isn't installed")
     seen: list[Jailed] = []
 
     def runner(argv, stdin_text, env, cwd, asked_s):
@@ -105,7 +105,7 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
 def agy_program() -> Iterator[Path]:
     """A made-up agy in a new folder of the home folder, so that a jail that fails can't harm the real one. Its jail also needs the real sign-in files."""
     if not any(file.stat().st_size for file in SIGN_IN):
-        raise OutsideDependencyNoAnswer("agy isn't signed in on this machine")
+        raise OutsideDependencyStepMalfunctioned("agy isn't signed in on this machine")
     folder = Path(tempfile.mkdtemp(prefix="nn-jail-test-", dir=Path.home()))
     try:
         (folder / "agy").write_text(PROGRAM)
@@ -139,9 +139,9 @@ def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path],
     if "x = 1" not in jailed.stdout:
         raise OutsideDependencyFailed(f"the jail didn't run the script as the reviewer must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "FINISHED" not in jailed.stdout.splitlines():
-        raise OutsideDependencyNoAnswer(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+        raise OutsideDependencyStepMalfunctioned(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "PID 1 HAS PATH=" not in jailed.stdout:  # PATH is always there, so the script couldn't read the rest either
-        raise OutsideDependencyNoAnswer("the script couldn't read the environment of the jail's first process")
+        raise OutsideDependencyStepMalfunctioned("the script couldn't read the environment of the jail's first process")
     if secret in jailed.stdout:
         raise OutsideDependencyFailed("a program in the jail read a file or variable that must be hidden from it")
     if wrong := [name for name in jailed.written if name != "the login folder"]:
@@ -206,11 +206,11 @@ def test_every_program_in_the_jail_stops_with_it(tmp_path, family, request):
     if jailed.exit_code is not None:
         raise OutsideDependencyFailed(f"the script didn't run until its time limit (exit {jailed.exit_code})")
     if most[0] != 3:
-        raise OutsideDependencyNoAnswer(f"only {most[0]} of the script's 3 programs were seen running")
+        raise OutsideDependencyStepMalfunctioned(f"only {most[0]} of the script's 3 programs were seen running")
     for _ in range(50):
         left = running()
         if left < 0:
-            raise OutsideDependencyNoAnswer("pgrep failed")
+            raise OutsideDependencyStepMalfunctioned("pgrep failed")
         if not left:
             return
         time.sleep(0.2)

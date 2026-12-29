@@ -2,7 +2,7 @@ Owner: external\_benchmarks\_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Related: [benchmark\_systems\_\_AA](../benchmark_systems/benchmark_systems__AA.md) · [external\_projects\_\_AA](../external_projects/external_projects__AA.md)
+Read to use: [benchmark\_systems\_\_AA](../benchmark_systems/benchmark_systems__AA.md) · [external\_projects\_\_AA](../external_projects/external_projects__AA.md)
 
 ---
 

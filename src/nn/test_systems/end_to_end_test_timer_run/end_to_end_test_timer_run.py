@@ -14,7 +14,7 @@ picks the SHA and keeps its own state in ~/.local/state/nn-tests/end_to_end_test
 
 Output is one JSON object on stdout. output_state: "not_due" (nothing to do), "due" (--dry-run only: a suite
 would run), "passed" (the suite ran and passed),
-"not_passed" (it ran and reported fail, no_answer or error; the suite has already alerted where it should)
+"not_passed" (it ran and reported fail, step_malfunctioned or error; the suite has already alerted where it should)
 or "error" (this job couldn't decide: git, its state file, or the suite's output). A suite that reports busy (another
 run holds its lock) ran nothing: the job records nothing and the next tick tries again. Exit 0 for not_due, due and
 passed, 1 for not_passed, 2 for error. --dry-run fetches and reports what it would run, and runs nothing.
