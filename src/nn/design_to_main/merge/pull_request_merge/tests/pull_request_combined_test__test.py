@@ -25,6 +25,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test
 )
 
 AFFECTED = "uv run python -m nn.test_systems.affected_tests_run"
+COULD_NOT_TELL = f"{AFFECTED} --fake-exit=2"
 COMMANDS = json.loads(node.COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8"))
 
 
@@ -44,6 +45,7 @@ def test_the_repos_own_commands_run_without_the_callers_token(origin, monkeypatc
 def test_tests_that_could_not_run_are_not_reported_as_failed(origin):
     result = run(origin, FakeMachine(origin, returncode=1))
     assert result.output_state == "not_run" and "didn't run" in result.reasons[0] and "sudo: a password is required" in result.reasons[0]
+    assert "design_to_main_manager" in " ".join(result.reasons)  # whom to tell if it happens again
 
 
 def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
@@ -62,7 +64,7 @@ def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
 
 def test_a_repo_without_a_list_does_not_run(origin):
     unknown = run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other")
-    assert unknown.output_state == "not_run" and unknown.reasons
+    assert_blames_the_list(unknown)
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -178,9 +180,30 @@ def test_a_list_without_tests_at_the_top_of_the_repo_does_not_run(origin, tmp_pa
 
 
 @needs_timeout
-def test_a_list_that_is_not_json_does_not_run(origin, tmp_path):
-    result = run_with_list(origin, StandInMachine(origin, tmp_path), "{not json")
-    assert result.output_state == "not_run" and result.reasons
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "[]",
+        json.dumps({"nedsnodes/other": {"sync": [], "commands": [["", PYTEST]]}}),
+        json.dumps({REPO: [["", PYTEST]]}),
+        json.dumps({REPO: {"commands": [["", PYTEST]]}}),
+        entry([["", PYTEST]], sync=None),
+        entry(None),
+        # Beside a good command, so that only the bad one can stop the test. "ab" could pass for a pair.
+        *(entry([["", PYTEST], bad]) for bad in (5, "ab", ["true"], ["", "true", "more"], ["", 5], [5, "true"])),
+        entry([["", PYTEST]], sync=[["", 5]]),
+    ],
+)
+def test_a_list_that_is_not_json_or_has_the_wrong_shape_does_not_run(origin, tmp_path, text):
+    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), text))
+
+
+@needs_timeout
+def test_other_keys_and_other_repos_in_the_list_are_ignored(origin, tmp_path):
+    text = json.dumps({REPO: {"sync": [], "commands": [["", PYTEST]], "note": 5}, "nedsnodes/other": 5})
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
+    assert result.output_state == "passed", result.reasons
 
 
 def without_command(result, command):
@@ -368,19 +391,22 @@ def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(or
 
 @needs_timeout
 @pytest.mark.parametrize(
-    ("other", "expected"),
-    [("true", "not_run"), ("echo it broke; exit 1", "failed")],
+    ("others", "expected", "named"),
+    [
+        (["true"], "not_run", ["test_systems_manager"]),  # whom to tell that the tests are too slow
+        ([COULD_NOT_TELL], "not_run", ["the-end-of-uv"]),
+        ([COULD_NOT_TELL, "echo it broke; exit 1"], "failed", [COULD_NOT_TELL, "the-end-of-uv", "echo it broke; exit 1"]),
+    ],
 )
-def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(origin, tmp_path, other, expected):
+def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(origin, tmp_path, others, expected, named):
     started = time.monotonic()
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", "exec sleep 60"], ["", other]], limit_s=SHORT_LIMIT_S)
+    result = run_own(origin, tmp_path, [["", command] for command in (PYTEST, "exec sleep 60", *others)], limit_s=SHORT_LIMIT_S)
     assert time.monotonic() - started < SHORT_LIMIT_S
     assert result.output_state == expected, result.reasons
-    if expected == "not_run":
-        reasons = " ".join(result.reasons)
-        assert "exec sleep 60" in reasons and "test_systems_manager" in reasons  # whom to tell that the tests are too slow
-    else:
-        assert "it broke" in without_command(result, other)
+    reasons = " ".join(result.reasons)
+    assert all(text in reasons for text in ("exec sleep 60", *named)), reasons
+    if expected == "failed":
+        assert "it broke" in without_command(result, "echo it broke; exit 1")
 
 
 @needs_timeout

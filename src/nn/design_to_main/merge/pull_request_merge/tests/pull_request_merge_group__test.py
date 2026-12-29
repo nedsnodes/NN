@@ -278,6 +278,7 @@ def test_a_group_that_does_not_pass_merges_nothing_and_the_pr_is_tested_alone(mo
     assert "why the group" not in " ".join(result.warnings)
     assert gh.merged == ([7] if alone == "passed" else [])
     assert (result.group, result.group_state) == ([7, 8, 9], group_state)
+    assert [line["group_reasons"] for line in read_log(state)] == [["why the group did not pass"]]
     assert len(limits) == 1 and 475 <= limits[0] <= 480 and result.test_s >= 0.35 and result.test_s == round(result.test_s, 1)
     assert [read_note(state, number)["state"] for number in (8, 9)] == ["alone", "alone"]
 
@@ -299,6 +300,7 @@ def test_a_group_with_a_pr_that_changed_while_it_was_tested_is_not_merged(monkey
     result = merge(gh)
     assert result.output_state == "merged" and gh.merged == [7] and len(combined_tests["calls"]) == 1
     assert (result.group, result.group_state) == ([7, 8, 9], "member_not_ready")
+    assert [line["group_reasons"] for line in read_log(state)] == [[]]
     assert read_note(state, 9)["state"] == "alone"
 
 
@@ -836,6 +838,7 @@ def test_each_real_run_of_a_ready_pr_leaves_one_log_line_and_no_note(combined_te
     assert [line["output_state"] for line in lines] == [result.output_state for result in results] == ["merged", "blocked", "error"]
     for line, result in zip(lines, results, strict=True):
         assert all(line[name] == getattr(result, name) for name in ("repo", "number", "group", "group_state", "wait_s", "test_s"))
+        assert line["group_reasons"] == []  # also after a failed test of the PR alone
         assert datetime.fromisoformat(line["time"]).utcoffset() == timedelta(0)
     assert not note_of(state, 7).exists() and not note_of(state, 6).exists()
 
