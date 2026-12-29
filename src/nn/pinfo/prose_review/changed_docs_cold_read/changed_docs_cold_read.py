@@ -2,9 +2,9 @@
 
 Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--dry_run]
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_quick [--count_only]
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_taken DOC_ID --taken N --real_faults N
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read taken_report [--days N]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_changed_paragraphs_cold_reads [--count_only]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_findings_taken DOC_ID --taken N --real_faults N
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read findings_taken_report [--days N]
 
 An owner should have a doc cold-read right after changing it. For fast reads, this job is the backstop. A doc is due for one if nn-gdocs
 check_cold_read says that more than 100 of its words changed since its last cold read as a whole, or that it never had one. run reads a doc that was
@@ -21,13 +21,13 @@ changed_docs_cold_read_left_out.json names the docs that it never reads. It also
 folders temp and archived, tests' docs, and each doc whose owner hasn't recorded yet what they took of its last findings.
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read, or for a full read since the last
-full one, and none on its header (both except from writing_guide, which looks at the page as a whole, and except "Bad name" findings, because
-pinfo_manager's list gets old names too), and none that say a link is missing, because readers see a doc's text without its links. After the fixes the owner runs record_taken. If it
+full one, and none on its header (both except from writing_guide_checker, which looks at the page as a whole, and except "Bad name" findings, because
+pinfo_manager's list gets old names too), and none that say a link is missing, because readers see a doc's text without its links. After the fixes the owner runs record_findings_taken. If it
 took any, that also makes the doc's text as it is then the text that later changes are counted from, so that the fixes don't make the doc due
-again. After a full read it also records the read in Drive. If there was nothing to send, run does that. record_taken also works while a run
+again. After a full read it also records the read in Drive. If there was nothing to send, run does that. record_findings_taken also works while a run
 is going: each of them holds the lock on the records only while it changes them (Outside.change_records).
 
-run_quick has a timer of its own, which starts it every 15 minutes. It is in changed_docs_quick_reads.py.
+run_changed_paragraphs_cold_reads has a timer of its own, which starts it every 15 minutes. It is in run_changed_paragraphs_cold_reads.py.
 """
 
 from __future__ import annotations
@@ -70,12 +70,12 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     save_findings,
     send_notices,
 )
-from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_quick_reads import (
+from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_reads import (
     COUNT_LOG,
     DOC_FAILURES_TO_REPORT,
-    MAX_QUICK_READS,
-    count_quick_reads,
-    run_quick,
+    MAX_CHANGED_PARAGRAPHS_COLD_READS,
+    count_changed_paragraphs_cold_reads,
+    run_changed_paragraphs_cold_reads,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
@@ -88,8 +88,8 @@ MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = ("__AA", "__best_practices", "__contract", "__glossary", "__HLD", "__runbook", "__test_plan")
 A_DAY = timedelta(hours=20)  # under 24 hours, because a run can start a little earlier than the one before
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
-QUICK_READS_LOCK = "quick_reads_lock"  # run and run_quick hold it while they work
-QUICK_READS_WAIT_S = 1800  # how long run waits for a run_quick that is going
+CHANGED_PARAGRAPHS_LOCK = "changed_paragraphs_cold_reads_lock"  # run and run_changed_paragraphs_cold_reads hold it while they work
+CHANGED_PARAGRAPHS_WAIT_S = 1800  # how long run waits for a run_changed_paragraphs_cold_reads that is going
 READ_TIMEOUT_S = 2400  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "counted": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _WEEK_FILE = re.compile(r"(\d{4}-\d\d-\d\d)_to_(\d{4}-\d\d-\d\d)\.json")
@@ -401,13 +401,13 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
 def move_texts_on(outside: Outside, read: DocRead) -> None:
     """Count later changes from the doc's text as it is now, after the fixes: since the last read, and since the last full one, if this read was that.
 
-    After a quick read only quick_read_text moves: its fixes still count as changes since the last read of the whole doc.
+    After a read of the changed paragraphs only text_at_changed_paragraphs_cold_read moves: its fixes still count as changes since the last read of the whole doc.
     """
     snapshot = outside.read_cold_read_snapshot(read.doc_id)
-    is_last_quick = read.kind == "quick" and snapshot.get("quick_read_at") == read.snapshot_read_at
-    is_last = read.kind != "quick" and snapshot.get("read_at") == read.snapshot_read_at
+    is_last_of_paragraphs = read.kind == "changed_paragraphs" and snapshot.get("changed_paragraphs_cold_read_at") == read.snapshot_read_at
+    is_last = read.kind != "changed_paragraphs" and snapshot.get("read_at") == read.snapshot_read_at
     is_last_full = read.kind == "full" and snapshot.get("full_read_at") == read.snapshot_read_at
-    if not (is_last_quick or is_last or is_last_full):
+    if not (is_last_of_paragraphs or is_last or is_last_full):
         return
     try:
         check = outside.nn_gdocs("check_cold_read", "--with_text", read.doc_id)
@@ -417,14 +417,16 @@ def move_texts_on(outside: Outside, read: DocRead) -> None:
         return
     if is_last:
         snapshot["text"] = check["text"]
-    if is_last_quick or (is_last and "quick_read_text" in snapshot):  # after a whole read, an older one would make these fixes count as unread
-        snapshot["quick_read_text"] = check["text"]
+    if is_last_of_paragraphs or (
+        is_last and "text_at_changed_paragraphs_cold_read" in snapshot
+    ):  # after a whole read, an older one would make these fixes count as unread
+        snapshot["text_at_changed_paragraphs_cold_read"] = check["text"]
     if is_last_full:
         snapshot |= {"full_read_text": check["text"], "full_read_fingerprint": check.get("fingerprint")}
     write_file_atomically(outside.cold_read_snapshot_file(read.doc_id), json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
 
 
-def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) -> dict[str, Any]:
+def record_findings_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) -> dict[str, Any]:
     read = next((read for read in reversed(outside.read_records().reads) if read.doc_id == doc_id and read.sent), None)
     if read is None:
         return {
@@ -449,13 +451,13 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
 
 
 def count_reads(reads: Sequence[DocRead]) -> dict[str, float]:
-    """The counts of these reads. What the owners took is known only of those that they have recorded, so findings_sent leaves out the others too."""
+    """The counts of these reads. What the owners took is known only of those that they have recorded, so findings_of_recorded_reads leaves out the others too."""
     recorded = [read for read in reads if read.taken is not None]
     return {
         "docs_read": len(reads),
         "cost_usd": round(sum(read.cost_usd for read in reads), 2),
         "docs_recorded": len(recorded),
-        "findings_sent": sum(read.sent for read in recorded),
+        "findings_of_recorded_reads": sum(read.sent for read in recorded),
         "taken": sum(read.taken or 0 for read in recorded),
         "real_faults": sum(read.real_faults or 0 for read in recorded),
     }
@@ -487,26 +489,27 @@ def build_parser() -> ToolArgumentParser:
     run = commands.add_parser(
         "run",
         help="read the docs that are next, and send the findings",
-        description=f"Exit 0 if no findings were sent, 1 if some were, 2 if anything failed. Makes at most {MAX_FAST_READS} fast reads a day, of docs that have been due for a day, "
+        description=f"Exit 0 if no findings were sent, 1 if some were, 2 if anything failed. If another reader stood in for one that failed, that is only a warning. Makes at most {MAX_FAST_READS} fast reads a day, of docs that have been due for a day, "
         f"and at most {MAX_FULL_READS} full reads, of docs that have settled: their text has hardly changed for a day. "
         "With --dry_run: exit 0 if no findings of an earlier run wait to be sent, 1 if some do, 2 if anything failed.",
     )
     run.add_argument("--dry_run", action="store_true", help="list the docs that a run would read now; read, save and send nothing")
-    run_quick_parser = commands.add_parser(
-        "run_quick",
+    changed_paragraphs_parser = commands.add_parser(
+        "run_changed_paragraphs_cold_reads",
         help="read what changed a little in docs that have been quiet for an hour, and send the findings",
-        description="Exit 0 if no findings were sent, 1 if some were, 2 if something failed. "
-        f"A doc that can't be checked or read is only a warning until its failure number {DOC_FAILURES_TO_REPORT} in a row. "
-        f"Makes at most {MAX_QUICK_READS} quick reads in 24 hours, each only of the changed paragraphs of a doc. "
-        "While another run or run_quick is going, it does nothing: exit 0, with other_run_is_going true. With --count_only: exit 0 if it could log what it would read, else 2.",
+        description="Exit 0 if no findings were sent, 1 if some were, 2 if something failed. With --count_only: exit 0 if nothing failed, else 2. "
+        f"In both cases, a doc that can't be checked or read is at first only a warning. It gives exit 2 at its failure number {DOC_FAILURES_TO_REPORT} in a row, "
+        "and while it goes on failing, again once every 24 hours. "
+        f"Makes at most {MAX_CHANGED_PARAGRAPHS_COLD_READS} reads in 24 hours, each only of the changed paragraphs of a doc. "
+        "While another run or run_changed_paragraphs_cold_reads is going, it does nothing: exit 0, with other_run_is_going true.",
     )
-    run_quick_parser.add_argument(
+    changed_paragraphs_parser.add_argument(
         "--count_only",
         action="store_true",
         help=f"make no read and send nothing, but log in ~/{COUNT_LOG} what would be read, and go on from there as if it had been",
     )
     record = commands.add_parser(
-        "record_taken",
+        "record_findings_taken",
         help="record how many findings on a doc you took",
         description="Exit 0 if it is recorded, 1 if it is refused, because the job sent no findings on the doc or the numbers don't fit, 2 on an error. "
         "Run it after your fixes: the first time, the doc's text at that moment becomes the text that later changes are counted from. After a full read it also records that read in Drive.",
@@ -521,35 +524,35 @@ def build_parser() -> ToolArgumentParser:
         help="how many of those were real faults: the text was wrong, contradicted itself or would have made a reader do the wrong thing",
     )
     report = commands.add_parser(
-        "taken_report",
+        "findings_taken_report",
         help="count what the owners took",
-        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_sent, taken and real_faults count only docs whose owner has recorded them. by_readers gives the same counts for each team of readers, and by_read for quick, fast and full reads. not_recorded_yet lists the others, however old.",
+        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_of_recorded_reads, taken and real_faults count only docs whose owner has recorded them. by_readers gives the same counts for each team of readers, and by_read for reads of the changed paragraphs, fast and full reads. not_recorded_yet lists the others, however old.",
     )
     report.add_argument("--days", type=int, default=14, metavar="N", help="how many days back (default 14)")
     return parser
 
 
 def run_alone(outside: Outside) -> dict[str, Any]:
-    """run, while no other run and no run_quick is going."""
+    """run, while no other run and no run_changed_paragraphs_cold_reads is going."""
     folder = outside.home / STATE_FOLDER
     with hold_lock(folder / "lock") as is_only_run:
         if not is_only_run:
             raise ChangedDocsColdReadError("another run is still going, and makes the reads that are next. This one did nothing, and needn't be repeated.")
-        with hold_lock(folder / QUICK_READS_LOCK, QUICK_READS_WAIT_S) as is_held:
+        with hold_lock(folder / CHANGED_PARAGRAPHS_LOCK, CHANGED_PARAGRAPHS_WAIT_S) as is_held:
             if not is_held:
                 raise ChangedDocsColdReadError(
-                    f"run_quick was still going after {QUICK_READS_WAIT_S // 60} minutes, so this run did nothing. Run this again in an hour. "
+                    f"run_changed_paragraphs_cold_reads was still going after {CHANGED_PARAGRAPHS_WAIT_S // 60} minutes, so this run did nothing. Run this again in an hour. "
                     "If it fails the same way, tell prose_review_system_manager."
                 )
             return run_reads(outside, dry_run=False)
 
 
-def run_quick_alone(outside: Outside, count_only: bool) -> dict[str, Any]:
-    """run_quick, or nothing if run, which holds the same lock, or another run_quick is going: the next timer starts it again soon."""
-    with hold_lock(outside.home / STATE_FOLDER / QUICK_READS_LOCK) as is_held:
+def run_changed_paragraphs_cold_reads_alone(outside: Outside, count_only: bool) -> dict[str, Any]:
+    """run_changed_paragraphs_cold_reads, or nothing if run, which holds the same lock, or another run_changed_paragraphs_cold_reads is going: the next timer starts it again soon."""
+    with hold_lock(outside.home / STATE_FOLDER / CHANGED_PARAGRAPHS_LOCK) as is_held:
         if not is_held:
             return {"output_state": "nothing_sent", "changed": False, "other_run_is_going": True, "docs_read": [], "sent": [], "cost_usd": 0.0}
-        return count_quick_reads(outside) if count_only else run_quick(outside)
+        return count_changed_paragraphs_cold_reads(outside) if count_only else run_changed_paragraphs_cold_reads(outside)
 
 
 def send_notice(owner: str, text: str) -> str | None:
@@ -567,12 +570,12 @@ def main(
     args = build_parser().parse_args(argv)
     outside = Outside(home or Path.home(), now, runner, send)
     try:
-        if args.command == "taken_report":
+        if args.command == "findings_taken_report":
             output = report_taken(outside, args.days)
-        elif args.command == "record_taken":
-            output = record_taken(outside, args.doc_id, args.taken, args.real_faults)
-        elif args.command == "run_quick":
-            output = run_quick_alone(outside, args.count_only)
+        elif args.command == "record_findings_taken":
+            output = record_findings_taken(outside, args.doc_id, args.taken, args.real_faults)
+        elif args.command == "run_changed_paragraphs_cold_reads":
+            output = run_changed_paragraphs_cold_reads_alone(outside, args.count_only)
         elif args.dry_run:
             output = run_reads(outside, dry_run=True)
         else:

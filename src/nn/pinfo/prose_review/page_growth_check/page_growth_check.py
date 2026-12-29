@@ -1,7 +1,7 @@
 """Count how many words the fixes of a cold read add to each page, so that the agent that wrote them can shorten them once if they add too many.
 
 Usage:
-    uv run python -m nn.pinfo.prose_review.doc_change_list_words_count CHANGES.json [--doc DOC | --file PATH] [--account ACCOUNT]
+    uv run python -m nn.pinfo.prose_review.page_growth_check CHANGES.json [--doc DOC | --file PATH] [--account ACCOUNT]
 
 CHANGES.json is a doc_change_list, as nn-gdocs doc_change_list_apply takes it. A replace adds the words of its new text minus those that
 it finds; insert_after, insert_before and append add the words of their text; the other changes aren't counted. A page may get 3% of the words
@@ -23,7 +23,7 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
-TOOL_NAME = "doc_change_list_words_count"
+TOOL_NAME = "page_growth_check"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 LIMIT_PERCENT = 3
@@ -159,7 +159,7 @@ def count_changes(args: argparse.Namespace, home: Path, runner: Runner) -> dict[
     shown = [page.show() for page in pages]
     return {
         "output_state": "over_limit" if any(page["over_limit"] for page in shown) else "within_limit",
-        "table_changes_not_counted": sum(change["op"] in TABLE_OPS_WITH_WORDS for change in changes),
+        "table_changes_with_text_not_counted": sum(change["op"] in TABLE_OPS_WITH_WORDS for change in changes),
         "pages": shown,
     }
 

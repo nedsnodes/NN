@@ -1,4 +1,4 @@
-"""What the daily reads and the quick reads of changed_docs_cold_read share: the records, the docs to look at, and the notices to their owners."""
+"""What the daily reads and the reads of changed paragraphs in changed_docs_cold_read share: the records, the docs to look at, and the notices to their owners."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ LEFT_OUT_FILE = Path(__file__).with_name(f"{TOOL_NAME}_left_out.json")
 NOTICE_FILE = Path(__file__).with_name("changed_docs_notice__prompt.md")
 STATE_FOLDER = Path(".local/state") / TOOL_NAME  # in the home folder, like the next one
 COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
-READ_KINDS = ("quick", "fast", "full")
+READ_KINDS = ("changed_paragraphs", "fast", "full")
 RECORDS_LOCK_WAIT_S = 60  # each holds it for less than a second
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
 _LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
@@ -47,7 +47,7 @@ class DocRead:
     name: str
     owner: str
     at: str
-    snapshot_read_at: str  # the read_at of the cold_read_snapshot that this read left, or for a quick read its quick_read_at
+    snapshot_read_at: str  # the read_at of the cold_read_snapshot that this read left, or for one of the changed paragraphs its changed_paragraphs_cold_read_at
     found: int
     sent: int
     cost_usd: float
@@ -70,7 +70,7 @@ class DocRead:
 
 @dataclass(frozen=True)
 class FailingDoc:
-    """A doc whose last check or quick read by run_quick failed."""
+    """A doc whose last check or read by run_changed_paragraphs_cold_reads failed."""
 
     failures: int  # in a row, checks and reads together
     read_failed_at: str | None  # when a read of it last failed, if any of these failures was a read
@@ -82,8 +82,8 @@ class Records:
     due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
     reads: list[DocRead] = field(default_factory=list)
     failed_full_reads: list[str] = field(default_factory=list)  # when each failed
-    failed_quick_reads: list[str] = field(default_factory=list)
-    failing_docs: dict[str, FailingDoc] = field(default_factory=dict)  # by doc, of run_quick alone
+    failed_changed_paragraphs_cold_reads: list[str] = field(default_factory=list)
+    failing_docs: dict[str, FailingDoc] = field(default_factory=dict)  # by doc, of run_changed_paragraphs_cold_reads alone
 
 
 @dataclass(frozen=True)
@@ -227,7 +227,7 @@ def save_findings(outside: Outside, changes: Sequence[dict[str, Any]], file_name
 
 def build_notice(reads: Sequence[DocRead]) -> str:
     docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.kind} read, {read.sent} finding(s) in {read.findings_file}" for read in reads)
-    commands = "\n".join(f"- {read.name}: {COMMAND} record_taken {read.doc_id} --taken N --real_faults N" for read in reads)
+    commands = "\n".join(f"- {read.name}: {COMMAND} record_findings_taken {read.doc_id} --taken N --real_faults N" for read in reads)
     return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
 
 

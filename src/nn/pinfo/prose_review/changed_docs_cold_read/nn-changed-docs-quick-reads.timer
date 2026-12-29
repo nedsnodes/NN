@@ -1,8 +1,0 @@
-[Unit]
-Description=Every 15 minutes, look for NN docs that changed a little and need a quick read
-
-[Timer]
-OnCalendar=*:7/15
-
-[Install]
-WantedBy=timers.target
