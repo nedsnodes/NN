@@ -462,6 +462,47 @@ def test_two_runtime_errors_of_a_command_are_a_repeat_only_with_the_same_text(tm
     assert (output["failed_calls"], len(output["repeats"])) == (2, repeats)
 
 
+def _tool_result(state: str, found: int) -> str:
+    """What a tool of NN prints when it exits 1: a line with its name and state, and then its JSON object."""
+    return f"transcript_search: {state}\n" + json.dumps({"output_state": state, "found": found, "warnings": []}, indent=2)
+
+
+def _json_alone(state: str, *reasons: str) -> str:
+    """What nn-gdocs prints when it exits 1 without a line before its JSON object."""
+    return "Exit code 1\n" + json.dumps({"output_state": state, "changes": [{"index": 0, "status": "refused"}], "reasons": reasons, "warnings": []}, indent=2)
+
+
+@pytest.mark.parametrize(
+    ("errors", "kind", "repeats"),
+    [
+        (("Exit code 1\nthe boiler is cold\n}\n---", "Exit code 1\nthe door is open\n}\n---"), EXIT_STATUS, 0),
+        (("Exit code 1\nfirst try\nthe boiler is cold\n}", "Exit code 1\nsecond go\nthe boiler is cold\n---"), EXIT_STATUS, 1),
+        (("Exit code 1\n" + _tool_result("not_sent", 1), "Exit code 1\n" + _tool_result("refused", 1)), EXIT_STATUS, 0),
+        (("Exit code 1\n" + _tool_result("refused", 1), "Exit code 1\n" + _tool_result("refused", 22)), EXIT_STATUS, 1),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("conflict", "the text is gone")), EXIT_STATUS, 0),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the table is locked")), EXIT_STATUS, 0),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the text is gone", "the table is locked")), EXIT_STATUS, 1),
+        (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe calendar search timed out\nbye"), "timeout", 0),
+        (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe upload timed out\nsee the log"), "timeout", 1),
+    ],
+    ids=[
+        "other last words",
+        "same last words",
+        "other state of a tool",
+        "same state of a tool",
+        "other state in JSON alone",
+        "other first reason in JSON alone",
+        "same state and first reason in JSON alone",
+        "other timeout",
+        "same timeout",
+    ],
+)
+def test_failures_of_a_command_are_a_repeat_only_if_the_line_that_tells_them_apart_is_the_same(tmp_path, capsys, errors, kind, repeats):
+    paths = _home(tmp_path, [("deploy x", error) for error in errors])
+    _, output = _digest(paths, capsys, model=_Model(state="error"))  # no model joins them
+    assert (output["by_kind"], len(output["repeats"])) == ({kind: 2}, repeats)
+
+
 @pytest.mark.parametrize("second", ["NnGdocsError: the page is gone", "KeyError: no such page"])
 def test_another_runtime_error_of_a_command_is_new_after_the_first_was_reported(tmp_path, capsys, second):
     first, other = ((command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, r)}") for r in ("NnGdocsError: the server is busy", second))
@@ -480,7 +521,7 @@ def _add_unusable_lines(home: Path, name: str, count: int) -> str:
     """Write a transcript with this many unusable lines and one good call, and return its path."""
     (folder,) = home.glob(".claude/projects/*")
     path = folder / name
-    good = json.dumps(_records(ONE_FAILURE)[0])
+    good = re.sub(r'"([tcm]0)"', rf'"{name}-\1"', json.dumps(_records(ONE_FAILURE)[0]))  # a record of its own, not a copy
     path.write_text("{oops\n" * count + good + "\n")
     return str(path)
 
@@ -964,9 +1005,9 @@ def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp
     (folder / "fork.jsonl").write_text(text)
     subagent = folder / "s" / "subagents" / "agent-abcdef12.jsonl"
     subagent.parent.mkdir(parents=True)
-    subagent.write_text(text.replace('"t0"', '"other"').replace('"m0"', '"other-m"'))
+    subagent.write_text(re.sub(r'"([tcmr]0)"', r'"other-\1"', text))
     _, result = _digest(paths, capsys)
-    assert result["failed_calls"] == 2 and set(result["by_agent"]) == {"ned-box:a"}
+    assert (result["tool_calls"], result["failed_calls"]) == (2, 2) and set(result["by_agent"]) == {"ned-box:a"}
     assert [(r["count"], r["agents"]) for r in result["repeats"]] == [(2, ["ned-box:a"])]
 
 
@@ -1260,6 +1301,8 @@ def test_a_search_that_fails_does_not_stop_the_digest(tmp_path, capsys, broken):
     assert any(name in warning for warning in result["warnings"])
     assert "guessed paths" in runner.calls[0][-1] and name in runner.calls[0][-1]
     assert counts.read_text() == before
+    if broken == "signs":
+        paths.signs_file.write_text("\n\n\n{oops")  # the same error, on another line
     code, result = _run(paths, capsys, runner=runner)  # it is tried again, and the same error isn't told again
     assert (code, len(runner.calls)) == (0, 1) and any(name in warning for warning in result["warnings"])
     counts.write_text("{}")

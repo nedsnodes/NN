@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
@@ -93,6 +94,9 @@ STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same revi
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
+AGY_EARLIER_RUN_POSTED_REASON = (
+    "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
+)
 VERDICTS = ("approve", "request_changes")
 MERGEABLE_READS = 5  # GitHub often works out whether a PR conflicts only after the first question
 MERGEABLE_READ_WAIT_S = 3
@@ -416,9 +420,7 @@ def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
 
 def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
     line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "repo": repo, "number": pr["number"], "head_sha": head, "branch": pr["head"]["ref"]}
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(line) + "\n")
+    append_json_line(log_path, line)
 
 
 def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner, started: UnawaitedReview | None = None) -> dict[str, dict]:
@@ -490,7 +492,7 @@ def build_decision_step(review_round: int, number: int, *, has_open_findings: bo
     return (
         f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
         "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
-        "A manager asks the manager one level up in the list on NN__AA, or nn-leader if it is at the top level itself.\n"
+        "A manager asks the manager one level up in the list at the top of agents_roster, or nn-leader if it is at the top level itself.\n"
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
         "Put its answer in the PR description, on a line of its own, in this form:\n"
         f"Round {review_round} decision by AGENT: DECISION: REASON\n"
@@ -668,8 +670,8 @@ def run_needed_reviews(
             answers["agy"] = agy.wait_for_answer()  # having posted, it is about to end
             if answers["agy"]["output_state"] != "still_running":
                 result.add_answer("agy", answers["agy"])
-            elif not agy_posted:
-                result.reasons.append(AGY_BUSY_REASON)
+            else:
+                result.reasons.append(AGY_EARLIER_RUN_POSTED_REASON if agy_posted else AGY_BUSY_REASON)
         else:
             result.not_awaited.append("agy")
             log_agy_not_awaited(not_awaited_log, repo, pr, head)

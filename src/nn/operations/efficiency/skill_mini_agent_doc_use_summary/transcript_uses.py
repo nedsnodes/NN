@@ -65,7 +65,7 @@ class DocNames:
             return f"SKILL.md of {skill[1]}"
         if name.endswith("/.claude/CLAUDE.md"):
             return f"{'mac' if name.startswith('/Users/') else 'ned_box'}_claude__instructions"  # each machine has a master of its own
-        title = re.sub(r"^\d\d_", "", name.rpartition("/")[2].removesuffix(".md"))  # start_docs/02_NN_principles.md
+        title = re.sub(r"^\d\d_", "", name.rpartition("/")[2].removesuffix(".md"))  # start_docs/02_NN_glossary.md
         return title if title in self.titles else UNNAMED_DOC
 
 

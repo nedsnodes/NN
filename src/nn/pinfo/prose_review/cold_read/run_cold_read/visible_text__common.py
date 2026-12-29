@@ -55,5 +55,5 @@ def add_sentence_ids(text: str) -> str:
 
 
 if __name__ == "__main__":
-    print("visible_text: a library module. Run this tool as: uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read", file=sys.stderr)
+    print("visible_text__common: a library module. Run this tool as: uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read", file=sys.stderr)
     sys.exit(2)

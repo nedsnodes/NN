@@ -5,7 +5,7 @@ description: Find why a problem could happen, in code or prose, and fix that ins
 
 # Root-Cause a Problem
 
-A problem is anything that really went wrong, or that you can show will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. NN_principles (src/nn/common/docs/NN_principles.md), section 2, says what counts as showing it. Leave alone what doesn't meet that.
+A problem is anything that really went wrong, or that you can show will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. NN__AA (NN__AA.md at the top of the repo), section 2, says what counts as showing it. Leave alone what doesn't meet that.
 
 **Ask first: would the fix you have in mind also have prevented the others with the same cause?** If yes, make the fix, correct any copies of the fault, check it (step 5), add a sign if there is one (step 6), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
 

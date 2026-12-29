@@ -249,19 +249,21 @@ def is_same_message(one: Finding, other: Finding) -> bool:
 
 
 def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[str, Sighting]) -> list[Finding]:
-    """The waiting findings that are due. Of those that share a piece only one is due, and the others are taken out of the records, like those
-    with a piece that is gone from main and those on a message that was sent before."""
+    """The waiting findings that are due. Of those that share a piece or are on the same message only one is due, and the others are taken out of the
+    records, like those with a piece that is gone from main and those on a message that was sent before."""
     sent = [finding for finding in records.findings if finding.sent_at is not None]
     waiting = [finding for finding in records.findings if finding.sent_at is None]
     here = [f for f in waiting if pieces.issuperset(f.pieces) and not any(is_same_message(f, earlier) for earlier in sent)]
     due = [f for f in here if f.verdict == MISLED or f.notice_failed or count_times_seen(f, sightings) >= MIN_TIMES_SEEN]
     chosen: list[Finding] = []
-    taken: set[str] = set()
+
+    def is_covered(finding: Finding) -> bool:
+        return any(not set(finding.pieces).isdisjoint(other.pieces) or is_same_message(finding, other) for other in chosen)
+
     for finding in sorted(due, key=lambda f: f.verdict != MISLED):
-        if taken.isdisjoint(finding.pieces):
+        if not is_covered(finding):
             chosen.append(finding)
-            taken.update(finding.pieces)
-    kept_ids = {f.id for f in chosen} | {f.id for f in here if f not in due and taken.isdisjoint(f.pieces)}
+    kept_ids = {f.id for f in chosen} | {f.id for f in here if f not in due and not is_covered(f)}
     records.findings = [f for f in records.findings if f.sent_at is not None or f.id in kept_ids]
     return chosen
 

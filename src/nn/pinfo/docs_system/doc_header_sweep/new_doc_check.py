@@ -1,7 +1,8 @@
 """Tell agents about their new Google Docs that aren't properly in Pinfo, and pinfo_manager about those still not fixed a day later. It changes no doc.
 
 A new doc has one of four problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
-Parent isn't the page that compare_parent accepts, or the parent page doesn't link to the doc.
+Parent isn't the page that compare_parent accepts, or the parent page doesn't link to the doc. The parent of a top-level subsystem's main
+page is NN__AA, but the list of subsystems stands on the agents roster, so for such a page a link there counts too.
 The folder comes first, because the Parent is judged by it. Some kinds need no link back: SPECIAL_SUBTYPES (pinfo__runbook, "What Is on a Subsystem's Page")
 and TITLE_ENDS_WITHOUT_LINK_BACK (docs_system__AA, section 3).
 Docs in TEMP_FOLDER are only work in progress, so they aren't looked at. One that leaves the folder is new from then on.
@@ -19,11 +20,10 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +134,14 @@ def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[s
     return difference
 
 
+def export_all_tabs(doc_id: str, export_tab: Callable[..., dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """One at a time, so that no tab after the one with the link is read."""
+    first_tab = export_tab(doc_id)
+    yield first_tab
+    for tab in first_tab.get("skipped_tabs") or []:
+        yield export_tab(doc_id, tab["tab_id"])
+
+
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in Pinfo, and the parent page it should have; or None."""
     markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
@@ -155,11 +163,14 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
     elif parent and doc.subtype not in SPECIAL_SUBTYPES and not doc.name.endswith(TITLE_ENDS_WITHOUT_LINK_BACK):
-        first_tab = export_tab(parent.doc_id)
-        other_tabs = (export_tab(parent.doc_id, tab["tab_id"]) for tab in first_tab.get("skipped_tabs") or [])
-        if any(doc.doc_id in find_linked_doc_ids(tab["markdown"]) for tab in chain([first_tab], other_tabs)):
+        is_top_level_subsystem = parent == tree.main_pages.get("") and tree.main_pages.get(doc.system_folder) == doc
+        linking_ids = [parent.doc_id, tree.roster_id] if is_top_level_subsystem else [parent.doc_id]
+        if any(doc.doc_id in find_linked_doc_ids(tab["markdown"]) for page_id in linking_ids for tab in export_all_tabs(page_id, export_tab)):
             return None
-        expected, missing = parent.name, "its parent page doesn't link to it"
+        expected = parent.name
+        missing = (
+            f"the list of subsystems on {tree.docs[tree.roster_id].name} doesn't link to it" if is_top_level_subsystem else "its parent page doesn't link to it"
+        )
     else:
         return None
     return {"doc": doc.name, "doc_id": doc.doc_id, "owner": doc.drive_owner or header.owner, "missing": missing, "expected_parent": expected}

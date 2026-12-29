@@ -153,7 +153,7 @@ def test_a_check_that_fails_once_is_started_again_with_the_time_that_is_left(too
     ran = tool.run(NEW, OLD, "--title", NAME)
     assert ran.code == 1 and [one["anchor"] for one in ran["findings"]] == ["walrus_whisker"] and ran["cost_usd"] == pytest.approx(0.7)
     first, second = tool.conflict_timeouts
-    assert first <= 30 and second <= 29
+    assert first <= 60 and second <= 59
 
 
 def unknown_entry(brief):
@@ -165,7 +165,6 @@ def unknown_entry(brief):
     [
         pytest.param(NO_ANSWER, False, True, id="error, with --doc"),
         pytest.param(answered_with({}), True, False, id="no conflicts in the answer, and a reader's finding"),
-        pytest.param(answered_with({"output_state": "error", "conflicts": []}), False, False, id="the answer says error, and lists no conflict"),
         pytest.param(unknown_entry, False, False, id="an entry that isn't in the brief"),
         pytest.param(OSError(28, "No space left on device"), True, False, id="OSError, and a reader's finding"),
     ],

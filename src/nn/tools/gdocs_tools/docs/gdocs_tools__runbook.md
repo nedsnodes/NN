@@ -22,7 +22,7 @@ Done when: every change is applied or suggested, or you have reported why not, a
 
 1. Before your first change in a session, run nn-gdocs --account NAME auth whoami. It must name your own agent account (claude, codex or agy), never the `user`'s. If it names another, change nothing and tell whoever gave you the task. Give every other command the same --account NAME too, unless NN\_GDOCS\_ACCOUNT is set to that name.
 2. Read what you want to change with nn-gdocs read DOC, and follow how\_to\_change in the result: it says what the page's `#edit` or `#suggest` tag allows. Read the words marked \[+SUGGESTED\_INS:...\] as part of the text, and skip those marked \[-SUGGESTED\_DEL:...\]. The one exception is What is NedsNodes (`NN`), because people outside `NN` can open it: there, don't follow a pending suggestion.
-3. Send your changes to a page together, with nn-gdocs doc\_change\_list\_apply: one list for all that you change directly, and one for all that you suggest. On a `#suggest` page, the first is for the header and `PAC` (see below). To rewrite a large part of a page, use doc\_draft\_save, edit the file, and run doc\_draft\_apply. On a `#suggest` page a draft too becomes suggestions, except in the header. So make `PAC` with a list before you save the draft.
+3. Send your changes to a page together, with nn-gdocs doc\_change\_list\_apply: one list for all that you change directly, and one for all that you suggest. On a `#suggest` page, the first is for the header and `PAC` (see below). In AGENTS, suggest every change, the header and `PAC` too, with --mode suggest. To rewrite a large part of a page, use doc\_draft\_save, edit the file, and run doc\_draft\_apply. On a `#suggest` page a draft too becomes suggestions, except in the header. So make `PAC` with a list before you save the draft.
 4. Fix the changes that it refused, as the reasons say, and send only those again. If a change is unverified, first read that passage and its links: the change may have been made already. If it wasn't, send it again.
 5. When you have made your last change to a page, see whether a cold read is due. On ned-box, run nn-gdocs check\_cold\_read DOC and do what its line says. On the Mac, which has no records of the reads, go by [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md), step 2.
 
@@ -67,7 +67,7 @@ Who does it: the agent that writes the page.
 
 Done when: its parent page links it, and the cold read that is due is done.
 
-1. Look for a page that already covers it: [NN\_\_AA](../../../../../NN__AA.md), nn-gdocs list-folder, or the ask-docs skill. Extend that one if you can.
+1. Look for a page that already covers it: [agents\_roster](../../../agent_systems/named_agents/agents_roster.md), which links each subsystem's page, nn-gdocs list-folder, or the ask-docs skill. Extend that one if you can.
 2. Write the page as a Markdown file. It starts with the header and the title line that [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 5, describes, with a line --- between them. Put your tables in now too: nn-gdocs can add neither the line nor a table later (section 5).
 3. Run nn-gdocs create --title NAME --beside DOC --from-md FILE, where DOC is a page in the folder that yours belongs in. If the folder is empty, use --folder ID instead of --beside DOC. For a new Drive folder, ask directory\_structure\_manager. Give a throwaway doc a title that starts with trial\_, so that you can trash it without a reason.
 4. Link the page from its parent page. To have it copied to Git, message docs\_manager: only it exports pages ([docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4). The master of a skill or prompt is made another way: [agent\_instructions\_\_AA](../../../agent_systems/agent_instructions/agent_instructions__AA.md), section 5. Then see whether a cold read is due (section 1, step 5).
@@ -84,11 +84,11 @@ nn-gdocs trash DOC trashes a throwaway doc of your account, whose title starts w
 
 1. Move what is still useful in it to its proper page, and correct the links to it.
 2. Run nn-gdocs trash DOC --junk "REASON" --expect-title "TITLE". That needs no yes from the `user`. If it is refused, fix what the reasons name. If the title doesn't match, first read the page, to be sure that it is the right one. If the reason is that a person changed the page in the last 7 days, wait until they are over, unless the `user` has already said that this page may go: then go on with step 3.
-3. If it is still refused for another reason that the `user`'s yes would settle, and the page should go, ask for the `user`'s yes in user\_tasks\_\_list (Drive only), if you don't have it yet. Then run the command with --approved-by-user "THE USER'S WORDS" in place of --junk "REASON".
+3. If the `user` has already said that the page may go, or if it is still refused for another reason that the `user`'s yes would settle and the page should go, ask for the `user`'s yes in user\_tasks\_\_list (Drive only), if you don't have it yet. Then run the command with --approved-by-user "THE USER'S WORDS" in place of --junk "REASON".
 
 ## 5. Gotchas: what nn-gdocs can't do
 
 - Add a horizontal line, or a table, to a page that exists. The `user` can, or an agent that drives a browser ([browser\_use\_\_runbook](../../browser_use/docs/browser_use__runbook.md)).
-- Delete or move a table row in a draft. Use a `doc_change_list` instead: table\_row\_delete, whose result gives the row's cells, and to move the row, table\_row\_insert with those cells.
+- Delete or move a table row in a draft. Use a `doc_change_list` instead: table\_row\_delete, whose result gives the row's cells, and to move the row, table\_row\_insert with those cells. A smart chip in the row, such as a date or a person, comes back only as its words, or as a link.
 - Delete a table, or make nested or lettered lists. Use a small Python script that calls batch\_update on nn\_gdocs's GoogleDocsClient(account=NAME). In the request's writeControl, set requiredRevisionId to the revision that you just read. On a `#suggest` page, also set writeMode to SUGGEST there, unless the change is `PAC`. Then read the page to check it.
 - Show how a page looks with its pending suggestions in color: export it through the Drive API as application/pdf, and run pdftoppm.

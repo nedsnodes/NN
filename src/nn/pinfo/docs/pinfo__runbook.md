@@ -10,7 +10,7 @@ Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md), and thos
 
 A subsystem has two main docs, one for each thing that a reader may be about to do:
 
-- SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has one.
+- SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) has one.
 - SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
 
 The table under "Which Kind of Page Is for Whom" below has the other kinds. An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, in the line for those who change the subsystem ([docs\_system\_\_AA](../docs_system/docs_system__AA.md), section 5). Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
@@ -36,9 +36,9 @@ The child holds the full text. In the parent, leave one paragraph in place of th
 
 Whoever changes the summary or the child reads the other one too, and changes both at once if they no longer agree. If they already disagree, go by the child.
 
-A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
+A small subsystem that isn't in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no parent and no link back. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. The page of a top-level subsystem has [NN\_\_AA](../../../../NN__AA.md) as its parent, but the link back to it stands in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md). Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no parent and no link back. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ### Which Kind of Page Is for Whom
 
@@ -51,7 +51,7 @@ Except for the texts in the last row, each kind of page is read either to use a 
 | SUBSYSTEM\_manager\_\_runbook | use | The subsystem's manager. It holds the manager's various jobs in running the subsystem, so other agents can skip it |
 | \_\_best\_practices | use | Any agent that is about to do what the page is about, such as writing a check |
 | \_\_list, except the one below | use | The agents that work from the list, such as [tools\_\_list](../../tools/tools__list.md) |
-| Pages without a subtype, such as [NN\_glossary](../glossaries/docs/NN_glossary.md), [NN\_principles](../../common/docs/NN_principles.md), [root\_cause](../../common/docs/root_cause.md) and [agents\_roster](../../agent_systems/named_agents/agents_roster.md) | use | Every agent, unless the first lines name a smaller group |
+| Pages without a subtype, such as [NN\_glossary](../glossaries/docs/NN_glossary.md), [root\_cause](../../common/docs/root_cause.md) and [agents\_roster](../../agent_systems/named_agents/agents_roster.md) | use | Every agent, unless the first lines name a smaller group |
 | \_\_HLD | change | Whoever changes the subsystem, or reviews or tests its code |
 | SUBSYSTEM\_\_deferred | change | The same agents as for the `__HLD` |
 | \_\_contract | change | The same agents as for the \_\_HLD |
@@ -81,7 +81,7 @@ To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best
 
 Agents ask documentation\_expert first, because it answers questions from all the docs. If the docs don't settle your question, its manager messages you the answer. The command is ask\_docs "QUESTION", and the ask-docs skill explains it. If the command itself fails, look for yourself. How to look for yourself:
 
-1. Start at [NN\_\_AA](../../../../NN__AA.md), the home page. It lists the subsystems and the agent that manages each.
+1. Start at "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md). It lists the subsystems and the agent that manages each.
 2. Open the page of the subsystem your question is about, and go to the section that would hold the answer.
 3. If your question is about a smaller subsystem inside it, find it in the Subsystems section. If it has a page, go there and repeat. If it has none, look in the other sections of the page you're on.
 
@@ -98,7 +98,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 
 | **What you have** | **Where it goes** |
 | --- | --- |
-| What NN values and how it decides | [NN\_principles](../../common/docs/NN_principles.md) |
+| What NN values and how it decides | [NN\_\_AA](../../../../NN__AA.md) |
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md), or the glossary of the one subsystem that mainly uses it. [glossaries\_\_AA](../glossaries/glossaries__AA.md) says which. A project that `NN` builds may need a glossary of its own |
 | A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it. If the user tells you something that contradicts a doc, follow the user in the work in front of you. Later work follows the doc. So, unless it is a one-time exception, change the doc too, in the way that its `#edit` or `#suggest` tag allows |

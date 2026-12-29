@@ -44,6 +44,7 @@ class Session:
         self.worktree_temp = self.worktree / "temp"
         self.errors = self.state / "maintenance_manager/session_state_save_errors.log"
         self.environment = {"CLAUDE_CODE_TMPDIR": str(self.temp), "CLAUDE_PROJECT_DIR": str(self.worktree)}
+        self.transcript = home / "transcript.jsonl"
         self.clock: datetime | None = None
         self.calls = 0
         self.id = "session-1"
@@ -91,7 +92,9 @@ class Session:
         self._run(START)
 
     def _run(self, call: Line) -> None:
-        run_session_state_save_hook(call | {"session_id": self.id}, home=self.home, environment=self.environment, now=self.called_at)
+        run_session_state_save_hook(
+            call | {"session_id": self.id, "transcript_path": str(self.transcript)}, home=self.home, environment=self.environment, now=self.called_at
+        )
         assert self.capfd.readouterr() == ("", "")
 
     def moment(self, at_start: bool = False) -> Line:
@@ -329,6 +332,35 @@ def test_each_session_saves_everything_at_its_first_moment(session: Session) -> 
     session.moment()
     session.id = "session-2"
     assert session.saved(session.moment()["tar"]) == session.files(draft)
+
+
+def test_scratch_files_older_than_the_session_are_left_out_until_they_change(session: Session) -> None:
+    def pause() -> None:
+        time.sleep(0.05)  # so that the times of two files, or of a file and the session, differ
+
+    scratch = session.temp / f"claude-{os.getuid()}/s/7"
+    older, changed_later, deleted_later = (session.write(scratch / name, b"old") for name in ("older", "folder/changed later", "deleted later"))
+    others = [session.write(session.temp / "notes", b"n"), session.write(session.worktree_temp / "draft", b"d")]  # as old, but no scratch files
+    session.write(session.transcript, b'{"type": "summary"}\n')  # no time yet
+    pause()
+    line = session.moment(at_start=True)
+    assert (session.saved(line["tar"]), line["temp_gone"]) == (session.files(*others), [])
+    pause()
+    began = datetime.now(UTC)
+    pause()
+    own, copied = session.write(scratch / "own", b"1"), session.write(scratch / "copied", b"2")
+    os.utime(copied, (1_000_000_000, 1_000_000_000))  # it is new here, although its modification time is old
+    deleted_later.unlink()
+    pause()
+    times = [f'{{"timestamp": "{at:%Y-%m-%dT%H:%M:%S.%f}Z"}}\n' for at in (began, datetime.now(UTC))]
+    session.write(session.transcript, ('{"type": "summary"}\n' + "".join(times)).encode())
+    line = session.moment()
+    assert (session.saved(line["tar"]), line["temp_gone"]) == (session.files(own, copied), [])
+    session.write(changed_later, b"new")
+    own.unlink()
+    line = session.moment()
+    assert (session.saved(line["tar"]), line["temp_gone"]) == (session.files(changed_later), [str(own.relative_to(session.home))])
+    assert older.exists()
 
 
 @pytest.mark.parametrize("later", [0, -3600])

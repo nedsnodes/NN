@@ -1947,14 +1947,19 @@ def test_a_run_that_writes_an_owner_reports_new_docs_as_usual(sweep: Sweep) -> N
     assert set(problem) == {"doc", "doc_id", "owner", "missing", "expected_parent", "author", "to"}
 
 
-def test_a_new_doc_is_checked_by_the_next_run_if_a_tab_of_its_parent_page_cannot_be_read(sweep: Sweep) -> None:
-    new_docs(sweep, {"b__HLD": page()})
-    sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
-    sweep.drive.other_tabs["tools__AA"] = {"t.two": link_to("b__HLD")}
+@pytest.mark.parametrize(
+    "title, folder, parent, linking", [("b__HLD", "tools/docs", "tools__AA", "tools__AA"), ("widgets__AA", "widgets", "NN__AA", "agents_roster")]
+)
+def test_a_new_doc_is_checked_by_the_next_run_if_a_tab_that_may_link_to_it_cannot_be_read(
+    sweep: Sweep, title: str, folder: str, parent: str, linking: str
+) -> None:
+    new_docs(sweep, {title: page(parent=parent)}, folder)
+    sweep.drive.edit(linking, sweep.drive.texts[linking])
+    sweep.drive.other_tabs[linking] = {"t.two": link_to(title)}
     sweep.drive.failures["tab", "t.two"] = ["no access"] * 9
     code, output = check(sweep, after=SETTLED)
     assert (code, output["new_docs"], sweep.messages) == (2, {"checked": 0, "waiting": 0, "problems": []}, [])
-    reason_with(output, "Not checked: b__HLD")
+    reason_with(output, f"Not checked: {title}")
     sweep.drive.failures.clear()
     code, output = check(sweep)
     assert (code, output["new_docs"]) == (0, {"checked": 1, "waiting": 0, "problems": []})
@@ -2032,6 +2037,41 @@ def test_the_page_that_the_parent_names_must_link_to_the_doc(sweep: Sweep) -> No
     (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
     assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", "a__HLD")
     assert "doesn't link to it" in problem["missing"]
+
+
+@pytest.mark.parametrize(
+    "title, folder, parent, links, missing",
+    [
+        ("widgets__AA", "widgets", "NN__AA", {"agents_roster": "first"}, None),
+        ("widgets__AA", "widgets", "NN__AA", {"agents_roster": "t.two"}, None),
+        ("widgets__AA", "widgets", "NN__AA", {"NN__AA": "t.two"}, None),
+        ("widgets__AA", "widgets", "NN__AA", {}, "agents_roster"),
+        ("code_review__AA", "design_to_main/code_review", "design_to_main__AA", {"agents_roster": "first"}, "parent page"),
+        ("b__list", "", "NN__AA", {"agents_roster": "first"}, "parent page"),
+        ("other__AA", "", "NN__AA", {"agents_roster": "first"}, "parent page"),
+    ],
+)
+def test_a_link_on_the_roster_counts_only_for_the_main_page_of_a_subsystem_right_below_the_top_page(
+    sweep: Sweep, title: str, folder: str, parent: str, links: dict[str, str], missing: str | None
+) -> None:
+    """links says on which tab of which page the link to the new doc is. A tab after the one with the link can't be read."""
+    add_code_review(sweep.drive)
+    for kept in (sweep.drive.texts, sweep.drive.folders, sweep.drive.modified):
+        del kept["code_review__AA"]
+    new_docs(sweep, {title: page(parent=parent)}, folder)
+    row = f"| its_manager | {link_to(title)} | yes |\n"
+    for linking, tab in links.items():
+        sweep.drive.edit(linking, sweep.drive.texts[linking] + (row if tab == "first" else ""))
+        sweep.drive.other_tabs[linking] = {"t.two": row if tab == "t.two" else "Nothing here.", "t.three": "Nothing here."}
+        if missing is None:
+            sweep.drive.failures["tab", "t.three"] = ["no access"] * 9
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"]["checked"]) == (0, 1)
+    found = [(problem["doc"], problem["expected_parent"]) for problem in output["new_docs"]["problems"]]
+    assert found == ([] if missing is None else [(title, parent)])
+    for problem in output["new_docs"]["problems"]:
+        assert "doesn't link to it" in problem["missing"]
+        assert ("agents_roster" in problem["missing"]) is (missing == "agents_roster")
 
 
 def test_in_a_folder_of_no_subsystem_a_doc_without_a_parent_belongs_under_the_top_page(sweep: Sweep) -> None:

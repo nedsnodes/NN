@@ -570,9 +570,16 @@ def names_that_stay(plan: Plan, *, exports_later: bool) -> list[str]:
         if path == AGENTS_MD:
             left.append(f"{path} keeps its file name until the user has said yes to a new one")
         elif path.startswith(WORKFLOWS_STAGED):
-            left.append(f"{path} keeps its file name, because it waits to go live under it; rename it by hand if it shouldn't")
+            left.append(
+                f"{path} keeps its file name, because it may replace the workflow of that name in {WORKFLOWS}. If it is a new workflow that should have the new "
+                "name, rename it by hand now. It goes live only when you run pull_request_workflow_push on the approved pull request (git_and_github_rules, section 1)"
+            )
         elif not path.startswith(WORKFLOWS) and not exports_later:
-            left.append(f"{path} is a link that leads old paths to the new place; delete it once nothing uses them")
+            left.append(
+                f"{path} is a link that leads old paths to the new place. Leave it for now, because other worktrees, settings and running sessions may still "
+                "use the old path. Add a row to agent_tasks__list to delete it once a search finds no use of the old path in the last 24 hours of "
+                "transcripts (transcript_search), in the repo, or in the settings and worktrees of ned-box and the Mac"
+            )
     return left
 
 

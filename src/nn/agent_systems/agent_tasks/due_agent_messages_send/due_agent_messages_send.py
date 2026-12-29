@@ -7,7 +7,8 @@ The timer nn-due-agent-messages-send runs it every five minutes on ned-box. It u
 in its #blocked_by have come, all its pull requests are merged or closed, all its tasks are done, dropped or no longer in the
 table, and nothing else there blocks it. Its owner then gets a message, which starts a parked agent, and after that the program
 sets the cell to none; if others are editing the table just then, the next run does. An entry that can't be right is reported to
-the owner once. The promises are in agent_systems__contract, section 16, and the design in agent_waits__HLD.
+the owner once. The owner is also asked once for the reason of a date later than tomorrow, if Next step gives none or the date was moved later
+again (task_date_reasons.py). The promises are in agent_systems__contract, section 16, and the design in agent_waits__HLD.
 
 A message that send_named_agent_message --can_wait kept waits for its receiver's next prompt. Once one has waited 24 hours, all of that
 agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
@@ -39,6 +40,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_date_blocker,
     read_pull_request_blocker,
 )
+from nn.agent_systems.agent_tasks.due_agent_messages_send.task_date_reasons import NewDate, build_date_question, find_new_date, log_new_date
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import NN_GDOCS_DEFAULT_BIN
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.agent_systems.named_agents.waiting_messages__common import (
@@ -89,6 +91,7 @@ class WaitsState:
     cells_to_clear: dict[str, str]  # task ID: its #blocked_by, for each row whose owner has the message but whose cell isn't set yet
     cells_told_wrong: dict[str, list[str]]  # task ID: each content of its #blocked_by whose errors were told
     failed_messages: dict[str, str]  # recipient: when a message to it last failed
+    row_dates: dict[str, list[str]] | None = None  # task ID: the date that was asked about or needed no question, after those that it was moved later from
 
 
 def read_state(file: Path) -> WaitsState:
@@ -117,9 +120,9 @@ def ask_pull_request_state(number: int, run: Runner) -> str:
         raise ValueError(f"gh's answer can't be read: {type(error).__name__}: {error}") from error
 
 
-def build_message(recipient: str, due: dict[str, dict[str, str]], wrong: dict[str, list[str]], rows: dict[str, AgentTask]) -> str:
+def build_message(recipient: str, due: dict[str, dict[str, str]], wrong: dict[str, list[str]], questions: list[NewDate], rows: dict[str, AgentTask]) -> str:
     """due: for each due row, its ID and how each wait ended. wrong: for each row with an entry that can't be right, its ID and errors. rows: by ID."""
-    owners = {task_id: rows[task_id].owner for task_id in [*due, *wrong]}
+    owners = {task_id: rows[task_id].owner for task_id in [*due, *wrong, *(question.task.task_id for question in questions)]}
 
     def mark_owner(task_id: str) -> str:
         return "" if owners[task_id] == recipient else f" (owner: {owners[task_id]})"
@@ -141,6 +144,8 @@ def build_message(recipient: str, due: dict[str, dict[str, str]], wrong: dict[st
     if wrong:
         lines += ["In these rows of agent_tasks__list, #blocked_by can't be right, so nobody is told when the wait is over. Correct the cell:"]
         lines += [f"- {error}{mark_owner(task_id)}" for task_id, errors in wrong.items() for error in errors]
+    if questions:
+        lines.append(build_date_question(questions, recipient))
     if unreachable := sorted({*owners.values()} - {recipient, AGENT_TASK_UNCLAIMED_OWNER}):
         lines += [f"No program can message {' or '.join(unreachable)}: pass on what stands above about their rows."]
     if AGENT_TASK_UNCLAIMED_OWNER in owners.values():
@@ -189,10 +194,10 @@ class CheckRun:
             self.output["warnings"].append(f"{about}: a message to {recipient} failed at {failed_at}, so none is sent to it for an hour after that")
         return not failed_at
 
-    def send(self, recipient: str, about: str, text: str) -> bool:
+    def send(self, recipient: str, about: str, text: str, *, can_wait: bool = False) -> bool:
         """Message recipient; if it isn't sure that it was sent, note the failure and return False. The caller saves the state."""
         self.messaged.add(recipient)
-        problem = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run).problem
+        problem = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run, can_wait=can_wait).problem
         if problem:
             self.state.failed_messages[recipient] = self.now.isoformat()
             self.output["reasons"].append(
@@ -216,6 +221,7 @@ class WaitsCheck:
     check_run: CheckRun
     doc_id: str
     table: AgentTasksTable
+    dates_to_log: list[NewDate] = field(default_factory=list)  # new dates that needed no question
 
     def __post_init__(self) -> None:
         self.output, self.state = self.check_run.output, self.check_run.state
@@ -232,6 +238,8 @@ class WaitsCheck:
         state = self.state
         state.cells_to_clear = {task_id: cell for task_id, cell in state.cells_to_clear.items() if task_id in in_table and cells.get(task_id, cell) == cell}
         state.cells_told_wrong = {task_id: told for task_id, told in state.cells_told_wrong.items() if task_id in in_table}
+        if state.row_dates is not None:
+            state.row_dates = {task_id: dates for task_id, dates in state.row_dates.items() if task_id in in_table}
 
     def ask_pull_request_states(self, tasks: list[AgentTask]) -> dict[int, str]:
         """The state of each pull request that these rows wait for, without those that GitHub couldn't be asked about."""
@@ -263,6 +271,28 @@ class WaitsCheck:
 
         return {blocker: describe(blocker) for blocker in task.blocked_by}
 
+    def record_dates_without_question(self) -> dict[str, list[NewDate]]:
+        """Record each new date that needs no question, and return the others, by recipient. The first run asks about none."""
+        is_first_run = self.state.row_dates is None
+        row_dates = self.state.row_dates = self.state.row_dates or {}
+        questions: dict[str, list[NewDate]] = {}
+        for task in self.open_rows:
+            new_date = None if task.blocker_errors else find_new_date(task, row_dates.get(task.task_id, []), self.check_run.now)
+            if new_date is None:
+                continue
+            if new_date.needs_question and not is_first_run:
+                recipient = NN_LEADER if task.owner == NN_LEADER else self.check_run.find_recipient(task.owner)
+                questions.setdefault(recipient, []).append(new_date)
+                continue
+            row_dates[task.task_id] = new_date.dates
+            if new_date.is_worth_a_look and not is_first_run:
+                self.dates_to_log.append(new_date)
+        return questions
+
+    def log_dates(self, dates: list[NewDate], *, asked: bool) -> None:
+        for new_date in dates:
+            self.output["warnings"] += log_new_date(self.check_run.paths.state_folder, new_date, self.check_run.now, asked=asked)
+
     def check(self) -> None:
         self.forget_what_is_over()
         to_judge = [task for task in self.open_rows if task.task_id not in self.state.cells_to_clear]
@@ -288,14 +318,16 @@ class WaitsCheck:
             elif self.is_due(task, pull_requests):
                 due.setdefault(recipient, []).append(task)
                 self.output["due"].append(task.task_id)
+        questions = self.record_dates_without_question()
         if not self.check_run.dry_run:
             self.check_run.save_state()  # before a message goes out, so that a folder that can't be written stops the run first
-        for recipient in dict.fromkeys([*due, *wrong]):
-            self.tell(recipient, due.get(recipient, []), wrong.get(recipient, {}), pull_requests)
+            self.log_dates(self.dates_to_log, asked=False)
+        for recipient in dict.fromkeys([*due, *wrong, *questions]):
+            self.tell(recipient, due.get(recipient, []), wrong.get(recipient, {}), questions.get(recipient, []), pull_requests)
         self.clear_cells()
 
-    def tell(self, recipient: str, due: list[AgentTask], wrong: dict[str, list[str]], pull_requests: dict[int, str]) -> None:
-        task_ids = [*(task.task_id for task in due), *wrong]
+    def tell(self, recipient: str, due: list[AgentTask], wrong: dict[str, list[str]], questions: list[NewDate], pull_requests: dict[int, str]) -> None:
+        task_ids = list(dict.fromkeys([*(task.task_id for task in due), *wrong, *(question.task.task_id for question in questions)]))
         about = ", ".join(task_ids)
         if not self.check_run.may_message(recipient, about):
             return
@@ -304,13 +336,17 @@ class WaitsCheck:
             self.output["planned_actions"] += map(plan_cell_clear, due)
             return
         rows = {task.task_id: task for task in self.rows}
-        text = build_message(recipient, {task.task_id: self.describe_ended_waits(task, pull_requests) for task in due}, wrong, rows)
-        if self.check_run.send(recipient, about, text):
+        text = build_message(recipient, {task.task_id: self.describe_ended_waits(task, pull_requests) for task in due}, wrong, questions, rows)
+        is_sent = self.check_run.send(recipient, about, text, can_wait=recipient == NN_LEADER)
+        if is_sent:
             self.state.cells_to_clear |= {task.task_id: task.blocked_by_cell for task in due}
             for task_id in wrong:
                 self.state.cells_told_wrong.setdefault(task_id, []).append(rows[task_id].blocked_by_cell)
+            self.state.row_dates |= {question.task.task_id: question.dates for question in questions}
             self.output["told"] += task_ids
         self.check_run.save_state()
+        if is_sent:
+            self.log_dates(questions, asked=True)
 
     def clear_cells(self) -> None:
         for task in self.open_rows:
@@ -455,7 +491,7 @@ def main(arguments: Sequence[str] | None = None, paths: DueAgentMessagesSendPath
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
         description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
-        "Also send an agent the messages that have waited a day for its next prompt. "
+        "Also ask the owner once for the reason of a date later than tomorrow, and send an agent the messages that have waited a day for its next prompt. "
         "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run, "
         "or others were editing the table when a cell was to be set, which the next run then does (see warnings); "
         "2 if something failed in this run: see reasons.",

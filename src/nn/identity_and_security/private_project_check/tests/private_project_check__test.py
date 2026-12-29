@@ -34,6 +34,10 @@ NUMBERS = "10482 20593 30614 40725 50836 60947 71058 81169"
 SHORT_WORDS = "we go up to it as he is"
 LONG_IDENTIFIER = "qz7_Lantern-Tally_Xw"
 SHORT_IDENTIFIER = "qz8_Lantern-Tally_X"
+NN_IDENTIFIER = "vk3_Ferry-Timetable_Quarterly"
+FALSE_ALARM_IDENTIFIER = "hj5_Install-Package_Example"
+NN_COORDINATES = "52.11111, 13.22222"
+FALSE_ALARM_COORDINATES = "61.33333, 24.44444"
 CONTENT_200 = b"k" * 199 + b"\n"
 CONTENT_199 = b"m" * 198 + b"\n"
 NN_CONTENT = b"p" * 300 + b"\n"
@@ -109,8 +113,9 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         home / "Projects/first",
         {
             "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n\n{NUMBERS}\n",
-            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
-            "place.txt": "camp at 41.23456, -151.65432 by the rock\nboat at 35.63750, -122.00253 by the reef\n",
+            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n{NN_IDENTIFIER} = 4\n{FALSE_ALARM_IDENTIFIER} = 5\n",
+            "place.txt": f"camp at 41.23456, -151.65432 by the rock\nboat at 35.63750, -122.00253 by the reef\npier at {NN_COORDINATES} by the mill\n",
+            "barn.txt": f"barn at {FALSE_ALARM_COORDINATES} by the lake\n",
             ".gitignore": "ignored.txt\n",
             "ignored.txt": IGNORED_WORDS,
             "shared.txt": f"{NN_WORDS}\n\n{FALSE_ALARM_WORDS}\n",
@@ -134,7 +139,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     write_files(home, {"outside.txt": LINKED_WORDS})
     (home / "Projects/first/link.txt").symlink_to("../../outside.txt")
-    write_files(home / "NN", {"docs/public_timetable_of_ferries.txt": f"{NN_WORDS}\n{NAME}\n", "p.dat": NN_CONTENT})
+    write_files(home / "NN", {"docs/public_timetable_of_ferries.txt": f"{NN_WORDS}\n{NAME}\n{NN_IDENTIFIER}\n{NN_COORDINATES}\n", "p.dat": NN_CONTENT})
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
     for arguments in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "start"]):
         subprocess.run([*git, *arguments], cwd=home / "NN", check=True, env={**os.environ, "HOME": str(home)})
@@ -159,7 +164,8 @@ def machine(machine_template: Path, tmp_path: Path) -> Machine:
     shutil.copytree(machine_template, home, symlinks=True)
     result = Machine(home)
     result.list_path.parent.mkdir(parents=True)
-    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_TEXT, f"a {NAME}"]}
+    false_alarms = [FALSE_ALARM_TEXT, f"a {NAME}", f"call {FALSE_ALARM_IDENTIFIER}()", f"at {FALSE_ALARM_COORDINATES}"]
+    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": false_alarms}
     result.write_list({"projects": [project]})
     return result
 
@@ -201,6 +207,10 @@ HARMLESS_TEXTS = {
     "eight numbers": NUMBERS,
     "words in NN": NN_WORDS,
     "false alarm": FALSE_ALARM_WORDS,
+    "long identifier in NN": NN_IDENTIFIER,
+    "long identifier in a false alarm": FALSE_ALARM_IDENTIFIER,
+    "coordinates in NN": NN_COORDINATES,
+    "coordinates in a false alarm": FALSE_ALARM_COORDINATES,
     "words behind a link": LINKED_WORDS,
     "words in node_modules": MODULE_WORDS,
     "words in a lock file": LOCK_WORDS,

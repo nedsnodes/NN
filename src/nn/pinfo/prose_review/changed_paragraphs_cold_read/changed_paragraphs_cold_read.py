@@ -63,9 +63,9 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_quick_read import NN
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
-from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import usable_findings
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK, HEADING_MARK
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK, HEADING_MARK
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import show_link_words
 from nn.pinfo.prose_review.glossary_read__common import (
     Glossary,
