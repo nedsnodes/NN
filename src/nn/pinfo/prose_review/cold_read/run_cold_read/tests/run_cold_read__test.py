@@ -771,6 +771,18 @@ def test_the_readers_get_NN_glossary_and_the_one_of_the_documents_owner(tool, th
     assert [name for name in (NN, WALRUS, HERON) if name in warnings] == list(failing)
 
 
+@pytest.mark.parametrize("glossaries", ["three_glossaries", "one_glossary"])
+def test_a_doc_whose_owner_cannot_be_read_gets_NN_glossary_and_a_warning_if_there_are_others(tool, request, glossaries):
+    request.getfixturevalue(glossaries)
+    tool.expects_warnings = glossaries == "three_glossaries"
+    tool.read |= {"owner": None, "drive_values_error": "Drive is down for walruses"}
+    code, result = tool.doc()
+    brief = tool.beside("sentence_restater", "brief").read_text(encoding="utf-8")
+    assert code == 0 and UNUSED_MEANING in brief and [name for name in (WALRUS, HERON) if name in brief] == []
+    told = [tool.err, " ".join(result.get("warnings", []))]
+    assert ["owner" in text and "Drive is down for walruses" in text for text in told] == [tool.expects_warnings] * 2
+
+
 @pytest.mark.parametrize("reader", ["sentence_restater", "defect_hunt"])
 def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_format(tool, reader):
     tool.file("--reader", reader, "--zero_context", text=f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}", name="page__HLD.md")
