@@ -786,6 +786,8 @@ def runner(cmd, **kwargs):
                 pass
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         return subprocess.CompletedProcess(cmd, process.wait())
+    if ending == "stop at the packages" and "sync" in cmd:
+        os.kill(os.getpid(), signal.SIGTERM)
     if "remove" in cmd:
         if ending == "stop at the removal":
             os.kill(os.getpid(), signal.SIGTERM)
@@ -854,6 +856,14 @@ def wait_until(is_so):
     while not is_so():
         assert time.monotonic() < deadline, "it never happened"
         time.sleep(0.02)
+
+
+def test_a_merge_that_is_stopped_before_its_tool_starts_never_starts_it(tmp_path):
+    (tmp_path / "NN").mkdir()
+    command = [sys.executable, "-c", LAUNCHER_RUN, str(tmp_path), LASTING_TOOL, "stop at the packages", "merge", "5"]
+    ended = subprocess.run(command, check=False, capture_output=True, text=True, timeout=15, start_new_session=True)
+    assert ended.returncode != 0 and ended.stdout == "", ended.stderr
+    assert not (tmp_path / "tool-started").exists()
 
 
 @pytest.mark.parametrize("ending", ["stop while the tool runs", "stop at the removal"])
