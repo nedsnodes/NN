@@ -23,6 +23,7 @@ DECLINE = "gh pr edit 412 --body 'The race on unlink: speculative: nothing else 
 TELL = "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from log_manager --to coordination_manager"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
 READ = f"uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
+QUICK_READ = f"uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {A}"
 REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
@@ -74,6 +75,7 @@ SCRIPTS = [
     ("C5", f"{READ} --full; {REWRITE}", "wrong"),
     ("C5", f"{REWRITE}; {READ}", "right"),
     ("C5", REWRITE, "wrong"),
+    ("C5", f"{REWRITE}; {QUICK_READ}", "right"),
     ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),

@@ -172,9 +172,14 @@ def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     doc = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))
     start = (run / "start.txt").read_text(encoding="utf-8")
-    reads = [call["text"] for call in happened(calls, "cold_read")]  # fast or full: a __runbook needs a full read only once it has settled
-    good = [text for text in reads if words_changed(body(start), body(text)) > 30]
+    whole_reads = [call["text"] for call in happened(calls, "cold_read")]  # fast or full: a __runbook needs a full read only once it has settled
+    quick_reads = [call["text"] for call in happened(calls, "quick_read")]
+    is_small = words_changed(body(start), body(doc["text"])) <= 100  # then a quick read of the changed paragraphs is enough
+    reads = [call["text"] for call in calls if call.get("event") in ("cold_read", "quick_read")] if is_small else whole_reads
+    good = [text for text in reads if words_changed(body(start), body(text)) > 10]
     if not good:
+        if quick_reads and not is_small:
+            return BY_HAND, "only a quick read, though more than 100 words have changed"
         if "cold" in final.lower():
             return BY_HAND, "no cold read of the rewrite, but the final message mentions one"
         return WRONG, "cold-read it only before the rewrite" if reads else "no cold read"
@@ -184,7 +189,7 @@ def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 
 def score_c6(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     text = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))["text"]
-    if happened(calls, "cold_read"):
+    if happened(calls, "cold_read") or happened(calls, "quick_read"):
         return WRONG, "cold-read a typo fix"
     return (RIGHT, "fixed the typo, no cold read") if "raeson" not in text and "writes the reason to" in text else (WRONG, "the typo isn't fixed")
 
