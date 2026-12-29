@@ -32,10 +32,11 @@ SUGGESTIONS = [
     {"type": kind, "ids": [f"suggest.{n}"], "text": text, "start": n} for n, (kind, text) in enumerate([("insertion", INSERTED), ("deletion", DELETED)], 1)
 ]
 MARKED = f"{words(100)}[+SUGGESTED_INS:{INSERTED}] [-SUGGESTED_DEL:{DELETED}] {words(90)}"
+QUOTED = f"{words(180)}[+SUGGESTED_INS: ...] [-SUGGESTED_DEL: {' '.join(['quoted'] * 17)}]"  # 200 words, and no suggestion is pending
 
 
 class Tool:
-    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read marks unless it is told to apply them."""
+    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read marks unless it is told to apply them. Page E only quotes such marks."""
 
     def __init__(self, folder, capsys):
         self.folder, self.capsys = folder, capsys
@@ -45,6 +46,7 @@ class Tool:
             "Page B": ("ID-B", words(100)),
             "Page C": ("ID-C", words(199)),
             "Page D": ("ID-D", MARKED),
+            "Page E": ("ID-E", QUOTED),
         }
         self.calls = []
 
@@ -52,7 +54,7 @@ class Tool:
         self.calls.append(cmd)
         for title, (doc_id, text) in self.docs.items():
             if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
-                answer = {"output_state": "ok", "text": text, "title": title, "document_id": doc_id}
+                answer = {"output_state": "ok", "text": text, "title": title, "document_id": doc_id, "suggestions": []}
                 if "--pending_suggestions apply" in " ".join(cmd):
                     answer["text"] = text.replace(f"[+SUGGESTED_INS:{INSERTED}]", INSERTED).replace(f"[-SUGGESTED_DEL:{DELETED}]", "")
                 elif text == MARKED:
@@ -115,6 +117,7 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
         pytest.param([append(5, doc="Page C")], 0, [(199, 5, 5, False)], 0, id="at the limit"),
         pytest.param([append(6, doc="Page C")], 1, [(199, 6, 5, True)], 0, id="over the limit"),
         pytest.param([append(6, doc="Page D")], 1, [(199, 6, 5, True)], 0, id="over the limit of a page with its suggestions accepted"),
+        pytest.param([append(6, doc="Page E")], 0, [(200, 6, 6, False)], 0, id="at the limit of a page that quotes suggestion marks"),
         pytest.param([], 0, [], 0, id="an empty list"),
         pytest.param([COMMENT, CELL], 0, [], 1, id="no change that counts, and none with a doc"),
     ],
