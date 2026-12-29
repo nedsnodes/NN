@@ -19,7 +19,7 @@ from pathlib import Path
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
 )
 
 SESSION_NAME = "outside_dependency_trial"  # not the name of an agent
@@ -48,9 +48,9 @@ class ClaudeInTmux:
         try:
             completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=20, env=self.environment)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise OutsideDependencyNoAnswer(f"tmux {arguments[0]} couldn't run: {type(error).__name__}") from None
+            raise OutsideDependencyStepMalfunctioned(f"tmux {arguments[0]} couldn't run: {type(error).__name__}") from None
         if completed.returncode:
-            raise OutsideDependencyNoAnswer(f"tmux {arguments[0]} failed, so claude or tmux may have ended: {completed.stderr.strip()[:200]}")
+            raise OutsideDependencyStepMalfunctioned(f"tmux {arguments[0]} failed, so claude or tmux may have ended: {completed.stderr.strip()[:200]}")
         return completed.stdout
 
     def press(self, *keys: str) -> None:
@@ -138,14 +138,14 @@ def wait_for_the_prompt(session: ClaudeInTmux) -> None:
             session.press("Up")
             time.sleep(0.5)
     if not happens(is_ready, 30):
-        raise OutsideDependencyNoAnswer(f"claude didn't come to its prompt. Its screen ends with: {session.screen().strip()[-300:]}")
+        raise OutsideDependencyStepMalfunctioned(f"claude didn't come to its prompt. Its screen ends with: {session.screen().strip()[-300:]}")
 
 
 def check(is_right: bool, session: ClaudeInTmux, expected: str) -> None:
     if is_right:
         return
     if re.search(r"not logged in|run /login", session.screen(), re.IGNORECASE):
-        raise OutsideDependencyNoAnswer("claude isn't logged in")
+        raise OutsideDependencyStepMalfunctioned("claude isn't logged in")
     raise OutsideDependencyFailed(f"{expected}. Instead, the rows of the prompt are {session.prompt_rows()}")
 
 
@@ -166,5 +166,5 @@ def test_claude_code_shows_its_prompt_and_takes_keys_as_named_agents_reconnect_a
         session.press("Enter")
         check(happens(lambda: TEXT[:40] not in session.prompt_text(), 10), session, "Enter in a second call, half a second later, should send the text")
         if not happens(lambda: ANSWER.search(session.screen()) is not None, 90):
-            raise OutsideDependencyNoAnswer(f"the model didn't answer. The screen ends with: {session.screen().strip()[-400:]}")
+            raise OutsideDependencyStepMalfunctioned(f"the model didn't answer. The screen ends with: {session.screen().strip()[-400:]}")
         check(happens(lambda: session.shows(EMPTY_PROMPT), 15), session, "after an answer, the empty prompt should have the bytes of the contract")
