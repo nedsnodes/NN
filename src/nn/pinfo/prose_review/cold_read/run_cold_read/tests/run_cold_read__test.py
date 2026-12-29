@@ -1288,6 +1288,7 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
 # Files of messages
 
 ABOVE = "Walrus notes are for whoever edits this."
+HEADER_ABOVE = "Parent: sea__AA · Status: #live"
 ASK = "## Ask the heron\n\nThe heron has long legs.\nIt answers at noon."
 WAIT = "## Wait for the otter\n\nThe otter is asleep.\nIt wakes at dusk."
 STOP = "## Stop the crab\n\nThe crab walks sideways.\nIt stops at a wall."
@@ -1308,7 +1309,7 @@ def without_marks(text):
 def sections_in(brief):
     """The sections of which a brief holds a line, and whether it holds each of them whole."""
     shown = {name: [line in brief for line in without_marks(text).split("\n") if line] for name, text in SECTIONS.items()}
-    assert ABOVE not in brief and all(any(found) == all(found) for found in shown.values())
+    assert ABOVE not in brief and HEADER_ABOVE not in brief and all(any(found) == all(found) for found in shown.values())
     return [name for name, found in shown.items() if any(found)]
 
 
@@ -1319,8 +1320,8 @@ def test_each_message_of_a_file_goes_to_a_reader_of_its_own(tool):
     found = {"ask": [finding("The heron has long legs", "Whose?")], "wait": [finding("It wakes at dusk", "When?")]}
     found["stop"] = [finding("It stops at a wall", "Which?"), finding("It sleeps by the sea", "Who?")]
     tool.answer_to = lambda reader, brief, start: answered(*found[sections_in(brief)[0]])
-    code, result = tool.file("--reader", "defect_hunt", text=message_file(ASK, wait, stop), name="sea__messages.md")
-    assert code == 1 and result["sections_read"] == 3
+    code, result = tool.file("--reader", "defect_hunt", text=f"{HEADER_ABOVE}\n\n---\n\n{message_file(ASK, wait, stop)}", name="sea__messages.md")
+    assert code == 1 and result["sections_read"] == 3 and HEADER_ABOVE in result["header"]
     assert sorted(sections_in(brief) for _, brief in tool.given) == [["ask"], ["stop"], ["wait"]]
     assert [FENCED in brief for _, brief in tool.given if sections_in(brief) == ["wait"]] == [True]
     assert {change["text"]: change["find"] for change in tool.changes()} == {
@@ -1358,7 +1359,10 @@ ALL = ["ask", "stop", "wait"]
         pytest.param([], {"text": OLD}, message_file(ASK, WAIT, STOP), [], id="only the first one deleted"),
     ],
 )
-def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, argv, earlier, text, read):
+def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, monkeypatch, argv, earlier, text, read):
+    """If there is none, the read is saved all the same, but it is no round."""
+    monkeypatch.setenv("NN_AGENT_NAME", "some_agent")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
     tool.names_a_reader = False
     tool.snapshots.mkdir()
     if earlier:
@@ -1367,7 +1371,7 @@ def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, argv, e
     tool.read |= {"title": "sea__messages", "text": text, "suggestions": pending(text)} | ({"code_blocks": [[start, start + len(CODE)]]} if start > 0 else {})
     tool.check |= {"output_state": "changed", "text": without_marks(text)}
     code, result = tool.doc(*argv)
-    assert code == 0 and result["sections_read"] == len(read)
+    assert code == 0 and result["sections_read"] == len(read) and tool.rounds.exists() == bool(read)
     readers = FULL if "--full" in argv else ["defect_hunt"]
     assert sorted((sections_in(re.sub(r"\[s\d+\] ?", "", brief)), reader) for reader, brief in tool.given) == sorted(
         ([name], reader.removesuffix("_2")) for name in read for reader in readers
