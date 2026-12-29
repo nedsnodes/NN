@@ -14,6 +14,8 @@ import pytest
 
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
+from nn.pinfo.prose_review.tests.glossaries_list__common import tables, two_table_glossary
+from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 GLOSSARY_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
@@ -36,12 +38,7 @@ WORDINGS = ["Only the layout changes.", "No word changes its meaning.", "The pag
 
 
 def glossary(rows, second_table=SECOND_TABLE):
-    first, second = ("".join(f"| {names} | {meaning} |\n" for names, meaning in table.items()) for table in (rows, second_table))
-    head = "| Term | Meaning |\n| --- | --- |\n"
-    return (
-        f"Owner: someone\n\nThis page is for everyone who writes here.\n\n## Common\n{head}{first}"
-        f"\nThis line stands between two tables.\n\n## More\n{head}{second}\nThe end.\n"
-    )
+    return two_table_glossary(rows, second_table)
 
 
 def without_empty_lines(text):
@@ -108,6 +105,7 @@ class Tool:
         self.home.mkdir()
         self.text = glossary(ROWS)
         self.nn_gdocs_answer = None  # instead of the glossary: what the process gives, or an exception
+        self.more_glossaries = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
         self.wrong, self.unclear, self.changes = set(), set(), {}
         self.costs = dict.fromkeys(EVERY_READER, 0.1)  # a reader that isn't in it gives no cost_usd
         self.right = {}
@@ -117,8 +115,12 @@ class Tool:
         self.lock = threading.Lock()
 
     def nn_gdocs(self, cmd, **kwargs):
-        assert [str(word) for word in cmd] == [str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "read", GLOSSARY_ID]
+        assert [str(word) for word in cmd[:4]] == [str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "read"]
         assert kwargs["timeout"] == 120
+        if cmd[4] in self.more_glossaries:
+            assert cmd[5:] in ([], ["--link_addresses"])
+            return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
+        assert cmd[4:] == [GLOSSARY_ID]
         if isinstance(self.nn_gdocs_answer, Exception):
             raise self.nn_gdocs_answer
         return self.nn_gdocs_answer or subprocess.CompletedProcess(cmd, 0, json.dumps({"text": self.text, "title": "NN Glossary"}), "")
@@ -302,6 +304,26 @@ def test_the_readers_get_the_whole_glossary_with_the_new_wording_in_it(tool, one
     assert [meaning for meaning in old if meaning in brief] == [] and all(brief.count(meaning) == 1 for meaning in row.values())
 
 
+@pytest.mark.parametrize(
+    ("one", "place", "row"),
+    [
+        pytest.param(case("walrus_whisker", "It is long."), "walrus__glossary", {"walrus_whisker": "It is long."}, id="a new wording"),
+        pytest.param(
+            case("topic", "It is new here.", new=True, glossary="walrus__glossary"), "walrus__glossary", {"topic": "It is new here."}, id="a new term"
+        ),
+        pytest.param(case("topic", "It is new here.", new=True), "NN_glossary", {"topic": "It is new here."}, id="a new term without the field glossary"),
+    ],
+)
+def test_the_readers_get_all_glossaries_with_the_new_wording_in_its_own(tool, three_glossaries, one, place, row):
+    rows = {"NN_glossary": [ROWS, SECOND_TABLE], **{name: tables(name) for name in ("walrus__glossary", "heron__glossary")}}
+    rows[place][0] = rows[place][0] | row  # a new term's row is the last one of the first table
+    parts = [part for name, both in rows.items() for part in ([] if name == "NN_glossary" else [f"# {name}"]) + [two_table_glossary(*both)]]
+    [brief] = tool.plan(one)
+    assert without_empty_lines("\n".join(parts)) in without_empty_lines(brief)
+    [(name, new)] = row.items()
+    assert brief.count(f"| {name} |") == brief.count(new) == 1 and (name == "topic" or tables(place)[0][name] not in brief)
+
+
 def test_both_batches_have_all_new_wordings_and_none_of_the_old_ones(tool):
     first, second = ({names: f"The new meaning of {names}." for names in table} for table in (ROWS, SECOND_TABLE))
     briefs = tool.plan(*(case(names.split(", ")[0], meaning) for names, meaning in (first | second).items()))
@@ -474,6 +496,9 @@ ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
         pytest.param([new_term(names=["topic", "#live"])], ["#live"], id="a name that has a row"),
         # cold_read is tested beside each of these cases
         pytest.param([new_term(names=["topic", "cold_read"])], ["cold_read"], id="a name that has a row and a case"),
+        pytest.param([new_term(names=["topic", "heron_leg"])], ["heron_leg"], id="a name that has a row in another glossary"),
+        pytest.param([new_term(glossary="crab__glossary")], [], id="a glossary that isn't in the list"),
+        pytest.param([case("#live", glossary="NN_glossary")], [], id="glossary without names"),
         pytest.param([new_term(names=["topic", "#topic", "#topic"])], [], id="a name twice"),
         pytest.param([case("subject", "New.", names=["subject", "#both"]), new_term(names=["topic", "#both"])], [], id="a name of two terms"),
         pytest.param([new_term(names=["topic", "one, two"])], [], id="a name with a comma"),
@@ -484,7 +509,7 @@ ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
         pytest.param([case("#live", wordings=WORDINGS)], [], id="wordings beside a second term"),
     ],
 )
-def test_cases_that_break_a_rule_reach_no_reader(tool, cases, mentioned):
+def test_cases_that_break_a_rule_reach_no_reader(tool, three_glossaries, cases, mentioned):
     code, result = tool.run_text(json.dumps([case("cold_read"), *cases]))
     reasons = " ".join(result["reasons"])
     assert code == 2 and tool.calls == [] and [text for text in (cases[-1]["term"], *mentioned) if text not in reasons] == []
@@ -515,6 +540,7 @@ def test_wordings_that_break_a_rule_reach_no_reader(tool, fields):
     [
         *(case("#live") | {field: value} for field in ("term", "definition") for value in (None, "  ", 5)),
         *(new_term(names=names) for names in (None, "topic", ["topic", None], ["topic", " "])),
+        *(new_term(glossary=value) for value in (None, "  ", ["NN_glossary"])),
         *(case("#live") | {"examples": examples} for examples in (None, "One", [None, *case("#live")["examples"]])),
         *(with_first_example(example=value) for value in (None, "  ", 5)),
         *(with_first_example(covered=value) for value in (None, "true", 1)),
@@ -550,6 +576,13 @@ def test_without_the_glossary_no_reader_runs(tool, answer, cause):
     tool.nn_gdocs_answer = answer
     code, result = tool.run(new_term())
     assert code == 2 and tool.calls == [] and cause in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("nn-gdocs", 120), None], ids=["too slow", "its ID is missing"])
+def test_without_one_of_the_other_glossaries_no_reader_runs(tool, three_glossaries, failure):
+    three_glossaries.fail("heron__glossary", failure)
+    code, result = tool.run(new_term())
+    assert code == 2 and tool.calls == [] and "heron__glossary" in " ".join(result["reasons"])
 
 
 def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):

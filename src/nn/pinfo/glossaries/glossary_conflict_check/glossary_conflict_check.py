@@ -8,7 +8,7 @@ A mini-agent reads all entries at once and lists the pairs that conflict:
     same_thing       two words stand for one thing
     contradiction    both entries can't be true, or a case fits both although only one may apply
     easily_confused  an agent would take one for the other and do something wrong
-Without --file it reads NN_glossary from its Google Doc, as if every pending suggestion were accepted. With --file it reads
+Without --file it reads all of NN's glossaries from their Google Docs, as if every pending suggestion were accepted. With --file it reads
 the files instead, all together, one glossary in each. --term compares only that term, with all others: use it for a term
 that you add or change. A mini-agent that fails or gives no usable answer is started once more. The findings are advice:
 read both entries before you change one. In a test, a run missed about a third of the known conflicts, so clean is no proof. A run takes about a minute and costs about $0.20 at list prices.
@@ -35,7 +35,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniA
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.glossaries.glossary_conflict_check.glossary_entries import GlossaryEntry, read_entries
-from nn.pinfo.prose_review.glossary_read__common import read_glossary
+from nn.pinfo.prose_review.glossary_read__common import read_all_glossaries
 
 TOOL_NAME = "glossary_conflict_check"
 FOLDER = Path(__file__).parent
@@ -142,20 +142,27 @@ def show_conflict(conflict: Conflict) -> dict[str, Any]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(tool_name=TOOL_NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--file", action="append", default=[], help="a glossary to read instead of NN_glossary, or - for stdin; repeat for several")
+    parser.add_argument("--file", action="append", default=[], help="a glossary to read instead of NN's, or - for stdin; repeat for several")
     parser.add_argument("--term", action="append", default=[], help="compare only this term, as its row writes it; repeat for several")
     parser.add_argument("--dry_run", action="store_true", help="only count the entries, and run no mini-agent")
     return parser
 
 
 def _run(
-    args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Callable[..., subprocess.CompletedProcess], job_runner: JobRunner, warnings: list[str]
+    args: argparse.Namespace,
+    *,
+    stdin: TextIO,
+    home: Path,
+    repo: Path | None,
+    runner: Callable[..., subprocess.CompletedProcess],
+    job_runner: JobRunner,
+    warnings: list[str],
 ) -> dict[str, Any]:
     if args.file:
         glossaries = [("stdin", stdin.read()) if file == "-" else (Path(file).stem, Path(file).read_text(encoding="utf-8")) for file in args.file]
     else:
-        glossary = read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings)
-        glossaries = [("NN_glossary", glossary.text)]
+        read = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings, repo=repo)
+        glossaries = [(glossary.name, glossary.text) for glossary in read]
     entries = read_entries(glossaries)
     if empty := [name for name, _ in glossaries if not any(entry.glossary == name for entry in entries)]:
         raise ConflictCheckError(f"no row of a term in {', '.join(empty)}. A row is a line such as | TERM | MEANING |.")
@@ -176,16 +183,18 @@ def main(
     *,
     stdin: TextIO | None = None,
     home: Path | None = None,
+    repo: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
+    """repo: the checkout with the list of glossaries and their files, by default this one."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.file.count("-") > 1:
         parser.error("--file - can be given only once, because there is only one stdin")
     warnings: list[str] = []
     try:
-        output = _run(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner, warnings=warnings)
+        output = _run(args, stdin=stdin or sys.stdin, home=home or Path.home(), repo=repo, runner=runner, job_runner=job_runner, warnings=warnings)
     except Exception as error:  # noqa: BLE001
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__], "warnings": warnings}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)

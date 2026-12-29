@@ -67,7 +67,7 @@ from nn_gdocs.google_api_errors import (
 )
 from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
-from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
+from nn_gdocs.nn_agents_config import green_glossary_ids, nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -197,7 +197,7 @@ def _shared_ssl_context() -> ssl.SSLContext:
 
 
 def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str, colors_terms: bool = True) -> DocNameLinker:
-    """The linker for one command's writes to one doc. Without an NN folder it links nothing, and without a glossary it colors nothing."""
+    """The linker for one command's writes to one doc. Without an NN folder it links nothing, and without glossaries it colors nothing."""
     folder = nn_folder()
 
     def load_titles() -> dict[str, str]:
@@ -205,10 +205,9 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
-    glossary = green_glossary_id(doc_id) if colors_terms else None
+    glossaries = green_glossary_ids(doc_id) if colors_terms else []
 
-    def load_terms() -> list[str]:
-        assert glossary is not None
+    def load_terms(glossary: str) -> list[str]:
         return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
 
     def forget_titles() -> None:
@@ -219,7 +218,8 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         load_titles if folder else None,
         doc_id=doc_id,
         doc_title=doc_title,
-        load_terms=load_terms if glossary else None,
+        load_terms=load_terms,
+        glossaries=glossaries,
         forget_titles=forget_titles if folder else None,
     )
 
