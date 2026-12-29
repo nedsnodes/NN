@@ -1376,7 +1376,7 @@ def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, monkeyp
     assert sorted((sections_in(re.sub(r"\[s\d+\] ?", "", brief)), reader) for reader, brief in tool.given) == sorted(
         ([name], reader.removesuffix("_2")) for name in read for reader in readers
     )
-    assert all("## No message" in brief and "It stops at a wall." in brief for _, brief in tool.given if CODE.split("\n")[0] in brief)
+    assert all("No message\ncrab --off\nThen it turns.\nIt stops at a wall." in brief for _, brief in tool.given if "crab --on" in brief)
     record = json.loads(tool.snapshot.read_text(encoding="utf-8"))
     assert record["text"] == without_marks(text) and record["read_at"] != snapshot_of()["read_at"]
     assert record.get("full_read_text") == (record["text"] if "--full" in argv else (earlier or {}).get("full_read_text"))
