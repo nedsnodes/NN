@@ -37,7 +37,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 @dataclass
 class Place:
     events: list[UnusualEvent]  # those of the last QUIET_TIME, oldest first
-    named_owner: str = ""  # an owner that isn't an agent, so that someone else gets the place
+    named_owner: str = ""  # an owner that programs can't message, so that DEFAULT_OWNER gets the place
 
     @property
     def last(self) -> UnusualEvent:
@@ -60,7 +60,7 @@ def find_due_places(paths: UnusualEventPaths, now: datetime, reported: dict[str,
 
 
 def group_by_recipient(places: list[Place], paths: UnusualEventPaths) -> dict[str, list[Place]]:
-    """The places of each agent, those with the most events first. One whose owner isn't an agent goes to DEFAULT_OWNER."""
+    """The places of each agent, those with the most events first. One whose owner isn't in nn-agents.json, as nn-leader isn't, goes to DEFAULT_OWNER."""
     try:
         agents = read_nn_agents_config(nn_agents_config_path(paths.home)).get("agents")
     except NnAgentsConfigError:
@@ -69,7 +69,7 @@ def group_by_recipient(places: list[Place], paths: UnusualEventPaths) -> dict[st
     groups: dict[str, list[Place]] = {}
     for place in sorted(places, key=lambda place: -len(place.events)):
         owner = owner_of(place.last)
-        if isinstance(agents, dict) and owner not in agents and owner not in ("nn-leader", DEFAULT_OWNER):
+        if isinstance(agents, dict) and owner not in agents and owner != DEFAULT_OWNER:
             place.named_owner = owner
             owner = DEFAULT_OWNER
         groups.setdefault(owner, []).append(place)
@@ -88,7 +88,8 @@ def describe_place(number: int, place: Place) -> str:
     ]
     if place.named_owner:
         lines.append(
-            f"- Its owner should be {place.named_owner}, but no agent has that name. Correct the name, in the call or in the __AA page above the file."
+            f"- Its owner is {place.named_owner}, which programs can't message. If that is nn-leader, pass this place on to it. "
+            "Otherwise no agent has that name: correct it, in the call or in the __AA page above the file."
         )
     if details:
         lines.append(f"- The last event: {'; '.join(details)}")
