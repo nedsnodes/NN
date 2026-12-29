@@ -26,8 +26,8 @@ def test_redact_hides_the_whole_of_each_token_shape(token):
 
 @pytest.mark.parametrize(
     ("kind", "line_break"),
-    [("PRIVATE KEY", "\n"), ("RSA PRIVATE KEY", "\\n"), ("OPENSSH PRIVATE KEY", "\n"), ("PGP PRIVATE KEY BLOCK", "\n")],
-    ids=["plain", "RSA in a JSON string", "OPENSSH", "PGP"],
+    [("PRIVATE KEY", "\n"), ("RSA PRIVATE KEY", "\\n"), ("OPENSSH PRIVATE KEY", "\n"), ("ED25519 PRIVATE KEY", "\n"), ("PGP PRIVATE KEY BLOCK", "\n")],
+    ids=["plain", "RSA in a JSON string", "OPENSSH", "digits in its name", "PGP"],
 )
 def test_redact_hides_a_whole_private_key(kind: str, line_break: str) -> None:
     lines = [f"-----BEGIN {kind}-----", "MIIabc+/", "defg==", f"-----END {kind}-----"]

@@ -124,7 +124,19 @@ class NedBox:
         self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat(), "output_state": "error"}))
 
     def digest(self, hours: float) -> None:
-        self.write(self.own / "failed-calls-digest.jsonl", json.dumps({"time": self.ago(hours).isoformat()}))
+        """The digest's next search has been due for this long: its last round was the sixth empty one, after which it waits 64 hours."""
+        self.digest_rounds(*[hours + 64 + 10 * later for later in range(5, -1, -1)])
+        self.digest_runs((hours + 64, 0.02))
+
+    def digest_rounds(self, *hours: float) -> None:
+        """Empty rounds, the oldest first: after one, the digest waits 2 hours, and after each more twice as long."""
+        times = [self.ago(age).isoformat() for age in hours]
+        self.write(self.own / "failed-calls-digest-rounds.jsonl", *[json.dumps({"round": time, "at": time, "result": "empty"}) for time in times])
+
+    def digest_runs(self, *runs: tuple[float, float | None]) -> None:
+        """Runs that searched, the oldest first: how long ago, and what the model cost, or None if it wasn't asked."""
+        models = [(age, None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}) for age, cost in runs]
+        self.write(self.own / "failed-calls-digest.jsonl", *[json.dumps({"time": self.ago(age).isoformat(), "model": model}) for age, model in models])
 
     def moments(self, hours: float) -> None:
         """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
@@ -207,7 +219,7 @@ class NedBox:
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
         self.sweep(3 - A_BIT)
-        self.digest(24 - A_BIT)
+        self.digest(3 - A_BIT)
         self.moments(24 - A_BIT)
         self.btrbk_success(2 - A_BIT)
         self.snapshot(12 - A_BIT)
@@ -372,7 +384,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "other settings in a folder": (lambda box: box.write(box.units / "nn-.service.d/NN_job.conf", "# old"), "NN_job.conf"),
     "an old sweep": (lambda box: box.sweep(3 + A_BIT), "transcript-sweep.jsonl"),
     "no sweep": (lambda box: (box.own / "transcript-sweep.jsonl").unlink(), "transcript-sweep.jsonl"),
-    "an old digest": (lambda box: box.digest(24 + A_BIT), "failed-calls-digest.jsonl"),
+    "a late digest": (lambda box: box.digest(3 + A_BIT), "failed-calls-digest.jsonl"),
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
@@ -421,6 +433,7 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a push log whose last line is cut off": (lambda box: box.cut_off_push(), "mac-transcripts-push.log"),
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
     "code that isn't Python": (lambda box: box.add_code("orders", "a", "(", file="broken.py"), "broken.py"),
+    "the digest's rounds aren't JSON": (lambda box: box.write(box.own / "failed-calls-digest-rounds.jsonl", "{half"), "digest"),
     "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
 
@@ -580,6 +593,26 @@ def test_a_round_is_due_when_its_time_has_come_or_after_many_new_repeats(box: Ne
     check_round(box, 19, is_told=True)
 
 
+def test_a_few_repeats_wait_until_the_ordinary_wait_is_over(box: NedBox) -> None:
+    box.add_code("orders", "a", "b")
+    box.add_code("settings", "c", "d")
+    box.judge("leave_apart", groups=1)  # a round that is cut off leaves the first wait, 7 days
+    check_round(box, 2, is_told=False)
+    for wait, is_told in ((7 * DAY - timedelta(minutes=1), False), (timedelta(minutes=1), True)):
+        box.now += wait
+        box.refresh()
+        check_round(box, 2, is_told=is_told)
+
+
+def test_the_digest_is_late_only_once_its_wait_and_its_spending_limit_have_been_over_for_3_hours(box: NedBox) -> None:
+    box.digest_rounds(27 + A_BIT)  # its wait has been over for a day
+    box.digest_runs((27 - A_BIT, 0.6), (26, 0.4))  # the runs of 24 hours cost $1 until the first of them was that long ago
+    assert box.new_problems() == []
+    box.digest_runs((27 + A_BIT, 0.6), (26, 0.4))
+    [problem] = box.new_problems()
+    assert "failed-calls-digest.jsonl" in problem
+
+
 def test_a_due_round_is_told_once_until_there_is_another_round(box: NedBox) -> None:
     box.add_code("orders", *"abcdef")
     box.add_code("settings", *"ghijkl")
@@ -602,7 +635,10 @@ def test_a_due_round_for_tests_goes_to_test_systems_manager_alone(box: NedBox, f
     code, output = box.check()
     assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
     assert set(box.messages) == {"maintenance_manager", "test_systems_manager"}
-    assert ROUND_FOR_TESTS in box.messages["test_systems_manager"] and ROUND_FOR_TESTS not in box.messages["maintenance_manager"]
+    for receiver, message in box.messages.items():
+        commands = [line.strip() for line in message.splitlines() if re.search(r"repeated_code_find (list|record_verdicts)", line)]
+        assert ["list" in command for command in commands] == [True, False]
+        assert ["--tests" in command for command in commands] == [receiver == "test_systems_manager"] * 2
     assert "failed-calls-digest.jsonl" not in box.messages["test_systems_manager"]
     box.failures.clear()
     assert len(box.new_problems()) == (2 if failing == "maintenance_manager" else 1)
