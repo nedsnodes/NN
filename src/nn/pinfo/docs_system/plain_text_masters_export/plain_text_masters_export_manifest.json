@@ -29,6 +29,7 @@
   "user_decision_check__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__prompt.md",
   "user_decision_check_role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md",
   "user_decision_check_message__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_message__prompt.md",
+  "link_lines_message__prompt": "src/nn/pinfo/docs_system/doc_header_sweep/link_lines_message__prompt.md",
   "documentation_expert_system__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_system__prompt.md",
   "documentation_expert_warm__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_warm__prompt.md",
   "documentation_expert_refresh__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh__prompt.md",

@@ -1,6 +1,7 @@
 """Find a doc's header in its Markdown, and recognize a line of it that has no field, only tags, as in "#live · #suggest".
 
-nn_gdocs is a separate package, so it has its own copy: _DOC_TAGS and is_tag_line in nn_gdocs/doc_header_lines__common.py. Change both together.
+nn_gdocs is a separate package, so it has its own copy: _FIELD_LINE_RE, _DOC_TAGS and is_tag_line in nn_gdocs/doc_header_lines__common.py.
+Change both together.
 """
 
 from __future__ import annotations
@@ -27,7 +28,11 @@ DOC_TAGS = (
     "#normal_context",
     "#writers_own_notes",
 )
-_FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
+# How the two lines of links to other pages may start (docs_system__AA, section 5). While both wordings are tested, each is valid.
+USE_LINE_START = r"Read to use|To use or change [^:\n]{1,60}, read"
+CHANGE_LINE_START = r"Read to change|To change how [^:\n]{1,60} itself works \(its rules, code or tests\), also read"
+LINK_LINE_STARTS = f"{USE_LINE_START}|{CHANGE_LINE_START}"
+_FIELD_LINE_RE = re.compile(rf"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|{LINK_LINE_STARTS}):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 _MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
