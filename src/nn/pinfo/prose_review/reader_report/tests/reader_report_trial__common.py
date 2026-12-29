@@ -19,6 +19,7 @@ SECOND = timedelta(seconds=1)
 
 RUNBOOK, CAR, WHEEL = "src/nn/red/car__runbook.md", "src/nn/red/car.py", "src/nn/red/inner/wheel.py"
 UNOWNED, NAMING = "src/nn/plain/run.py", "src/nn/pinfo/naming__AA.md"  # NAMING is in the export manifest, so it stands for the doc naming__AA
+SKILL, SKILL_DOC = ".agents/skills/walrus/SKILL.md", "walrus_skill__instructions"
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
 FILES = {
     "src/nn/red/red__AA.md": "Owner: red_manager\n\nParent: NN__AA\n",
@@ -29,6 +30,9 @@ FILES = {
     UNOWNED: "",
     NAMING: "Owner: pinfo_manager\n",
     "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": json.dumps({"files": {NAMING: {"applied_suggestion_ids": []}}}),
+    "AGENTS.md": "",
+    SKILL: "",
+    "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json": json.dumps({SKILL_DOC: SKILL}),
     RULES_FILE: 'raise SystemExit("This file must never run.")\nRULES = """\\\nKeep each walrus in its own small pool.\nNever feed it at night.\n"""\n',
 }
 GUIDE, GUIDE_ID = "Walrus guide", "1WalrusGuide00000000000000000000000000000000"
@@ -62,9 +66,16 @@ class Trial:
         self.projects.mkdir(parents=True)
         for path, text in FILES.items():
             self.write(f"NN/{path}", text)
+        (self.home / "NN/.claude").mkdir()
+        (self.home / "NN/.claude/skills").symlink_to("../.agents/skills")
         self.write(self.settings, json.dumps({"start": START.isoformat(), "end": END.isoformat()}))
         self.write(".config/nn-agents/nn-agents.json", json.dumps({"agents": {"walrus_manager": {}, "nn-lifecycle-trial": {}}}))
-        self.docs = {GUIDE: (GUIDE_ID, "sea_manager"), "naming__AA": ("1Naming", "pinfo_manager")}
+        self.docs = {
+            GUIDE: (GUIDE_ID, "sea_manager"),
+            "naming__AA": ("1Naming", "pinfo_manager"),
+            SKILL_DOC: ("1Skill", "sea_manager"),
+            "AGENTS": ("1Agents", "sea_manager"),
+        }
         self.doc_failures: dict[str, object] = {}  # by title: an exception, a finished process or another answer
         self.message_failures: dict[str, Exception | int] = {}  # by owner: an exception or an exit code
         self.log_works = True

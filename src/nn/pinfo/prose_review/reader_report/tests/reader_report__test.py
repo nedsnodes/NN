@@ -24,6 +24,8 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     RULES_FILE,
     RUNBOOK,
     SECOND,
+    SKILL,
+    SKILL_DOC,
     START,
     UNOWNED,
     WHEEL,
@@ -184,6 +186,14 @@ def test_same_reports_are_sent_as_one(trial, reports, distinct):
         ids.append(trial.save(where, quote, cwd=cwd))
     assert sorted(trial.send()) == sorted(ids[:distinct])
     assert sum(trial.count("distinct").values()) == distinct and sum(trial.count("saved").values()) == len(reports)
+
+
+@pytest.mark.parametrize("places", [[".claude/skills/walrus/SKILL.md", SKILL, SKILL_DOC], ["AGENTS.md", "AGENTS"]], ids=["a skill", "AGENTS.md"])
+def test_a_report_on_a_file_that_has_its_text_from_a_doc_goes_to_the_owner_of_the_doc(trial, places):
+    """No __AA page above these files names an owner."""
+    first, *_ = [trial.save(where, cwd=trial.home / "NN") for where in places]
+    assert trial.send() == [first] and trial.count("saved") == {PAGE_A: len(places)} and trial.count("distinct") == {PAGE_A: 1}
+    assert [owner for owner, _ in trial.messages] == ["sea_manager"]
 
 
 @pytest.mark.parametrize("later", [GUIDE, GUIDE_URL], ids=["title", "URL"])
