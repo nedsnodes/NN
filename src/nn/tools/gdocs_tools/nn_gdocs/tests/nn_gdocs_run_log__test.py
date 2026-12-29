@@ -31,7 +31,7 @@ def test_a_broken_program_run_log_does_not_stop_nn_gdocs(tmp_path: Path, broken:
     (copy / "program_run_log__common.py").unlink()
     (copy / "program_run_log__common.py").write_text(broken)
     script = tmp_path / "trial_script.py"
-    call = f"from nn_gdocs import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late')"
+    call = f"from nn_gdocs import log_unusual_event\nassert log_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late') is False"
     script.write_text(f"import nn_gdocs, sys\n{call}\nprint(nn_gdocs.__file__)\nsys.exit(3)\n")
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": str(copy.parent)}
     done = subprocess.run([sys.executable, str(script)], env=environment, capture_output=True, text=True, check=False)

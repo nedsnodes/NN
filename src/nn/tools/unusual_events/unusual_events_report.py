@@ -17,6 +17,7 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
+from nn.common.program_run_log__common import READER_REPORT_KINDS
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.tools.unusual_events.unusual_events__common import DEFAULT_OWNER, UnusualEvent, UnusualEventPaths, make_owner_finder, read_events
 
@@ -55,6 +56,8 @@ def find_due_places(paths: UnusualEventPaths, now: datetime, reported: dict[str,
     events += read_events(paths.merge_gate_folder, start, now)[0]
     places: dict[tuple[str, str], Place] = {}
     for event in sorted(events, key=lambda event: event.when):
+        if event.fields["kind"] in READER_REPORT_KINDS:
+            continue
         places.setdefault((event.fields["id"], event.fields["file"]), Place([])).events.append(event)
     return [place for place in places.values() if place.key not in reported or place.last.when >= datetime.fromisoformat(reported[place.key]) + QUIET_TIME]
 
@@ -100,9 +103,8 @@ def describe_place(number: int, place: Place) -> str:
 def build_message(places: list[Place]) -> str:
     shown = places[:PLACES_IN_A_MESSAGE]
     count, which = (f"{len(shown)} places", "Each of these places") if len(shown) > 1 else ("1 place", "This place")
-    intro = (
-        f"{count} in the code that you own logged unusual events: the code got to where it shouldn't, or caught an error and went on without telling anyone."
-    )
+    whose = "" if any(place.named_owner for place in shown) else " that you own"
+    intro = f"{count} in the code{whose} logged unusual events: the code got to where it shouldn't, or caught an error and went on without telling anyone."
     ending = (
         "The command also shows events from other checkouts, such as an agent's worktree, so it can show more than are counted here. "
         f"{which} now stays quiet for {QUIET_TIME.days} days."
