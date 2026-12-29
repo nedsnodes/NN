@@ -38,7 +38,7 @@ Small waiting jobs share the table but skip the gate. Such a row is $agent\_task
 
 table\_cell\_set, in nn-gdocs doc\_change\_list\_apply, writes the cell. It refuses if the cell no longer holds the text given in expect, which makes it safe to claim a row or change its $task\_progress.
 
-## The Wait Check: agent\_task\_waits\_check
+## The Wait Check: due\_agent\_messages\_send
 
 agent\_waits\_\_HLD (Drive only) says how it works inside. agent\_systems\_\_contract (Drive only), section 16, has its promises.
 
@@ -46,7 +46,7 @@ agent\_waits\_\_HLD (Drive only) says how it works inside. agent\_systems\_\_con
 
 - The agent\_tasks\_\_list (Drive only) doc, and the table's eight columns: ID, Title, Owner, $task\_progress, `#blocked_by`, `NN_savings`, `NN_cost` and Next step.
 - The `#blocked_by` tag ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)). The glossary also has `#blocking`, but the table has no column for it.
-- The reader, table\_cell\_set and agent\_task\_waits\_check.
+- The reader, table\_cell\_set and due\_agent\_messages\_send.
 - user\_tasks\_\_list (Drive only).
 - The A/B benchmark program and forking a warm agent's session (The Stages in the runbook has the path and commands).
 

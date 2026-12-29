@@ -161,7 +161,7 @@ class Sweep:
         self.capsys, self.drive = capsys, Drive()
         self.paths = {name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "state", "new_docs_state", "created_docs")}
         agents = {name: {} for name in ("pinfo_manager", "second_manager", "writer_manager")}
-        config = {"folder_id": "F", "agents_roster_id": "id-agents_roster", "scratchpad_id": "id-pad", "agents": agents}
+        config = {"folder_id": "F", "agents_roster_id": "id-agents_roster", "agents": agents}
         self.paths["agents_config"].write_text(json.dumps(config))
         export = {"account": "claude", "doc_export_map": {"id-README": "README.md", "id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
         self.paths["export_config"].write_text(json.dumps(export))
@@ -250,7 +250,7 @@ def fields_that_differ(output: dict[str, Any], title: str = "a__HLD") -> dict[st
 
 def test_docs_that_are_left_out(sweep: Sweep) -> None:
     assert sweep.run()[1]["docs_read"] == 4
-    for title, folder in [("old__HLD", "archived/tools"), ("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("pad", "tools"), ("README", "")]:
+    for title, folder in [("old__HLD", "archived/tools"), ("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("README", "")]:
         sweep.drive.add(title, "No header.\n", folder)
     code, output = sweep.run()
     assert (code, output["output_state"], output["docs_read"], output["differences"]) == (0, "clean", 4, [])
@@ -1663,15 +1663,12 @@ def test_a_problem_names_the_owner_in_drive_or_else_the_one_in_the_header(sweep:
 
 RULE_PLACES = ("pinfo__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
 HANDOFF = "tools_manager__handoff"
-HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
-WRONG_FOLDER = "isn't in the Drive folder temp/handoffs/"
 
 
 @pytest.mark.parametrize(
     "title, owner, folder",
     [
-        (HANDOFF, "tools_manager", HANDOFFS),
         (HANDOFF, "tools_manager", LIVE_TEST),
         ("tools_manager__instructions", "nn-leader", "agents/tools_manager"),
         ("tools_manager__instructions", "nn-leader", "tools/docs"),
@@ -1682,20 +1679,6 @@ def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: st
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize(
-    "folder", ["", "agents/tools_manager", "tools/docs", "temp", "handoffs", "temp/handoffs_old", "tools/temp/handoffs", "test_systems", f"{LIVE_TEST}_old"]
-)
-def test_a_new_handoff_outside_its_folder_is_a_problem(sweep: Sweep, folder: str) -> None:
-    new_docs(sweep, {HANDOFF: page(parent="agents_roster")}, folder)
-    code, output = check(sweep, after=SETTLED)
-    assert (code, output["output_state"], output["new_docs"]["checked"]) == (0, "done", 1)
-    (problem,) = output["new_docs"]["problems"]
-    assert (problem["doc"], problem["expected_parent"]) == (HANDOFF, "agents_roster")
-    assert WRONG_FOLDER in problem["missing"]
-    (message,) = sweep.messages
-    assert all(words in message for words in (HANDOFF, problem["missing"], "agents_roster"))
-
-
 def test_a_new_instructions_doc_whose_owner_was_set_on_purpose_belongs_under_its_folders_page(sweep: Sweep) -> None:
     sweep.drive.drive_values[CHOSEN_DOC] = in_drive("tools_manager", chosen=True)
     text = f"Parent: agents_roster · {no_parent()}"
@@ -1704,12 +1687,12 @@ def test_a_new_instructions_doc_whose_owner_was_set_on_purpose_belongs_under_its
     assert (problem["doc"], problem["expected_parent"]) == (CHOSEN_DOC, "tools__AA")
 
 
-@pytest.mark.parametrize("folder", ["agents/tools_manager", HANDOFFS, LIVE_TEST])
+@pytest.mark.parametrize("folder", ["agents/tools_manager", LIVE_TEST])
 @pytest.mark.parametrize("text, missing", [(no_parent(), "no Parent"), (page(), "is wrong or isn't a link")])
-def test_a_handoffs_parent_is_checked_in_every_folder_and_before_the_folder(sweep: Sweep, folder: str, text: str, missing: str) -> None:
+def test_a_handoffs_parent_is_checked_in_every_folder(sweep: Sweep, folder: str, text: str, missing: str) -> None:
     new_docs(sweep, {HANDOFF: text}, folder)
     (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
-    assert missing in problem["missing"] and WRONG_FOLDER not in problem["missing"]
+    assert missing in problem["missing"]
     assert problem["expected_parent"] == "agents_roster"
 
 
@@ -1808,7 +1791,6 @@ def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> 
         "none__HLD": (f"Owner: tools_manager{git} · Status: #not_user_approved · #edit\n\n---\n\nText.\n", "no Parent"),
         "wrong__HLD": (page(more=git), "is wrong or isn't a link"),
         "unlinked__HLD": (page(parent="pinfo__AA", more=git), "doesn't link to it"),
-        HANDOFF: (page(parent="agents_roster", more=git), WRONG_FOLDER),
     }
     new_docs(sweep, {title: text for title, (text, _) in docs.items()})
     set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
@@ -1816,7 +1798,7 @@ def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> 
     assert titles(problems) == sorted(docs)
     for problem in problems:
         assert GIT_FOLDER in problem["missing"] and docs[problem["doc"]][1] not in problem["missing"]
-        assert problem["expected_parent"] == ("agents_roster" if problem["doc"] == HANDOFF else "pinfo__AA")
+        assert problem["expected_parent"] == "pinfo__AA"
     sweep.drive.folders.update(dict.fromkeys(docs, "pinfo/docs"))
     problems = check(sweep, after=DAY)[1]["new_docs"]["problems"]
     assert titles(problems) == sorted(docs)
@@ -2080,24 +2062,21 @@ def test_pending_suggestions_count_in_the_doc_and_on_its_parent_page(sweep: Swee
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("old__HLD", "archived/tools"), ("pad", "tools")])
+@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("old__HLD", "archived/tools")])
 def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: str, folder: str) -> None:
     check(sweep)
     sweep.drive.add(title, "No header.\n", folder)
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 0, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("folder", ["temp", "temp/docs", HANDOFFS])
-def test_a_new_doc_in_temp_is_left_out_unless_it_is_a_handoff(sweep: Sweep, folder: str) -> None:
+@pytest.mark.parametrize("folder", ["temp", "temp/docs"])
+def test_a_new_doc_in_temp_is_left_out(sweep: Sweep, folder: str) -> None:
     check(sweep)
-    for title in ("b__HLD", "b__prompt", "tools_manager__instructions", "handoff__list"):
+    for title in ("b__HLD", "b__prompt", "tools_manager__instructions", HANDOFF):
         sweep.drive.add(title, no_parent(), folder)
     for wait in (timedelta(0), SETTLED, DAY):
         code, output = check(sweep, after=wait)
         assert (code, output["new_docs"], sweep.messages) == (0, NO_PROBLEMS, [])
-    sweep.drive.add(HANDOFF, no_parent(), folder)
-    assert check(sweep)[1]["new_docs"]["waiting"] == 1
-    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == [HANDOFF]
 
 
 @pytest.mark.parametrize("folder", ["tools/temp", "temporary", "agents/temp/docs"])
@@ -2306,20 +2285,6 @@ def test_the_author_is_told_first_and_pinfo_manager_a_day_later(sweep: Sweep) ->
     for _ in range(2):
         assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
     assert len(alerts(sweep)) == 2 and all(alert["time"] for alert in alerts(sweep))
-
-
-def test_a_handoff_that_was_moved_to_its_folder_is_no_problem_at_the_next_check(sweep: Sweep) -> None:
-    """A move changes only a doc's folder. The handoffs move before the first check, after it, and never."""
-    early, late, never = docs = ("pinfo_manager__handoff", HANDOFF, "nn-leader__handoff")
-    new_docs(sweep, {title: page(parent="agents_roster") for title in docs}, "agents")
-    set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
-    sweep.drive.folders[early] = HANDOFFS
-    output = check(sweep, after=SETTLED)[1]
-    assert routes(output) == dict.fromkeys((late, never), ("writer_manager", "writer_manager"))
-    sweep.drive.folders[late] = HANDOFFS
-    output = check(sweep, after=DAY)[1]
-    assert (output["new_docs"]["checked"], routes(output)) == (2, {never: ("writer_manager", "pinfo_manager")})
-    assert WRONG_FOLDER in output["new_docs"]["problems"][0]["missing"] and list(told(sweep)) == ["pinfo_manager"]
 
 
 def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:

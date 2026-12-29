@@ -1,10 +1,10 @@
 """Tell agents about their new Google Docs that aren't properly in Pinfo, and pinfo_manager about those still not fixed a day later. It changes no doc.
 
-A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
-Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
+A new doc has one of four problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
+Parent isn't the page that compare_parent accepts, or the parent page doesn't link to the doc.
 The folder comes first, because the Parent is judged by it. Some kinds need no link back: SPECIAL_SUBTYPES (pinfo__runbook, "What Is on a Subsystem's Page")
 and TITLE_ENDS_WITHOUT_LINK_BACK (docs_system__AA, section 3).
-Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
+Docs in TEMP_FOLDER are only work in progress, so they aren't looked at. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
 Drive's list has no creation time, so "new" means that no earlier run listed the doc. The state file keeps, per doc, the time it was
@@ -48,8 +48,6 @@ WAIT = timedelta(minutes=30)
 WAIT_FOR_AUTHOR = timedelta(hours=24)
 DONE = "done"
 TEMP_FOLDER = "temp"
-HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
-LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 TITLE_ENDS_WITHOUT_LINK_BACK = ("__test_plan", "_risky_cases__list")  # the test_manager's instructions name them, and no page links them
 LAST_RECIPIENT = "pinfo_manager"
 _MASTER_OF_RE = re.compile(r"master of:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
@@ -156,8 +154,6 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
     elif difference:
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
-    elif doc.subtype == "handoff" and doc.folder not in (HANDOFFS_FOLDER, LIFECYCLE_TEST_FOLDER):
-        expected, missing = tree.docs[tree.roster_id].name, f"it is a handoff, but isn't in the Drive folder {HANDOFFS_FOLDER}/"
     elif parent and doc.subtype not in SPECIAL_SUBTYPES and not doc.name.endswith(TITLE_ENDS_WITHOUT_LINK_BACK):
         first_tab = export_tab(parent.doc_id)
         other_tabs = (export_tab(parent.doc_id, tab["tab_id"]) for tab in first_tab.get("skipped_tabs") or [])
@@ -213,7 +209,7 @@ def check_new_docs(
     reasons = []
     authors = read_doc_authors(created_docs_path)
     time = now.astimezone(UTC).isoformat()
-    in_pinfo = [doc_id for doc_id, doc in tree.docs.items() if doc.subtype == "handoff" or doc.folder.split("/")[0] != TEMP_FOLDER]
+    in_pinfo = [doc_id for doc_id, doc in tree.docs.items() if doc.folder.split("/")[0] != TEMP_FOLDER]
     unseen = [doc_id for doc_id in in_pinfo if doc_id not in records]
     records |= dict.fromkeys(unseen, DONE if first_run else time)
 

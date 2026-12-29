@@ -51,7 +51,7 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check_new_docs",
         action="store_true",
-        help=f"With --apply: also message the authors of new docs in another Drive folder than the Git path in their header names, with no Parent, a wrong one, or no link from their parent page, and of new handoffs in the wrong folder, and {LAST_RECIPIENT} a day later or if the author isn't known. They don't change the exit code.",
+        help=f"With --apply: also message the authors of new docs in another Drive folder than the Git path in their header names, with no Parent, a wrong one, or no link from their parent page, and {LAST_RECIPIENT} a day later or if the author isn't known. They don't change the exit code.",
     )
     parser.add_argument(
         "--new_docs_state", type=Path, default=DEFAULT_NEW_DOCS_STATE_PATH, help="With --check_new_docs: the JSON file that remembers the docs seen."
@@ -60,9 +60,7 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         "--created_docs", type=Path, default=DEFAULT_CREATED_DOCS_PATH, help="With --check_new_docs: where nn-gdocs create records each doc's author."
     )
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="With --apply: the JSON file that remembers each doc's tag and what was told.")
-    parser.add_argument(
-        "--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id, scratchpad_id and agents."
-    )
+    parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and agents.")
     parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
     return parser

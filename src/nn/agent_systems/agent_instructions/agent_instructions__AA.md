@@ -30,7 +30,7 @@ Choose by how long the instruction must last and who must see it.
 | Path-scoped rule | .claude/rules/ or .agents/rules/. NN has none | Don't use it. Claude Code doesn't load it for most shell commands, so an agent can change a file without seeing the file's rule. Use a hook or a tool's output instead |
 | Task file | A task Markdown file the agent is pointed at (for Claude, @\<task-name\>.md) | The instructions are long, the work may outlast one session or a restart, or the agent should update the file as it goes (checking off steps, noting decisions). The agent can read it again after a compaction. Archive it when the task is done |
 
-A text that a hook or a tool sends stays in its code if it is a sentence or two. A longer one goes in a \_\_prompt.md file.
+A text that a hook or a tool sends stays in its code if it is a sentence or two. A longer one goes in a \_\_prompt.md file. The exception is a subsystem with a \_\_messages.md file, such as git\_and\_github\_\_messages.md: there, the messages that its hooks and commands show agents, such as refusals and reminders, short and long, are in that one file, with a section for each. Prompts for mini-agents stay in \_\_prompt.md files. Move a subsystem's messages to such a file only when its programs are being rewritten anyway and many of its messages say what to do next.
 
 ## 3. Rules That Apply to All Kinds
 
@@ -44,7 +44,7 @@ A text that a hook or a tool sends stays in its code if it is a sentence or two.
 
 ## 5. Every Instruction Has a Google Doc Master
 
-Every instruction or prompt that agents load again and again has a Google Doc master, which the user can review: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) links them all. One-off prompts, task files, and messages of a sentence or two in a tool's or hook's code need none.
+Every instruction or prompt that agents load again and again has a Google Doc master, which the user can review: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) links them all. These need none: one-off prompts, task files, messages of a sentence or two in a tool's or hook's code, and \_\_messages.md files (section 2), which are written in Git.
 
 - To change one, edit the doc, never the exported file, because the next export overwrites it. If someone has already edited the file, move that change into the doc first. In a `#suggest` doc, suggest the change. Agents follow it from the next export on, also before the user has accepted it.
 - A skill, prompt, shared text (section 6) or the nn-gdocs server's instructions: below the horizontal line under the doc's header stands the file's exact source, so write it there as plain text, not formatted. To export it, from the root of your worktree, run uv run --project \~/NN python -m nn.pinfo.docs\_system.plain\_text\_masters\_export. It includes the masters' pending suggestions. Leave other agents' files that it rewrites out of your commit, and open a PR.

@@ -1,6 +1,6 @@
 Owner: directory_structure_manager
 
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live · #suggest
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live
 
 To use or change directory\_structure, read: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) (what is where on our machines)
 

@@ -2,7 +2,7 @@ Owner: efficiency_manager
 
 Parent: [operations\_\_AA](../operations__AA.md)
 
-Read to change: [efficiency\_manager\_\_runbook](./docs/efficiency_manager__runbook.md) · [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
+Read to change: [efficiency\_manager\_\_runbook](./docs/efficiency_manager__runbook.md) · [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise)
 
 ---
 

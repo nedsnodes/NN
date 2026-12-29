@@ -142,7 +142,7 @@ Why: code\_review\_system\_expert, which had read the code and docs on reviewing
 - A fork whose --tools, --system-prompt or --json-schema differ from its source's misses the prompt cache and rewrites the whole context.
 - claude -p's total\_cost\_usd and modelUsage for a resumed fork include the source session's cost. Price a fork from its own new assistant messages in its transcript.
 - Word count underestimates this corpus's tokens by half; measure tokens with the model.
-- Don't add a rule about `#raw` or planned text to the expert's prompt: it doesn't improve the answers.
+- Don't add a rule about `#not_user_approved` or planned text to the expert's prompt: it doesn't improve the answers.
 - git ls-tree takes paths, not globs, so docs/\*.md lists nothing. git log and git diff do take globs, and their \* also matches across folders.
 - Claude Code writes synthetic assistant messages (model "\<synthetic\>") that make no model call; skip them when pricing a transcript.
 - systemctl --user from an agent's shell needs XDG\_RUNTIME\_DIR=/run/user/UID and DBUS\_SESSION\_BUS\_ADDRESS=unix:path=/run/user/UID/bus.

@@ -18,9 +18,6 @@
   "tools__AA",
   "tools__list"
  ],
- "goes_away": [
-  "testing_questions__list"
- ],
  "changes_all_the_time": [
   "agent_jobs__list",
   "agent_tasks__list",

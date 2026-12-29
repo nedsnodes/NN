@@ -31,13 +31,13 @@ Delete obsolete text from a page instead of leaving it there marked as old. A wh
 2. Trash it as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which sometimes needs the `user`'s yes.
 3. If the doc is exported, tell docs\_manager, so that its copy leaves Git at the next export.
 
-A design that is still being worked on, or that nobody has built yet, is a plan and not an unused doc, so it stays. Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only once the user has approved it. Until then it is `#raw`, like all text that the user hasn't approved.
+A design that is still being worked on, or that nobody has built yet, is a plan and not an unused doc, so it stays. Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only once the user has approved it. Until then it is `#not_user_approved`, like all text that the user hasn't approved.
 
 ## 2. Components
 
 | **Component** | **What it is** |
 | --- | --- |
-| temp-docs | Temporary docs including: logs, reviews, message queues, scratchpads, one-off briefs, … |
+| temp-docs | Temporary docs including: logs, reviews, message queues, one-off briefs, … |
 | Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its subsystem's directory: a periodic snapshot of the publishable docs, with links between them rewritten to relative .md paths, and links to docs that are only in Drive turned into plain text |
 | [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
@@ -66,7 +66,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ### What is exported
 
-- Only these stay in Drive on purpose: handoffs, scratchpads, the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results).
+- Only these stay in Drive on purpose: the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results).
 - Any other page may be exported, at any time and at any status. It doesn't have to be finished or approved first.
 - The repo is public. So if you edit or suggest text in an exported page, keep private content out of it: both reach the repo.
 
@@ -74,7 +74,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 - docs\_manager runs the export. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. To have a page added, ask it. If main needs your doc soon, message it with the doc's name and the reason; it can export just that doc.
 - Don't open an export PR of your own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. AGENTS.md, prompts and skills go another way: section 10.
-- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about a minute, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit only that page's file, undo the export's changes to the other files with git restore, and read your page's diff for private content. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If the export also changed your page's entry in the manifest, leave the page out of your pull request and ask docs\_manager to export it. Do the same if your page links to a page that isn't on main yet: after the git restore, --verify-gate in place of --export shows it as a broken link.
+- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about a minute, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit only that page's file, undo the export's changes to the other files with git restore, and read your page's diff for private content. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If the export also changed your page's entry in the manifest, leave the page out of your pull request and ask docs\_manager to export it. Do the same if your page links to a page that isn't on main yet. To see that, delete the new files that the export made (git status shows them) after the git restore, and run the command again with --verify-gate in place of --export: it reports a broken link.
 
 ### Pending suggestions
 
@@ -95,7 +95,7 @@ Leave out a line that would have no links. "Related:" is no longer valid: sort i
 
 Until about January 10, 2027, a test compares two wordings of these lines. Half of the systems have "Read to use:" and "Read to change:". The others have "To use or change SYSTEM, read:" and "To change how SYSTEM itself works (its rules, code or tests), also read:", where SYSTEM is the system's name, such as code\_review. Both are valid. Keep the wording that a page has. A page that has neither yet, new or old, gets the wording of its system's `__AA` page. The `__AA` page of a new system gets "Read to use:" and "Read to change:".
 
-Write nothing else on the Parent line. A page without `#live` or `#aspirational` is `#raw`, and one without `#suggest` may be edited directly (`#edit`), so neither is written there. Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line.
+Write nothing else on the Parent line. A page without `#live` or `#aspirational` is `#not_user_approved`, and one without `#suggest` may be edited directly (`#edit`), so neither is written there. Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line.
 
 ### The owner
 
@@ -120,17 +120,17 @@ Every page has exactly one status, which says how ready the page is. From most t
 
 - `#live` when the `user` approved it and most of what it describes is running;
 - `#aspirational` when the `user` approved it but only some or none of what it describes is running;
-- `#raw`, the default, which the header doesn't show, when it holds real material that the `user` hasn't approved;
+- `#not_user_approved`, the default, which the header doesn't show, when it holds real material that the `user` hasn't approved;
 - `#placeholder` when it says what the page should become but isn't that yet. The header doesn't show it either: the page says so in the first sentence below its title.
 
 Agents may edit a page directly, unless its header has `#suggest`, which only the user sets. On a `#suggest` page, agents still edit the header lines and make `PAC` directly (on AGENTS, they only suggest even those), but only the user adds or removes the tag `#suggest`, and `#live` and `#aspirational` change only as the next paragraph says.
 
-Only the user's approval moves a page from `#raw` to `#aspirational` or `#live`. Mark the exceptions, not the rule: in a `#live` doc, tag each part that isn't on main yet with its own status (`#aspirational`, `#raw` or `#placeholder`); in an `#aspirational` doc, tag each part that already runs `#live`. Every untagged part then matches the doc's status. The same goes for an approved page that an agent edits: the page keeps its status, and new text that the user hasn't approved is tagged `#raw` until they do, unless the change is `PAC` ([NN\_glossary](../glossaries/docs/NN_glossary.md)).
+Only the user's approval moves a page from `#not_user_approved` to `#aspirational` or `#live`. Mark the exceptions, not the rule: in a `#live` doc, tag each part that isn't on main yet with its own status (`#aspirational`, `#not_user_approved` or `#placeholder`); in an `#aspirational` doc, tag each part that already runs `#live`. Every untagged part then matches the doc's status. The same goes for an approved page that an agent edits: the page keeps its status, and new text that the user hasn't approved is tagged `#not_user_approved` until they do, unless the change is `PAC` ([NN\_glossary](../glossaries/docs/NN_glossary.md)).
 
 ## 7. Reviews and How They Are Tracked
 
 - When a page was last reviewed or approved isn't in its header. nn-gdocs read shows the last full review and the approval, and for each whether the text has changed since then. When you have finished a full review, record it with nn-gdocs doc\_full\_review\_record, as step 5 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md) says. When the user approves a page, record that with nn-gdocs doc\_approval\_record, which also puts `#live` or `#aspirational` in the header. The version history in Google Docs shows when a page last changed. `#last_checked` holds a time in UTC, to the minute, such as 2026-12-24T15:36Z; `#revisit_after` holds a plain date or an event.
-- Give every doc the cold read that is due now for its kind, even at `#raw`, as soon as you finish writing it or more than 30 of its words have changed since its last cold read, while you still have the context to fix what the reader didn't understand. nn-gdocs check\_cold\_read DOC says whether one is due. Fix the findings. run\_cold\_read records a fast read by itself. A `__candidate` or a `__cold_read` needs none. A full read is by models from at least two companies. An `__AA` page, for example, gets a fast read now and a full one once it has settled, and the `user` can review or approve it before the full one. Which kinds need which read, and when, is in step 2 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
+- Give every doc the cold read that is due now for its kind, even at `#not_user_approved`, as soon as you finish writing it or have changed more than 10 of its words, while you still have the context to fix what the reader didn't understand. nn-gdocs check\_cold\_read DOC says whether one is due. Fix the findings. run\_cold\_read and changed\_paragraphs\_cold\_read --doc record what they read by themselves. A `__candidate` or a `__cold_read` needs none. A full read is by models from at least two companies. An `__AA` page, for example, gets a fast read now and a full one once it has settled, and the `user` can review or approve it before the full one. Which kinds need which read, and when, is in step 2 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - To see what a Google Doc said before, use nn-gdocs doc\_version\_read ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)), not the old revisions that Drive shows, which mix in pending suggestions. Google joins edits made close together, so it doesn't keep every earlier text.
 
 ## 8. Where Doc-Subsystem Rules Live
@@ -166,7 +166,7 @@ agent\_instructions\_manager exports AGENTS.md, scrubs it by hand as the rules b
 
 The rules for the text of all these files:
 
-- Drop every part that doesn't work yet, whether it is tagged `#aspirational`, `#raw` or `#placeholder`. An agent reading an instruction file follows everything in it as if it were real.
+- Drop every part that doesn't work yet, whether it is tagged `#aspirational`, `#not_user_approved` or `#placeholder`. An agent reading an instruction file follows everything in it as if it were real.
 - Leave out history (how we developed something, who decided what, and what a test or some research found), open questions and long rationale. If we go by a finding from now on, write only the rule, setting or fact. Give a reason only if a reader would apply the rule wrongly without it.
 - Only for AGENTS.md: drop the header block, and replace Google Docs links with links to the exported .md files, and never link a Drive-only working doc.
 
@@ -185,7 +185,7 @@ The steps for AGENTS.md:
 
 ### Prose
 
-What people and agents read to understand something: overviews, designs, runbooks, glossaries and contracts. A `__contract` is prose, although tests check what it promises. So is a design whose rules have been built. Working docs that agents share, such as handoffs and scratchpads, are prose too, but stay in Drive.
+What people and agents read to understand something: overviews, designs, runbooks, glossaries and contracts. A `__contract` is prose, although tests check what it promises. So is a design whose rules have been built. Working docs that agents share are prose too, but stay in Drive.
 
 - Where: the live Google Doc, with the `user` and other agents, in suggestions and anchored comments. Its copy in Git is only a snapshot.
 - Review: the cold read that its kind needs ([prose\_review\_\_AA](../prose_review/prose_review__AA.md)).

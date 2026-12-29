@@ -1,6 +1,6 @@
 Owner: pinfo_manager
 
-Parent: [NN\_\_AA](../../../NN__AA.md) · `#aspirational` · `#suggest`
+Parent: [NN\_\_AA](../../../NN__AA.md) · `#aspirational`
 
 The Pinfo system: what it is, what it’s for and why
 
@@ -57,7 +57,7 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 | **Component** | **For code** | **For prose, in NN** |
 | --- | --- | --- |
 | **Structure** | Modules, with walls between them | Every subsystem's page has the same sections, and statements that depend on each other are kept together |
-| **Definitions** | Types and declarations | NN\_glossary. Each term has one meaning across NN |
+| **Definitions** | Types and declarations | [NN\_glossary](./glossaries/docs/NN_glossary.md). Each term has one meaning across NN |
 | **Formalization** | A language with exact rules | Predefined kinds of docs, sections, metadata and various tags to indicate state or status. Agents get guidance for the kind of prose they are writing. |
 | **Testing** | Tests | Cold read tests if documents are readable by minimal-context agents. All docs need to be cold-read. Some skills or actionable statements can also be tested under a variety of conditions or contexts. |
 | **Review** | Compilers, linters and reviewers | Judges: agents or programs, each looking for categories of problems. `#aspirational` |

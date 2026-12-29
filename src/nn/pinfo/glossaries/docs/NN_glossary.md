@@ -1,6 +1,6 @@
 Owner: pinfo_manager
 
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · #live · #suggest
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · #live
 
 Read to use: [naming\_\_AA](../../naming__AA.md) (how terms are written) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -25,7 +25,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `citation_type` | The first part of an `NN_citation`, naming the kind of source it points to, such as a doc, issue, PR, commit or session. Other kinds are allowed. |
 | `cold_read, __cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. A `__cold_read` file holds the reader's report, and isn't cold-read itself. |
 | `cold_read_frequency` | An optional line in a doc's header that exempts this one doc from cold reads, whatever [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) says for its kind. Its only value is never: no cold read, not even after a rewrite. Without the line, [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) says whether and how the doc is cold-read. |
-| `cold_read_tier` | How thorough a cold read is, most thorough first. `ordered_one_of`: full (at least two companies' models), fast (one quick pass), none (this kind of file isn't cold-read). Default: fast. [prose\_review\_\_AA](../../prose_review/prose_review__AA.md), step 2, says which kinds get which. |
 | `context_pack`, `context pack` | The files that every `mini_agent` of one kind gets first, always the same ones in the same order. So the AI provider can reuse them from its cache, which costs less. The `task_brief` comes after them. |
 | `__contract` | The list of everything a subsystem promises to do. Read it to change the subsystem, or to review or test its code. |
 | `cosmetic_change, #cosmetic_change` | A change to formatting or layout, never to meaning. `any_of` `PAC`. |
@@ -51,7 +50,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_citation` | Evidence that a reader can find and check in one step. It names the source, such as a file, doc, issue, PR, commit, session or log. When it is about what the source says, it also gives a short exact quote, which shows the spot and can be checked. |
 | `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. Time that nn-leader spends waiting counts as in `NN_savings`. Counts only the ongoing cost, not the one-time cost of building the change. |
 | `NN_deferred, #deferred, __deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. |
-| `NN_handoff, __handoff` | What a named agent writes before it parks (stops until a message starts it again) or is replaced, so that its next session can carry on its work. It is a `session_handoff_note`. |
 | `nn-review1` | The GitHub App that the Claude reviewer posts its reviews as. No pull request merges into main without its approval. There is no second one: the 1 is there because the name nn-review was taken. |
 | `NN_pinfo, Pinfo` | Short for prose information: `NN`'s own docs, prompts, instructions and handoffs. `NN`'s method for them is the `pinfo_system`. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. 10 minutes that nn-leader no longer spends waiting count as 2 human minutes. Other agents' waiting doesn't count. |
@@ -97,7 +95,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | **Term** | **Meaning** |
 | --- | --- |
 | `agent_instructions` | Any text that tells agents what to do: AGENTS.md, skills, prompts and instruction files. |
-| `agent_task` | A piece of work for an agent, listed in agent\_tasks\_\_list. Not one of Claude Code's own tasks, which are a private to-do list for one session. |
+| `agent_task` | A piece of work for an agent, listed in agent\_tasks\_\_list (Drive only). Not one of Claude Code's own tasks, which are a private to-do list for one session. |
 | `arbitrator_agent` | An agent that knows both sides of a disagreement and rules with both in mind. It is never one of the two sides: a writer, for example, is biased in favor of its own writing. |
 | `__mini_agent_setup` | A JSON file with a `mini_agent`'s model, effort, context files, tools and time limit. |
 | `named_agent` | A lasting agent that owns an area of NN and is listed in the [agents roster](../../../agent_systems/named_agents/agents_roster.md). |
