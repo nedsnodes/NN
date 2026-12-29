@@ -6,14 +6,14 @@ Read to use: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) (defines
 
 ---
 
-## What NN is for
+## This project’s goals and principles
 
 `NN` is the first harness for both code and prose. Our initial focus is self improvement of `NN`. Agents use prose to write plans, rules, designs and coordinate with humans and agents. Their prose must be as carefully tested and reviewed as their code. Coding harnesses focus on code and neglect prose rules, testing, reviews, and standards. Without these prose slowly worsens, and with code following.
 
 `NN` repairs this gap: `Pinfo` turns prose into a formalized system, more like code. It also can work in a loop, for self improvement.
 
 - Design to code (`design_to_main`): builds the code from the design.
-- Code to design (`code_to_design`): writes up-to-date designs from the code.
+- Code to design (`code_to_design`): writes designs from the code. `#aspirational`
 
 ## 1. Be impossible to misunderstand
 
