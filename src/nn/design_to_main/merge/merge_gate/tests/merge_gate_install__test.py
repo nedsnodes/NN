@@ -236,20 +236,23 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
     assert_installed(machine)
 
 
-@pytest.mark.parametrize("link", LOG_LINKS)
-def test_a_folder_where_a_log_link_belongs_is_an_error_and_stays(machine, link):
+@pytest.mark.parametrize(("link", "name"), LOG_LINKS.items())
+def test_a_folder_where_a_log_link_belongs_is_an_error_and_stays(machine, link, name):
     machine.installer().install()
-    path = machine.gate / link
+    path, logs = machine.gate / link, machine.shared / name
     path.unlink()
     path.mkdir()
     (path / "old.jsonl").write_text("an old line\n")
+    logs.rmdir()
     before = snapshot(machine.folder)
     for dry_run in (True, False):
         with pytest.raises(FAILURES) as error:
             machine.installer(dry_run).install()
-        # The reader must move what is at the first path into the second.
-        assert str(path) in str(error.value) and str(machine.shared) in str(error.value)
-        assert snapshot(machine.folder) == before
+        # The reader must move what the first path holds into the second.
+        assert str(path) in str(error.value) and str(logs) in str(error.value)
+        if dry_run:
+            assert snapshot(machine.folder) == before
+    assert logs.is_dir() and snapshot(path) == {"old.jsonl": before[(path / "old.jsonl").relative_to(machine.folder).as_posix()]}
 
 
 @pytest.mark.parametrize("program", ["uv", "claude", "agy"])
