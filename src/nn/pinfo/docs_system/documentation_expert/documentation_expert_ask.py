@@ -32,11 +32,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
@@ -322,16 +322,10 @@ def ask_documentation_expert(
     return output_state
 
 
-class DocumentationExpertAskArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{DOCUMENTATION_EXPERT_ASK_TOOL_NAME}: error: {message}\n")
-
-
 def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
-    parser = DocumentationExpertAskArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=DOCUMENTATION_EXPERT_ASK_TOOL_NAME,
         prog=DOCUMENTATION_EXPERT_ASK_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if NN's docs answer the question, 1 if they don't or they contradict themselves, 2 if the expert could not answer. "
             "Asks one question of documentation-expert, which has read every NN doc on origin/main."
@@ -344,14 +338,6 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-transcript", action="store_true", help="keep the fork's transcript (it is deleted by default)")
     parser.add_argument("--home", type=Path, help="the expert's home folder (default: its own, in ~/.local/state/nn-agents)")
     return parser
-
-
-def print_ask_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{DOCUMENTATION_EXPERT_ASK_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return DOCUMENTATION_EXPERT_ASK_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(
@@ -399,7 +385,7 @@ def main(
         output["output_state"] = "error"
         output["reasons"].append(f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell docs_manager about this error.")
     _log_ask(paths, output, asker, now, time.monotonic() - started)
-    return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
+    return print_tool_output(DOCUMENTATION_EXPERT_ASK_TOOL_NAME, output, DOCUMENTATION_EXPERT_ASK_EXIT_CODES)
 
 
 def _log_ask(paths: DocumentationExpertPaths, output: dict, asker: str | None, now: Callable[[], datetime], seconds: float) -> None:
