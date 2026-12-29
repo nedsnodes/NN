@@ -22,13 +22,11 @@ from typing import Any, Literal
 from nn_gdocs.doc_body_elements__common import _has_deletion_marker, select_tab, utf16_len
 from nn_gdocs.doc_header_lines__common import header_lines_in_text
 from nn_gdocs.doc_paragraph_marks__common import fence_after
-from nn_gdocs.doc_paragraph_place__common import TextAround
+from nn_gdocs.doc_paragraph_place__common import EXACT_SOURCE_TITLE_ENDINGS, TextAround
 from nn_gdocs.doc_text_index import SHORT_LINK_RE, build_char_index_map
 from nn_gdocs.prepare_markdown_import__common import markdown_code_spans
 
 KEPT_MAX_AGE = timedelta(hours=1)
-# Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
-_TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
@@ -314,7 +312,7 @@ class DocNameLinker:
         self._doc_title = doc_title
         self._load_titles = load_titles
         self._forget_titles = forget_titles  # makes the next load list the folder again; None once that was done
-        is_left_alone = doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
+        is_left_alone = doc_title.strip().endswith(EXACT_SOURCE_TITLE_ENDINGS)
         self._warns_of_stars = not is_left_alone  # they are meant in a file's exact source
         self._links_names = load_titles is not None and not is_left_alone
         self._load_terms = None if is_left_alone or not glossaries else load_terms

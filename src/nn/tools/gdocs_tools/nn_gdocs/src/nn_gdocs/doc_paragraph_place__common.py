@@ -13,6 +13,9 @@ from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, 
 from nn_gdocs.doc_text_index import _all_positions, build_char_index_map
 from nn_gdocs.doc_text_styles__common import _is_monospace_font, is_green_term_style
 
+# Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
+EXACT_SOURCE_TITLE_ENDINGS = ("__prompt", "__instructions", "__messages")
+
 
 @dataclass(frozen=True)
 class ParagraphPlace:
@@ -183,7 +186,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
 
 def _keeps_marks_as_typed(doc: dict[str, Any]) -> bool:
     """Whether the doc's title marks it as a possible plain-text master, whose text is a file's exact source."""
-    return str(doc.get("title") or "").strip().endswith(("__prompt", "__instructions"))
+    return str(doc.get("title") or "").strip().endswith(EXACT_SOURCE_TITLE_ENDINGS)
 
 
 def _paragraph_text(element: dict[str, Any]) -> str:

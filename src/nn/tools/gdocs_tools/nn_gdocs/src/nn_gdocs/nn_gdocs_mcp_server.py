@@ -188,8 +188,8 @@ def gdocs_read(
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
     A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns those line starts
     back into a real list item or heading, but numbered lines only if they count up from 1 right below each other, or stand beside an item
-    that they join; else they stay typed text, and warnings says so. [[TITLE]] is a link to the NN doc with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
-    or ...__instructions only gdocs_overwrite_body_below_rule makes headings and new numbered lists. ``<chip: WORDS>`` is a smart chip (a date, person,
+    that they join; else they stay typed text, and warnings says so. [[TITLE]] is a link to the NN doc with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt,
+    ...__instructions or ...__messages only gdocs_overwrite_body_below_rule makes headings and new numbered lists. ``<chip: WORDS>`` is a smart chip (a date, person,
     file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
@@ -291,7 +291,7 @@ def gdocs_suggest_replace(
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
     or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
-    doc, except in code and in __prompt and __instructions docs; [[TITLE]] links to it everywhere.
+    doc, except in code and in __prompt, __instructions and __messages docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         res = client.replace_text(
@@ -370,7 +370,7 @@ def gdocs_doc_change_list_apply(
     In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading. Lines
     starting ``1. ``, ``2. `` and so on, right below each other, become a real numbered list, or items of the one right
     above or below them; warnings names those that stay as typed, and why.
-    Table cells and code blocks keep all of these literal, and docs titled ...__prompt or ...__instructions keep ``# `` and new numbered lists literal.
+    Table cells and code blocks keep all of these literal, and docs titled ...__prompt, ...__instructions or ...__messages keep ``# `` and new numbered lists literal.
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
@@ -399,7 +399,7 @@ def gdocs_edit_replace(
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
     or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
-    doc, except in code and in __prompt and __instructions docs; [[TITLE]] links to it everywhere.
+    doc, except in code and in __prompt, __instructions and __messages docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         res = client.replace_text(
