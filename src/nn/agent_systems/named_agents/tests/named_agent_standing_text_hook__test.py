@@ -11,6 +11,7 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_standing_text_hook import run_standing_text_hook
 from nn.agent_systems.named_agents.named_agent_start import start_named_agent
+from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 REPOSITORY = next(folder for folder in Path(__file__).resolve().parents if (folder / ".claude" / "settings.json").is_file())
 NAME, ACCOUNT, INSTRUCTIONS_ID = "trial", "test-account", "INSTRUCTIONS"
@@ -141,6 +142,30 @@ def test_after_a_compaction_the_text_has_the_paragraph_of_the_advisor_trial_only
         if len(parities) == 2:
             break
     assert parities == {True, False}
+
+
+def test_after_a_compaction_only_a_session_with_the_paragraph_of_the_reader_reports_sees_that_their_trial_ended(session, hook):
+    paragraph = "SAY WHAT MISLED YOU before you park."
+    (session.start_paths.shared_texts / "reader_report_at_park__prompt.md").write_text(paragraph + "\n")
+    halves = set()
+    for _ in range(20):  # the start draws the session's ID, which decides its half
+        session.write_reader_report_window(-1, 1)
+        session.tmux.clear()
+        session.session_id = start_named_agent(NAME, ACCOUNT, session.start_paths, run=session.run, fresh=True).session.session_id
+        half = half_of_session(session.session_id)
+        assert (paragraph in session.standing_text.read_text()) is (half == "B")
+        assert_says_unchanged(hook(COMPACTED))
+        session.write_reader_report_window(-2, -1)
+        printed = hook(COMPACTED)
+        assert paragraph not in printed
+        if half == "B":
+            assert_replaces(printed, standing_text_of_a_new_start(session))
+        else:
+            assert_says_unchanged(printed)
+        halves.add(half)
+        if len(halves) == 2:
+            break
+    assert halves == {"A", "B"}
 
 
 def test_an_older_sessions_standing_text_does_not_count_as_what_is_in_the_system_prompt(session, hook):

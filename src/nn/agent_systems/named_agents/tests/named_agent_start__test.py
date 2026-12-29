@@ -23,6 +23,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
+from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 
 @pytest.fixture
@@ -2337,6 +2338,60 @@ def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_mo
             write_noted_transcript(box, session_id)
             output, line, _ = start_and_check_text()
             assert (output["resumed"], output["session_id"]) == (True, session_id) and "advisor_trial_half" not in line
+
+
+READER_REPORT_PARAGRAPH = "SAY WHAT MISLED YOU before you park."
+
+
+@A_CODER
+def test_in_the_trial_of_reader_reports_only_sessions_in_half_b_get_its_paragraph(box, start):
+    box.instruct(WITH_BOTH_PARTS)
+    box.write_reader_report_window(-1, 1)
+    (box.start_paths.shared_texts / "reader_report_at_park__prompt.md").write_text(READER_REPORT_PARAGRAPH + "\n")
+    (box.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(ADVISOR_PARAGRAPH + "\n")
+    ids = [f"{OLD_ID[:-2]}{number:02x}" for number in range(256)]
+    in_a, in_b = (next(each for each in ids if half_of_session(each) == half and each[-1] in "02468ace") for half in "AB")
+
+    def start_and_read_text(*options):
+        box.tmux.clear()
+        code, output, _ = start(*options)
+        assert (code, output["output_state"], output["warnings"]) == (0, "started", [])
+        return output, box.standing_text.read_text()
+
+    def reopen(session_id):
+        box.write_record(session_id, parked=True)
+        write_noted_transcript(box, session_id)
+        output, text = start_and_read_text()
+        assert (output["resumed"], output["session_id"]) == (True, session_id)
+        return text
+
+    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH])
+    assert_is_standing_text(box, reopen(in_a), "coder")
+    box.write_config(advisor_trial_is_on=True)
+    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH, ADVISOR_PARAGRAPH])
+    box.write_config()
+
+    halves = set()
+    for _ in range(20):  # the start draws the ID of a new session
+        output, text = start_and_read_text("--fresh")
+        half = half_of_session(output["session_id"])
+        assert_is_standing_text(box, text, "coder", last_paragraphs=[READER_REPORT_PARAGRAPH] if half == "B" else [])
+        halves.add(half)
+        if len(halves) == 2:
+            break
+    assert halves == {"A", "B"}
+
+    settings = box.start_paths.reader_report_settings
+    for end_the_trial in (lambda: box.write_reader_report_window(-2, -1), settings.unlink, lambda: settings.write_text("{")):
+        end_the_trial()
+        assert_is_standing_text(box, reopen(in_b), "coder")
+    box.write_reader_report_window(-1, 1)
+    box.instruct(INTRODUCTION + START_PART + LAST_PART)  # no heading "Durable"
+    assert reopen(in_b).strip() == box.instructions.read_text().strip()
+
+    defaults = NamedAgentStartPaths()  # with another default, no session would get the paragraph, and nothing would say so
+    assert defaults.reader_report_settings == defaults.instructions_folder / "reader_report_trial.json"
+    assert defaults.instructions_folder.parts[-2:] == (".config", "nn-agents")
 
 
 @CODERS
