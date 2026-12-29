@@ -11,6 +11,8 @@ import pytest
 
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS,
+    OutsideDependencyFailed,
+    OutsideDependencyStepMalfunctioned,
     outside_dependency_github_accounts,
     validate_github_token,
     validate_merge_gate_app_mint,
@@ -20,9 +22,20 @@ TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 
 
-@pytest.mark.parametrize("account", outside_dependency_github_accounts(AGENTS_CONFIG))
-def test_github_token(account: str) -> None:
-    validate_github_token(account, TOKEN_FOLDER / f"{account}.token", subprocess.run, datetime.now(UTC))
+def test_github_tokens() -> None:
+    """The accounts are read here and not in a parametrize, because every checkout loads this file, also those without the agents' config."""
+    failed, malfunctioned = [], []
+    for account in outside_dependency_github_accounts(AGENTS_CONFIG):
+        try:
+            validate_github_token(account, TOKEN_FOLDER / f"{account}.token", subprocess.run, datetime.now(UTC))
+        except OutsideDependencyFailed as error:
+            failed.append(str(error))
+        except OutsideDependencyStepMalfunctioned as error:
+            malfunctioned.append(str(error))
+    if failed:
+        raise OutsideDependencyFailed("; ".join(failed + malfunctioned))
+    if malfunctioned:
+        raise OutsideDependencyStepMalfunctioned("; ".join(malfunctioned))
 
 
 @pytest.mark.parametrize("role", sorted(OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS))
