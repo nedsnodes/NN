@@ -82,8 +82,8 @@ class _Slot:
 class _CountedLine:
     """A new line that becomes a numbered item."""
 
-    line: int  # its 0-based number in the text, or -1 for a line beside the text that stays as it is
-    text: str  # as typed
+    line: int  # its 0-based number in the text; for a line that stays beside it, -1 minus the place in the text to find where that line starts
+    text: str  # as typed; empty for an item without a typed number
     list_id: str  # empty for a new list
     is_new: bool  # and not the new words of an item
     base: int  # its number, if the same write neither adds nor takes away an item above it
@@ -120,7 +120,7 @@ class SettledText:
             added = sum(other.list_id == line.list_id and other.place < line.place for other in new)
             return line.base + added - sum(item.list_id == line.list_id and item.number is not None and item.start < line.place[0] for item in gone)
 
-        others_than_typed = [(line.text, number) for line in self.counted if (number := number_of(line)) != int(line.text.partition(".")[0])]
+        others_than_typed = [(line.text, number) for line in self.counted if line.text and (number := number_of(line)) != int(line.text.partition(".")[0])]
         if not others_than_typed:
             return self.reasons
         text, number = others_than_typed[0]
@@ -244,6 +244,15 @@ def settle_replacement(
 def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[ListItem]:
     """The paragraphs of the body itself that are in a list whose top level has plain numbers."""
     return list(_Settler(raw, tab_id, tab_id_only).items.values())
+
+
+def count_unmarked_items(
+    raw: dict[str, Any], paragraph_start: int, count: int, *, is_above: bool, tab_id: str | None = None, tab_id_only: bool = False
+) -> list[_CountedLine]:
+    """So many new lines without a mark that go on with the list of the item that starts there, above or below it."""
+    item = next((item for item in list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if item.start == paragraph_start), None)
+    place = paragraph_start - 0.25 if is_above else paragraph_start + 0.25
+    return [_CountedLine(-1, "", item.list_id, True, 0, (place, n)) for n in range(count)] if item else []
 
 
 def settle_whole_text(text: str) -> SettledText:

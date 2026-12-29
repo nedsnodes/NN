@@ -533,14 +533,14 @@ def _locate_replacement(
                 indices,
                 pos,
                 write_mode=write_mode,
-                find_names_at=lambda start, end: planned._find_names_at(start, end, None),
+                find_names_at=lambda start, _end: planned.names_for_new_lines(start),
                 ends_list=False,
                 tab_id=planned.tab_id,
                 tab_id_only=planned.tab_id_only,
                 font=None,
                 without_items=without_items,
             )
-            loc.settled = planned.settled
+            loc.settled, loc.found_pos = planned.settled, text_pos
             loc.font, loc.links_off, loc.side = asked.font_to_tell, asked.links_off(), -0.25 if asked.narrowed_offset else 0.25
             if loc.settle_again:
                 loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
@@ -551,7 +551,7 @@ def _locate_replacement(
     new_text = planned.text_in_doc(write_mode)
     loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=pos, old_len=size, new_text=new_text)
     loc.starts_line, loc.settled, loc.next_char, loc.links_off = first.at_start, planned.settled, follows, asked.links_off()
-    loc.makes_heading = bool(headings)
+    loc.makes_heading, loc.found_pos = bool(headings), text_pos
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
     if planned.settled.items_beside or planned.settled.items_filled:

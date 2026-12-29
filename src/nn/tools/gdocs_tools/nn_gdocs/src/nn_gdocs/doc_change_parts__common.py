@@ -58,6 +58,7 @@ class _Located:
     items_gone: Callable[[Collection[ListItem]], list[ListItem]] = lambda items: []  # those that it takes off their list in a direct edit
     is_append: bool = False
     links_off: list[dict[str, Any]] = field(default_factory=list)  # requests that take the links off lines beside it; they are written before all changes
+    found_pos: int = 0  # for a replacement: where the text to find starts in the visible text, also if text_pos is only the part that changes
     side: float = 0  # for a replacement that only adds lines: -0.25 at the end of a line that stays, 0.25 in front of one
 
     @property

@@ -34,6 +34,7 @@ from nn_gdocs.numbered_lines import (
     NumberMarks,
     SettledText,
     count_lines_joining_above,
+    count_unmarked_items,
     has_numbered_line,
     items_taken,
     list_items,
@@ -323,7 +324,7 @@ class Replacement:
                 self.settled,
                 self.target,
                 write_mode=write_mode,
-                find_names_at=lambda index: self._find_names_at(index, index, None),
+                find_names_at=self.names_for_new_lines,
                 tab_id=self.tab_id,
                 tab_id_only=self.tab_id_only,
             )
@@ -544,6 +545,10 @@ class Replacement:
             code_look=code_look,
         )["requests"]
 
+    def names_for_new_lines(self, index: int) -> NameFinder:
+        """Finds the names in lines that go in there beside a line that stays, in the code fence that is open there."""
+        return self._find_names_at(index, index, self._place_at(index).fence)
+
     def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
         if not self.names:
             return find_no_names
@@ -687,7 +692,7 @@ def plan_replacement(
             inner,
             find=changed.find,
             text=changed.text,
-            preserve_link=preserve_link,
+            preserve_link=False,  # beside a line that stays, no old link goes on
             names=names,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
@@ -696,13 +701,24 @@ def plan_replacement(
             is_inner=True,
         )
         # A line that stays can show another number than the one typed in it, because items above it come or go.
-        staying = zip(planned._words, found.split("\n"), strict=True) if has_numbered_line(found) else ()
-        staying = [(words, line) for words, line in staying if words.text and not inner.start_index <= words.start_index < inner.end_index]
+        starts = itertools.accumulate((len(line) + 1 for line in target.text.split("\n")), initial=0)
+        lines = zip(starts, planned._words, found.split("\n"), strict=False) if has_numbered_line(found) else ()
         counted = [
-            replace(item, line=-1)
-            for words, line in staying
+            replace(item, line=-1 - at)
+            for at, words, line in lines
+            if words.text and not inner.start_index <= words.start_index < inner.end_index
             for item in settle_replacement(raw, words, line, line, tab_id=tab_id, tab_id_only=tab_id_only).counted
         ]
+        # In front of a list's first item, a line without a mark is normal text.
+        if counted and narrowed._continues_list and (changed.offset or changed.find or not narrowed.first.starts_list):
+            counted += count_unmarked_items(
+                raw,
+                narrowed.first.paragraph_start,
+                narrowed.plain_text.count("\n") - inner.text.count("\n"),
+                is_above=not changed.offset and not changed.find,
+                tab_id=tab_id,
+                tab_id_only=tab_id_only,
+            )
         settled = replace(narrowed.settled, counted=sorted([*narrowed.settled.counted, *counted], key=lambda item: item.place))
         return replace(planned, narrowed=replace(narrowed, settled=settled), narrowed_offset=changed.offset)
     if not names or is_same:

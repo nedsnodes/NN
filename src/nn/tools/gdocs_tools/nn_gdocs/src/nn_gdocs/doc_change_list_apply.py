@@ -110,6 +110,11 @@ def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
     return text, where
 
 
+def _pos_after(plan: ChangesPlan, pos: int) -> int:
+    """Where the character at pos in the visible text stands after the plan's edits."""
+    return pos + sum(len(o.new_text) - o.old_len for o in plan.located if o.text_pos is not None and o.text_pos + o.old_len <= pos)
+
+
 def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list[str]]:
     """Return the output_state for these per-change results, and why any were refused."""
     refused = [r for r in results if r["status"] not in ("applied", "would_apply", "unverified")]
@@ -281,7 +286,12 @@ def _apply_in_one_mode(
             if items_now is None:
                 items_now = list_items(latest, tab_id=tab_id, tab_id_only=tab_id_only)
             line_starts = [found, *(found + n + 1 for n, char in enumerate(loc.new_text) if char == "\n")]
-            at_lines = {line.line: char_starts[at] for line in loc.settled.counted if line.line >= 0 and (at := line_starts[line.line]) < len(char_starts)}
+            places = {
+                line.line: line_starts[line.line] if line.line >= 0 else _pos_after(plan, loc.found_pos - 1 - line.line)
+                for line in loc.settled.counted
+                if line.text and (line.line >= 0 or whole_doc_matches)
+            }
+            at_lines = {n: char_starts[at] for n, at in places.items() if at < len(char_starts)}
             numbers_now[loc.indices[0]] = {n: item.number for n, at in at_lines.items() for item in items_now if item.start <= at < item.end and item.number}
         if found is not None:
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
