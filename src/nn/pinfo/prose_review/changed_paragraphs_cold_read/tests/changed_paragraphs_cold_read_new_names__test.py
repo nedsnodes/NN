@@ -137,9 +137,10 @@ def test_a_name_reader_that_fails_once_counts_by_its_second_answer(tool):
     assert len(ran.name_calls) == 2 and ran["readers"] == 1 and ran["cost_usd"] == pytest.approx(0.7)
 
 
-def test_a_finding_stands_where_a_changed_paragraph_has_the_name(tool):
+@pytest.mark.parametrize("written", ["#walrus_tusk", r"#walrus\_tusk"], ids=["plain", "with a backslash"])
+def test_a_finding_stands_where_a_changed_paragraph_has_the_name(tool, written):
     """An unchanged paragraph of the same place, under the heading before, has a longer name that starts with this one."""
-    text = ["# Zebra one", "It is new.", "Here is #walrus_tusk_length.", "## Zebra two", "It is a #walrus_tusk."]
+    text = ["# Zebra one", "It is new.", "Here is #walrus_tusk_length.", "## Zebra two", f"It is a {written}."]
     tool.name_answer = lambda brief, start: answered(name_finding(name="WALRUS_TUSK"))
     ran = tool.run_changes(text, [1, 3, 4])
     assert ran.code == 1 and ran.counts == (3, 1, 1) and ran["new_names"] == ["#walrus_tusk"]
