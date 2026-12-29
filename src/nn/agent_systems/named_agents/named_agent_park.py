@@ -645,7 +645,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             python=python,
         )
         state = "handing_off" if args.hand_off else "parking"
-        output.update(output_state=state, changed=args.dry_run, helper_command=command, log=str(paths.log(args.name)))
+        output.update(output_state=state, changed=args.dry_run or saved_note is not None, helper_command=command, log=str(paths.log(args.name)))
         if args.dry_run:
             plays_chime = plays_hand_off_chime(args.name, hand_off=args.hand_off, platform=sys.platform)
             output["planned_actions"] = [
