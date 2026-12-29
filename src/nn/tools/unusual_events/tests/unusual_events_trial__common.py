@@ -44,6 +44,7 @@ class EventTrial:
             "id": "0a" * 16,
             "message": "The car is late",
             "values": {},
+            "texts": {},
             "error": "",
             "error_at": "",
             "checkout": str(self.checkout),

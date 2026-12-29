@@ -191,11 +191,23 @@ def find_error_line(error: BaseException) -> str:
     return found
 
 
-EVENT_KINDS = ("outside_service_failed", "program_failed", "file_unusable", "data_in_wrong_form", "unexpected", "warning", "other")
+READER_REPORT_KINDS = ("unclear_page", "wrong_code")  # reader_report sends these to their owners itself
+EVENT_KINDS = ("outside_service_failed", "program_failed", "file_unusable", "data_in_wrong_form", "unexpected", "warning", "other", *READER_REPORT_KINDS)
+LONGEST_TEXT = 500
 
 
-def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseException | None = None, *, owner: str = "", **values: object) -> None:
-    """Log that the code reached a place that it shouldn't, or dropped an error. It never raises.
+def log_unusual_event(
+    place_id: str,
+    kind: str,
+    message: str,
+    /,
+    error: BaseException | None = None,
+    *,
+    owner: str = "",
+    texts: dict[str, str] | None = None,
+    **values: object,
+) -> bool:
+    """Log that the code reached a place that it shouldn't, or dropped an error. It never raises, and returns whether the line was written.
 
     place_id: 32 hexadecimal characters from python3 -c 'import secrets; print(secrets.token_hex(16))', new for each place.
     kind: the first of EVENT_KINDS that fits, as a plain string:
@@ -206,21 +218,24 @@ def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseExce
         unexpected: none of these, and we believe that it never happens
         warning: none of these, and it can happen, but someone should know when it does
         other: none of these, or it isn't clear which
+        unclear_page, wrong_code: only for reader_report
     owner: the agent that should look at the event, if it isn't the owner of the calling file.
     message: always the same text for one place. What differs goes into the values, and never a secret, because a short value is logged as it is.
+    texts: words that are logged as they are, each cut at LONGEST_TEXT, for every user of the computer to read. Run hide_secrets over them first.
 
     If waiting a day for the digest could lose work, let something private out or spend money without a limit, ask tools_manager for report_at_once,
     which isn't built yet.
     """
     try:
         if "PYTEST_VERSION" in os.environ:
-            return
+            return False
         caller = sys._getframe(1)
         shown = ", ".join(f"{to_json(name)}: {to_json(shown_value(str(value)))}" for name, value in values.items())
+        shown_texts = ", ".join(f"{to_json(name)}: {to_json(str(text)[:LONGEST_TEXT])}" for name, text in (texts or {}).items())
         write_line(
             f'"agent": {to_json(os.environ.get("NN_AGENT_NAME", ""))}, "session": {to_json(os.environ.get(SESSION_VARIABLE, ""))}, '
             f'"run": {to_json(_this_run["run"])}, "program": {to_json(_this_run["program"])}, "kind": {to_json(kind)}, "owner": {to_json(owner)}, '
-            f'"id": {to_json(place_id)}, "message": {to_json(message)}, "values": {{{shown}}}, '
+            f'"id": {to_json(place_id)}, "message": {to_json(message)}, "values": {{{shown}}}, "texts": {{{shown_texts}}}, '
             f'"error": {to_json(type(error).__name__ if error is not None else "")}, "error_at": {to_json(find_error_line(error) if error is not None else "")}, '
             f'"checkout": {to_json(checkout_of_the_code())}, "file": {to_json(shown_path(caller.f_code.co_filename))}, '
             f'"function": {to_json(caller.f_code.co_name)}, "line": {caller.f_lineno}',
@@ -229,8 +244,9 @@ def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseExce
             folder_mode=0o755,
             file_mode=0o644,
         )
-    except Exception:  # noqa: BLE001, S110 - a program must never fail because of its log
-        pass
+        return True
+    except Exception:  # noqa: BLE001 - a program must never fail because of its log
+        return False
 
 
 if __name__ == "__main__":

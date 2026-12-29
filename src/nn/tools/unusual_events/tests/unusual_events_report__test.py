@@ -102,6 +102,8 @@ def test_each_owner_hears_once_of_its_new_places(trial: EventTrial, reports: Rep
     worktree = {"checkout": str(trial.home / "NN-worktrees/red_agent"), "message": "Seen in a worktree"}
     reports.add(hours(1), **old | worktree)
     reports.add(hours(1), id="0c" * 16, file="src/nn/red/worktree.py", **worktree)
+    for kind in ("unclear_page", "wrong_code"):  # reader_report tells their owners
+        reports.add(hours(1), file=f"src/nn/red/{kind}.py", kind=kind)
 
     unseen = ("Seen in a worktree", "src/nn/red/worktree.py", "0c" * 16)
 
