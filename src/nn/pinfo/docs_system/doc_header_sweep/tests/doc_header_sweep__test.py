@@ -31,7 +31,7 @@ NO_PROBLEMS: dict[str, Any] = {"checked": 0, "waiting": 0, "problems": []}
 
 def page(owner: str = "tools_manager", text: str = "Text.", mode: str = "#edit", parent: str = "tools__AA", more: str = "") -> str:
     link = f"[{parent}](https://docs.google.com/document/d/id-{parent}/edit)"
-    return f"Parent: {link} · Owner: {owner} · Status: #raw · {mode} · #last_edit: 2026-12-20T20:00Z{more}\n\n---\n\n{text}\n"
+    return f"Parent: {link} · Owner: {owner} · Status: #not_user_approved · {mode} · #last_edit: 2026-12-20T20:00Z{more}\n\n---\n\n{text}\n"
 
 
 def link_to(title: str, name: str = "", more: str = "/edit") -> str:
@@ -347,7 +347,7 @@ def test_lines_of_only_tags_are_a_header_or_part_of_one(sweep: Sweep, text: str,
 @pytest.mark.parametrize("around", ["**{}**", "*{}*", "`{}`", "<strong>{}</strong>", "<em>{}</em>"])
 def test_marks_make_no_difference_to_a_header_line(sweep: Sweep, around: str) -> None:
     header, rest = page().split("\n", 1)
-    for name in ("Parent:", "Owner:", "Status:", "tools_manager", "#raw"):
+    for name in ("Parent:", "Owner:", "Status:", "tools_manager", "#not_user_approved"):
         header = header.replace(name, around.format(name))
     sweep.drive.add("a__HLD", f"{header}\n{rest}")
     assert sweep.run()[0] == 0
@@ -362,7 +362,7 @@ def test_a_doc_with_no_header_lacks_the_parent_and_the_owner(sweep: Sweep) -> No
 
 
 def test_the_report_describes_each_difference_and_changes_nothing(sweep: Sweep) -> None:
-    sweep.drive.add("a__HLD", page("tools-manager").replace("#raw", "#live"))
+    sweep.drive.add("a__HLD", page("tools-manager").replace("#not_user_approved", "#live"))
     before = dict(sweep.drive.texts)
     code, output = sweep.run()
     assert (code, output["output_state"], output["changed"]) == (1, "differences_found", False)
@@ -391,9 +391,9 @@ NO_APPROVAL, NO_TAG = "no approval in Drive", "no #live or #aspirational"
         ("Status: #aspirational", "#aspirational", NO_APPROVAL, None),
         ("#live", "#live", NO_APPROVAL, None),
         ("#stable · #aspirational", "#aspirational", NO_APPROVAL, None),
-        ("Status: #live · #raw", "#live", NO_APPROVAL, None),
-        ("Status: #raw · #live", "", None, NO_TAG),
-        ("Status: #raw", "", None, NO_TAG),
+        ("Status: #live · #not_user_approved", "#live", NO_APPROVAL, None),
+        ("Status: #not_user_approved · #live", "", None, NO_TAG),
+        ("Status: #not_user_approved", "", None, NO_TAG),
         ("Status: #placeholder", "", None, NO_TAG),
         ("#stable", "", None, NO_TAG),
     ],
@@ -401,7 +401,7 @@ NO_APPROVAL, NO_TAG = "no approval in Drive", "no #live or #aspirational"
 def test_a_live_or_aspirational_doc_has_an_approval_in_drive_and_no_other_doc_has(
     sweep: Sweep, status: str, tag: str, why_without: str | None, why_with: str | None
 ) -> None:
-    sweep.drive.add("a__HLD", page().replace("Status: #raw", status))
+    sweep.drive.add("a__HLD", page().replace("Status: #not_user_approved", status))
     for approval, why in ((None, why_without), (APPROVED, why_with), ({"time": "2026-12-24", "fingerprint": None}, why_with)):
         sweep.drive.drive_values["a__HLD"] = in_drive(approval=approval)
         output = sweep.run()[1]
@@ -412,7 +412,8 @@ def test_a_live_or_aspirational_doc_has_an_approval_in_drive_and_no_other_doc_ha
 
 
 @pytest.mark.parametrize(
-    "change", [(" · #edit", ""), ("#edit", "#suggest"), ("Status: #raw · #edit · ", ""), (" · #last_edit", " · Exports To: src/nn/other.md · #last-edit")]
+    "change",
+    [(" · #edit", ""), ("#edit", "#suggest"), ("Status: #not_user_approved · #edit · ", ""), (" · #last_edit", " · Exports To: src/nn/other.md · #last-edit")],
 )
 def test_what_a_header_may_lack_or_have_without_a_difference(sweep: Sweep, change: tuple[str, str]) -> None:
     assert change[0] in page()
@@ -834,7 +835,7 @@ def test_the_owner_in_drive_counts_before_the_one_in_the_header(sweep: Sweep, va
 
 
 def test_a_blank_field_does_not_take_its_value_from_the_next_line(sweep: Sweep) -> None:
-    sweep.drive.add("a__HLD", page().replace("Owner: tools_manager · Status: #raw · ", "Owner:\n\nStatus:\n\n"))
+    sweep.drive.add("a__HLD", page().replace("Owner: tools_manager · Status: #not_user_approved · ", "Owner:\n\nStatus:\n\n"))
     output = sweep.run()[1]
     assert fields_that_differ(output) == {"owner": "decide"}
     assert difference(output, "a__HLD", "owner")["now"] == ""
@@ -1072,7 +1073,7 @@ def test_a_doc_that_cannot_be_read_still_gets_its_owner_and_is_read_by_the_next_
 
 
 def test_a_dry_run_changes_nothing_and_the_real_run_does_what_it_said(sweep: Sweep) -> None:
-    sweep.drive.add("b__HLD", page().replace("#raw", "#live"))
+    sweep.drive.add("b__HLD", page().replace("#not_user_approved", "#live"))
     for title in ("a__HLD", "tools__AA"):
         sweep.drive.has_wrong_owner(title)
     sweep.drive.failures["dry run", "tools__AA"] = [REFUSAL]
@@ -1103,27 +1104,27 @@ def problems(output: dict[str, Any]) -> set[tuple[str, str]]:
 @pytest.mark.parametrize(
     "folder, values, status, kinds",
     [
-        ("agents", in_drive(None), "#raw", {"no_owner"}),
-        ("agents", None, "#raw", {"no_owner"}),
-        ("tools/docs", in_drive(None), "#raw", set()),  # its owner is written
-        ("agents", in_drive("tools_manager"), "#raw", set()),
-        ("agents", in_drive("old_manager"), "#raw", {"owner_not_live"}),
-        ("tools/docs", in_drive("old_manager"), "#raw", set()),
-        ("tools/docs", in_drive("old_manager", chosen=True), "#raw", {"owner_not_live"}),
-        ("tools/docs", in_drive("nn-leader", chosen=True), "#raw", set()),
+        ("agents", in_drive(None), "#not_user_approved", {"no_owner"}),
+        ("agents", None, "#not_user_approved", {"no_owner"}),
+        ("tools/docs", in_drive(None), "#not_user_approved", set()),  # its owner is written
+        ("agents", in_drive("tools_manager"), "#not_user_approved", set()),
+        ("agents", in_drive("old_manager"), "#not_user_approved", {"owner_not_live"}),
+        ("tools/docs", in_drive("old_manager"), "#not_user_approved", set()),
+        ("tools/docs", in_drive("old_manager", chosen=True), "#not_user_approved", {"owner_not_live"}),
+        ("tools/docs", in_drive("nn-leader", chosen=True), "#not_user_approved", set()),
         ("tools/docs", in_drive("tools_manager"), "#live", {"tag_without_approval"}),
         ("tools/docs", in_drive("tools_manager"), "Status: #aspirational", {"tag_without_approval"}),
-        ("tools/docs", in_drive("tools_manager"), "Status: #raw · #live", set()),
+        ("tools/docs", in_drive("tools_manager"), "Status: #not_user_approved · #live", set()),
         ("tools/docs", in_drive("tools_manager", approval=APPROVED), "#live", set()),
         ("tools/docs", in_drive("tools_manager", approval={"time": "2026-12-24", "fingerprint": None}), "Status: #aspirational", set()),
-        ("tools/docs", in_drive("tools_manager", approval=APPROVED), "#raw", {"approval_without_tag"}),
-        ("tools/docs", in_drive("tools_manager", approval=APPROVED), "Status: #raw · #live", {"approval_without_tag"}),
+        ("tools/docs", in_drive("tools_manager", approval=APPROVED), "#not_user_approved", {"approval_without_tag"}),
+        ("tools/docs", in_drive("tools_manager", approval=APPROVED), "Status: #not_user_approved · #live", {"approval_without_tag"}),
         ("agents", in_drive(None), "#live", {"no_owner", "tag_without_approval"}),
     ],
 )
 def test_each_kind_of_problem_and_what_is_none(sweep: Sweep, folder: str, values: dict[str, Any] | None, status: str, kinds: set[str]) -> None:
     """The Owner in the header is a live agent, which never counts here."""
-    sweep.drive.add("b__HLD", page().replace("Status: #raw", status), folder)
+    sweep.drive.add("b__HLD", page().replace("Status: #not_user_approved", status), folder)
     sweep.drive.drive_values["b__HLD"] = values
     code, output = sweep.apply()
     assert (code, output["output_state"], output["reasons"]) == (0, "done", [])
@@ -1143,14 +1144,14 @@ def test_each_kind_of_problem_and_what_is_none(sweep: Sweep, folder: str, values
 
 
 def test_a_handoff_has_no_such_problem(sweep: Sweep) -> None:
-    sweep.drive.add("old_manager__handoff", page().replace("#raw", "#live"), "temp/handoffs")
+    sweep.drive.add("old_manager__handoff", page().replace("#not_user_approved", "#live"), "temp/handoffs")
     sweep.drive.drive_values["old_manager__handoff"] = in_drive(None)
     output = sweep.apply()[1]
     assert (output["problems"], sweep.messages) == ([], [])
 
 
 def test_a_problem_is_sent_once_and_again_only_if_it_comes_back(sweep: Sweep) -> None:
-    raw, live = page(), page().replace("#raw", "#live")
+    raw, live = page(), page().replace("#not_user_approved", "#live")
     tagged = {("a__HLD", "tag_without_approval")}
     sweep.drive.edit("a__HLD", live)
     code, output = sweep.apply()
@@ -1173,7 +1174,7 @@ def test_all_new_problems_go_in_one_message(sweep: Sweep) -> None:
     sweep.drive.add("one__list", page(), "agents")
     sweep.drive.drive_values["one__list"] = in_drive(None)
     sweep.drive.drive_values["tools__AA"] = in_drive("old_manager", chosen=True)
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     output = sweep.apply()[1]
     (message,) = sweep.messages
     assert output["told"] == 3 and all(f"[{title}](" in message for title in ("one__list", "tools__AA", "a__HLD")) and "old_manager" in message
@@ -1181,7 +1182,7 @@ def test_all_new_problems_go_in_one_message(sweep: Sweep) -> None:
 
 @pytest.mark.parametrize("failure", [1, 2, subprocess.TimeoutExpired("send", 60)])
 def test_problems_whose_message_may_not_have_arrived_are_sent_again(sweep: Sweep, failure: int | Exception) -> None:
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     sweep.message_failures["pinfo_manager"] = failure
     code, output = sweep.apply()
     assert (code, output["output_state"], len(sweep.messages)) == (2, "error", 1)
@@ -1192,15 +1193,15 @@ def test_problems_whose_message_may_not_have_arrived_are_sent_again(sweep: Sweep
     assert sweep.apply()[1]["told"] == 0
 
 
-@pytest.mark.parametrize("accepted, suggested, kinds", [("#raw", "#live", 0), ("#live", "#raw", 1)])
+@pytest.mark.parametrize("accepted, suggested, kinds", [("#not_user_approved", "#live", 0), ("#live", "#not_user_approved", 1)])
 def test_a_tag_that_is_only_suggested_does_not_count(sweep: Sweep, accepted: str, suggested: str, kinds: int) -> None:
-    sweep.drive.edit("a__HLD", page().replace("#raw", accepted))
-    sweep.drive.with_suggestions["a__HLD"] = page().replace("#raw", suggested)
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", accepted))
+    sweep.drive.with_suggestions["a__HLD"] = page().replace("#not_user_approved", suggested)
     assert len(problems(sweep.apply()[1])) == kinds
 
 
 def test_a_doc_is_read_only_if_its_time_differs_and_its_tag_is_remembered(sweep: Sweep) -> None:
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     sweep.drive.drive_values["a__HLD"] = in_drive("tools_manager", approval=APPROVED)
     assert (sweep.apply()[1]["problems"], sweep.messages) == ([], [])
     sweep.drive.drive_values["a__HLD"] = in_drive("tools_manager")
@@ -1212,7 +1213,7 @@ def test_a_doc_is_read_only_if_its_time_differs_and_its_tag_is_remembered(sweep:
 
 
 def test_a_doc_that_cannot_be_read_keeps_its_problems(sweep: Sweep) -> None:
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     sweep.apply()
     sweep.drive.edit("a__HLD", page())
     sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
@@ -1224,7 +1225,7 @@ def test_a_doc_that_cannot_be_read_keeps_its_problems(sweep: Sweep) -> None:
 
 
 def test_a_doc_that_was_never_read_is_not_said_to_lack_a_tag(sweep: Sweep) -> None:
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     sweep.drive.drive_values["a__HLD"] = in_drive("tools_manager", approval=APPROVED)
     sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
     code, output = sweep.apply()
@@ -1434,7 +1435,7 @@ def test_a_doc_whose_record_is_from_before_links_were_checked_is_read_again(swee
 def test_with_a_state_file_that_cannot_be_used_nothing_is_written_or_sent(sweep: Sweep, damage: bytes | None) -> None:
     """With damage None, the file can't be opened, because it is a folder."""
     sweep.drive.has_wrong_owner("a__HLD")
-    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=USERS_LINK).replace("#raw", "#live"))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=USERS_LINK).replace("#not_user_approved", "#live"))
     if damage is None:
         sweep.state.mkdir()
     else:
@@ -1460,7 +1461,7 @@ def test_of_two_runs_at_once_the_second_waits_unless_one_is_a_dry_run(sweep: Swe
     """The second run starts while the first one reads a doc. Both would write the same owner and send the same problem."""
     sweep.drive.give_owners()
     sweep.drive.has_wrong_owner("tools__AA")
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     options = [part for name in ("agents_config", "export_config", "state") for part in (f"--{name}", str(sweep.paths[name]))]
     codes: dict[str, int] = {}
     waited: list[bool] = []
@@ -1498,7 +1499,7 @@ def test_a_real_run_locks_a_file_beside_the_state_file_and_a_dry_run_does_not(sw
 
 def test_reasons_are_sent_to_the_manager_but_a_refusal_or_a_problem_is_no_reason(sweep: Sweep) -> None:
     sweep.drive.has_wrong_owner("tools__AA")
-    sweep.drive.edit("a__HLD", page().replace("#raw", "#live"))
+    sweep.drive.edit("a__HLD", page().replace("#not_user_approved", "#live"))
     sweep.drive.failures["write", "tools__AA"] = [REFUSAL, FAILURES[0]]
     assert sweep.apply("--post_problems")[0] == 1
     assert [recipient(message) for message in sweep.messages] == ["pinfo_manager"]
@@ -1802,7 +1803,7 @@ def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> 
     add_pinfo(sweep.drive)
     git = in_git(PINFO_PATH)
     docs = {
-        "none__HLD": (f"Owner: tools_manager{git} · Status: #raw · #edit\n\n---\n\nText.\n", "no Parent"),
+        "none__HLD": (f"Owner: tools_manager{git} · Status: #not_user_approved · #edit\n\n---\n\nText.\n", "no Parent"),
         "wrong__HLD": (page(more=git), "is wrong or isn't a link"),
         "unlinked__HLD": (page(parent="pinfo__AA", more=git), "doesn't link to it"),
         HANDOFF: (page(parent="agents_roster", more=git), WRONG_FOLDER),

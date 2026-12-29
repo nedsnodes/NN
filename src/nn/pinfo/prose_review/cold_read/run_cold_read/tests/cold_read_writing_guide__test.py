@@ -197,8 +197,8 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
 
 
 def test_writing_guide_gets_the_header_the_meanings_of_the_subtype_and_tags_and_the_answer_format(tool):
-    meanings = [LIVE_MEANINGS[term] for term in ("__contract", "#raw")]
-    text = f"Owner: someone · Status: #raw\n\n---\n{TEXT}"
+    meanings = [LIVE_MEANINGS[term] for term in ("__contract", "#not_user_approved")]
+    text = f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}"
     assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing_guide"]
     _, after = tool.beside("writing_guide", "brief").split(GUIDE.strip())
     assert all(part in after for part in ("Owner: someone", *meanings, '"findings"', "anchor", "problem", "confidence"))

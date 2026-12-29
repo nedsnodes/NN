@@ -877,8 +877,8 @@ def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     assert "HEADING_1" in headings
 
 
-LOW_TAG_HEADER = "Parent: x\nStatus: #raw\n"  # only its second line has a #tag
-LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
+LOW_TAG_HEADER = "Parent: x\nStatus: #not_user_approved\n"  # only its second line has a #tag
+LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #not_user_approved\nNEW"
 
 
 @pytest.mark.parametrize(
@@ -897,7 +897,7 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         ("Parent: x\nTitle\n#suggest\n", "Parent: y\nNEW", {"mode": "edit"}),
         ("#nonsuch · #suggest\n", "NEW", {"mode": "edit"}),
         ("#nonsuch · #suggest\n", "#nonsuch\nNEW", {"mode": "edit"}),
-        (SUGGEST_HEADER, "Owner: y · #raw\nNEW", {"mode": "edit"}),
+        (SUGGEST_HEADER, "Owner: y · #not_user_approved\nNEW", {"mode": "edit"}),
     ],
     ids=[
         "ordinary_text",
@@ -934,11 +934,11 @@ def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwri
 @pytest.mark.parametrize(
     ("header", "text"),
     [
-        (HEADER, "Owner: y · #raw\nNEW"),
+        (HEADER, "Owner: y · #not_user_approved\nNEW"),
         (HEADER, LATE_HEADER.removeprefix("One\n")),
         (HEADER, f"{LOW_TAG_HEADER}NEW"),
         ("Parent: x\n", "Parent: y\nNEW"),
-        (HEADER, "#raw\nNEW"),
+        (HEADER, "#not_user_approved\nNEW"),
         ("Words. ", "NEW"),
     ],
     ids=["a_new_header", "a_new_header_below_four_lines", "the_new_tag_is_on_the_second_line", "neither_has_a_tag", "only_tags", "no_old_header"],
@@ -952,11 +952,11 @@ def test_overwriting_a_whole_tab_needs_a_new_header_only_for_an_old_one(google, 
 def test_overwriting_from_a_file_needs_the_new_header_too(google, run_command, tmp_path) -> None:
     doc = google.add(google.text(HEADER + "Old text.\n"))
     page = tmp_path / "page.md"
-    for text, state in (("NEW\n", "refused"), ("# Title\nOwner: y · #raw\nNEW\n", "ok")):
+    for text, state in (("NEW\n", "refused"), ("# Title\nOwner: y · #not_user_approved\nNEW\n", "ok")):
         page.write_text(text)
         result = run_command("edit-replace-all", google.doc_id, "--from-md", str(page), "--expected-revision-id", "rev-1")
         assert result.state == state and ("Old" in doc.view()) == (state == "refused"), result
-    assert doc.view() == "Title\nOwner: y · #raw\nNEW\n"
+    assert doc.view() == "Title\nOwner: y · #not_user_approved\nNEW\n"
 
 
 def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:

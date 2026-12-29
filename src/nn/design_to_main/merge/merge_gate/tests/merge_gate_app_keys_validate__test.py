@@ -45,7 +45,7 @@ def test_the_state_and_reasons_cover_both_apps(capsys, merge, review):
     if {merge, review} & {"bad key", "no key file"}:
         expected = (1, "invalid")
     elif "down" in (merge, review):
-        expected = (2, "no_answer")
+        expected = (2, "step_malfunctioned")
     else:
         expected = (0, "valid")
     assert (code, output["output_state"]) == expected

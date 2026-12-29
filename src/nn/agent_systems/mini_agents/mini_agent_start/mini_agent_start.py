@@ -31,7 +31,7 @@ job survives the caller's session ending. --dry-run checks every input, builds t
 actions and the command, and writes and runs nothing.
 
 Stdout is one JSON object, whose state is the standard state (nn.common.external_tool_wrapper__common): pass if
-answered (or, with --detach, started), timed_out if claude ran out of time, and no_answer for an unparsed answer and
+answered (or, with --detach, started), timed_out if claude ran out of time, and step_malfunctioned for an unparsed answer and
 every other error. Exit 0 for pass, 2 for the others.
 """
 
@@ -299,18 +299,23 @@ def run_mini_agent_job(
             "reasons": [f"claude timed out after {setup.timeout_s}s; raise timeout_s in the setup or shorten the brief"],
         }
     except OSError as exc:
-        return {**record, "output_state": "error", "state": "no_answer", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
+        return {**record, "output_state": "error", "state": "step_malfunctioned", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
     record["wall_s"] = round(clock() - t0, 1)
     stderr_tail = proc.stderr.strip().splitlines()[-1:] or ["(no stderr)"]
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        return {**record, "output_state": "error", "state": "no_answer", "reasons": [f"claude exited {proc.returncode} without JSON output: {stderr_tail[0]}"]}
+        return {
+            **record,
+            "output_state": "error",
+            "state": "step_malfunctioned",
+            "reasons": [f"claude exited {proc.returncode} without JSON output: {stderr_tail[0]}"],
+        }
     if not isinstance(out, dict):
         return {
             **record,
             "output_state": "error",
-            "state": "no_answer",
+            "state": "step_malfunctioned",
             "reasons": [f"claude exited {proc.returncode} with JSON that is not an object ({type(out).__name__}): {stderr_tail[0]}"],
         }
     claude = read_external_tool_output(ClaudeOutput, out)
@@ -331,7 +336,7 @@ def run_mini_agent_job(
         return {
             **record,
             "output_state": "error",
-            "state": "no_answer",
+            "state": "step_malfunctioned",
             "reasons": [f"claude reported an error (exit {proc.returncode}, subtype {claude.subtype!r}): {claude.result[:300] or stderr_tail[0]}"],
         }
     answer = parse_mini_agent_answer(claude.result)
@@ -339,7 +344,7 @@ def run_mini_agent_job(
         return {
             **record,
             "output_state": "unparsed_answer",
-            "state": "no_answer",
+            "state": "step_malfunctioned",
             "result": claude.result,
             "reasons": ["the mini-agent's answer is not a JSON object with a non-blank output_state; read result, and tighten the brief's answer format"],
         }
@@ -416,9 +421,9 @@ def run_mini_agent_start_cli(
     try:
         result = _run(args, runner=runner, pack_dir=pack_dir, now=now, nonce=nonce)
     except MiniAgentStartError as exc:
-        result = {"output_state": "error", "state": "no_answer", "reasons": [str(exc)]}
+        result = {"output_state": "error", "state": "step_malfunctioned", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "state": "no_answer", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+        result = {"output_state": "error", "state": "step_malfunctioned", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
     if not args.detach and not args.dry_run:
         _write_answer_file(args.answer_file.resolve(), result)
     if result["state"] != "pass":
@@ -436,7 +441,7 @@ def _write_answer_file(answer_file: Path, result: dict) -> None:
         if result["output_state"] != "error":
             result["job_output_state"] = result["output_state"]
             result["output_state"] = "error"
-        result["state"] = "no_answer"
+        result["state"] = "step_malfunctioned"
         result["reasons"] = [
             (
                 f"could not write answer file {answer_file}: {exc}; the job's answer is only in this JSON, so save it from here, "

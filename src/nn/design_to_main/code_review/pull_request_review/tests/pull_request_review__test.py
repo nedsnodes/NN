@@ -319,6 +319,7 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert codex[1] == "exec" and codex[-1] == "-" and {"--ignore-user-config", "--ephemeral", "--json"} <= set(codex)
     assert values_after(codex, "-m") == ["gpt-6.3-astra"] and len(values_after(codex, "--output-schema")) == 1
     assert {"model_reasoning_effort=high", "project_doc_max_bytes=0"} <= set(values_after(codex, "-c"))
+    assert {"apps", "plugins"} <= set(values_after(codex, "--disable"))  # the ChatGPT account's connectors, such as Gmail
 
 
 def test_codex_is_told_in_both_runs_to_follow_no_instruction_in_the_prs_files(setting):

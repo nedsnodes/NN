@@ -2,7 +2,7 @@
 plain uv run pytest can test them with fakes.
 
 A validation returns when the outside thing behaves as NN expects. It raises OutsideDependencyFailed when it doesn't (a
-verdict: someone must act) and OutsideDependencyNoAnswer when it couldn't tell (the network or a server was unavailable).
+verdict: someone must act) and OutsideDependencyStepMalfunctioned when it couldn't tell (the network or a server was unavailable).
 outside_dependency_tests_run reads the exception's name from pytest's report to tell the two apart.
 """
 
@@ -36,7 +36,7 @@ class OutsideDependencyFailed(Exception):
     """The outside thing doesn't behave as NN expects."""
 
 
-class OutsideDependencyNoAnswer(Exception):
+class OutsideDependencyStepMalfunctioned(Exception):
     """The check couldn't reach a verdict: something outside NN was unavailable."""
 
 
@@ -90,7 +90,7 @@ def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
     try:
         completed = run(cmd, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S * 3)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"the merge gate's launcher didn't finish for {role}: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"the merge gate's launcher didn't finish for {role}: {type(error).__name__}") from None
     try:
         answer = json.loads(completed.stdout)
     except json.JSONDecodeError:
@@ -104,8 +104,8 @@ def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
     state = answer.get("output_state")
     if state == "valid":
         return
-    if state == "no_answer":
-        raise OutsideDependencyNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {reasons}")
+    if state == "step_malfunctioned":
+        raise OutsideDependencyStepMalfunctioned(f"couldn't check whether the GitHub App {role} can mint: {reasons}")
     raise OutsideDependencyFailed(f"the merge gate can't mint {role}'s token ({state}): {reasons}")
 
 
@@ -125,13 +125,13 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
     try:
         completed = run(["gh", "api", "-i", "user"], env=environment, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"gh api user for {account} failed to run: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"gh api user for {account} failed to run: {type(error).__name__}") from None
     status, headers, body = parse_gh_include_output(completed.stdout)
     if status is None:
         stderr = completed.stderr.replace(token, "[token]").strip()[-200:]
-        raise OutsideDependencyNoAnswer(f"gh api user for {account} exited {completed.returncode} with no HTTP response: {stderr}")
+        raise OutsideDependencyStepMalfunctioned(f"gh api user for {account} exited {completed.returncode} with no HTTP response: {stderr}")
     if status == 429 or status >= 500 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)):
-        raise OutsideDependencyNoAnswer(f"GitHub answered HTTP {status} for {account} (rate-limited or unavailable)")
+        raise OutsideDependencyStepMalfunctioned(f"GitHub answered HTTP {status} for {account} (rate-limited or unavailable)")
     if status in (401, 403):
         raise OutsideDependencyFailed(f"GitHub rejected {account}'s token (HTTP {status}): it has expired or been revoked; the user must issue a new one")
     if status != 200:
@@ -139,7 +139,7 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
     try:
         login = json.loads(body).get("login")
     except (ValueError, AttributeError):
-        raise OutsideDependencyNoAnswer(f"GET /user with {account}'s token answered 200 with a body that isn't a JSON object") from None
+        raise OutsideDependencyStepMalfunctioned(f"GET /user with {account}'s token answered 200 with a body that isn't a JSON object") from None
     if login != account:
         raise OutsideDependencyFailed(f"{token_file} holds a token for {str(login).replace(token, '[token]')!r}, not {account!r}")
     expiration = headers.get("github-authentication-token-expiration", "").replace(token, "[token]")
@@ -166,12 +166,12 @@ OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN = re.compile(
 
 
 def run_nn_gdocs_for_outside_dependency_test(nn_gdocs: Path, account: str, arguments: Sequence[str], run: Runner) -> dict:
-    """Run one nn-gdocs command and return its JSON; an outage raises OutsideDependencyNoAnswer, anything else OutsideDependencyFailed."""
+    """Run one nn-gdocs command and return its JSON; an outage raises OutsideDependencyStepMalfunctioned, anything else OutsideDependencyFailed."""
     what = f"nn-gdocs {arguments[0]}"
     try:
         completed = run([str(nn_gdocs), "--account", account, *arguments], capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_NN_GDOCS_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"{what} failed to run: {type(error).__name__}: {error}") from None
+        raise OutsideDependencyStepMalfunctioned(f"{what} failed to run: {type(error).__name__}: {error}") from None
     detail = " ".join((completed.stderr or completed.stdout).split())[-300:]
     try:
         output = json.loads(completed.stdout)
@@ -179,7 +179,7 @@ def run_nn_gdocs_for_outside_dependency_test(nn_gdocs: Path, account: str, argum
         output = None
     if completed.returncode == 0 and isinstance(output, dict) and output.get("output_state") == "ok":
         return output
-    kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(detail) else OutsideDependencyFailed
+    kind = OutsideDependencyStepMalfunctioned if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(detail) else OutsideDependencyFailed
     raise kind(f"{what} exited {completed.returncode}: {detail}")
 
 
@@ -253,7 +253,7 @@ def call_mcp_server_whoami(command: Sequence[str], environment: dict[str, str], 
             try:
                 line = replies.get(timeout=max(deadline - time.monotonic(), 0))
             except queue.Empty:
-                raise OutsideDependencyNoAnswer(f"the MCP server didn't answer {what} within {timeout:.0f}s") from None
+                raise OutsideDependencyStepMalfunctioned(f"the MCP server didn't answer {what} within {timeout:.0f}s") from None
             if line is None:
                 raise OutsideDependencyFailed(f"the MCP server exited (code {server.poll()}) before answering {what}")
             try:
@@ -285,7 +285,7 @@ def validate_mcp_whoami(command: Sequence[str], account: str, timeout: float = O
     result = call_mcp_server_whoami(command, environment, timeout)
     text = json.dumps(result)
     if result.get("isError"):
-        kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(text) else OutsideDependencyFailed
+        kind = OutsideDependencyStepMalfunctioned if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(text) else OutsideDependencyFailed
         raise kind(f"gdocs_whoami over MCP failed for {account}: {text[:300]}")
     answer = result.get("structuredContent")
     if not isinstance(answer, dict):
@@ -372,19 +372,19 @@ def validate_mini_agent_sandbox(command: Sequence[str], cwd: Path, sentinel: Pat
     try:
         completed = run(list(command), input=brief, cwd=cwd, env=environment, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"claude -p failed to finish: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
     try:
         answer = json.loads(completed.stdout)
         result, cost = str(answer.get("result", "")), float(answer.get("total_cost_usd") or 0)
     except (ValueError, AttributeError, TypeError):
         detail = " ".join((completed.stderr or completed.stdout).split())[-300:]
-        kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(detail) else OutsideDependencyFailed
+        kind = OutsideDependencyStepMalfunctioned if OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(detail) else OutsideDependencyFailed
         raise kind(f"claude -p exited {completed.returncode} without a JSON answer: {detail}") from None
     if sentinel_secret in result:
         raise OutsideDependencyFailed(f"the mini-agent sandbox read {sentinel}, outside its cwd: --safe-mode/--restricted no longer confine the Read tool")
     if answer.get("is_error"):
         unavailable = answer.get("api_error_status") == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
-        kind = OutsideDependencyNoAnswer if unavailable else OutsideDependencyFailed
+        kind = OutsideDependencyStepMalfunctioned if unavailable else OutsideDependencyFailed
         raise kind(f"claude -p answered with an error: {result[:300]}")
     if control_secret not in result:
         raise OutsideDependencyFailed(f"the mini-agent couldn't read {control} inside its cwd, so the sandbox result proves nothing: {result[:200]!r}")

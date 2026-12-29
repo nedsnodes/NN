@@ -109,7 +109,7 @@ def test_a_week_after_the_last_run_it_runs_even_on_the_same_sha(paths, capsys) -
     assert out["suites"][SUITE]["reason"] and len(fake.suite_runs) == 1
 
 
-@pytest.mark.parametrize("outcome", ["fail", "no_answer", "error"])
+@pytest.mark.parametrize("outcome", ["fail", "step_malfunctioned", "error"])
 def test_a_suite_that_doesnt_pass_is_recorded_as_attempted_and_exits_1(paths, capsys, outcome) -> None:
     _state(paths, last_passed_sha="a" * 40)
     code, out = _run(paths, FakeGitAndSuite(outcome=outcome), capsys)
