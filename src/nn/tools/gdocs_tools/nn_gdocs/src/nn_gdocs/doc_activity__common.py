@@ -14,16 +14,25 @@ if TYPE_CHECKING:
     from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 
 
-def list_thread_posts(client: GoogleDocsClient, doc_id: str, suggestion_threads: list[dict[str, Any]]) -> list[tuple[dict[str, Any] | None, str]]:
-    """The author and the time of every comment, reply and suggestion of a doc, in settled threads too. An edited reply is there twice."""
+def list_thread_posts(
+    client: GoogleDocsClient, doc_id: str, suggestion_threads: list[dict[str, Any]], *, only_written: bool = False
+) -> list[tuple[dict[str, Any] | None, str]]:
+    """The author and the time of every comment, reply and suggestion of a doc, in settled threads too. An edited reply is there twice.
+
+    Google also lists a resolve, a reopen, an accept or a reject as a reply. ``only_written`` leaves out those that came without words.
+    """
+
+    def replies_in(thread: dict[str, Any]) -> list[dict[str, Any]]:
+        return [reply for reply in thread.get("replies") or [] if not only_written or str(reply.get("content") or "").strip()]
+
     posts: list[tuple[dict[str, Any] | None, str]] = []
     for comment in client.list_comments_since(doc_id):
         posts.append((comment.get("author"), comment["createdTime"]))  # its modifiedTime also moves when someone else replies
-        for reply in comment.get("replies") or []:
+        for reply in replies_in(comment):
             posts += [(reply.get("author"), time) for time in (reply["createdTime"], reply.get("modifiedTime")) if time]
     for thread in suggestion_threads:  # Drive's comments leave these out
         posts.append((thread["headPost"].get("author"), thread["headPost"]["createTime"]))
-        for reply in thread.get("replies") or []:
+        for reply in replies_in(thread):
             posts += [(reply.get("author"), time) for time in (reply["createTime"], reply.get("updateTime")) if time]
     return posts
 
@@ -35,7 +44,7 @@ def _last_time(times: list[str]) -> str | None:
 def read_doc_activity(
     client: GoogleDocsClient, doc_id: str, suggestion_threads: list[dict[str, Any]], find_agents: Callable[[], IgnoredAccounts]
 ) -> tuple[dict[str, str | None], list[str]]:
-    """When the doc's text last changed, when a person last changed it, and when a person last posted in a thread; and why a time isn't known.
+    """When the doc's text last changed, when a person last changed it, and when a person last wrote in a thread; and why a time isn't known.
 
     A time is None if there is none or Google doesn't say. Drive can put a person's edit and an agent's into one version and name only the agent.
     """
@@ -49,7 +58,7 @@ def read_doc_activity(
             return None
 
     versions = ask(lambda: client.list_revisions(doc_id), "the doc's history") or []
-    posts = ask(lambda: list_thread_posts(client, doc_id, suggestion_threads), "the doc's comments") or []
+    posts = ask(lambda: list_thread_posts(client, doc_id, suggestion_threads, only_written=True), "the doc's comments") or []
     changes = [(version.get("lastModifyingUser"), version["modifiedTime"]) for version in versions]
     agents = ask(find_agents, "the list of our agent accounts") if changes or posts else None
 
