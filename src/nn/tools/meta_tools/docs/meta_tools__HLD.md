@@ -2,9 +2,13 @@ Owner: meta_tools_manager
 
 Parent: [meta\_tools\_\_AA](../meta_tools__AA.md)
 
-Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
+Read to use: [meta\_tools\_\_AA](../meta_tools__AA.md) · [tools\_\_list](../../tools__list.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md)
+
+Read to change: [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [agent\_tasks\_\_runbook](../../../agent_systems/agent_tasks/docs/agent_tasks__runbook.md)
 
 ---
+
+For agents that design or change meta-tools, or review or test them. An agent that uses one, or wonders whether `NN` should get one, starts at [meta\_tools\_\_AA](../meta_tools__AA.md).
 
 Why: a focused agent has a smaller context, which makes it faster, cheaper and better at judgment. So move work from prompts into stronger tools and simpler prompts, or no prompts at all.
 
@@ -12,7 +16,7 @@ Scope: what a meta-tool is, when it pays, what the one generic runner must do, w
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. There are two kinds. A `meta_tool` needs no AI step: its steps are plain code and other tools. A `smart_meta_tool` also has at least one step that asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means either kind. The definitions are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. A `meta_tool` doesn't need an AI step: its steps can all be plain code and other tools. A `smart_meta_tool` is a `meta_tool` in which at least one step asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means both. The definitions are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
 
 The design: one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -26,11 +30,17 @@ The design: one generic meta-tool framework, plus project-specific meta-tools.
 
 Why a meta-tool saves money: every agent turn re-reads the agent's whole context. An NN Opus tool turn re-reads about 189K tokens and costs $0.09. Removing it saves that much, or $0.07 if the agent has to write the same commands or text anyway, in its call to the meta-tool (ned-box, 2026-12-26; measure the Mac too when its share of the work grows). On top of either figure, what the turn leaves in the context costs about $0.02, because later turns re-read it. A meta-tool removes the calling agent's turns between steps. A `CPC` step on a small model with a small context costs about $0.0005; handing a whole job to a mini-agent costs far more (§2.1).
 
+Why it also makes fewer mistakes: an agent that works with plain tools alternates between tool calls and thinking, and each result and its own thinking are added to its context. So each step makes all the later steps cost more and go wrong more often. With a meta-tool, the steps in between stay out of its context.
+
+How a `smart_meta_tool` works inside: code and tools do the mechanical parts, and mini-agents or single prompts do the parts that need judgment. Suppose agent A1 would call tool T1, think through prompt P1, call T2, think through P2, then call T3. Instead it calls one `smart_meta_tool`, MT1, as it would any tool. MT1 runs T1, gives P1 to a mini-agent, runs T2, gives P2 to a new mini-agent (with P1's answer, if P2 needs it), runs T3, and returns the result to A1. If a step fails, A1 gets a problem instead: what failed, why, and which changes were already made, so that A1 doesn't make them twice. Each mini-agent starts fresh, with only the context, tools and skills that its job needs, so its work is accurate and efficient. It can use whichever model suits the job, even the strongest.
+
+What makes meta-tools last: in Claude Code's Code Mode, an agent writes new code for each task. A meta-tool is saved, so it can be designed, linted, reviewed, tested, tuned and shared, like a good Unix tool. It can combine the best external tools, `NN`'s own tools, AI models and state machines, with strong type checking and small parts that fit together. A compiler that builds meta-tools from such parts, ahead of time or just when needed, is an idea for later; `NN` has none yet.
+
 `CPC` and `CPC` steps. A `CPC` is a prompt or skill turned into code plus focused prompts, and it is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC` step: deterministic code around one focused prompt, so natural-language rules scale like code. Code does the mechanical work: git, file I/O, counting, branching, grep and glob matches, schema checks, and calls to other tools. The model does only the judgment and returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, `CPC` steps are written in Python, tested, documented and available to every agent.
 
 ## 2. When a Meta-Tool Pays
 
-Before you build one, work out its ratio, benefit divided by cost, and write it in the format of [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) §2. Build it only if the ratio is at least 3.
+Before you build one, work out its ratio, benefit divided by cost, and write it in the format of [agent\_tasks\_\_runbook](../../../agent_systems/agent_tasks/docs/agent_tasks__runbook.md), The Cost-Benefit Line. Build it only if the ratio passes the test given there.
 
 - Benefit a day: the turns that each run removes, at the price in §1 with its $0.02 included, times the runs a day that agents will really make. Subtract what the meta-tool's own model calls cost. Leave out what a cheaper model alone would save: that is mini-agent work ([mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)).
 - Cost a day: about $0.005 for each line of code and tests, plus about $0.40 for each failed run that the calling agent has to redo by hand.
@@ -61,17 +71,26 @@ A plain pipe isn't enough, because most chains need a small state machine. The f
 
 Meta-tools built on the runner live on disk as data, not as separate MCP tools. One runner adds one tool schema to every agent. Twenty bespoke tools would add their schemas to every turn of every agent.
 
+Ideas for the full runner, from Stripe's Blueprints (its workflows that mix code steps and agent steps; Minions are the agents that run them) and the recipes of Goose (task files for Goose, an open-source AI agent). They are ideas, not rules:
+
+- Fetch before the first judgment step everything whose arguments are already known. Stripe runs MCP tools, by plain code, over the links in a request before its agent starts. `NN`'s named\_agent\_start does the same with an agent's start-up reads.
+- Loop on a cheap local check before an expensive one, with a cap. Stripe loops an agent's fixes against a local lint step before it pushes, allows at most two CI rounds, and then hands the branch back to a person.
+- Values from code beat values from a model. In Goose, a parent's fixed values for a subrecipe override anything that the model fills in.
+- Check success after a run with shell commands, where exit 0 means success. On failure, Goose runs a cleanup command, resets and retries up to a cap; Stripe's loop keeps the work and fixes it.
+
+Sources: [Stripe's Minions, part 1](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents) · [part 2, on Blueprints](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents-part-2) · [Goose recipes](https://goose-docs.ai/docs/guides/recipes/) · [Goose recipe reference](https://goose-docs.ai/docs/guides/recipes/recipe-reference) · [Goose subrecipes](https://goose-docs.ai/docs/guides/recipes/subrecipes)
+
 ## 4. Ranked Candidates
 
 The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost, measured over two periods. Ranks 1 to 4 and 6 come from a sample of jobs from 2026-12-09 to 12-25, when the cost was about $141 a day. Ranks 5, 7 and 8 come from all sessions from 2026-12-21 to 12-26, at about $350 a day. To turn a share into dollars, use its own period's cost.
 
 No kind of job on agent\_jobs\_\_list (Drive only) is known to pay clearly when an agent hands the whole job to a mini-agent. If one is tried, choose a long job with many mechanical steps, and let code do those steps and a mini-agent only the judgment: a mini-agent that does every step saves much less.
 
-In the table, Opus or Sonnet is the model that the mini-agent runs on. Each saving is a ceiling, and the real one will be lower. It assumes that every run succeeds, that Sonnet needs no more turns than Opus, and that a mechanical step costs as much as a judgment one. The ratio is worked out as in §2. Ranks 1 and 2 have no ratio, because no trial has shown how much of the ceiling a real tool would save. Their verdicts rest on a later count, of 102 merged pull requests from 2026-12-25 to 12-27, so its shares differ from the ceilings, which also hold other work of the same kind.
+In the table, Opus or Sonnet is the model that the mini-agent runs on. Each saving is a ceiling, and the real one will be lower. It assumes that every run succeeds, that Sonnet needs no more turns than Opus, and that a mechanical step costs as much as a judgment one. The ratio is worked out as in §2. Only ranks 3 and 5 have a ratio. Ranks 1 and 2 have none, because no trial has shown how much of the ceiling a real tool would save. Their verdicts rest on a later count, of 102 merged pull requests from 2026-12-25 to 12-27, so its shares differ from the ceilings, which also hold other work of the same kind.
 
 | **Rank** | **Candidate** | **Kind, and what it would extend** | **Most it could save, as a share of NN's cost** | **Verdict** |
 | --- | --- | --- | --- | --- |
-| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Not now. In 102 pull requests that merged code, the author's work from the first commit to the merge was about 12% of what `NN`'s Claude sessions cost, counting only the author's own session. That is the most that handing it over could save, before the mini-agent's own cost, and the mini-agent would have to know the design. Look again if a test on old review rounds shows that a mini-agent with a brief settles the findings as well as the author does. |
+| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Not now. In 102 pull requests that merged code, the author's work from the first commit to the merge was about 12% of what `NN`'s Claude sessions cost, counting only the author's own session. That work holds more than the answers to reviews, so 12% is the most that handing over the answers could save by this count, before the mini-agent's own cost. The mini-agent would also have to know the design. Look again if a test on old review rounds shows that a mini-agent with a brief settles the findings as well as the author does. |
 | 2 | build\_code\_change: write or change a program with its tests | `smart_meta_tool`, or a `mini_agent` with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Not now. In the same 102 pull requests, the work up to the first commit took 3 turns and $0.40 in the middle case, and 2.6% of the cost in all; those with 5 or more turns made up 1.6%. Look again if first builds of 5 or more turns pass 5% of the cost, or if Sonnet is shown to build as well as Opus in as many turns. |
 | 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | `smart_meta_tool`; extends run\_cold\_read | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
 | 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Built, as a tool with a skill and no mini-agent: see section 13 of tools\_\_contract (Drive only). |
@@ -85,13 +104,13 @@ Don't build these, because each would save too little:
 - Setting the Status line when an agent starts or parks: agents nearly always do it in the same turn as something else.
 - One command for lint, tests, commit and push: agents already join these in one shell command.
 - A hook that names doc\_change\_list\_apply at the second single Docs edit: its ratio is about 1. Look again if single Docs edits become much more common.
-- A command that replaces several texts in files, each checked to occur once: agents do this in about 1,560 turns a day, but a command would remove only the few lines around the texts, about $2 a day. Its ratio is below 3. Look again if such scripts begin to fail often; 1.4% do.
+- A command that replaces several texts in files, each checked to occur once: agents do this in about 1,560 turns a day, but a command would remove only the few lines around the texts, about $2 a day. Its ratio is below 3. Look again if the scripts that agents write for this begin to fail often; 1.4% do.
 - locate-then-show, branch-read and pr-context: most of their chains have only two steps.
 - research\_question: Claude Code's Explore subagent already does its read-only part.
 - Starting from a handoff doc: most of its cost is loading the agent's context in the first turn, which a meta-tool can't remove. Shorter instructions can.
 - A way for ned-box's agents to look at the Mac: they ask nn-leader for it about 5 times a day, mostly to run or install something, which a view wouldn't replace. Look again if they mostly ask to see something.
 - Sending messages in the background, so that nn-leader doesn't wait: our own hook takes under a second when the other agent runs. The rest is Claude Code's permission check or Remote Control, which a tool of ours can't shorten.
-- Stopping messages that lead to nothing: about 165 a day end without a tool call, and together they cost about $10 a day. Code can't tell them from the others beforehand.
+- Stopping messages that lead to nothing: about 165 a day end without a tool call, and together they cost about $10 a day. Some were worth reading all the same, and code can't tell those apart. Look again if the cost passes $30 a day.
 
 ### 4.1 The Job, Its Skill and Its Meta-Tool
 
@@ -104,12 +123,9 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 
 ### 4.2 Small Tools Proposed
 
-nn-leader decides on these. Each extends a program that `NN` has, and none needs a model. The value is `NN_value` as [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) defines it, a rough estimate.
+This one would extend a program that `NN` has, and needs no model.
 
-- Check for the Git & GitHub doc: needed-reviews stops before the first review when a change touches Git, merge or review code and the description names no such doc. Value 1,200 to 4,200. Owner: code\_review\_system\_manager.
-- Second look at the same commit: a reviewer whose request the author declined reviews the same commit again once the description has changed. Today the author pushes an empty commit, and every reviewer starts again. Value 1,500 to 2,300. Owner: code\_review\_system\_manager.
-- Stretch of a session: transcript\_search prints what a session did between two times or around one tool call, with long results cut. Value 350 to 750. Owner: maintenance\_manager.
-- One answer format: nn-gdocs read answers in JSON also with --lines\_with, or says plainly that its answer is text. Agents parse that text as JSON about 28 times a day. Value 330 to 530. Owner: tools\_manager.
+- Not now: transcript\_search prints a stretch of a session, between two times or around one tool call. Its ratio is below 3: agents write about 96 such scripts a day, but the command would replace only about half of them, and it would still need a turn of its own, so it saves little more than the script's text. Look again if agents write several times as many. Owner: maintenance\_manager.
 
 ## 5. State Machine Language
 
