@@ -250,7 +250,7 @@ def fields_that_differ(output: dict[str, Any], title: str = "a__HLD") -> dict[st
 
 def test_docs_that_are_left_out(sweep: Sweep) -> None:
     assert sweep.run()[1]["docs_read"] == 4
-    for title, folder in [("old__HLD", "archived/tools"), ("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("README", "")]:
+    for title, folder in [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("README", "")]:
         sweep.drive.add(title, "No header.\n", folder)
     code, output = sweep.run()
     assert (code, output["output_state"], output["docs_read"], output["differences"]) == (0, "clean", 4, [])
@@ -371,9 +371,13 @@ def test_the_report_describes_each_difference_and_changes_nothing(sweep: Sweep) 
     owner, approval = sorted(output["differences"], key=lambda entry: entry["field"])
     assert (owner["field"], owner["doc"], owner["doc_id"], owner["folder"]) == ("owner", "a__HLD", "id-a__HLD", "tools/docs")
     assert (owner["kind"], owner["now"], owner["should_be"], owner["suggestion_pending"]) == ("fix", "tools-manager", "tools_manager", False)
-    assert (approval["field"], approval["kind"], approval["now"], approval["best_guess"]) == ("user_approval", "decide", "#live", "")
-    assert output["counts"] == {"owner: fix": 1, "user_approval: decide": 1}
+    assert (approval["field"], approval["kind"], approval["now"], approval["best_guess"]) == ("user_approval", "needs_decision", "#live", "")
+    assert output["counts"] == {"owner: fix": 1, "user_approval: needs_decision": 1}
+    assert "pinfo_manager" in output["next_step"]
     assert sweep.drive.texts == before and {command for command, _ in sweep.drive.calls} == {"get"}
+    sweep.drive.add("a__HLD", page("tools-manager"))
+    code, output = sweep.run()
+    assert (code, output["counts"], "next_step" in output) == (1, {"owner: fix": 1}, False)
 
 
 def test_field_limits_the_report_and_may_be_repeated(sweep: Sweep) -> None:
@@ -407,7 +411,7 @@ def test_a_live_or_aspirational_doc_has_an_approval_in_drive_and_no_other_doc_ha
     for approval, why in ((None, why_without), (APPROVED, why_with), ({"time": "2026-12-24", "fingerprint": None}, why_with)):
         sweep.drive.drive_values["a__HLD"] = in_drive(approval=approval)
         output = sweep.run()[1]
-        assert fields_that_differ(output) == ({"user_approval": "decide"} if why else {})
+        assert fields_that_differ(output) == ({"user_approval": "needs_decision"} if why else {})
         if why:
             entry = difference(output, "a__HLD", "user_approval")
             assert (entry["now"], entry["best_guess"], why in entry["why"]) == (tag, "", True)
@@ -425,7 +429,7 @@ def test_what_a_header_may_lack_or_have_without_a_difference(sweep: Sweep, chang
 
 def test_an_agent_that_is_live_only_in_a_pending_suggestion_counts_as_live(sweep: Sweep) -> None:
     sweep.drive.add("pinfo__AA", page("pinfo_manager", parent="NN__AA"), "pinfo")
-    assert fields_that_differ(sweep.run()[1], "pinfo__AA") == {"owner": "decide"}
+    assert fields_that_differ(sweep.run()[1], "pinfo__AA") == {"owner": "needs_decision"}
     roster = sweep.drive.texts["agents_roster"]
     sweep.drive.with_suggestions["agents_roster"] = roster.replace("| Pinfo system | no |", "| Pinfo system | yes |")
     assert sweep.run()[0] == 0
@@ -508,7 +512,7 @@ def test_which_of_two_pages_is_named_after_the_folder(sweep: Sweep, pages: tuple
     sweep.drive.add("b__HLD", page("pinfo_manager", parent="pinfo__AA"), "pinfo/naming")
     _, output = sweep.run("--field", "parent")
     entry = difference(output, "b__HLD", "parent")
-    assert (entry["kind"], entry.get("should_be")) == (("fix", main) if main else ("decide", None))
+    assert (entry["kind"], entry.get("should_be")) == (("fix", main) if main else ("needs_decision", None))
     listed = {folder: sorted(titles) for folder, titles in output["folders_with_no_main_page"].items()}
     assert listed == ({} if main else {"pinfo/naming": sorted(pages)})
 
@@ -519,7 +523,7 @@ def test_two_pages_and_none_named_after_the_folder_is_to_be_decided(sweep: Sweep
         sweep.drive.add(title, page("pinfo_manager", parent=parent), "pinfo/mixed")
     _, output = sweep.run("--field", "parent")
     entry = difference(output, "b__HLD", "parent")
-    assert (entry["kind"], entry["best_guess"]) == ("decide", "")
+    assert (entry["kind"], entry["best_guess"]) == ("needs_decision", "")
     assert {folder: sorted(pages) for folder, pages in output["folders_with_no_main_page"].items()} == {"pinfo/mixed": ["one__AA", "two__AA"]}
 
 
@@ -542,7 +546,7 @@ def test_in_a_folder_of_no_subsystem_any_parent_is_accepted_but_not_none(sweep: 
     assert sweep.run("--field", "parent")[0] == 0
     sweep.drive.add("b__list", page("nn-leader").partition(" · ")[2], folder)
     entry = difference(sweep.run("--field", "parent")[1], "b__list", "parent")
-    assert (entry["kind"], entry["best_guess"]) == ("decide", "NN__AA")
+    assert (entry["kind"], entry["best_guess"]) == ("needs_decision", "NN__AA")
 
 
 @pytest.mark.parametrize("folder, right", [("tools/temp", "tools__AA"), ("temporary", "NN__AA")])
@@ -557,15 +561,15 @@ def test_a_second_page_in_the_top_folder_does_not_hide_the_first(sweep: Sweep) -
     assert sweep.run()[0] == 0
 
 
-@pytest.mark.parametrize("title", ["x__prompt", "x_skill__instructions"])
-def test_the_other_parent_of_a_prompt_or_of_instructions_for_no_agent_is_to_be_decided(sweep: Sweep, title: str) -> None:
+@pytest.mark.parametrize("title", ["x__prompt", "x__messages", "x_skill__instructions"])
+def test_the_other_parent_of_a_prompt_of_messages_or_of_instructions_for_no_agent_is_to_be_decided(sweep: Sweep, title: str) -> None:
     sweep.drive.add("right__prompt", page())
     sweep.drive.add("right__instructions", page())
     sweep.drive.add(title, page(parent="agents_roster"))
     output = sweep.run()[1]
     assert differing(output) == {(title, "parent")}
     entry = difference(output, title, "parent")
-    assert (entry["kind"], entry["best_guess"]) == ("decide", "agents_roster")
+    assert (entry["kind"], entry["best_guess"]) == ("needs_decision", "agents_roster")
 
 
 @pytest.mark.parametrize("title", ["b__HLD", "b__prompt"])
@@ -583,9 +587,8 @@ def test_a_parent_that_does_not_lead_to_another_nn_doc_is_a_fix(sweep: Sweep, ti
     assert (entry["kind"], entry["should_be"]) == ("fix", "tools__AA")
 
 
-@pytest.mark.parametrize("kind, owner", [("handoff", "tools_manager"), ("instructions", "nn-leader")])
-def test_an_agents_own_doc_may_name_the_roster_in_plain_text(sweep: Sweep, kind: str, owner: str) -> None:
-    sweep.drive.add(f"tools_manager__{kind}", "Parent: agents_roster · " + page(owner).partition(" · ")[2], "agents/tools_manager")
+def test_an_agents_instructions_may_name_the_roster_in_plain_text(sweep: Sweep) -> None:
+    sweep.drive.add("tools_manager__instructions", "Parent: agents_roster · " + page("nn-leader").partition(" · ")[2], "agents/tools_manager")
     assert sweep.run()[0] == 0
 
 
@@ -601,26 +604,23 @@ def test_a_parent_through_a_google_redirect_is_accepted(sweep: Sweep) -> None:
     assert sweep.run()[0] == 0
 
 
-@pytest.mark.parametrize("kind, owner", [("handoff", "tools_manager"), ("instructions", "nn-leader")])
 @pytest.mark.parametrize("address", ["https://docs.google.com/document/d/id-tools__AA/edit", "https://example.com/"])
-def test_a_link_that_is_only_labelled_as_the_roster_is_a_fix(sweep: Sweep, kind: str, owner: str, address: str) -> None:
-    title = f"tools_manager__{kind}"
-    sweep.drive.add(title, f"Parent: [agents_roster]({address}) · " + page(owner).partition(" · ")[2], "agents/tools_manager")
+def test_a_link_that_is_only_labelled_as_the_roster_is_a_fix(sweep: Sweep, address: str) -> None:
+    title = "tools_manager__instructions"
+    sweep.drive.add(title, f"Parent: [agents_roster]({address}) · " + page("nn-leader").partition(" · ")[2], "agents/tools_manager")
     entry = difference(sweep.run()[1], title, "parent")
     assert (entry["kind"], entry["should_be"]) == ("fix", "agents_roster")
 
 
-def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep) -> None:
+def test_an_agents_instructions_belong_under_the_roster(sweep: Sweep) -> None:
     add_pinfo(sweep.drive)
-    sweep.drive.add("tools-manager__handoff", page(parent="agents_roster"), "agents/tools_manager")
+    sweep.drive.add("tools-manager__instructions", page("nn-leader", parent="agents_roster"), "agents/tools_manager")
     sweep.drive.add("tools_manager__instructions", page("nn-leader", parent="agents_roster"), "tools/docs")
-    wrong = "pinfo_manager__handoff"
+    wrong = "pinfo_manager__instructions"
     sweep.drive.add(wrong, page("nn-leader", parent="NN__AA"), "")
     output = sweep.run()[1]
-    assert differing(output) == {(wrong, "parent"), (wrong, "owner")}
+    assert differing(output) == {(wrong, "parent")}
     assert difference(output, wrong, "parent")["should_be"] == "agents_roster"
-    owner = difference(output, wrong, "owner")
-    assert (owner["kind"], owner["best_guess"]) == ("decide", "pinfo_manager")
 
 
 CHOSEN_DOC = "tools_manager__instructions"
@@ -630,10 +630,9 @@ OLD_SPELLING = "tools-manager__instructions"  # the same agent, but not the same
 @pytest.mark.parametrize(
     "title, chosen, right, wrong, kind",
     [
-        (CHOSEN_DOC, True, "tools__AA", "agents_roster", "decide"),
-        (OLD_SPELLING, True, "tools__AA", "agents_roster", "decide"),
+        (CHOSEN_DOC, True, "tools__AA", "agents_roster", "needs_decision"),
+        (OLD_SPELLING, True, "tools__AA", "agents_roster", "needs_decision"),
         (CHOSEN_DOC, False, "agents_roster", "tools__AA", "fix"),
-        ("tools_manager__handoff", True, "agents_roster", "tools__AA", "fix"),
     ],
 )
 def test_an_instructions_doc_whose_owner_was_set_on_purpose_is_not_an_agents(sweep: Sweep, title: str, chosen: bool, right: str, wrong: str, kind: str) -> None:
@@ -661,22 +660,20 @@ def test_an_instructions_doc_that_is_not_an_agents_may_not_name_the_roster_in_pl
     "title, folder, owner, kind, value, why",
     [
         ("b__HLD", "tools/docs", "tools-manager", "fix", "tools_manager", ""),
-        ("b__HLD", "tools/docs", "old-manager", "decide", "tools_manager", "is not a live agent"),
-        ("b__HLD", "tools/docs", "nn-leader", "decide", "tools_manager", ""),
-        ("b__HLD", "tools/docs", "pinfo_manager", "decide", "pinfo_manager", "its folder says tools_manager"),
-        ("b__HLD", "tools/docs", "", "decide", "tools_manager", ""),
-        ("b__HLD", "PINFO/naming", "naming_manager", "decide", "pinfo_manager", "naming_manager is not a live agent"),
-        ("b__HLD", "pinfo/naming", "naming_manager", "decide", "pinfo_manager", "naming_manager is not a live agent"),
-        ("b__AA", "tools", "pinfo_manager", "decide", "tools_manager", "its folder says tools_manager"),
-        ("b__HLD", "common/docs", "pinfo_manager", "decide", "pinfo_manager", "its folder says nn-leader"),
-        ("b__HLD", "common/docs", "old-manager", "decide", "nn-leader", "is not a live agent"),
+        ("b__HLD", "tools/docs", "old-manager", "needs_decision", "tools_manager", "is not a live agent"),
+        ("b__HLD", "tools/docs", "nn-leader", "needs_decision", "tools_manager", ""),
+        ("b__HLD", "tools/docs", "pinfo_manager", "needs_decision", "pinfo_manager", "its folder says tools_manager"),
+        ("b__HLD", "tools/docs", "", "needs_decision", "tools_manager", ""),
+        ("b__HLD", "PINFO/naming", "naming_manager", "needs_decision", "pinfo_manager", "naming_manager is not a live agent"),
+        ("b__HLD", "pinfo/naming", "naming_manager", "needs_decision", "pinfo_manager", "naming_manager is not a live agent"),
+        ("b__AA", "tools", "pinfo_manager", "needs_decision", "tools_manager", "its folder says tools_manager"),
+        ("b__HLD", "common/docs", "pinfo_manager", "needs_decision", "pinfo_manager", "its folder says nn-leader"),
+        ("b__HLD", "common/docs", "old-manager", "needs_decision", "nn-leader", "is not a live agent"),
         ("b__HLD", "agents", "pinfo-manager", "fix", "pinfo_manager", ""),
-        ("b__HLD", "agents", "old-manager", "decide", "", "is not a live agent"),
-        ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_test_manager"),
-        ("tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
-        ("tools_manager__handoff", "agents/tools_manager", "pinfo_manager", "decide", "tools_manager", ""),
-        ("tools_manager__instructions", "tools/docs", "tools_manager", "decide", "nn-leader", ""),
-        ("tools_manager__handoff", "pinfo/docs", "pinfo_manager", "decide", "tools_manager", ""),
+        ("b__HLD", "agents", "old-manager", "needs_decision", "", "is not a live agent"),
+        ("b__test_plan", "tools/docs", "tools_manager", "needs_decision", "tools_manager", "its folder says tools_test_manager"),
+        ("tools_manager__instructions", "agents/tools_manager", "tools_manager", "needs_decision", "nn-leader", ""),
+        ("tools_manager__instructions", "tools/docs", "tools_manager", "needs_decision", "nn-leader", ""),
     ],
 )
 def test_an_owner_that_differs(sweep: Sweep, title: str, folder: str, owner: str, kind: str, value: str, why: str) -> None:
@@ -727,7 +724,7 @@ def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_th
     output = sweep.run("--field", "owner")[1]
     for title, owner in {**docs, "code_review__AA": "code_review_system_manager"}.items():
         entry = difference(output, title, "owner")
-        assert entry["kind"] == "decide" and f"its folder says {owner}" in entry["why"]
+        assert entry["kind"] == "needs_decision" and f"its folder says {owner}" in entry["why"]
     assert difference(output, "code_review__AA", "owner")["best_guess"] == "code_review_system_manager"
 
 
@@ -757,7 +754,7 @@ def test_a_test_plan_belongs_to_the_test_manager_then_the_manager_and_never_firs
     for other in {*live, "design_to_main_test_manager", "design_to_main_manager"} - {owner}:
         sweep.drive.add("b__test_plan", page(other), f"design_to_main/{folder}/docs")
         entry = difference(sweep.run("--field", "owner")[1], "b__test_plan", "owner")
-        assert entry["kind"] == "decide" and f"its folder says {owner}" in entry["why"], other
+        assert entry["kind"] == "needs_decision" and f"its folder says {owner}" in entry["why"], other
 
 
 def test_a_test_manager_owns_only_the_test_plan(sweep: Sweep) -> None:
@@ -811,7 +808,7 @@ def test_an_owner_set_on_purpose_is_right_if_it_is_live(sweep: Sweep, owner: str
     add_pinfo(sweep.drive)
     sweep.drive.drive_values["a__HLD"] = in_drive(owner, chosen=True)
     output = sweep.run()[1]
-    assert fields_that_differ(output) == ({} if is_live else {"owner": "decide"})
+    assert fields_that_differ(output) == ({} if is_live else {"owner": "needs_decision"})
     if not is_live:
         entry = difference(output, "a__HLD", "owner")
         assert entry["now"] == owner and "set on purpose" in entry["why"] and "is not a live agent" in entry["why"]
@@ -830,7 +827,7 @@ def test_the_owner_in_drive_counts_before_the_one_in_the_header(sweep: Sweep, va
     """now is the owner that the report says the doc has, or None if the right one counts."""
     sweep.drive.add("a__HLD", page(header))
     sweep.drive.drive_values["a__HLD"] = values
-    assert [(entry["field"], entry["kind"], entry["now"]) for entry in sweep.run()[1]["differences"]] == ([("owner", "decide", now)] if now else [])
+    assert [(entry["field"], entry["kind"], entry["now"]) for entry in sweep.run()[1]["differences"]] == ([("owner", "needs_decision", now)] if now else [])
 
 
 # The report: other fields, suggestions and failures
@@ -839,7 +836,7 @@ def test_the_owner_in_drive_counts_before_the_one_in_the_header(sweep: Sweep, va
 def test_a_blank_field_does_not_take_its_value_from_the_next_line(sweep: Sweep) -> None:
     sweep.drive.add("a__HLD", page().replace("Owner: tools_manager · Status: #not_user_approved · ", "Owner:\n\nStatus:\n\n"))
     output = sweep.run()[1]
-    assert fields_that_differ(output) == {"owner": "decide"}
+    assert fields_that_differ(output) == {"owner": "needs_decision"}
     assert difference(output, "a__HLD", "owner")["now"] == ""
 
 
@@ -947,8 +944,6 @@ def owners(entries: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
         ("tools_manager__instructions", "tools/docs", in_drive("tools_manager", chosen=True), None),
         ("b__HLD", "agents", in_drive(None), None),
         ("b__HLD", "agents", in_drive("pinfo_manager"), None),
-        ("tools_manager__handoff", "temp/handoffs", in_drive(None), None),
-        ("tools_manager__handoff", "tools/docs", in_drive("nn-leader"), None),
     ],
 )
 def test_the_owner_that_the_folder_gives_is_written_unless_one_was_set_on_purpose(
@@ -1145,13 +1140,6 @@ def test_each_kind_of_problem_and_what_is_none(sweep: Sweep, folder: str, values
         assert "approval_without_tag" not in kinds or f"--time {APPROVED['time']} " in approval_commands[0]
 
 
-def test_a_handoff_has_no_such_problem(sweep: Sweep) -> None:
-    sweep.drive.add("old_manager__handoff", page().replace("#not_user_approved", "#live"), "temp/handoffs")
-    sweep.drive.drive_values["old_manager__handoff"] = in_drive(None)
-    output = sweep.apply()[1]
-    assert (output["problems"], sweep.messages) == ([], [])
-
-
 def test_a_problem_is_sent_once_and_again_only_if_it_comes_back(sweep: Sweep) -> None:
     raw, live = page(), page().replace("#not_user_approved", "#live")
     tagged = {("a__HLD", "tag_without_approval")}
@@ -1274,7 +1262,7 @@ WRONG_LINK = {"link_for_changing a__HLD"}
         ("b__runbook", f"\n\nRead to use: {links_to('elsewhere__HLD')}", "", set()),
         *((f"b{ending}", USERS_LINK, "", set()) for ending in ("__HLD", "__contract", "__prompt", "__instructions")),
         ("b__HLD", f"\n\nRelated: {links_to('tools__AA')}", "", {"related_line"}),
-        ("writer_manager__handoff", f"{USERS_LINK}\n\nRelated: {links_to('tools__AA')}", "", set()),
+        ("b__messages", f"{USERS_LINK}\n\nRelated: {links_to('tools__AA')}", "", {"related_line"}),
     ],
 )
 def test_a_link_in_the_wrong_header_line_is_told_to_the_docs_owner(sweep: Sweep, title: str, more: str, text: str, kinds: set[str]) -> None:
@@ -1576,7 +1564,7 @@ def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> 
     sweep.drive.texts["agents_roster"] += "| other_manager | Other | yes |\n"
     sweep.drive.add("a__HLD", page(owner))
     (entry,) = sweep.run()[1]["differences"]
-    assert (entry["doc"], entry["field"], entry["kind"]) == ("a__HLD", "owner", "decide")
+    assert (entry["doc"], entry["field"], entry["kind"]) == ("a__HLD", "owner", "needs_decision")
     assert words in entry["why"]
 
 
@@ -1662,20 +1650,11 @@ def test_a_problem_names_the_owner_in_drive_or_else_the_one_in_the_header(sweep:
 
 
 RULE_PLACES = ("pinfo__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
-HANDOFF = "tools_manager__handoff"
-LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
 
 
-@pytest.mark.parametrize(
-    "title, owner, folder",
-    [
-        (HANDOFF, "tools_manager", LIVE_TEST),
-        ("tools_manager__instructions", "nn-leader", "agents/tools_manager"),
-        ("tools_manager__instructions", "nn-leader", "tools/docs"),
-    ],
-)
-def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str, folder: str) -> None:
-    new_docs(sweep, {title: page(owner, parent="agents_roster")}, folder)
+@pytest.mark.parametrize("folder", ["agents/tools_manager", "tools/docs"])
+def test_an_agents_instructions_need_no_link_from_the_roster(sweep: Sweep, folder: str) -> None:
+    new_docs(sweep, {"tools_manager__instructions": page("nn-leader", parent="agents_roster")}, folder)
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
@@ -1687,10 +1666,10 @@ def test_a_new_instructions_doc_whose_owner_was_set_on_purpose_belongs_under_its
     assert (problem["doc"], problem["expected_parent"]) == (CHOSEN_DOC, "tools__AA")
 
 
-@pytest.mark.parametrize("folder", ["agents/tools_manager", LIVE_TEST])
+@pytest.mark.parametrize("folder", ["agents/tools_manager", "tools/docs"])
 @pytest.mark.parametrize("text, missing", [(no_parent(), "no Parent"), (page(), "is wrong or isn't a link")])
-def test_a_handoffs_parent_is_checked_in_every_folder(sweep: Sweep, folder: str, text: str, missing: str) -> None:
-    new_docs(sweep, {HANDOFF: text}, folder)
+def test_the_parent_of_an_agents_instructions_is_checked_in_every_folder(sweep: Sweep, folder: str, text: str, missing: str) -> None:
+    new_docs(sweep, {"tools_manager__instructions": text}, folder)
     (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
     assert missing in problem["missing"]
     assert problem["expected_parent"] == "agents_roster"
@@ -1762,14 +1741,14 @@ def test_a_new_doc_in_the_folder_of_its_git_path_or_without_such_a_path_is_no_pr
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-def test_a_test_plan_and_a_list_of_risky_cases_need_no_link_but_docs_with_nearly_their_titles_do(sweep: Sweep) -> None:
+def test_a_test_plan_messages_and_a_list_of_risky_cases_need_no_link_but_docs_with_nearly_their_titles_do(sweep: Sweep) -> None:
     need_a_link = ["b__list", "b_cases__list", "b_risky_cases__HLD", "b_risky_cases_old__list", "b_test_plan__HLD"]
-    new_docs(sweep, {title: page() for title in ("b__test_plan", "b_risky_cases__list", *need_a_link)})
+    new_docs(sweep, {title: page() for title in ("b__test_plan", "b__messages", "b_risky_cases__list", *need_a_link)})
     result = check(sweep, after=SETTLED)[1]["new_docs"]
-    assert (result["checked"], titles(result["problems"])) == (7, sorted(need_a_link))
+    assert (result["checked"], titles(result["problems"])) == (8, sorted(need_a_link))
     assert all("doesn't link to it" in problem["missing"] for problem in result["problems"])
     (message,) = sweep.messages
-    assert "b__test_plan" not in message and "b_risky_cases__list" not in message
+    assert not any(title in message for title in ("b__test_plan", "b__messages", "b_risky_cases__list"))
 
 
 @pytest.mark.parametrize("title", ["b__test_plan", "b_risky_cases__list"])
@@ -2102,7 +2081,7 @@ def test_pending_suggestions_count_in_the_doc_and_on_its_parent_page(sweep: Swee
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("old__HLD", "archived/tools")])
+@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("trial_x__HLD", "tools")])
 def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: str, folder: str) -> None:
     check(sweep)
     sweep.drive.add(title, "No header.\n", folder)
@@ -2112,7 +2091,7 @@ def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: 
 @pytest.mark.parametrize("folder", ["temp", "temp/docs"])
 def test_a_new_doc_in_temp_is_left_out(sweep: Sweep, folder: str) -> None:
     check(sweep)
-    for title in ("b__HLD", "b__prompt", "tools_manager__instructions", HANDOFF):
+    for title in ("b__HLD", "b__prompt", "tools_manager__instructions"):
         sweep.drive.add(title, no_parent(), folder)
     for wait in (timedelta(0), SETTLED, DAY):
         code, output = check(sweep, after=wait)

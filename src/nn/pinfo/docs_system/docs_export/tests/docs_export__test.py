@@ -540,7 +540,16 @@ def test_a_bare_address_becomes_the_path_only_for_an_exported_or_redirected_doc(
 
 
 @pytest.mark.parametrize(
-    "around, ending", [("See URL, then go.", "/edit"), ("See URL.", "/edit#heading=h.abc"), ("Open `URL` now.", "/edit?tab=t.0"), ("See **URL** now.", "/edit")]
+    "around, ending",
+    [
+        ("See URL, then go.", "/edit"),
+        ("See URL.", "/edit#heading=h.abc"),
+        ("Open `URL` now.", "/edit?tab=t.0"),
+        ("See **URL** now.", "/edit"),
+        ("| a | URL<br>then go |", "/edit"),
+        ("| a | URL<br>then go |", "/edit#heading=h.abc"),
+        ("| a | URL<br>then go |", "/edit?tab=t.0"),
+    ],
 )
 def test_what_stands_around_a_bare_address_stays(around: str, ending: str) -> None:
     before, after = around.split("URL")
