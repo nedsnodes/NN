@@ -1,7 +1,0 @@
-{
-  "kind": "glossary-definition-check",
-  "model": "claude-haiku-5-5",
-  "files": ["glossary_definition_check_reader__prompt.md"],
-  "tools": [],
-  "timeout_s": 300
-}
