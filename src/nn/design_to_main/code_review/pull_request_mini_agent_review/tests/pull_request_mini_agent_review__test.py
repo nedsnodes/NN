@@ -331,7 +331,7 @@ def test_a_finding_whose_quote_is_not_found_is_only_in_the_log_and_does_not_coun
     assert [found["summary"] for found in line["dropped"]] == ["Only a guess."]
 
 
-@pytest.mark.parametrize("kind", ["missing_test", "over_engineering", "exposed_data", "git_doc"])
+@pytest.mark.parametrize("kind", ["missing_test", "over_engineering", "committed_private_data", "git_doc"])
 def test_a_finding_of_another_kind_needs_no_evidence(world, kind):
     given = finding("important", kind=kind)
     world.claude = answer("request_changes", given)
