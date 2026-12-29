@@ -99,6 +99,8 @@ _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|E
 _TIMEOUT = re.compile(
     r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b"
 )
+_TOOL_OUTPUT_START = re.compile(r"(?:^|⏎ )\{ ⏎ +\"output_state\": \"")
+_REASON = re.compile(r"\"reasons?\": (?:\[ ⏎ +)?\"((?:[^\"\\]|\\.)+)\"")
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
@@ -226,9 +228,12 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
-        # Our tools print "TOOL: STATE: reason" and then a JSON object, whose end is the same for every state.
-        body = re.split(r"⏎ \{ ⏎ +\"output_state\"", body, maxsplit=1)[0]
-        lines = [line for line in body.split("⏎") if re.search(r"\w", line)]
+        # The end of our tools' JSON output is the same for every state. Most tools print "TOOL: STATE: reason" before it.
+        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1)
+        if output and not before.strip():
+            state, reason = output[0].split('"', 1)[0], _REASON.search(output[0])
+            before = f"{state}: {reason.group(1)}" if reason else state
+        lines = [line for line in before.split("⏎") if re.search(r"\w", line)]
         return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
     return OTHER, normalize(error[:_ERROR_START_CHARS])
 

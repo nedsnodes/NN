@@ -577,7 +577,8 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     skipped_lines: list[dict[str, Any]] = []
     seen = _Seen()
     missing = [str(root.path) for root in roots if not root.path.is_dir()]
-    for path, agent in list_transcripts(roots, since):
+    # A subagent's transcript repeats records of the session that it came from. The session's own copy goes first, so that it counts.
+    for path, agent in sorted(list_transcripts(roots, since), key=lambda found: "subagents" in found[0].parts):
         summary, found = sweep_transcript(path, agent, since, seen)
         if summary.skipped_lines:
             skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
