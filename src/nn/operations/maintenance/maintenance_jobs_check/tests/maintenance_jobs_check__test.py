@@ -133,16 +133,22 @@ class NedBox:
         times = [self.ago(age).isoformat() for age in hours]
         self.write(self.own / "failed-calls-digest-rounds.jsonl", *[json.dumps({"round": time, "at": time, "result": "empty"}) for time in times])
 
-    def digest_runs(self, *runs: tuple[float, float | None]) -> None:
-        """Runs that searched the failed calls, the oldest first: how long ago, and what the model cost, or None if it wasn't asked.
-        A newer run searched only for signs."""
-        models = [(age, None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}) for age, cost in runs]
-        self.write(
-            self.own / "failed-calls-digest.jsonl",
-            *[json.dumps({"time": self.ago(age).isoformat(), "window": {"minutes": 1440}, "model": model}) for age, model in models],
-        )
-        with (self.own / "failed-calls-digest.jsonl").open("a") as log:
-            log.write(json.dumps({"time": self.ago(0.5).isoformat(), "window": None, "model": None, "sign_hits": {}}) + "\n")
+    def digest_runs(self, *runs: tuple[float, float | None], signs: float | None = 27 - A_BIT) -> None:
+        """Runs that searched the failed calls: how long ago, and what the model cost, or None if it wasn't asked.
+        Another run searched only for signs, that long ago, or never."""
+        lines = []
+        for age, cost in runs:
+            model = None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}
+            lines.append((age, {"window": {"minutes": 1440}, "model": model, "sign_hits": None}))
+        if signs is not None:
+            lines.append((signs, {"window": None, "model": None, "sign_hits": {}}))
+        lines.sort(key=lambda line: -line[0])  # the oldest first
+        self.write(self.own / "failed-calls-digest.jsonl", *[json.dumps({"time": self.ago(age).isoformat(), **fields}) for age, fields in lines])
+
+    def late_signs(self, signs: float | None) -> None:
+        """The digest still waits for 10 hours, and has run since the last search for signs."""
+        self.digest(-10)
+        self.digest_runs((54, 0.02), (1, None), signs=signs)
 
     def moments(self, hours: float) -> None:
         """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
@@ -394,6 +400,8 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
+    "a late search for signs": (lambda box: box.late_signs(27 + A_BIT), "signs"),
+    "no search for signs": (lambda box: box.late_signs(None), "signs"),
     "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
     "no snapshot": (lambda box: shutil.rmtree(box.timeshift), "imeshift"),
     "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
