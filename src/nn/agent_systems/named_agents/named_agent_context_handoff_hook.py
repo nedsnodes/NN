@@ -1,4 +1,4 @@
-"""Claude Code UserPromptSubmit hook: tell a named agent to hand off once its context is large, and that its park waits.
+"""Claude Code UserPromptSubmit hook: tell a named agent to hand off once its context is large, that its park waits, and what messages waited.
 
 Usage (from .claude/settings.json; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/agent_systems/named_agents/named_agent_context_handoff_hook.py" 2>/dev/null || true
@@ -12,12 +12,15 @@ On each prompt (a user message or a background-task notification) it:
      once per session, and records the session under
      ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated;
   4. while a park or hand-off of NAME waits, says so at every prompt, in NAME's own session only: a claude that NAME runs,
-     such as a mini-agent, inherits NN_AGENT_NAME but isn't in NAME's session record.
+     such as a mini-agent, inherits NN_AGENT_NAME but isn't in NAME's session record;
+  5. adds the messages that waited for a prompt of NAME, also in its own session only (waiting_messages__common.py). They get the room
+     that the other texts leave. nn-leader's wait on ned-box, so on the Mac the hook gets them over ssh, for its newest session only: in
+     the desktop app, an old chat stays open after a hand-off.
 
 The reminder never forces anything: the agent hands off at its next stopping point. The hook
 fires only when a prompt starts a turn, so a long turn can pass the threshold before the reminder.
 It is stdlib only, so it runs the worktree's own copy with no install step, and it fails open:
-any error is logged to the state folder and it exits 0 with no output. The settings command adds
+any error is logged to the state folder, the other texts still come, and it exits 0. The settings command adds
 "|| true", so a missing script or Python can't exit 2, which would block the prompt. It runs the
 file by path rather than with uv run -m, so each worktree's settings and code always match and no
 uv start-up is paid on every prompt.
@@ -26,17 +29,23 @@ uv start-up is paid on every prompt.
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+
+if __package__:
+    from nn.agent_systems.named_agents import waiting_messages__common as waiting_messages
+else:  # run by path, as the settings do: then nn is missing, or is ~/NN's and not this worktree's
+    import waiting_messages__common as waiting_messages
 
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the
-# hook imports nothing from nn.
+# hook imports nothing from nn but waiting_messages__common, which is stdlib only too.
 NAMED_AGENT_NAME_PATTERN = re.compile(
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert)(?:-\d+)?"
 )
@@ -61,6 +70,12 @@ PARK_SESSION_SUFFIX = "-park"  # same as named_agent_message_wake_hook.PARK_SESS
 PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX, PARK_SESSION_SUFFIX)
 TMUX_TIMEOUT_S = 2
 SESSION_RECORD_FILE_NAME = "session_record.json"
+# Claude Code cuts what a hook adds to a short preview above 10,000 characters.
+ADDED_TEXTS_MAX_CHARACTERS = 9_000
+NN_AGENTS_STATE_FOLDER = Path(".local/state/nn-agents")  # in the home folder
+HOOK_STATE_FOLDER = NN_AGENTS_STATE_FOLDER / "context-handoff-hook"
+SSH_TIMEOUT_S = 3
+HEADLESS_ENTRYPOINT = "sdk-cli"  # CLAUDE_CODE_ENTRYPOINT of claude -p; same as named_agent_session_record.PROGRAM_ENTRYPOINT
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -195,28 +210,114 @@ def build_park_waits_reminder(
     return None
 
 
-def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, run: Runner = subprocess.run) -> int:
+def note_newest_session(session_list: Path, session_id: str) -> bool:
+    """Note the session at its first prompt; return whether it is the newest of those noted."""
+    noted = session_list.read_text(encoding="utf-8").split() if session_list.exists() else []
+    if session_id not in noted:
+        session_list.parent.mkdir(parents=True, exist_ok=True)
+        with session_list.open("a", encoding="utf-8") as file:
+            file.write(f"{session_id}\n")
+        return True
+    return noted[-1] == session_id
+
+
+def fetch_nn_leader_messages(home: Path, room: int, run: Runner) -> waiting_messages.PromptDelivery | None:
+    """Take nn-leader's waiting messages on ned-box, and save here those that come as a path; None if the config doesn't name ned-box."""
+    config = json.loads((home / ".config" / "nn-agents" / "nn-agents.json").read_text(encoding="utf-8"))
+    destination = config.get("ned_box_ssh_destination")
+    if not destination:
+        return None
+    folder = home / NN_AGENTS_STATE_FOLDER / "messages"
+    options = shlex.join([waiting_messages.NN_LEADER, "--room", str(room), "--folder", str(folder)])
+    remote = f"python3 {waiting_messages.SCRIPT_ON_NED_BOX} {options}"
+    command = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT_S}", destination, remote]
+    done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        raise RuntimeError(f"ssh exited {done.returncode}: {done.stderr.strip()[-500:]}")
+    answer = json.loads(done.stdout)
+    delivery = waiting_messages.PromptDelivery(answer["text"], answer["files"], answer["warnings"])
+    for name, text in delivery.files.items():
+        try:
+            waiting_messages.write_private_file(folder / name, text)
+        except OSError as error:  # the messages are no longer waiting, so give the others all the same
+            delivery.problems.append(f"{folder / name} couldn't be written: {type(error).__name__}: {error}")
+    return delivery
+
+
+def log_problem(home: Path, problem: str) -> None:
+    folder = home / HOOK_STATE_FOLDER
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "errors.log").open("a") as log:
+            log.write(f"{datetime.now().isoformat(timespec='seconds')} {problem}\n")
+    except OSError:
+        pass
+
+
+def deliver_waiting_messages(
+    hook_input: Mapping[str, Any], environment: Mapping[str, str], project_dir: Path, home: Path, room: int, run: Runner, platform: str
+) -> str | None:
+    """The messages that waited for this prompt, in at most room characters, or None. They then wait no longer."""
+    session_id = hook_input.get("session_id")
+    paths = ParkStatePaths(home / NN_AGENTS_STATE_FOLDER)
+    if platform == "darwin":
+        nn_leader = waiting_messages.NN_LEADER
+        is_nn_leader = project_dir == home / "NN-worktrees" / nn_leader and environment.get("CLAUDE_CODE_ENTRYPOINT") != HEADLESS_ENTRYPOINT
+        if not is_nn_leader or not session_id or not note_newest_session(paths.state_folder / nn_leader / "prompted_sessions.txt", session_id):
+            return None
+        delivery = fetch_nn_leader_messages(home, room, run)
+    else:
+        name = environment.get("NN_AGENT_NAME")
+        if not name or not is_own_session(session_id, paths.session_record(name)):
+            return None
+        delivery = waiting_messages.deliver_at_prompt(paths.state_folder, name, room)
+    if delivery is None:
+        return None
+    for problem in delivery.problems:
+        log_problem(home, problem)
+    return delivery.text
+
+
+def build_added_texts(
+    hook_input: Mapping[str, Any], environment: Mapping[str, str], project_dir: Path, home: Path, run: Runner, platform: str
+) -> Iterator[str]:
+    """Each text that this prompt gets. One that fails is logged, and the others still come."""
+    used = 0
+    builders: list[Callable[[], str | None]] = [
+        lambda: build_park_waits_reminder(hook_input, environment, ParkStatePaths(home / NN_AGENTS_STATE_FOLDER), run),
+        lambda: reminder_or_none(hook_input, project_dir, home / "NN-worktrees", home / HOOK_STATE_FOLDER),
+        # Last, because it gets the room that the others leave.
+        lambda: deliver_waiting_messages(hook_input, environment, project_dir, home, ADDED_TEXTS_MAX_CHARACTERS - used, run, platform),
+    ]
+    for build in builders:
+        try:
+            text = build()
+        except Exception:  # noqa: BLE001 - fail open: a broken hook must never block a prompt
+            log_problem(home, traceback.format_exc())
+            continue
+        if text:
+            used += len(text) + len(waiting_messages.SEPARATOR)
+            yield text
+
+
+def main(
+    stdin: IO[str] = sys.stdin,
+    stdout: IO[str] = sys.stdout,
+    environ: Mapping[str, str] = os.environ,
+    home: Path | None = None,
+    run: Runner = subprocess.run,
+    platform: str = sys.platform,
+) -> int:
     home = home or Path.home()
-    nn_agents_state_folder = home / ".local" / "state" / "nn-agents"
-    state_folder = nn_agents_state_folder / "context-handoff-hook"
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        # The reminder comes last, because it is given only once: a failure before it doesn't use it up.
-        texts = [
-            build_park_waits_reminder(hook_input, environ, ParkStatePaths(nn_agents_state_folder), run),
-            reminder_or_none(hook_input, project_dir, home / "NN-worktrees", state_folder),
-        ]
-        if any(texts):
-            context = "\n\n".join(filter(None, texts))
+        texts = list(build_added_texts(hook_input, environ, project_dir, home, run, platform))
+        if texts:
+            context = waiting_messages.SEPARATOR.join(texts)
             stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
-    except Exception:  # noqa: BLE001 - fail open: a broken hook must never block a prompt
-        try:
-            state_folder.mkdir(parents=True, exist_ok=True)
-            with (state_folder / "errors.log").open("a") as log:
-                log.write(f"{datetime.now().isoformat(timespec='seconds')} {traceback.format_exc()}\n")
-        except OSError:
-            pass
+    except Exception:  # noqa: BLE001 - fail open, as above
+        log_problem(home, traceback.format_exc())
     return 0
 
 
