@@ -24,7 +24,8 @@ transcript_search beside the call's result. It never does so in Codex or Antigra
 
 During the one-week trial reader_report, it also asks half of the named agents' sessions in Claude Code, once each, to report NN pages and code
 that send them the wrong way: when a session's shell commands have opened a third different one. The trial runs only between the start and the
-end in ~/.config/nn-agents/reader_report_trial.json. All code for it has reader_report in its name, and goes out again after the trial.
+end in ~/.config/nn-agents/reader_report_trial.json. After the trial, its code goes out again:
+what has reader_report in its name, and what only that code uses.
 
 Which sessions have had which text is in ~/.local/state/agent_tool_call_check/.
 
@@ -73,6 +74,7 @@ READER_REPORT_TEXT = (
 )
 READER_REPORT_OPENED_FILES = 3
 READER_REPORT_NOT_ASKED = {"nn-lifecycle-trial"}  # a test agent
+HEADLESS_ENTRYPOINT = "sdk-cli"  # CLAUDE_CODE_ENTRYPOINT of claude -p, which runs forks and other tests under a named agent's name
 VIEWS_FILES = re.compile(r"(?:^|[;&|(\n]|\bdo )\s*(?:cat|sed -n|head|tail|less|nl|awk)\b([^;|&\n<>]*)")
 READS_DOC = re.compile(r"(?:nn-gdocs|\$\{?\w+\}?)(?: --account \S+)? read (?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>)]+))")
 PAGE_OR_CODE = {".md", ".py", ".sh", ".mjs", ".js", ".ts"}
@@ -518,6 +520,8 @@ def reader_report_request_or_none(call: dict, home: Path, environ) -> str | None
     """The trial's request, once per session of half A, when its commands have opened a third page or code file; records what they opened."""
     session, agent = call.get("session_id"), environ.get(AGENT_NAME_VARIABLE)
     if not is_claude_code_shell_call(call, environ) or not session or call.get("agent_id") or not agent or agent in READER_REPORT_NOT_ASKED:
+        return None
+    if environ.get("CLAUDE_CODE_ENTRYPOINT") == HEADLESS_ENTRYPOINT:
         return None
     asked = session_marker(call, home, "reader_report")
     if half_of_session(session) == "B" or not reader_report_trial_runs(home) or asked.exists():
