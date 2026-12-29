@@ -138,6 +138,7 @@ class Tool:
         self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
         self.read_text: str | None = None
+        self.code_block = ""  # the text of the doc's one Google code block, whose place nn-gdocs read gives
         self.owner: str | None = None  # of the Google Doc, as nn-gdocs read gives it
         self.doc_argument = "DOC9"
         self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
@@ -166,7 +167,9 @@ class Tool:
             return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
         if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--link_addresses"]:
             text = self.read_text or self.doc["text"]
-            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner})
+            start = text.index(self.code_block) if self.code_block else 0
+            read = {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner}
+            return nn_gdocs_result(cmd, read | {"code_blocks": [[start, start + len(self.code_block)]] if self.code_block else []})
         assert kwargs["timeout"] == 5
         if cmd[4] in self.more_glossaries:
             assert cmd[1:] == ["--account", "claude", "read", cmd[4], "--link_addresses"]

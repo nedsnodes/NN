@@ -72,10 +72,11 @@ def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
 
 
 FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
+CODE = "lamp --on\n# Zebra code\nlamp --off\n"  # one of Google's own code blocks, which has no ``` around it
 # As check_cold_read gives it: a heading without its mark, and each cell of a table as a line of its own
-PLAIN = ["Zebra one", *BASE[1:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
+PLAIN = ["Zebra one", CODE.strip(), *BASE[2:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
 PLAIN_NEW = [*PLAIN[:3], "The change is here.", *PLAIN[4:10], "Three feet", *PLAIN[11:]]
-AS_READ = join(["# Zebra one", *PLAIN_NEW[1:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
+AS_READ = join(["# Zebra one", CODE.strip(), *PLAIN_NEW[2:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
 
 
@@ -85,7 +86,15 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
         pytest.param(FIRST, {}, {}, [], 0, FIRST[2:3], 1, True, id="changed since the whole read"),
         pytest.param(BOTH, FIXED, {"doc_argument": "Sea page"}, [], 0, BOTH[8:9], 1, True, id="changed since the last quick read, and given by its title"),
         pytest.param(
-            PLAIN_NEW, {"text": join(PLAIN)}, {"read_text": AS_READ}, [], 0, ["The change is here.", "Three feet"], 1, True, id="below a heading and in a table"
+            PLAIN_NEW,
+            {"text": join(PLAIN)},
+            {"read_text": AS_READ, "code_block": CODE},
+            [],
+            0,
+            ["The change is here.", "Three feet"],
+            1,
+            True,
+            id="below a heading and a code block, and in a table",
         ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),
@@ -111,7 +120,7 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
         and len(ran.page_calls) == page_starts
     )
     assert ran["page_reader"] == bool(page_starts or options)
-    assert "read_text" not in given or "Zebra one" in ran.calls[0]
+    assert "read_text" not in given or ("Zebra one" in ran.calls[0] and "Zebra code" not in ran.calls[0])
     if new == BASE[1:]:
         assert ran["changed_paragraphs"] == 0 and all(BASE[0] in call for call in ran.page_calls)
     if not saved:
