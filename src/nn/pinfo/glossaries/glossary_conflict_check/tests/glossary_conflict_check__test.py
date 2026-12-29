@@ -1,6 +1,8 @@
 """Tests of glossary_conflict_check through its command, with fakes for nn-gdocs and for the mini-agent."""
 
+import io
 import json
+import re
 import subprocess
 
 import pytest
@@ -13,7 +15,7 @@ FIRST = (
     f"## Reviews\n{HEAD}| cold_read | A review by a new reader. |\n| gate, #gate | A stop before the merge. |\n\n"
     f"## Kitchen\n{HEAD}| cold_read | A look into the fridge. |\n"
 )
-SECOND = f"## Seaside\n{HEAD}| wave | Agents that start together. |\n"
+SECOND = f"## sea\\_side\n{HEAD}| wave | Agents that start together. |\n"
 READ_1 = ("cold_read", "A review by a new reader.")
 GATE_2 = ("gate, #gate", "A stop before the merge.")
 READ_3 = ("cold_read", "A look into the fridge.")
@@ -48,6 +50,7 @@ class Tool:
         self.live_text = FIRST
         self.answers = []  # what the mini-agent gives, one for each try
         self.doc_reads, self.given = [], []  # given holds all the text that the mini-agent got, one for each try
+        self.briefs = []  # the briefs alone
 
     def nn_gdocs(self, command, **_):
         self.doc_reads.append(command)
@@ -55,11 +58,12 @@ class Tool:
 
     def job_runner(self, _setup, pack, brief, **_):
         self.given.append(pack.text + brief)
+        self.briefs.append(brief)
         return self.answers[len(self.given) - 1]
 
-    def run(self, *options, files=()):
+    def run(self, *options, files=(), stdin=""):
         arguments = [word for name in files for word in ("--file", self.paths[name])]
-        code = main([*arguments, *options], home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
+        code = main([*arguments, *options], stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
         return code, json.loads(self.capsys.readouterr().out)
 
 
@@ -69,7 +73,7 @@ def tool(tmp_path, capsys, monkeypatch):
     return Tool(tmp_path, capsys)
 
 
-def test_files_are_compared_together_and_each_conflict_shows_its_two_entries(tool):
+def test_a_file_and_stdin_are_compared_together_and_each_conflict_shows_its_two_entries(tool):
     conflicts = [
         conflict("e1", "e3", verdict="two_meanings"),
         conflict("e4", "e1", verdict="same_thing"),
@@ -77,13 +81,13 @@ def test_files_are_compared_together_and_each_conflict_shows_its_two_entries(too
         conflict("e1", "e2", verdict="easily_confused"),
     ]
     tool.answers = [answered(*conflicts)]
-    code, result = tool.run(files=["apples", "pears"])
+    code, result = tool.run("--file", "-", files=["apples"], stdin=SECOND)
     assert (code, result["output_state"], result["cost_usd"]) == (1, "conflicts_listed", 0.25)
     assert pairs_of(result) == [{READ_1, READ_3}, {WAVE_4, READ_1}, {GATE_2, WAVE_4}, {READ_1, GATE_2}]
     for shown, one in zip(result["conflicts"], conflicts, strict=True):
         assert [shown[field] for field in ("verdict", "what_goes_wrong", "fix")] == [one[field] for field in ("verdict", "what_goes_wrong", "fix")]
     places = {entry["meaning"]: entry["place"] for one in result["conflicts"] for entry in one["entries"]}
-    for (_, meaning), file, section in ((READ_1, "apples", "Reviews"), (READ_3, "apples", "Kitchen"), (WAVE_4, "pears", "Seaside")):
+    for (_, meaning), file, section in ((READ_1, "apples", "Reviews"), (READ_3, "apples", "Kitchen"), (WAVE_4, "stdin", "sea_side")):
         assert file in places[meaning] and section in places[meaning]
     [given] = tool.given
     assert [meaning for _, meaning in (READ_1, GATE_2, READ_3, WAVE_4) if meaning not in given] == []
@@ -104,16 +108,22 @@ def test_a_dry_run_runs_no_model(tool):
 
 
 @pytest.mark.parametrize(
-    ("terms", "listed"),
+    ("terms", "chosen", "listed"),
     [
-        pytest.param(["cold_read"], [{READ_1, GATE_2}, {READ_3, WAVE_4}, {READ_1, READ_3}], id="a name in two rows"),
-        pytest.param(["#gate", "wave"], [{READ_1, GATE_2}, {READ_3, WAVE_4}, {GATE_2, WAVE_4}], id="two terms"),
+        pytest.param(["cold_read"], {"e1", "e3"}, [{READ_1, GATE_2}, {READ_3, WAVE_4}, {READ_1, READ_3}], id="a name in two rows"),
+        pytest.param(["#gate", "wave"], {"e2", "e4"}, [{READ_1, GATE_2}, {READ_3, WAVE_4}, {GATE_2, WAVE_4}], id="two terms"),
     ],
 )
-def test_term_lists_only_conflicts_that_hold_a_named_entry(tool, terms, listed):
+def test_term_compares_the_named_entries_with_all_and_lists_only_their_conflicts(tool, terms, chosen, listed):
     tool.answers = [answered(conflict("e1", "e2"), conflict("e3", "e4"), conflict("e2", "e4"), conflict("e1", "e3"))]
     code, result = tool.run(*(word for term in terms for word in ("--term", term)), files=["apples", "pears"])
     assert code == 1 and pairs_of(result) == listed
+    [brief] = tool.briefs
+    entries = dict(re.findall(r"^(e\d+):(.*)$", brief, re.MULTILINE))
+    rows = {"e1": READ_1, "e2": GATE_2, "e3": READ_3, "e4": WAVE_4}
+    assert set(entries) == set(rows) and [entry for entry, (_, meaning) in rows.items() if meaning not in entries[entry]] == []
+    [scope] = [line for line in brief.splitlines() if "every other entry" in line and not re.match(r"e\d+:", line)]
+    assert set(re.findall(r"\be\d+\b", scope)) == chosen
 
 
 @pytest.mark.parametrize(
@@ -140,6 +150,7 @@ def test_an_unknown_term_or_a_file_without_rows_is_an_error_that_names_it(tool, 
         pytest.param(answered(conflict("e1", "e2"), without(conflict("e1", "e3"), "what_goes_wrong")), id="no what_goes_wrong"),
         pytest.param(answered(conflict("e1", "e2"), conflict("e1", "e3", fix="")), id="an empty fix"),
         pytest.param({"output_state": "answered", "cost_usd": 0.25, "answer": {"output_state": "answered"}}, id="no conflicts field"),
+        pytest.param({"output_state": "answered", "cost_usd": 0.25, "answer": {"output_state": "error", "conflicts": []}}, id="the answer is an error"),
         pytest.param({"output_state": "error", "cost_usd": 0.25, "reasons": ["not signed in"]}, id="no answer"),
     ],
 )
