@@ -238,25 +238,33 @@ def test_storage_set_up_makes_a_locked_bucket_and_a_narrow_key(mac: Mac, earlier
 
 
 @pytest.mark.parametrize("command", ["storage_set_up", "restore_all"])
-def test_a_master_key_of_the_wrong_length_is_asked_for_again_five_times(mac: Mac, command: str) -> None:
+def test_the_master_key_is_tested_before_it_is_used_and_asked_for_again_up_to_five_times(mac: Mac, command: str) -> None:
     mac.cloud.add_bucket()
     mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
     argv = [command, *(["--to", str(mac.home / "restored")] if command == "restore_all" else [])]
-    secret = [SECRET] if command == "restore_all" else []
-    long_id, short_key, refused_key = "i" * 26, "k" * 25, "K005" + "w" * 27
-    for answers in ([MASTER_KEY, long_id] * 2 + [MASTER_KEY], [MASTER_ID, *[MASTER_ID, short_key] * 2, short_key]):
-        mac.answers = list(answers)
+    test, unusable, refused = ["account", "get"], [MASTER_ID, "", MASTER_KEY, MASTER_KEY], [MASTER_ID, "K005" + "w" * 27]
+
+    def run() -> int:
+        mac.cloud.calls.clear()
         code, output = mac.run(*argv)
-        assert (code, output["output_state"], mac.answers, mac.cloud.calls, mac.clipboard) == (2, "error", [], [], "")
         seen = json.dumps(output) + "".join(mac.asked + mac.shown)
-        assert mac.terminal_calls.count("hidden") == len(answers) and not any(answer in seen for answer in answers)
+        assert not any(value in seen for value in (MASTER_ID, MASTER_KEY, refused[1])) and not mac.answers and mac.clipboard == ""
+        return code
 
-    mac.answers = [MASTER_ID, refused_key, *secret]
-    code, output = mac.run(*argv)
-    assert (code, output["output_state"]) == (2, "error") and refused_key not in json.dumps(output) + "".join(mac.shown)
+    mac.answers = [*unusable, *refused * 3]
+    assert run() == 2
+    assert (mac.cloud.calls, mac.waits) == ([test] * 12, [10] * 9)
 
-    mac.answers = [*[MASTER_KEY] * 4, f" {MASTER_ID} ", *[short_key] * 4, f" {MASTER_KEY} ", *secret]
-    assert mac.run(*argv)[0] == 0 and not mac.answers
+    mac.cloud.failing["account get"] = "connection lost"
+    mac.answers = [MASTER_ID, MASTER_KEY]
+    code, _ = mac.run(*argv)
+    assert (code, mac.waits, len(mac.asked)) == (2, [], 2)
+    mac.cloud.failing.clear()
+
+    mac.cloud.refusing_sign_in = ["(bad_auth_token)", "unable to authorize account", "unauthorized"]
+    mac.answers = [*unusable, *refused[::-1], f"applicationKey: {MASTER_KEY} ", f"keyID {MASTER_ID}", *([SECRET] if command == "restore_all" else [])]
+    assert run() == 0
+    assert mac.cloud.calls[:8] == [test] * 8 and mac.waits == [10] * 6
 
 
 @pytest.mark.parametrize(
@@ -290,7 +298,19 @@ def test_storage_that_is_not_safe_is_not_used(mac: Mac, bucket: dict[str, Any], 
 
 
 @pytest.mark.parametrize(
-    "step", ["bucket list", "bucket create", "bucket update", "key create", "account get", "file upload", "file download", "file info", "delete-file-version"]
+    "step",
+    [
+        "bucket list",
+        "bucket create",
+        "bucket update",
+        "key create",
+        "account get",
+        "storage key: account get",
+        "file upload",
+        "file download",
+        "file info",
+        "delete-file-version",
+    ],
 )
 def test_a_failed_step_is_not_taken_for_a_refusal(mac: Mac, step: str) -> None:
     mac.cloud.failing[step] = "connection lost"
@@ -472,7 +492,8 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     assert _run(mac, "restore_all", "--to", str(folder)) == (0, "all_restored")
     assert len([call for call in mac.cloud.calls if call[:2] == ["file", "download"]]) == 1
     assert _restored(folder) == {SMALL: good, LARGE: large}
-    assert mac.clipboard == "" and "uvx" not in mac.programs[: mac.programs.index("pbcopy")]
+    assert mac.clipboard == "" and mac.cloud.calls[0] == ["account", "get"]
+    assert mac.programs[: mac.programs.index("pbcopy")].count("uvx") == 1  # only the test of the master key
 
 
 @pytest.mark.parametrize("fault", ["wrong key", "no list", "age stops halfway"])

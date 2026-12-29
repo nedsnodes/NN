@@ -65,6 +65,7 @@ class Backblaze:
         self.calls: list[list[str]] = []
         self.wrong: dict[str, Any] = {}  # a wrong answer to give: a field, or a refusal that doesn't come
         self.failing: dict[str, str | BaseException] = {}  # the start of a call, or a part of an upload's name: how it fails
+        self.refusing_sign_in: list[str] = []  # what the next calls with the master key are refused with
         self.count = 0
 
     def add_bucket(self, name: str = "nn-records-abc123", **settings: Any) -> str:
@@ -104,13 +105,20 @@ class Backblaze:
     def answer(self, arguments: list[str], key_id: str, key: str) -> str:
         self.calls.append(arguments)
         for start, failure in self.failing.items():
-            if " ".join(arguments).startswith(start) or (arguments[:2] == ["file", "upload"] and start in arguments[-1]):
+            call = " ".join(arguments)
+            if (
+                call.startswith(start)
+                or (key_id != MASTER_ID and f"storage key: {call}".startswith(start))
+                or (arguments[:2] == ["file", "upload"] and start in arguments[-1])
+            ):
                 if arguments[:2] == ["file", "download"]:
                     Path(arguments[-1]).write_bytes(AGE_MAGIC)  # what a broken download leaves
                 if isinstance(failure, BaseException):
                     raise failure
                 raise Refused(f"ERROR: {failure}, signed in with {key_id} {key}")
         if key_id == MASTER_ID and key == MASTER_KEY:
+            if self.refusing_sign_in:
+                raise Refused(f"ERROR: {self.refusing_sign_in.pop(0)}, signed in with {key}")
             rights, bucket = ["*"], ""
         elif key_id in self.keys and self.keys[key_id][0] == key:
             _, rights, bucket = self.keys[key_id]
@@ -203,6 +211,7 @@ class Mac:
         self.asked: list[str] = []
         self.shown: list[str] = []
         self.terminal_calls: list[str] = []
+        self.waits: list[float] = []
         self.clipboard = ""
         self.messages: list[str] = []
         self.ned_box_is_off = False
@@ -259,6 +268,9 @@ class Mac:
     def show(self, text: str) -> None:
         self.shown.append(text)
         self.terminal_calls.append("show key" if SECRET in text else "show")
+
+    def wait(self, seconds: float) -> None:
+        self.waits.append(seconds)
 
     def is_terminal(self) -> bool:
         return self.at_a_terminal
@@ -411,7 +423,7 @@ class Mac:
                 assert path == self.storage_key_file or not any(key.lower().encode() in content for key in storage_keys), f"the storage key is in {path}"
 
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
-        for record in (self.asked, self.shown, self.terminal_calls, self.programs, self.messages):
+        for record in (self.asked, self.shown, self.terminal_calls, self.waits, self.programs, self.messages):
             record.clear()
         packs = {name: content for name, content in self.files().items() if name.startswith(self.packs.name)}
         keys = [MASTER_KEY, SECRET, OTHER_SECRET]
