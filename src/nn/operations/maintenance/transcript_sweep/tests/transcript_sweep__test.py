@@ -1322,7 +1322,7 @@ def test_how_a_transcripts_agent_is_named(tmp_path, capsys, machine, folder_end,
     assert transcript["agent"] == expected
 
 
-def test_records_that_a_fork_copied_count_once(tmp_path, capsys):
+def test_records_that_a_fork_or_a_subagent_also_has_count_once(tmp_path, capsys):
     def call(number, command):
         records = [
             _assistant(f"m{number}", content=[_tool_use(f"t{number}", "Bash", {"command": command})]),
@@ -1342,6 +1342,14 @@ def test_records_that_a_fork_copied_count_once(tmp_path, capsys):
     _transcript(tmp_path, original.name, "".join(json.dumps(record) + "\n" for record in old))
     _transcript(tmp_path, "fork.jsonl", "".join(json.dumps(record) + "\n" for record in [*old, *new]))
     assert totals() == expected
+
+    (original.parent / "fork.jsonl").unlink()
+    _transcript(tmp_path, "original/subagents/agent-abcdef12.jsonl", "".join(json.dumps(record) + "\n" for record in [*old, *new]))
+    assert totals() == expected
+    out = _sweep(tmp_path, capsys)[1]
+    counts = {item["agent"]: (item["turns"], item["tool_calls"], item["tool_errors"]) for item in out["transcripts"]}
+    assert counts == {"ned-box:a": (1, 1, 1), "ned-box:a subagent abcdef12": (1, 1, 1)}
+    assert [flag["agent"] for flag in out["flags"]] == ["ned-box:a"]
 
 
 def test_missing_mac_transcripts_are_a_warning(tmp_path, capsys):

@@ -467,6 +467,11 @@ def _tool_result(state: str, found: int) -> str:
     return f"transcript_search: {state}\n" + json.dumps({"output_state": state, "found": found, "warnings": []}, indent=2)
 
 
+def _json_alone(state: str, *reasons: str) -> str:
+    """What nn-gdocs prints when it exits 1 without a line before its JSON object."""
+    return "Exit code 1\n" + json.dumps({"output_state": state, "changes": [{"index": 0, "status": "refused"}], "reasons": reasons, "warnings": []}, indent=2)
+
+
 @pytest.mark.parametrize(
     ("errors", "kind", "repeats"),
     [
@@ -474,10 +479,23 @@ def _tool_result(state: str, found: int) -> str:
         (("Exit code 1\nfirst try\nthe boiler is cold\n}", "Exit code 1\nsecond go\nthe boiler is cold\n---"), EXIT_STATUS, 1),
         (("Exit code 1\n" + _tool_result("not_sent", 1), "Exit code 1\n" + _tool_result("refused", 1)), EXIT_STATUS, 0),
         (("Exit code 1\n" + _tool_result("refused", 1), "Exit code 1\n" + _tool_result("refused", 22)), EXIT_STATUS, 1),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("conflict", "the text is gone")), EXIT_STATUS, 0),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the table is locked")), EXIT_STATUS, 0),
+        ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the text is gone", "the table is locked")), EXIT_STATUS, 1),
         (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe calendar search timed out\nbye"), "timeout", 0),
         (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe upload timed out\nsee the log"), "timeout", 1),
     ],
-    ids=["other last words", "same last words", "other state of a tool", "same state of a tool", "other timeout", "same timeout"],
+    ids=[
+        "other last words",
+        "same last words",
+        "other state of a tool",
+        "same state of a tool",
+        "other state in JSON alone",
+        "other first reason in JSON alone",
+        "same state and first reason in JSON alone",
+        "other timeout",
+        "same timeout",
+    ],
 )
 def test_failures_of_a_command_are_a_repeat_only_if_the_line_that_tells_them_apart_is_the_same(tmp_path, capsys, errors, kind, repeats):
     paths = _home(tmp_path, [("deploy x", error) for error in errors])
