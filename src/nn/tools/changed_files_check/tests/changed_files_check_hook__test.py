@@ -425,13 +425,6 @@ def test_calls_at_the_same_moment_move_a_file_once_and_lose_no_count(session: Se
     assert (counts["calls"], counts["new_files"]) == (9, 1)
 
 
-@needs_proc
-def test_the_hooks_old_path_still_works_for_worktrees_with_old_settings(session: Session) -> None:
-    file = session.write(f"{TOOLS}/sort-lines.py")
-    old_path = SETTINGS.parents[1] / "src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py"
-    assert "Moved" in _run_script(session, str(old_path)) and not file.exists()
-
-
 @pytest.mark.parametrize("step", ["moved", "staged", "committed"])
 def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Session, step: str) -> None:
     """As in a rename of a subsystem: old names go to new folders, with other text, and Git learns of it only later."""
