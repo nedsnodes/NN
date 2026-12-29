@@ -1,8 +1,0 @@
-{
-  "path": "src/nn/design_to_main/git_and_github/git_and_github__messages.md",
-  "maker": "git_and_github_manager",
-  "rules": [
-    "path_rules.known_subtype"
-  ],
-  "reason": "Trial for pinfo_manager on a branch that is merged only after the user has accepted the subtype __messages in NN_glossary; take this entry out before the merge."
-}
