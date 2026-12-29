@@ -38,20 +38,13 @@ class ColdReadRound:
     root_cause_named: bool
 
 
-def parse_time(at: str) -> datetime:
-    time = datetime.fromisoformat(at)
-    return time if time.tzinfo else time.replace(tzinfo=UTC)
-
-
 def parse_round_line(line: str) -> ColdReadRound | None:
     """The line's read, or None if the line isn't a JSON object with the fields of a ColdReadRound."""
     try:
         data = json.loads(line)
-        read = ColdReadRound(**{field.name: data[field.name] for field in fields(ColdReadRound)})
-        parse_time(read.at)
+        return ColdReadRound(**{field.name: data[field.name] for field in fields(ColdReadRound)})
     except (ValueError, TypeError, KeyError):
         return None
-    return read if isinstance(read.round, int) else None
 
 
 def find_last_round(log_file: Path, *, agent: str, doc_id: str, tab_id: str | None) -> ColdReadRound | None:
@@ -66,7 +59,7 @@ def find_last_round(log_file: Path, *, agent: str, doc_id: str, tab_id: str | No
 
 def next_round(last: ColdReadRound | None, *, at: str, text_sha256: str) -> int:
     """The round of a read that found problems, after the agent's last read of the same tab."""
-    if last is None or last.round == 0 or parse_time(at) - parse_time(last.at) > LONGEST_PAUSE:
+    if last is None or last.round == 0 or datetime.fromisoformat(at) - datetime.fromisoformat(last.at) > LONGEST_PAUSE:
         return 1
     if last.text_sha256 == text_sha256:
         return last.round
