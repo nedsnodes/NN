@@ -1023,7 +1023,7 @@ NO_UNUSED_TOOLS = {
     "disableClaudeAiConnectors": True,
     "disableWorkflows": True,
     "disableBundledSkills": True,
-    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup"]},
+    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup", "Agent(Plan)", "Agent(statusline-setup)"]},
 }
 NO_ARTIFACTS = {"disableArtifact": True}
 
@@ -1066,21 +1066,30 @@ def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
     assert not any(TOKEN in part for part in command)
 
 
-def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch):
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("agent_name", [NAME, "trial_coder", "nn-leader"])
+def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch, agent_name, is_resume):
+    def read_environment(given):
+        return launch(environment=given, session=SessionPlan(NEW_ID, is_resume=is_resume))[1]
+
     given = {"PATH": "/bin", "KEPT": "yes"}
+    state_folder = box.start_paths.state_folder
     promised = {
         **given,
         "GH_TOKEN": TOKEN,
-        "NN_AGENT_NAME": NAME,
+        "NN_AGENT_NAME": agent_name,
         "IS_DEMO": "1",
         "NN_GDOCS_DEFAULT_FOLDER": "FOLDER",
-        "CLAUDE_CODE_TMPDIR": str(box.start_paths.state_folder / "claude_tmp" / NAME),
+        "NN_GDOCS_ACCOUNT": "claude",
+        "AGENT_STATE": str(state_folder / agent_name),
+        "CLAUDE_CODE_TMPDIR": str(state_folder / "claude_tmp" / agent_name),
     }
-    assert launch(environment=given)[1] == promised
-    assert launch(environment={**given, "NN_AGENT_NAME": "another_agent"})[1] == promised
+    assert read_environment(given) == promised
+    of_another_agent = {"NN_AGENT_NAME": "another_agent", "NN_GDOCS_ACCOUNT": "agy", "AGENT_STATE": str(state_folder / "another_agent")}
+    assert read_environment({**given, **of_another_agent}) == promised
     folder = box.start_paths.nn_gdocs_bin_folder
     folder.mkdir()
-    assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
+    assert read_environment(given) == {**promised, "PATH": f"{folder}:/bin"}
 
 
 GIVEN_TOKENS = {variable: "github_pat_given" for variable in GITHUB_TOKEN_VARIABLES}
@@ -3185,6 +3194,10 @@ def list_another_section(box):
     push_docs(box, {FIRST: "ABOVE\n\n## Here\n\nHERE\n", SECOND: DOCS[SECOND]}, {FIRST: ["Here", "Renamed"]})
 
 
+def list_an_entry_of_no_known_kind(box):
+    box.push_start_docs(DOCS, {kind: [{"file": FIRST}, {"generated": "own_teem"}, {"file": SECOND}] for kind in KINDS})
+
+
 def put_a_file_in_place_of_the_copies(box):
     shutil.rmtree(box.start_docs)
     box.start_docs.write_text("a file")
@@ -3194,6 +3207,7 @@ INCOMPLETE = {  # what breaks, what the prompt then names, and what stands in th
     "no list": (lambda box: box.push_to_main({START_DOCS_LIST: None}), [START_DOCS_LIST, OWNER], []),
     "a list that isn't JSON": (lambda box: box.push_to_main({START_DOCS_LIST: "{"}), [START_DOCS_LIST, OWNER], []),
     "a list without the kind": (lambda box: box.push_start_docs({}, {"coder": [{"file": FIRST}]}), [START_DOCS_LIST, OWNER], []),
+    "an entry of no known kind": (list_an_entry_of_no_known_kind, ["own_teem", OWNER], ["THE FIRST DOC.", "THE SECOND DOC."]),
     "a doc that isn't there": (lambda box: box.push_to_main({SECOND: None}), [SECOND], ["THE FIRST DOC."]),
     "a section that isn't there": (list_another_section, [FIRST, "Renamed", OWNER], ["HERE", "THE SECOND DOC."]),
     "no folder for the copies": (put_a_file_in_place_of_the_copies, [FIRST, SECOND], []),
@@ -3257,6 +3271,67 @@ def test_an_agent_gets_the_glossary_of_its_own_subsystem_too(box, start_and_read
         told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines() and not line.startswith("@/"))
         assert all(name in told for name in named), told
         assert box.read_start_docs(text) == [copies[path] for path in (FIRST, SHARED, SECOND)]
+
+
+ROSTER_PATH = "src/nn/agent_systems/named_agents/agents_roster.md"
+ROSTER_HEAD = "# agents_roster\n\nAbout the agents.\n\n| **Agent Name** | **Area of responsibility (matches name)** | **Live?** |\n| --- | --- | --- |\n"
+ROSTER = {  # each agent's area, which begins with a word of its own, and whether it is live
+    "trial_manager": ("Apples, see [the trial\\_page](../docs/trial.md).", "yes"),
+    "trial_test_manager": ("Bananas.", "yes"),
+    "trial_coder": ("Cherries.", "yes"),
+    "trial_test_coder": ("Dates.", "yes"),
+    "part_coder": ("Elderberries. Works for trial\\_manager.", "yes"),
+    "part_test_coder": ("Figs. Works for trial\\_test\\_manager.", "yes"),
+    "gone_coder": ("Grapes. Works for trial\\_manager.", "not yet"),
+    "other_manager": ("Hazelnuts.", "yes"),
+    "other_coder": ("Ivy.", "yes"),
+}
+AREA_WORDS = {re.match(r"\w+", area).group(): name for name, (area, _) in ROSTER.items()}
+TEAM = {"trial_manager", "trial_test_manager", "trial_coder", "trial_test_coder", "part_coder", "part_test_coder"}
+
+
+def make_roster(rows):
+    return ROSTER_HEAD + "".join(f"| `{name}` | {area} | {is_live} |\n" for name, (area, is_live) in rows.items())
+
+
+def push_docs_and_own_team(box, roster):
+    entries = [{"file": FIRST}, {"generated": "own_team"}, {"file": SECOND}]
+    box.push_start_docs({**DOCS, ROSTER_PATH: roster}, dict.fromkeys(("coder", "test_manager", "test_coder"), entries))
+
+
+@pytest.mark.parametrize("agent_name", ["trial_test_coder", "part_test_coder", "trial_test_manager", "trial_coder_2", "lone_coder"])
+def test_an_agent_is_told_its_manager_and_its_team_from_the_roster_on_main(box, start_and_read_prompt, agent_name):
+    box.push_to_main({ROSTER_PATH: make_roster(ROSTER | {"other_coder": ("Ivy. Works for trial\\_manager.", "yes")})})
+    box.git("switch", "-q", "-c", f"{agent_name}/task", "origin/main")  # the worktree keeps this older roster
+    box.commit("own")
+    push_docs_and_own_team(box, make_roster(ROSTER))
+    prompt = start_and_read_prompt()[1]
+    first, text, second = box.read_start_docs(prompt)
+    assert [first, second] == list(DOCS.values()) and ROSTER_PATH not in prompt  # the prompt gives this path only if the text is missing
+    parts = re.findall(r"\w+", text)
+    named = {part for part in parts if re.fullmatch(r"[a-z]+(_[a-z]+)*_(manager|coder)(_\d+)?", part)}
+    has_area_of = {}  # each agent whose area is there, and the last agent named before it
+    for place, part in enumerate(parts):
+        if part in AREA_WORDS:
+            has_area_of[AREA_WORDS[part]] = next(name for name in reversed(parts[:place]) if name in named)
+    team = {"lone_manager"} if agent_name == "lone_coder" else TEAM - {agent_name}
+    assert named - {agent_name} == team
+    assert {name for name in has_area_of if name != agent_name} == team & set(ROSTER)
+    assert all(name == last_named for name, last_named in has_area_of.items())
+    assert "trial_manager" not in team or ("the trial_page" in text and "trial.md" not in text)
+
+
+@pytest.mark.parametrize("agent_name", ["trial_test_coder"])
+def test_without_a_usable_roster_the_agent_gets_its_other_start_docs_and_is_told_where_the_roster_is(box, start_and_read_prompt):
+    push_docs_and_own_team(box, make_roster(ROSTER))
+    start_and_read_prompt()
+    assert len(list(box.start_docs.iterdir())) == 3
+    for roster in (None, "# agents_roster\n\nNo table.\n"):
+        box.tmux.clear()
+        push_docs_and_own_team(box, roster)
+        prompt = start_and_read_prompt("--fresh")[1]
+        assert box.read_start_docs(prompt) == list(DOCS.values()) and ROSTER_PATH in prompt
+        assert sorted(box.start_docs.iterdir()) == sorted(box.start_doc_copies(prompt))
 
 
 @pytest.mark.parametrize(("agent_name", "leave"), [(NAME, crash), (CODER, park_with_room)], ids=["after a crash", "reopened"])
