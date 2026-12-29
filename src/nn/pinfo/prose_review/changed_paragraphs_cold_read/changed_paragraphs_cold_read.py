@@ -18,6 +18,7 @@ import argparse
 import bisect
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -45,7 +46,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import Na
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
-from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, read_glossary
+from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, choose_reader_glossary, find_text_owner, read_all_glossaries
 
 TOOL_NAME = "changed_paragraphs_cold_read"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -224,10 +225,10 @@ def list_names_of(number: int, change: Change) -> list[str]:
     return list_names(change.paragraph(number).words)
 
 
-def find_new_names_of(change: Change, old: str | None, glossary: str, repo: Path, runner: Runner, warnings: list[str]) -> list[str]:
+def find_new_names_of(change: Change, old: str | None, glossaries: Sequence[str], repo: Path, runner: Runner, warnings: list[str]) -> list[str]:
     names = [name for number in change.changed for name in list_names_of(number, change)]
     try:
-        return find_new_names(names, [old or "", glossary], repo, runner)
+        return find_new_names(names, [old or "", *glossaries], repo, runner)
     except NamesSearchError as error:
         warning = f"can't search origin/main for the names in the changed paragraphs: {error}. So no name was checked against naming__AA. The rest of the result is complete."
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
@@ -347,10 +348,10 @@ def read_change(
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
     readers, name_reader, new_names = [], None, []
     if shares:
-        glossary = read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings)
-        pack = build_glossary_pack(setup, glossary)
+        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
+        pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, find_text_owner(text, os.environ)))
         readers = [Reader(setup, pack, brief) for brief in briefs]
-        if new_names := find_new_names_of(change, old, glossary.text, repo, runner, warnings):
+        if new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
     output = {
         "title": title,

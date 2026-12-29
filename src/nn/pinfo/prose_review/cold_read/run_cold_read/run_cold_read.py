@@ -37,7 +37,8 @@ Every brief opens the document with its metadata (cold_read_about_document__prom
 in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
-By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, as if every
+By default each reader gets NN_glossary and the glossary of the subsystem of the doc's owner, if it has one (glossaries_list.json).
+A --file belongs to the owner in its header, or else to the named agent that runs the command. Both are read live from their Google Docs as --account when the run starts, as if every
 pending suggestion there were accepted. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
 --zero_context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
@@ -119,7 +120,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     note_repeated_findings,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
-from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
+from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, choose_reader_glossary, find_text_owner, read_all_glossaries
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
@@ -344,7 +345,7 @@ def build_full_read_fields(snapshot: dict, session_id: str | None) -> dict:
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
         text = args.file.read_text(encoding="utf-8")
-        return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
+        return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None, owner=find_text_owner(text, os.environ))
     data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text, suggested = accepted_visible_text(data["text"], data.get("suggestions"))
     return ColdReadTarget(
@@ -356,6 +357,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         tab_id=data.get("tab_id"),
         before_rule=data.get("header_before_first_hr") or None,
         suggested=suggested,
+        owner=str(data.get("owner") or "") or None,
     )
 
 
@@ -454,18 +456,20 @@ def _run(
     runner: Runner,
     job_runner: JobRunner,
     nn_gdocs_bin: Path,
+    home: Path,
     pack_dir: Path,
     snapshots_dir: Path,
     rounds_log: Path,
     warnings: list[str],
 ) -> dict:
-    glossary = read_glossary(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, runner=runner, warnings=warnings)
+    glossaries = read_all_glossaries(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, home=home, runner=runner, warnings=warnings)
     setup, codex_setup = read_mini_agent_setup(COLD_READ_SETUP_FILE), read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
     if args.model:
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
-    pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    glossary = choose_reader_glossary(glossaries, target.owner)
+    pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     about = describe_cold_read_target(target, glossary.list_meanings())
     readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
     has_stand_in = not (args.reader or args.full or args.model)
@@ -664,6 +668,7 @@ def run_cold_read_cli(
     runner: Runner = subprocess.run,
     job_runner: JobRunner = run_reader_job,
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
+    home: Path | None = None,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
     snapshots_dir: Path = COLD_READ_SNAPSHOTS_DIR,
     rounds_log: Path = COLD_READ_ROUNDS_LOG,
@@ -683,6 +688,7 @@ def run_cold_read_cli(
             runner=runner,
             job_runner=job_runner,
             nn_gdocs_bin=nn_gdocs_bin,
+            home=home or Path.home(),
             pack_dir=pack_dir,
             snapshots_dir=snapshots_dir,
             rounds_log=rounds_log,
