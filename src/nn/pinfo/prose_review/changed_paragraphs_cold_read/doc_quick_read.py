@@ -69,7 +69,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         # run_cold_read reads only the tab that a URL names, or else the first.
         command = WHOLE_READ_COMMAND.format(doc=shlex.quote(doc) if "tab=" in doc else check["doc_id"], account=account)
         command += " --full" if check["title"].endswith(FULL_READ_BEFORE_USE_KINDS) else ""
-        reason = f"{check['title']} needs a read of the whole page. {why}, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill, whose command for this doc is: {command}"
+        reason = f"{check['title']} needs a read of the whole page. {why}, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill. If the doc has several tabs, run its command once for each tab that needs a read, with the tab's URL after --doc. The command for this doc: {command}"
         return {"output_state": "whole_read_due", "title": check["title"], "reasons": [reason]}
     if state != "changed_a_little":
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
