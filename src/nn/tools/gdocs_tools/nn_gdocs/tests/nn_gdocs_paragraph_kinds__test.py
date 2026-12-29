@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -349,15 +350,55 @@ def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google
     assert doc.lines()[-2:] == [("text", "New."), ("text", "End.")] and doc.lines(accepted=False)[0] == ("text", "Owner: y and x · #suggest")
 
 
-def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply) -> None:
+def _line_stays_normal_text(google, doc, words: str) -> None:
+    """After each write, the line that ends with these words is normal text, whatever kind the write gave it."""
+
+    def take_kind_off() -> None:
+        _, end = doc.find(words)
+        doc.tokens[end].update(paragraph_style={"namedStyleType": "NORMAL_TEXT"}, bullet=None, paragraph_changes={})
+
+    google.after_write = take_kind_off
+
+
+def _says_that_the_words_are_in_the_doc(warnings: list[str], words: str) -> bool:
+    return any(words in warning and re.search(r"(?<!not )(?<!n't )\bin the doc", warning) for warning in warnings)
+
+
+@pytest.mark.parametrize("kind", ["h2", "bullet"])
+def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply, kind) -> None:
     doc = _doc(google, google.text("Some words.\n"))
-
-    def back() -> None:
-        next(t for t in doc.tokens if t.get("paragraph_style", {}).get("namedStyleType") == "HEADING_2")["paragraph_style"]["namedStyleType"] = "NORMAL_TEXT"
-
-    google.after_write = back
-    result = apply(_set("Some", "h2"))
+    _line_stays_normal_text(google, doc, "Some words.")
+    result = apply(_set("Some", kind))
     assert result.out["changed"] is True and _statuses(result) == ["unverified"], result
+    assert _says_that_the_words_are_in_the_doc(result.out["warnings"], "Some words"), result
+
+
+@HEADERS
+@pytest.mark.parametrize(
+    ("change", "body"),
+    [
+        ({"op": "replace", "find": "Here.", "text": "- Alpha words\n- Beta words"}, ["bullet: Alpha words", "text: Beta words", "text: Below."]),
+        (
+            {"op": "insert_after", "find": "Here.", "text": "\nAlpha words\n## Beta words"},
+            ["text: Here.", "text: Alpha words", "text: Beta words", "text: Below."],
+        ),
+        (
+            {"op": "insert_before", "find": "Here.", "text": "1. Alpha words\n2. Beta words\n"},
+            ["number: Alpha words", "text: Beta words", "text: Here.", "text: Below."],
+        ),
+        ({"op": "append", "text": "\n- Alpha words\n- Beta words"}, ["text: Here.", "text: Below.", "bullet: Alpha words", "text: Beta words"]),
+    ],
+    ids=["replace_bullet", "insert_after_heading", "insert_before_number", "append_bullet"],
+)
+def test_a_new_line_that_did_not_get_its_kind_is_unverified_and_named(google, apply, header, change, body) -> None:
+    doc = _doc(google, google.text("Here.\n"), header=header)
+    _line_stays_normal_text(google, doc, "Beta words")
+    result = apply({"op": "replace", "find": "Above", "text": "Over"}, change)
+    assert [f"{kind}: {words}" for kind, words in doc.lines()[1:] if words] == ["text: Over.", *body]
+    assert _statuses(result) == ["applied", "unverified"], result
+    assert (result.state, result.exit_code, result.out["changed"]) == ("partly_applied", 1, True), result
+    warnings = result.out["warnings"]
+    assert _says_that_the_words_are_in_the_doc(warnings, "Beta words") and not any("Alpha words" in warning for warning in warnings), result
 
 
 @pytest.mark.parametrize("anchor", [{"op": "insert_before", "find": "Page"}, {"op": "insert_after", "find": "Above.\n"}], ids=["before", "after"])
