@@ -1026,7 +1026,7 @@ def test_the_wait_grows_with_empty_rounds_and_a_judgment_changes_it_at_once(tmp_
         code, result = _pace(paths, capsys, now + HOUR, *command)
         assert (code, result["output_state"], result["changed"]) == (0, "recorded", changed)
         assert datetime.fromisoformat(result["next_search_at"]) == now + hours * HOUR
-    _assert_not_due(paths, capsys, now + 15 * HOUR)
+    _assert_not_due(paths, capsys, now + 9 * HOUR)
 
 
 def test_a_search_goes_back_to_the_last_run_and_one_that_asks_no_model_is_no_round(tmp_path, capsys):
@@ -1162,6 +1162,28 @@ def test_early_hits_of_a_fix_are_not_counted(tmp_path, capsys):
     paths = _with_signs(tmp_path, ONE_FAILURE, make_sign("back_sign", pattern="Exit code 1", fixed="2026-12-09T10:00:01Z"))
     code, result = _run(paths, capsys)
     assert (code, result["sign_hits"], read_counts(tmp_path)["back_sign"]["hits"]) == (0, {}, 0)
+
+
+def test_signs_are_searched_for_once_a_day_while_the_digest_waits(tmp_path, capsys):
+    paths, runner, model = _with_signs(tmp_path, ONE_FAILURE, BACK), _Runner(), _JoinAll(fix_place="none")
+    rounds = [json.dumps({"round": f"r{number}", "at": (NOW - HOUR).isoformat(), "result": "empty"}) for number in range(5)]
+    (tmp_path / STATE).mkdir(parents=True)
+    (tmp_path / STATE / ROUNDS).write_text("".join(f"{line}\n" for line in rounds))
+    _replace_failures(tmp_path, [OLD, OLD], NOW)
+    _, result = _pace(paths, capsys, NOW, "--hours", "24", model=model)
+    assert datetime.fromisoformat(result["next_search_at"]) == NOW + 64 * HOUR
+    log = paths.runs_log.read_text()
+    _replace_failures(tmp_path, [NEW, NEW, ("true", "Exit code 1")], NOW + 10 * HOUR)
+    code, result = _pace(paths, capsys, NOW + 24 * HOUR, runner=runner, model=model)
+    assert (code, result["output_state"], result["sign_hits"], len(model.briefs)) == (1, "posted", {"back_sign": 1}, 1)
+    assert "back_sign" in runner.calls[0][-1]
+    line = json.loads(paths.runs_log.read_text().removeprefix(log))
+    assert (line["window"], line["model"], line["sign_hits"]) == (None, None, {"back_sign": 1})
+    _assert_not_due(paths, capsys, NOW + 47 * HOUR)
+    code, result = _pace(paths, capsys, NOW + 48 * HOUR, runner=runner, model=model)
+    assert (code, result["output_state"], len(model.briefs), len(runner.calls)) == (0, "nothing_new", 1, 1)
+    code, result = _pace(paths, capsys, NOW + 64 * HOUR, runner=runner)  # it goes back to the last search of the failed calls
+    assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [2])
 
 
 def test_the_cost_of_an_unfixed_problem_is_sent_once(tmp_path, capsys):

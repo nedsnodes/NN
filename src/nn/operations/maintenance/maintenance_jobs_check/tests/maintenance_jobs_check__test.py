@@ -134,9 +134,15 @@ class NedBox:
         self.write(self.own / "failed-calls-digest-rounds.jsonl", *[json.dumps({"round": time, "at": time, "result": "empty"}) for time in times])
 
     def digest_runs(self, *runs: tuple[float, float | None]) -> None:
-        """Runs that searched, the oldest first: how long ago, and what the model cost, or None if it wasn't asked."""
+        """Runs that searched the failed calls, the oldest first: how long ago, and what the model cost, or None if it wasn't asked.
+        A newer run searched only for signs."""
         models = [(age, None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}) for age, cost in runs]
-        self.write(self.own / "failed-calls-digest.jsonl", *[json.dumps({"time": self.ago(age).isoformat(), "model": model}) for age, model in models])
+        self.write(
+            self.own / "failed-calls-digest.jsonl",
+            *[json.dumps({"time": self.ago(age).isoformat(), "window": {"minutes": 1440}, "model": model}) for age, model in models],
+        )
+        with (self.own / "failed-calls-digest.jsonl").open("a") as log:
+            log.write(json.dumps({"time": self.ago(0.5).isoformat(), "window": None, "model": None, "sign_hits": {}}) + "\n")
 
     def moments(self, hours: float) -> None:
         """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
@@ -611,6 +617,10 @@ def test_the_digest_is_late_only_once_its_wait_and_its_spending_limit_have_been_
     box.digest_runs((27 + A_BIT, 0.6), (26, 0.4))
     [problem] = box.new_problems()
     assert "failed-calls-digest.jsonl" in problem
+    box.digest_rounds(32)
+    for last_run, is_late in ((3 - A_BIT, False), (3 + A_BIT, True)):  # it asked no model, so the next search was due at once
+        box.digest_runs((32, 0.02), (last_run, None))
+        assert len(box.check("--dry-run")[1]["problems"]) == is_late
 
 
 def test_a_due_round_is_told_once_until_there_is_another_round(box: NedBox) -> None:
