@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -32,6 +33,7 @@ from nn.operations.maintenance.records_cloud_copy.tests.cloud_copy_fakes__common
 SMALL, SAME_TIME, LARGE = ".codex/sessions/2026-12-27T113000Z.tar.zst", ".local/state/2026-12-27T113000Z.tar.zst", "nedsnodes-logs/large logs.tar.zst"
 KEY_COMMANDS = ["storage_set_up", "encryption_key_make", "restore_test", "restore_all"]
 OK, TOLD, ERROR = (0, "uploaded"), (1, "differences"), (2, "error")
+NO_NETWORK = "unable to authorize account: Connection error: HTTPSConnectionPool(host='api.backblazeb2.com', port=443): Max retries exceeded"
 
 
 @pytest.fixture
@@ -151,7 +153,10 @@ def test_a_damaged_upload_is_told_and_then_sent_again(ready: Mac, name: str, dif
     ready.ned_box_is_off = False
     assert _upload(ready) == TOLD
     assert ready.cloud.uploads() == [f"{name}.age"]
-    assert name in " ".join(ready.messages)
+    told = " ".join(ready.messages)
+    advised = {"gone": "gone", "hidden": "hide"}.get(difference, "changed")
+    assert name in told and re.search(rf"\b{advised}\b.*nn-leader.*identity_and_security_manager", told)  # in one line
+    assert "that is all" not in told and "needs nothing" not in told  # the storage key may be stolen
     assert _upload(ready) == OK
     assert not ready.messages and not ready.cloud.uploads()
 
@@ -255,13 +260,13 @@ def test_the_master_key_is_tested_before_it_is_used_and_asked_for_again_up_to_fi
     assert run() == 2
     assert (mac.cloud.calls, mac.waits) == ([test] * 12, [10] * 9)
 
-    mac.cloud.failing["account get"] = "connection lost"
+    mac.cloud.failing["account get"] = NO_NETWORK
     mac.answers = [MASTER_ID, MASTER_KEY]
     code, _ = mac.run(*argv)
     assert (code, mac.waits, len(mac.asked)) == (2, [], 2)
     mac.cloud.failing.clear()
 
-    mac.cloud.refusing_sign_in = ["(bad_auth_token)", "unable to authorize account", "unauthorized"]
+    mac.cloud.refusing_sign_in = ["(bad_auth_token)", "unable to authorize account:  (unauthorized)", "(bad_auth_token)"]
     mac.answers = [*unusable, *refused[::-1], f"applicationKey: {MASTER_KEY} ", f"keyID {MASTER_ID}", *([SECRET] if command == "restore_all" else [])]
     assert run() == 0
     assert mac.cloud.calls[:8] == [test] * 8 and mac.waits == [10] * 6
@@ -313,7 +318,7 @@ def test_storage_that_is_not_safe_is_not_used(mac: Mac, bucket: dict[str, Any], 
     ],
 )
 def test_a_failed_step_is_not_taken_for_a_refusal(mac: Mac, step: str) -> None:
-    mac.cloud.failing[step] = "connection lost"
+    mac.cloud.failing[step] = NO_NETWORK
     mac.answers = [MASTER_ID, MASTER_KEY]
     assert _run(mac, "storage_set_up") == ERROR
     assert not mac.cloud.keys and not mac.storage_key_file.exists() and mac.clipboard == ""
