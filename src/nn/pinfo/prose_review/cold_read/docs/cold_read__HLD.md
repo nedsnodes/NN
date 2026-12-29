@@ -2,7 +2,9 @@ Owner: prose_review_system_manager
 
 Parent: [prose\_review\_\_AA](../../prose_review__AA.md)
 
-Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [coordination\_\_AA](../../../../agent_systems/coordination/coordination__AA.md)
+Read to use: [prose\_review\_\_AA](../../prose_review__AA.md)
+
+Read to change: prose\_review\_\_contract (Drive only) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 
 ---
 
@@ -70,8 +72,8 @@ An owner should have a doc cold-read right after changing it, but nothing makes 
 
 - It waits a day after it first found a doc due before it makes the fast read, so that the owner can do it first, and makes at most 10 fast reads a day, of the docs with the most changed words first. That keeps the fast reads under about $2.50 a day.
 - changed\_docs\_cold\_read\_left\_out.json, beside its code, names, by title, the docs that it never reads, fast or full. When pinfo\_manager says that the rewrite of a system's pages is finished (use\_and\_change\_pages\_\_HLD (Drive only)), prose\_review\_system\_manager takes that system's pages out of the list.
-- It leaves out findings whose quote is in text that hasn't changed, and those that say a link is missing. In December 2026, owners dropped nearly all of these. "Bad name" findings are sent on any text, because each such name goes on names\_called\_bad\_by\_cold\_readers\_\_list (Drive only).
-- Each owner records with record\_taken, after its fixes, how many findings it took, and how many of those were real faults. This also moves the doc's cold\_read\_snapshot (section 1) on to the text that the doc has then, with everything that anyone changed in the meantime. Without that, the fixes themselves would often make the doc due again: they did for 6 of 10 docs. Until the owner records it, the job makes no read of the doc, neither fast nor full.
+- It leaves out findings whose quote is in text that hasn't changed, and those that say a link is missing. In December 2026, owners dropped nearly all of these. Two kinds of findings are sent on any text, the header too: those of writing\_guide, because it looks at the page as a whole, and "Bad name" findings, because each such name goes on names\_called\_bad\_by\_cold\_readers\_\_list (Drive only).
+- Each owner records with record\_taken, after its fixes, how many findings it took, and how many of those were real faults. An owner that took none records 0. If it took any, this also moves the doc's cold\_read\_snapshot (section 1) on to the text that the doc has then, with everything that anyone changed in the meantime. Without that, the fixes themselves would often make the doc due again: they did for 6 of 10 docs. Until the owner records it, the job makes no read of the doc, neither fast nor full.
 - It also makes the full read of a doc whose kind gets one once the doc has settled ([prose\_review\_\_AA](../../prose_review__AA.md), step 2). It uses this job, and not a new one, because this job already looks at the Google Docs in `NN`'s folder each day.
 - Whether a doc has settled, the job sees by itself. For each doc of these kinds it keeps a text and the time when it first saw that text. At each run it compares the doc with the kept text. If more than 30 words differ, it keeps the new text and time instead. The doc has settled when the kept text is at least 20 hours old. Drive's time of the last change is no use for this: on 2026-12-28 it was less than a day old for 239 of 240 docs, because our programs change docs too.
 - A settled doc is due for a full read if more than 30 words have changed since its last full read, or if it had none. To know that, each cold\_read\_snapshot (section 1) also holds the text of the last full read, with the fixes made from it, and a later fast read passes that text on. If the cold\_read\_snapshot holds no such text, the doc counts as changed. In every case, a doc isn't due if Drive has the fingerprint of its present text for the last full read: codex, agy and sessions that ended early record their full read there, but no hook moves the kept text on to their fixes.
