@@ -22,7 +22,12 @@ def find_owner(file: str, paths: Iterable[str], read_page: Callable[[str], str])
         if beside := [page for page in pages if page.parent == folder]:
             # A folder can hold a second __AA page, such as naming__AA: the folder's own is named after it.
             page = min(beside, key=lambda page: (not page.name.startswith(folder.name), str(page)))
-            header = re.split(r"^---+\s*$", read_page(str(page)).replace("\\", ""), maxsplit=1, flags=re.MULTILINE)[0]
-            match = _OWNER.search(header)
-            return match[1] if match else None
+            return find_header_owner(read_page(str(page)))
     return None
+
+
+def find_header_owner(page_text: str) -> str | None:
+    """The owner that a page's own header names, above its first horizontal rule."""
+    header = re.split(r"^---+\s*$", page_text.replace("\\", ""), maxsplit=1, flags=re.MULTILINE)[0]
+    match = _OWNER.search(header)
+    return match[1] if match else None

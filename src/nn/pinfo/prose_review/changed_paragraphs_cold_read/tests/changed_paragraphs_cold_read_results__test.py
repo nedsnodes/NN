@@ -6,8 +6,10 @@ import pytest
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import (
     FIELDS,
+    NO_ANSWER,
     PLAN_FIELDS,
     answered,
+    answered_with,
     finding,
     join,
     paragraph,
@@ -17,12 +19,7 @@ from nn.pinfo.prose_review.tests.live_glossary__common import LIVE_MEANINGS, che
 # Two places, far apart and so long that each has a reader of its own
 TWO = [paragraph(number, 300 if number in (1, 6) else 8) for number in range(8)]
 FIRST, SECOND = "p01w1 ", "p06w1 "  # each stands only in one reader's brief
-NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 UNPARSED_ANSWER = {"output_state": "unparsed_answer", "reasons": ["the answer is not a JSON object"], "result": "Sorry, no.", "cost_usd": 0.1, "wall_s": 1}
-
-
-def answered_with(answer):
-    return answered() | {"answer": {"output_state": "answered", **answer}}
 
 
 @pytest.mark.parametrize(
@@ -162,14 +159,16 @@ def test_an_anchor_may_hold_the_mark_of_a_changed_paragraph(tool):
 
 
 def test_an_ordinary_run_and_its_dry_run(tool):
-    new, old = join(TWO), join(["It was different.", *TWO[1:]])
+    new, old = join([f"{TWO[0]} It has a walrus_tusk.", *TWO[1:]]), join(["It was different.", *TWO[1:]])
     tool.answer = lambda brief, start: answered(finding("p00w1"))
+    tool.name_answer = lambda brief, start: answered()
     planned = tool.run(new, old, "--dry_run", on_stdin=True)
     assert planned.code == 0 and planned["dry_run"] is True and planned.calls == planned.logs == []
     ran = tool.run(new, old, on_stdin=True)
     [given] = [context + brief for context, brief in zip(tool.contexts, ran.calls, strict=True)]
     assert all(meaning in given for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(given) == [] and "glossary" not in ran.err.lower()
     assert ran.code == 1 and set(ran.result) == FIELDS and ran["title"] == "new" and ran.counts == (1, 1, 1)
+    assert ran["new_names"] == ["walrus_tusk"] and len(ran.name_calls) == 1
     assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
     assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
     [log] = ran.logs

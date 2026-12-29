@@ -11,7 +11,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     build_code_fence,
 )
 
-REVIEW_FINDING_KINDS = ("failure", "broken_rule", "missing_test", "over_engineering", "exposed_data", "git_doc")
+REVIEW_FINDING_KINDS = ("failure", "broken_rule", "missing_test", "over_engineering", "committed_private_data", "git_doc")
 REVIEW_KINDS_WITH_EVIDENCE = ("failure", "broken_rule")
 REVIEW_FINDING_KEYS = ("severity", "kind", "file", "line", "summary", "evidence_file", "evidence_quote")
 

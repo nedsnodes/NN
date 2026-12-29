@@ -1,0 +1,8 @@
+{
+  "kind": "changed-paragraphs-new-names",
+  "model": "claude-opus-5-6",
+  "effort": "low",
+  "files": ["src/nn/pinfo/naming__AA.md"],
+  "tools": [],
+  "timeout_s": 60
+}
