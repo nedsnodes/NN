@@ -37,7 +37,7 @@ def find_link_line_problems(doc: Doc, markdown: str, docs: dict[str, Doc]) -> li
 
 def describe_problem(problem: str) -> str:
     if problem == RELATED_LINE:
-        return 'it still has "Related:". Sort its links into the two lines described below, leave out those that a reader of this page needn't open, and delete "Related:".'
+        return 'it still has "Related:". Sort its links into the two lines described below, leave out those that a reader of this page has no need to open, and delete "Related:".'
     linked = problem.removeprefix(LINK_FOR_CHANGING)
     if linked.endswith(_NEVER_LINKED_ENDS):
         return f"its line for users links to {linked}. Delete that link: only the test_manager needs that page."
