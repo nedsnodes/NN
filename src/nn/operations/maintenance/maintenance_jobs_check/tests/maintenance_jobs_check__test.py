@@ -1,0 +1,338 @@
+"""maintenance_jobs_check: each kind of silently stopped job is found and told once, and a healthy ned-box gives no message."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from nn.operations.maintenance.maintenance_jobs_check.maintenance_jobs_check import CheckPaths, run_maintenance_jobs_check_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
+
+SENDER_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
+PACIFIC = ZoneInfo("America/Los_Angeles")
+DAY = timedelta(days=1)
+A_BIT = 0.1  # hours: six minutes inside or outside a limit
+WEEK_OF_HOURS = 7 * 24
+
+
+class NedBox:
+    """A home folder in which every job has run just within its limit, and fakes for systemctl and the message sender. git is real."""
+
+    def __init__(self, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home, self.capsys = folder / "home", capsys
+        self.now = datetime(2026, 12, 28, 16, 30, tzinfo=UTC)
+        self.state = self.home / ".local/state/nn-agents"
+        self.own = self.state / "maintenance_manager"
+        self.mac = self.state / "mac-state"
+        self.all_tests = self.home / ".local/state/NN_logs/test_systems/all_tests.jsonl"
+        self.units = self.home / ".config/systemd/user"
+        self.repo = self.home / "NN"
+        self.btrbk, self.timeshift = folder / "btrbk.log", folder / "timeshift"
+        self.told = self.own / "maintenance-jobs-check-reported.json"
+        self.timers: dict[str, float | None] = {}  # each listed timer, and the hours until its next run
+        self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, and how it fails
+        self.messages: list[str] = []
+        self.refresh()
+        self.git("init", "--quiet", str(self.repo))
+        self.git("-C", str(self.repo), "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--quiet", "--allow-empty", "-m", "first")
+        self.git("-C", str(self.repo), "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.main_sha = self.git("-C", str(self.repo), "rev-parse", "HEAD").strip()
+
+    @staticmethod
+    def git(*arguments: str) -> str:
+        return subprocess.run(["git", *arguments], check=True, capture_output=True, text=True).stdout
+
+    @staticmethod
+    def write(path: Path, *lines: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{line}\n" for line in lines))
+
+    def ago(self, hours: float) -> datetime:
+        return self.now - timedelta(hours=hours)
+
+    def ago_in_pacific(self, hours: float) -> str:
+        return self.ago(hours).astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M:%S")
+
+    # Each of these writes one record, as the program that keeps it does.
+    def sweep(self, hours: float) -> None:
+        self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat()}), '{"output_state": "error"}')
+
+    def digest(self, hours: float) -> None:
+        self.write(self.own / "failed-calls-digest.jsonl", json.dumps({"time": self.ago(hours).isoformat()}))
+
+    def moments(self, hours: float) -> None:
+        for session, age in (("session_new", hours), ("session_old", hours + 100)):
+            path = self.state / "agent_temp_files_kept" / session / "moments.jsonl"
+            self.write(path, "{}")
+            os.utime(path, (self.ago(age).timestamp(),) * 2)
+
+    def btrbk_success(self, hours: float) -> None:
+        times = [self.ago(age).astimezone(PACIFIC).strftime("%Y-%m-%dT%H:%M:%S%z") for age in (hours, 0.5)]
+        self.write(self.btrbk, f"{times[0]} finished success - - - -", f"{times[1]} snapshot success /a / - -", f"{times[1]} finished aborted - - - -")
+
+    def snapshot(self, hours: float) -> None:
+        """A finished snapshot, and a newer one that isn't finished."""
+        for age, last_line in ((hours, "RSYNC Snapshot saved successfully (14s)"), (1, "rsync is still running")):
+            start = self.ago(age).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
+            control = f"Created control file: /run/timeshift/1/backup/timeshift/snapshots/{start}/info.json"
+            self.write(self.timeshift / f"{start}_backup.log", f"[10:00:02] {control}", f"[10:00:14] {last_line}")
+
+    def mac_status(self, hours: float, exit_code: int = 1) -> None:
+        jobs = [f"-\t{exit_code}\tcom.nedsnodes.nn-drift-check", "-\t2\tcom.example.other", "41707\t0\tcom.nedsnodes.nn-push"]
+        self.write(self.mac / "mac-status.txt", f"time: {self.ago_in_pacific(hours)} PST", "nn_head: abc", "launchd:", *jobs, "settings_sha256: abc")
+
+    def push(self, hours: float, nn_update: str = "up_to_date") -> None:
+        lines = [{"time": self.ago(hours + 1).isoformat(), "nn_update": "failed: no network"}, {"time": self.ago(hours).isoformat(), "nn_update": nn_update}]
+        self.write(self.mac / "logs/mac-transcripts-push.log", *map(json.dumps, lines))
+
+    def fetch(self, hours: float) -> None:
+        self.write(self.mac / "logs/ned-box-records-fetch.log", json.dumps({"output_state": "fetched", "time": self.ago(hours).isoformat()}))
+
+    def tests_run(self, hours: float, sha: str = "0" * 40) -> None:
+        self.write(self.all_tests, json.dumps({"started_at": self.ago(hours).isoformat(), "main_sha": sha}))
+
+    def job_failures(self, *hours: float) -> None:
+        not_told = [f"{self.ago_in_pacific(age)} nn-job-{number} not told: the send's exit code was 2" for number, age in enumerate(hours)]
+        self.write(self.own / "job-failures.log", *not_told, f"{self.ago_in_pacific(1)} nn-other failed", f"{self.ago_in_pacific(1)} nn-other told")
+
+    def save_errors(self, *hours: float) -> None:
+        self.write(self.own / "session_state_save_errors.log", *(f"{self.ago(age).isoformat()} some-session some-call TimeoutExpired" for age in hours))
+
+    def refresh(self) -> None:
+        """Everything has run, each job as long ago as it may."""
+        self.sweep(3 - A_BIT)
+        self.digest(26 - A_BIT)
+        self.moments(24 - A_BIT)
+        self.btrbk_success(2 - A_BIT)
+        self.snapshot(12 - A_BIT)
+        self.mac_status(24 - A_BIT)
+        self.push(24 - A_BIT)
+        self.fetch(30 - A_BIT)
+        self.tests_run(24 - A_BIT)
+        self.job_failures(WEEK_OF_HOURS + A_BIT)
+        self.save_errors(WEEK_OF_HOURS + A_BIT)
+        self.timers = {"nn-sweep.timer": A_BIT - 1, "nn-digest.timer": 20, "reminder.timer": None, "nn-of-another-repo.timer": None}
+        source = self.repo / "src/nn/operations"
+        for folder in (source / "sweep", self.units):
+            self.write(folder / "nn-sweep.timer", "[Timer]")
+            self.write(folder / "nn-sweep.service", "[Service]")
+        self.write(source / "digest/deeper/nn-digest.timer", "[Timer]")  # its file isn't installed, which is no problem of its own
+        self.write(source / "NN_job.conf", "[Service]")
+        self.write(self.units / "nn-.service.d/NN_job.conf", "[Service]")
+        self.write(self.units / "other.service", "[Service]")
+
+    def add_worktree(self, name: str) -> None:
+        """Add a worktree and delete its folder."""
+        folder = self.home / name
+        self.git("-C", str(self.repo), "worktree", "add", "--quiet", "--detach", str(folder))
+        (folder / ".git").unlink()
+        folder.rmdir()
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        sends = SENDER_MODULE in command
+        program = "send" if sends else Path(command[0]).name
+        if sends:
+            assert command[command.index("--from") + 1] == "maintenance-jobs-check" and command[command.index("--to") + 1] == "maintenance_manager"
+            self.messages.append(options["input"])
+        failure = self.failures.get(program)
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            return subprocess.CompletedProcess(command, *failure, "it failed")
+        if sends:
+            return subprocess.CompletedProcess(command, 0, '{"sent": ["maintenance_manager"]}', "")
+        if program == "systemctl":
+            assert "--user" in command and "list-timers" in command and "--output=json" in command
+            listed = [{"next": None if left is None else round(self.ago(-left).timestamp() * 1e6), "unit": unit} for unit, left in self.timers.items()]
+            return subprocess.CompletedProcess(command, 0, json.dumps(listed), "")
+        assert program == "git"
+        options.pop("check", None)
+        return subprocess.run(command, check=False, **options)
+
+    def files(self) -> dict[Path, bytes]:
+        """Every file but the check's own memory."""
+        return {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file() and path != self.told}
+
+    def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
+        """Run the command. It must mend nothing, and each new problem must be in the one message."""
+        self.messages = []
+        before, told = self.files(), self.told.read_bytes() if self.told.exists() else None
+        paths = CheckPaths(home=self.home, btrbk_log=self.btrbk, timeshift_logs=self.timeshift)
+        code = run_maintenance_jobs_check_cli(list(arguments), paths=paths, now=self.now, run=self.run)
+        output = read_command_output("maintenance_jobs_check", code, *self.capsys.readouterr())
+        assert self.files() == before
+        if "new_problems" in output:
+            assert set(output["new_problems"]) <= set(output["problems"])
+            assert len(self.messages) == (1 if output["new_problems"] and not arguments else 0)
+            assert all(problem in self.messages[0] for problem in output["new_problems"] if self.messages)
+        if arguments or code == 2:
+            assert (self.told.read_bytes() if self.told.exists() else None) == told
+        return code, output
+
+    def new_problems(self) -> list[str]:
+        code, output = self.check()
+        assert (code, output["output_state"]) == ((1, "posted") if output["new_problems"] else (0, "nothing_new"))
+        return output["new_problems"]
+
+
+@pytest.fixture
+def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> NedBox:
+    return NedBox(tmp_path, capsys)
+
+
+def test_when_every_job_ran_within_its_limit_nothing_is_said(box: NedBox) -> None:
+    code, output = box.check()
+    assert (code, output) == (0, {"output_state": "nothing_new", "dry_run": False, "changed": False, "problems": [], "new_problems": []})
+    box.tests_run(100, box.main_sha)  # main hasn't changed since
+    (box.own / "job-failures.log").unlink()
+    (box.own / "session_state_save_errors.log").unlink()
+    assert box.new_problems() == []
+
+
+# What is wrong, and words that the one problem must have.
+PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
+    "a timer that isn't listed": (lambda box: box.timers.pop("nn-digest.timer"), "nn-digest.timer"),
+    "a timer without a next run": (lambda box: box.timers.update({"nn-sweep.timer": None}), "nn-sweep.timer"),
+    "a timer whose run is overdue": (lambda box: box.timers.update({"nn-sweep.timer": -1 - A_BIT}), "nn-sweep.timer"),
+    "another timer installed": (lambda box: box.write(box.units / "nn-sweep.timer", "[Timer]", "# old"), "nn-sweep.timer"),
+    "another service installed": (lambda box: box.write(box.units / "nn-sweep.service", "[Service]", "# old"), "nn-sweep.service"),
+    "other settings in a folder": (lambda box: box.write(box.units / "nn-.service.d/NN_job.conf", "# old"), "NN_job.conf"),
+    "an old sweep": (lambda box: box.sweep(3 + A_BIT), "transcript-sweep.jsonl"),
+    "no sweep": (lambda box: (box.own / "transcript-sweep.jsonl").unlink(), "transcript-sweep.jsonl"),
+    "an old digest": (lambda box: box.digest(26 + A_BIT), "failed-calls-digest.jsonl"),
+    "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
+    "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
+    "no btrbk log": (lambda box: box.btrbk.unlink(), "btrbk"),
+    "an old snapshot": (lambda box: box.snapshot(12 + A_BIT), "imeshift"),
+    "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
+    "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
+    "an old fetch": (lambda box: box.fetch(30 + A_BIT), "ned-box-records-fetch.log"),
+    "main not tested": (lambda box: box.tests_run(24 + A_BIT), "ests ran last"),
+    "a failure not told": (lambda box: box.job_failures(WEEK_OF_HOURS - A_BIT), "nn-job-0"),
+    "errors of the hook": (lambda box: box.save_errors(WEEK_OF_HOURS - A_BIT, 1), "session_state_save_errors.log"),
+    "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=2), "com.nedsnodes.nn-drift-check"),
+    "the Mac's NN isn't updated": (lambda box: box.push(1, "failed: conflict"), "failed: conflict"),
+    "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),
+}
+
+
+@pytest.mark.parametrize(("break_it", "words"), PROBLEMS.values(), ids=PROBLEMS.keys())
+def test_each_kind_of_problem_is_told_once(box: NedBox, break_it: Callable[[NedBox], object], words: str) -> None:
+    if words == "imeshift":
+        for log in box.timeshift.iterdir():
+            log.unlink()
+    break_it(box)
+    [problem] = box.new_problems()
+    assert words in problem
+    assert box.new_problems() == []
+
+
+UNREADABLE: dict[str, Callable[[NedBox], object]] = {
+    "timers that aren't JSON": lambda box: box.failures.update({"systemctl": (0, "no JSON")}),
+    "systemctl fails": lambda box: box.failures.update({"systemctl": (1, "")}),
+    "systemctl hangs": lambda box: box.failures.update({"systemctl": subprocess.TimeoutExpired("systemctl", 60)}),
+    "no git": lambda box: box.failures.update({"git": FileNotFoundError("git")}),
+    "a Mac status without a time": lambda box: box.write(box.mac / "mac-status.txt", "nothing"),
+    "a test log that isn't JSON": lambda box: box.write(box.all_tests, "{half"),
+    "a test log without a time": lambda box: box.write(box.all_tests, "{}"),
+    "a push log that isn't UTF-8": lambda box: (box.mac / "logs/mac-transcripts-push.log").write_bytes(b"\xff\n"),
+    "a sweep that isn't JSON": lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"),
+}
+
+
+@pytest.mark.parametrize("break_it", UNREADABLE.values(), ids=UNREADABLE.keys())
+def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box: NedBox, break_it: Callable[[NedBox], object]) -> None:
+    break_it(box)
+    alone = box.check("--dry-run")[1]["problems"]
+    assert alone
+    box.timers.pop("nn-digest.timer")
+    box.btrbk_success(5)
+    box.fetch(50)
+    box.add_worktree("gone")
+    together = box.new_problems()
+    assert set(alone) <= set(together)
+    others = ["btrbk", "ned-box-records-fetch.log"]
+    others += [] if "systemctl" in box.failures else ["nn-digest.timer"]
+    others += [] if "git" in box.failures else ["worktree"]
+    assert [words for words in others if not any(words in problem for problem in together)] == [], together
+
+
+def test_a_problem_is_told_again_after_a_week_or_when_it_comes_back(box: NedBox) -> None:
+    told = []
+    for day in range(9):
+        box.refresh()
+        box.digest(30 + 24 * day)  # it stays stopped, and its age grows
+        box.timers["nn-sweep.timer"] = -5 - 24 * day
+        if day == 4:
+            box.timers["nn-sweep.timer"] = 1  # mended, for one day
+        told.append(sorted("digest" if "digest" in problem else "sweep" for problem in box.new_problems()))
+        assert len(box.check()[1]["problems"]) == (1 if day == 4 else 2)
+        box.now += DAY + timedelta(minutes=1)
+    assert told == [["digest", "sweep"], [], [], [], [], ["sweep"], [], ["digest"], []]
+
+
+def test_what_is_told_together_and_what_apart(box: NedBox) -> None:
+    box.job_failures(30, 2)
+    box.save_errors(5)
+    box.add_worktree("one")
+    assert len(box.new_problems()) == 4
+    box.job_failures(30, 2, 1)
+    box.save_errors(5, 1)
+    box.add_worktree("two")
+    problems = box.new_problems()
+    assert sorted("nn-job-2" in problem for problem in problems) == [False, True]
+    assert sum("session_state_save_errors.log" in problem for problem in problems) == 1
+
+
+@pytest.mark.parametrize(
+    "failure", [(1, "{}"), (2, ""), subprocess.TimeoutExpired("send", 60), FileNotFoundError("send")], ids=["refused", "error", "hangs", "missing"]
+)
+def test_problems_that_could_not_be_told_are_told_at_the_next_run(box: NedBox, failure: Exception | tuple[int, str]) -> None:
+    box.digest(30)
+    assert len(box.new_problems()) == 1
+    box.job_failures(2)
+    box.fetch(40)
+    box.failures["send"] = failure
+    code, output = box.check()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
+    box.failures.clear()
+    assert len(box.new_problems()) == 2
+    assert box.new_problems() == []
+
+
+def test_changed_says_whether_a_problem_was_told_or_forgotten(box: NedBox) -> None:
+    box.digest(30)
+    assert box.check()[1]["changed"] is True
+    assert box.check()[1]["changed"] is False
+    box.digest(1)
+    assert box.check()[1]["changed"] is True
+    assert box.check()[1]["changed"] is False
+
+
+def test_a_dry_run_only_says_what_a_real_run_would_do(box: NedBox) -> None:
+    box.digest(30)
+    box.failures["send"] = (2, "")  # it isn't called
+    code, dry = box.check("--dry-run")
+    assert (code, dry["output_state"], dry["dry_run"], dry["changed"]) == (1, "posted", True, True)
+    assert not box.told.exists() and not box.messages
+    box.failures.clear()
+    assert box.check() == (1, dry | {"dry_run": False})
+    assert box.check("--dry-run")[0] == 0
+
+
+@pytest.mark.parametrize("content", ["{half", "[]"])
+def test_a_damaged_memory_is_an_error_and_nothing_is_sent(box: NedBox, content: str) -> None:
+    box.digest(30)
+    box.write(box.told, content)
+    for arguments in ((), ("--dry-run",)):
+        code, output = box.check(*arguments)
+        assert (code, output["output_state"]) == (2, "error") and str(box.told) in " ".join(output["reasons"])
+        assert box.messages == []
