@@ -63,9 +63,10 @@ def run_and_end_gently(
     cmd: list[str], *, env: dict[str, str], cwd: str, input: bytes | None, capture_output: bool, timeout: float, check: bool
 ) -> subprocess.CompletedProcess:
     """subprocess.run, but a command that is stopped or out of time first gets SIGTERM, and time to end. subprocess.run
-    sends SIGKILL at once, which ends sudo before it has passed anything on, so the PR's tests would go on without it."""
+    sends SIGKILL at once, which ends sudo before it has passed anything on, so the PR's tests would go on without it.
+    The command gets a process group of its own, because some versions of sudo pass on no signal that comes from their own group."""
     pipe = subprocess.PIPE if capture_output else None
-    with subprocess.Popen(cmd, env=env, cwd=cwd, stdin=None if input is None else subprocess.PIPE, stdout=pipe, stderr=pipe) as process:
+    with subprocess.Popen(cmd, env=env, cwd=cwd, stdin=None if input is None else subprocess.PIPE, stdout=pipe, stderr=pipe, process_group=0) as process:
         try:
             stdout, stderr = process.communicate(input, timeout=timeout)
         except BaseException:
