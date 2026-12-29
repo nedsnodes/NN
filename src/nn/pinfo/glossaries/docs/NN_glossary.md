@@ -8,7 +8,7 @@ Read to use: [naming\_\_AA](../../naming__AA.md) (how terms are written) · [glo
 
 This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
-Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Project-wide section and your own subsystem's section, and look up other words when you meet them.
+Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Project-wide section and your own subsystem's section. Terms that mainly one subsystem uses are in [agent\_systems\_\_glossary](../../../agent_systems/docs/agent_systems__glossary.md), [pinfo\_\_glossary](../../docs/pinfo__glossary.md) and [tools\_\_glossary](../../../tools/docs/tools__glossary.md). When you meet a word that may be an `NN` term and isn't here, or before you coin a name, look it up in all glossaries at once: uv run --project \~/NN python -m nn.pinfo.glossaries.glossary\_term\_find TERM
 
 ## Project-wide
 
@@ -97,22 +97,14 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `agent_binary` | The program an agent runs in: claude, codex or agy. |
 | `agent_instructions` | Any text that tells agents what to do: AGENTS.md, skills, prompts and instruction files. |
-| `agent_session` | One running conversation of an agent, from launch until it exits, hands off or crashes. Compaction doesn't end it. |
 | `agent_task` | A piece of work for an agent, listed in agent\_tasks\_\_list. Not one of Claude Code's own tasks, which are a private to-do list for one session. |
 | `arbitrator_agent` | An agent that knows both sides of a disagreement and rules with both in mind. It is never one of the two sides: a writer, for example, is biased in favor of its own writing. |
-| `initial_agent_instructions` | The instructions an agent is started with. |
 | `__mini_agent_setup` | A JSON file with a `mini_agent`'s model, effort, context files, tools and time limit. |
 | `named_agent` | A lasting agent that owns an area of NN and is listed in the [agents roster](../../../agent_systems/named_agents/agents_roster.md). |
-| `NN_reincarnate` | Replace a named agent with a fresh one: the old one writes a handoff, stops, and the new one starts from it. |
-| `one_off_prompt` | A prompt used once. |
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. |
-| `session_dialog` | The conversation of one session, word for word: what the user, other agents and the agent itself said, without tool calls and their results. When a new session follows an old one, code writes the part of the old one's dialog that the user took part in to a file for the new session to read. |
 | `session_handoff_note` | A file of at most about ten lines that a `named_agent` writes when it parks or hands off, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. |
 | `__skills` | The master copy of a subsystem's skills. |
-| `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
-| `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
 
 ## code\_review
 
@@ -147,18 +139,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |
-| `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
 
 ## prose\_review (part of the Pinfo system)
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `cold_read_cell` | One reviewer in a cold read: one mini-agent with one prompt, looking for one kind of problem. |
-| `cold_read_record` | The folder that keeps the reports from one cold read. |
-| `cold_read_target` | The text being cold-read. |
 | `#minimal_context` | The reader is a mini-agent and knows only what it was given for its job. `one_of` `reader_context`. |
 | `#normal_context` | The reader knows NN, as the user and the named agents do. `one_of` `reader_context`. |
-| `reader_context` | How much the reader already knows about NN, from most to least. Writers and reviewers both work from it. `ordered_one_of`: `#normal_context`, `#minimal_context`, `#zero_context`. Default: `#normal_context`. |
 
 ## operations
 
@@ -190,13 +177,9 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
 | `__common` | A Python file of code that several files use, either in one subsystem or, in src/nn/common/, in several top-level subsystems. |
 | `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
-| `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |
 | `hard_block` | A block nobody can override. `one_of` `block_type`. |
-| `meta_tool_node` | A step in a state machine that runs a `meta_tool`. |
 | `$needs_human` | A person has to decide. |
-| `NN_node` | One step in a state machine. It does one job and reports a state. |
-| `NN_tool` | A program built to the rules in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), for agents or people to run. |
 | `$no_answer` | The step gave no usable result, because it crashed, an error kept it from starting, or its answer couldn't be used. If a rule or a condition stopped it, use `$blocked`. |
 | `only_user_can_unblock` | A block only the user can clear. The agent adds it to user\_tasks\_\_list (Drive only) as an important item that says who and what is blocked, and does other work until the user answers. `one_of` `block_type`. |
 | `$pass` | The step succeeded. |
@@ -204,4 +187,3 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `reminder_block` | A block that only reminds: it stops the first try and shows a reminder, then lets the agent try again and stays quiet for a while. `one_of` `block_type`. |
 | `__schema` | A JSON file that defines what valid data looks like. |
 | `$timed_out` | The step ran out of time. |
-| `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
