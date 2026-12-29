@@ -11,6 +11,7 @@ It is a helper of named_agent_start and named_agent_park, not a command.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -19,6 +20,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 
@@ -26,6 +28,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 RESUME_MIN_LIFETIME_S = 600
 # What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
 PROGRAM_ENTRYPOINT = "sdk-cli"
+TRANSCRIPT_TAIL_BYTES = 1 << 18  # what is read first, from the end, of a file that can have tens of megabytes
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,34 @@ def was_started_by_program(transcript: Path) -> bool:
     except OSError:
         pass
     return False
+
+
+def read_transcript_record(line: bytes) -> dict[str, Any] | None:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def find_usage_limit_line(transcript: Path) -> str | None:
+    """An ID of the agent's last line in its transcript if that line is the usage limit's error, else None. Raises OSError or ValueError if the file can't be read."""
+    size = transcript.stat().st_size
+    tail = TRANSCRIPT_TAIL_BYTES
+    while True:
+        with transcript.open("rb") as file:
+            file.seek(max(0, size - tail))
+            lines = file.read().split(b"\n")
+        for line in reversed(lines if tail >= size else lines[1:]):  # the first one may be cut
+            record = read_transcript_record(line) if b'"assistant"' in line else None
+            if record and record.get("type") == "assistant" and not record.get("isSidechain"):
+                return hashlib.sha256(line).hexdigest() if record.get("error") == "rate_limit" else None
+        if tail >= size:
+            break
+        tail *= 8
+    if size and not any(map(read_transcript_record, lines)):
+        raise ValueError("it holds no line of JSON")
+    return None
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
