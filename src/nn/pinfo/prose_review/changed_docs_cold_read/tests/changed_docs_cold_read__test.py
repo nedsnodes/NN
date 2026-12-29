@@ -53,6 +53,11 @@ def kind_said(notice: str, name: str) -> str:
     return kind
 
 
+def only_warned_about(output: dict, *names: str) -> bool:
+    """Whether a run names these docs in warnings, and gives no reason for an error."""
+    return not output.get("reasons") and all(name in " ".join(output["warnings"]) for name in names)
+
+
 def activity(text_changed: float | None = 120, user_changed: int | None = None, user_commented: int | None = None) -> dict[str, str | None]:
     """When a doc was last changed or commented on, each in minutes before NOW. None: unknown, or never."""
     minutes = {"text_changed_at": text_changed, "user_changed_at": user_changed, "user_commented_at": user_commented}
@@ -79,6 +84,7 @@ class World:
         self.send_problem: str | None = None
         self.activity: dict[str, dict[str, str | None]] = {}  # activity() for every other doc
         self.modified: dict[str, tuple[str, str]] = {}  # each doc's text when it was last listed, and its modifiedTime
+        self.list_fails = False  # whether list-folder does
         self.failing_checks: set[str] = set()  # the docs for which check_cold_read fails
         self.checks: set[str] = set()  # the docs for which check_cold_read was called
         self.quick_findings: dict[str, list[dict]] = {}
@@ -132,6 +138,8 @@ class World:
         return subprocess.CompletedProcess(command, code, json.dumps(output), "")
 
     def _nn_gdocs(self, words: list[str]) -> tuple[int, dict]:
+        if words[0] == "list-folder" and self.list_fails:
+            return 2, {"output_state": "error", "reasons": ["Google doesn't answer"]}
         if words[0] == "list-folder":
             return 0, {"output_state": "ok", "files": [self._listed(name, "--drive_values" in words) for name in self.texts]}
         (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
@@ -400,9 +408,8 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
     )
     world.run_next_day()
     code, output = world.run_next_day()
-    assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__notes"]
-    (reason,) = output["reasons"]
-    assert "b__notes" in reason and "no credits" in reason
+    assert code == 1 and [sent["doc"] for sent in output["sent"]] == ["b__notes"]
+    assert only_warned_about(output, "b__notes") and "no credits" in " ".join(output["warnings"])
     world.command("record_taken", "ID-a__notes", "--taken", "1", "--real_faults", "1")
     world.command("record_taken", "ID-b__notes", "--taken", "0", "--real_faults", "0")
     teams = world.command("taken_report")[1]["by_readers"]
@@ -846,7 +853,8 @@ def test_a_doc_is_checked_again_only_after_a_change_or_a_failed_check_and_then_r
     world.add_doc("b__notes", 120)  # changed
     world.add_doc("c__notes", 48)
     world.failing_checks = {"c__notes"}
-    assert world.run_quick()[0] == 2 and world.checks == {"a__notes", "b__notes", "c__notes"} and world.reads == []
+    code, output = world.run_quick()
+    assert code == 0 and only_warned_about(output, "c__notes") and world.checks == {"a__notes", "b__notes", "c__notes"} and world.reads == []
     world.failing_checks = set()
     assert world.run_quick(minutes_later=15)[0] == 0 and world.checks == {"c__notes"} and world.reads == [("c__notes", "quick")]
     world.edit("a__notes", "more", 48)
@@ -865,7 +873,8 @@ def test_the_limit_of_quick_reads_counts_failed_ones_and_puts_the_docs_that_the_
     world.failing_quick = {failing}
     code, output = world.run_quick()
     first = {name for name, _ in world.reads}
-    assert code == 2 and failing in " ".join(output["reasons"]) and len(world.reads) == len(first) == QUICK_LIMIT and {failing, *of_user} <= first
+    assert (code, output["output_state"]) == (0, "nothing_sent") and only_warned_about(output, failing)
+    assert len(world.reads) == len(first) == QUICK_LIMIT and {failing, *of_user} <= first
     world.failing_quick = set()
     assert world.run_quick(minutes_later=15)[0] == 0 and world.reads == []
     assert world.run_quick(minutes_later=25 * 60 - 15)[0] == 0
@@ -876,7 +885,8 @@ def test_after_three_failed_quick_reads_in_a_row_the_run_starts_no_more(world):
     for number in range(5):
         world.add_doc(f"doc_{number}__notes", 48)
     world.failing_quick = {*world.texts}
-    assert world.run_quick()[0] == 2 and len(world.reads) == 3
+    code, output = world.run_quick()
+    assert code == 0 and len(world.reads) == 3 and only_warned_about(output, *(name for name, _ in world.reads))
 
 
 def test_every_finding_of_a_quick_read_is_sent(world):
@@ -963,9 +973,9 @@ def test_a_quick_read_that_gives_nothing_does_not_stop_the_next_one(world, probl
     else:
         world.while_reading["a__notes"] = lambda: world.edit("a__notes", "more", 120)
     code, output = world.run_quick()
-    assert world.docs_read("quick") == ["a__notes", "b__notes"] and code == (2 if fails else 0)
+    assert world.docs_read("quick") == ["a__notes", "b__notes"] and code == (1 if fails else 0)
     assert [owner for owner, _ in world.notices] == (["tools_manager"] if fails else []) and [sent["doc"] for sent in output["sent"]] == ["b__notes"] * fails
-    assert ("a__notes" in " ".join(output["reasons"])) if fails else not output.get("reasons")
+    assert only_warned_about(output, "a__notes") if fails else not output.get("reasons")
     assert problem != "current" or [doc["doc"] for doc in output["docs_read"]] == ["b__notes"]
     world.failing_quick = set()
     assert world.run_quick(minutes_later=120)[0] == 0 and world.reads == ([("a__notes", "quick")] if fails else [])
@@ -976,11 +986,56 @@ def test_a_doc_that_nn_gdocs_cannot_read_gets_its_quick_read_in_the_next_run(wor
     world.quick_findings["a__notes"] = [quick_finding("New line a__notes 1.", "Who does this?")]
     world.unreadable, before = {"a__notes"}, world.read_snapshot("a__notes")
     code, output = world.run_quick()
-    assert code == 2 and "a__notes" in " ".join(output["reasons"])
+    assert code == 0 and only_warned_about(output, "a__notes")
     assert world.reads == world.notices == [] and world.read_snapshot("a__notes") == before
     world.unreadable = set()
     assert world.run_quick(minutes_later=120)[0] == 1 and world.reads == [("a__notes", "quick")]
     assert [owner for owner, _ in world.notices] == ["tools_manager"] and world.sent_findings() == {"a__notes": ["Who does this?"]}
+
+
+@pytest.mark.parametrize("fails", ["list-folder", "send"])
+def test_a_failure_that_is_not_about_one_doc_is_an_error_and_loses_nothing(world, fails: str):
+    world.add_doc("a__notes", 48)
+    world.quick_findings["a__notes"] = [quick_finding("New line a__notes 1.", "Who does this?")]
+    world.list_fails, world.send_problem = fails == "list-folder", "no session" if fails == "send" else None
+    code, output = world.run_quick()
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+    world.list_fails, world.send_problem = False, None
+    assert world.run_quick(minutes_later=15)[0] == 1 and world.reads == ([] if fails == "send" else [("a__notes", "quick")])
+    [(owner, notice)] = world.notices
+    assert owner == "tools_manager" and "record_taken ID-a__notes" in notice
+
+
+def test_a_doc_that_goes_on_failing_is_an_error_at_its_third_failure_and_then_once_a_day(world):
+    """From then on it is read only every 4 hours. A read that works starts the count again."""
+    a_read = [("a__notes", "quick")]
+    world.add_doc("a__notes", 48)
+
+    def run(minutes_later: int, reads: list[tuple[str, str]], *, is_error: bool = False) -> dict:
+        code, output = world.run_quick(minutes_later=minutes_later)
+        assert sorted(world.reads) == reads and code == (2 if is_error else 0), (code, world.reads, output)
+        assert ("a__notes" in " ".join(output["reasons"])) if is_error else not output.get("reasons")
+        return output
+
+    world.failing_checks = {"a__notes"}
+    assert only_warned_about(run(0, []), "a__notes")
+    world.failing_checks, world.failing_quick = set(), {"a__notes"}
+    assert only_warned_about(run(15, a_read), "a__notes")
+    world.add_doc("b__notes", 48)
+    world.quick_findings["b__notes"] = [quick_finding("New line b__notes 1.", "Who does this?")]
+    third = run(15, [*a_read, ("b__notes", "quick")], is_error=True)
+    assert third["output_state"] == "error" and "b__notes" not in " ".join(third["reasons"])
+    assert [sent["doc"] for sent in third["sent"]] == ["b__notes"] and len(world.notices) == 1
+    run(15, [])
+    assert only_warned_about(run(4 * 60, a_read), "a__notes")
+    run(20 * 60, a_read, is_error=True)
+    world.failing_quick = set()
+    run(4 * 60 + 15, a_read)
+    world.edit("a__notes", "more", 20)
+    world.failing_quick = {"a__notes"}
+    run(2 * 60, a_read)
+    run(15, a_read)
+    run(15, a_read, is_error=True)
 
 
 def test_while_run_is_going_run_quick_does_nothing(world):
