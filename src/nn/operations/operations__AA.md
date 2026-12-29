@@ -18,19 +18,10 @@ When something breaks or costs too much, message the agent that owns it:
 
 | **Doc** | **What it covers** |
 | --- | --- |
-| [setup\_\_AA](./setup/setup__AA.md) | Our two machines and how to set them up |
+| [setup\_\_AA](./setup/setup__AA.md) | Our two machines: what each one does, the paths and venv rules, and what they run now. To set one up or update it, or to keep a page about our machines: [machine\_setup\_\_runbook](./setup/docs/machine_setup__runbook.md) |
 | [maintenance\_\_AA](./maintenance/maintenance__AA.md) | Regular checks that find and fix what goes wrong between tasks, such as repeated mistakes, stale state and drifted copies |
 | [efficiency\_\_AA](./efficiency/efficiency__AA.md) | Measuring and lowering what agents cost in tokens, context and time |
 
-## Pages about Our Machines
-
-On a page that describes our machines, such as [setup\_\_AA](./setup/setup__AA.md), keep the designed system apart from what is running now:
-
-- Most sections describe the design: what each machine is for and how it is meant to be set up.
-- One section at the end, What Is Running Now, says what hardware and software each machine has now, and when that was checked. The page's owner updates it, with its date, when a machine changes. For anything that updates often, such as a program's version, it gives the command that shows it, not the value.
-
-A runbook needs no such section, because it holds steps, not a description.
-
 ## Notes
 
-- The user: keep the designed system apart from the hardware and software now running (logical and physical architecture).
+- On a page about our machines, keep the designed system apart from the hardware and software now running (logical and physical architecture).
