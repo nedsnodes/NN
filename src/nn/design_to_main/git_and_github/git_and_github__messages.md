@@ -141,7 +141,7 @@ gh is signed in as {login}, but this worktree's git author is {author}, so the p
 
 ## git_docs_not_mentioned
 
-this pull request may change how NN uses Git or GitHub, because it changes {files}, and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. But needed-reviews starts no review until the description does.
+this pull request may change how NN uses Git or GitHub, because it changes {files}, and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. But run_reviews starts no review until the description does.
 {step}
 If the pull request is already open, gh pr edit NUMBER --body-file FILE replaces its whole description, so FILE must hold the old text too.
 
