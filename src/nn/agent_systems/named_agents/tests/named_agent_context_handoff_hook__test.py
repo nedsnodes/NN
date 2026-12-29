@@ -24,6 +24,15 @@ def assistant(tokens: int, sidechain: bool = False) -> str:
     return json.dumps({"type": "assistant", "isSidechain": sidechain, "message": {"usage": usage}})
 
 
+def assistant_after_advice(first: int, last: int) -> str:
+    """An entry that covers two requests, with a question to the advisor between them. Its usage holds the sum of the two."""
+    one, two = (json.loads(assistant(tokens))["message"]["usage"] for tokens in (first, last))
+    advisor = {"input_tokens": first + 5_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 7_000}
+    requests = [{"type": "message", **one}, {"type": "advisor_message", **advisor}, {"type": "message", **two}]
+    usage = {key: one[key] + two[key] for key in one} | {"iterations": requests}
+    return json.dumps({"type": "assistant", "isSidechain": False, "message": {"usage": usage}})
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     for name in LIMITS:
@@ -90,6 +99,11 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
     assert all(re.search(r"\b(nothing|not|never|without)\b|n't\b", sentence) for sentence in asking), asking
 
 
+def test_an_entry_with_several_requests_counts_only_the_last_one(home):
+    assert run(home, write_transcript(home, assistant_after_advice(183_355, 184_175))) == ""
+    assert run(home, write_transcript(home, assistant_after_advice(329_999, 330_001))) != ""
+
+
 def test_past_threshold_reminds_once_per_session(home):
     transcript = write_transcript(home, assistant(100_000), assistant(363_572))
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
@@ -104,6 +118,10 @@ def test_sidechain_and_zero_usage_entries_are_skipped(home):
     zero = json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 0}}})
     transcript = write_transcript(home, assistant(100_000), assistant(500_000, sidechain=True), zero, '{"type":"user"}')
     assert run(home, transcript) == ""
+    # An entry copied from before a compaction: its own numbers are 0, but iterations still holds the old ones.
+    old = json.loads(assistant(498_084))["message"]["usage"]
+    copied = json.dumps({"type": "assistant", "message": {"usage": dict.fromkeys(old, 0) | {"iterations": [{"type": "message", **old}]}}})
+    assert run(home, write_transcript(home, assistant(54_808), copied)) == ""
 
 
 @pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent_systems_manager-some-task", "NN-test"])
