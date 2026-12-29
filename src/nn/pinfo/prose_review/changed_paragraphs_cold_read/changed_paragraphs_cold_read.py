@@ -66,6 +66,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_h
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import usable_findings
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK, HEADING_MARK
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import show_link_words
 from nn.pinfo.prose_review.glossary_read__common import (
     Glossary,
     Runner,
@@ -373,12 +374,16 @@ def find_entries_to_compare(title: str, text: str, doc: DocChange | None, change
     if title not in [glossary.name for glossary in glossaries]:
         return None
     texts = [(glossary.name, glossary.text if glossary.name != title else doc.page_text if doc else text) for glossary in glossaries]
+
+    def words_of(line: str) -> str:
+        return _words_to_compare(show_link_words(line), in_code=False)  # the rows are read without the links' addresses
+
     to_compare = find_changed_entries(
         title,
         texts,
-        [line.words for line in change.lines],
-        {change.paragraph(number).words for number in change.changed},
-        words_of=lambda line: _words_to_compare(line, in_code=False),
+        [words_of(line.text) for line in change.lines],
+        {words_of(change.paragraph(number).text) for number in change.changed},
+        words_of=words_of,
         cells_are_lines=doc is not None,
     )
     return to_compare if to_compare.changed else None

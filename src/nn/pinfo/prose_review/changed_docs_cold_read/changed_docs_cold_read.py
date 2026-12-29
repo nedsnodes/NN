@@ -72,7 +72,6 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
 )
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_quick_reads import COUNT_LOG, MAX_QUICK_READS, count_quick_reads, run_quick
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
-from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import is_file_of_messages
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
 
 USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")  # in the home folder
@@ -86,7 +85,6 @@ READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 QUICK_READS_LOCK = "quick_reads_lock"  # run and run_quick hold it while they work
 QUICK_READS_WAIT_S = 1800  # how long run waits for a run_quick that is going
 READ_TIMEOUT_S = 1800  # more than run_cold_read needs if its first reader times out and another one stands in
-MESSAGES_READ_TIMEOUT_S = 3600  # for a file of messages, which has readers of its own for each message, ten at a time
 EXIT_CODES = {"nothing_sent": 0, "counted": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _WEEK_FILE = re.compile(r"(\d{4}-\d\d-\d\d)_to_(\d{4}-\d\d-\d\d)\.json")
 _MISSES_LINK = re.compile(r"\bno (?:path, file name or |path or )?link\b", re.IGNORECASE)
@@ -248,7 +246,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
         command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else [])]
-        done = outside.run_reader_command(command, MESSAGES_READ_TIMEOUT_S if is_file_of_messages(doc.name) else READ_TIMEOUT_S)
+        done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
             readers = json.loads(done.stdout or "{}").get("readers", [])
             failed = {(reader["reader"], reader.get("section")) for reader in readers if reader["output_state"] != "answered"}
