@@ -262,12 +262,6 @@ def is_cache_warm(paths: DocumentationExpertPaths, now: float) -> bool:
     return now - read_last_use(paths).cache_used_at < CACHE_LIFETIME_S
 
 
-def append_json_line(path: Path, record: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as lines:
-        lines.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-
 @contextmanager
 def hold_refresh_lock(paths: DocumentationExpertPaths, wait_s: float = 0) -> Iterator[bool]:
     """Yield True while this process holds the refresh lock, False if another refresh still holds it after wait_s seconds."""

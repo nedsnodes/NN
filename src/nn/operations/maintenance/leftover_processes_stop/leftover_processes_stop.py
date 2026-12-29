@@ -24,6 +24,7 @@ from typing import Any, Protocol
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
 
 _TOOL_NAME = "leftover_processes_stop"
@@ -484,9 +485,7 @@ def run_leftover_processes_stop_cli(
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     if args.apply:
         try:
-            paths.log.parent.mkdir(parents=True, exist_ok=True)
-            with paths.log.open("a", encoding="utf-8") as log:
-                log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
+            append_json_line(paths.log, {"time": time_now.isoformat(), **result})
         except OSError as error:
             result["output_state"] = "error"
             result.setdefault("reasons", []).append(f"couldn't write {paths.log} ({type(error).__name__}: {error})")

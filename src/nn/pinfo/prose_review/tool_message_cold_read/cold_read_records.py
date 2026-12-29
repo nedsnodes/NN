@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line
+from nn.common.json_file__common import append_json_line
 
 FAILURES_BEFORE_SET_ASIDE = 3
 RECORDS_FOLDER = Path(".local/state/tool_message_cold_read")  # in the home folder, like the next one

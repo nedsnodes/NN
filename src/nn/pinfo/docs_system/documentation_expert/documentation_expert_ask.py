@@ -37,6 +37,7 @@ from typing import NoReturn
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.common.json_file__common import append_json_line
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_ASK_COMMAND,
@@ -47,7 +48,6 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     DocumentationExpertPaths,
     Runner,
     SystemExpertConfig,
-    append_json_line,
     build_claude_arguments,
     find_latest_corpus_commit,
     fingerprint_expert,
