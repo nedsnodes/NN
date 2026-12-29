@@ -34,6 +34,10 @@ def page(owner: str = "tools_manager", text: str = "Text.", mode: str = "#edit",
     return f"Parent: {link} · Owner: {owner} · Status: #raw · {mode} · #last_edit: 2026-12-20T20:00Z{more}\n\n---\n\n{text}\n"
 
 
+def link_to(title: str, name: str = "", more: str = "/edit") -> str:
+    return f"[{name or title}](https://docs.google.com/document/d/id-{title}{more})"
+
+
 def in_drive(owner: str | None = None, chosen: bool = False, approval: dict[str, Any] | None = None) -> dict[str, Any]:
     """The drive_values of a doc in the folder's list."""
     return {"owner": owner, "owner_is_chosen": chosen, "last_full_review": None, "user_approval": approval}
@@ -268,6 +272,8 @@ def test_without_a_line_the_header_is_the_first_run_of_header_lines(sweep: Sweep
 
 READ_TO_USE = "Read to use: [tools__runbook](https://docs.google.com/document/d/id-tools__runbook/edit)"
 READ_TO_CHANGE = "Read to change: [NN__AA](https://docs.google.com/document/d/id-NN__AA/edit)"
+TO_USE_OR_CHANGE = READ_TO_USE.replace("Read to use:", "To use or change tools, read:")
+TO_CHANGE_ITSELF = READ_TO_CHANGE.replace("Read to change:", "To change how tools itself works (its rules, code or tests), also read:")
 
 
 @pytest.mark.parametrize(
@@ -277,12 +283,22 @@ READ_TO_CHANGE = "Read to change: [NN__AA](https://docs.google.com/document/d/id
         READ_TO_USE,
         READ_TO_CHANGE,
         READ_TO_USE.replace("Read to use:", "**Read to use:**"),
+        TO_USE_OR_CHANGE,
+        TO_USE_OR_CHANGE.replace("tools, read", f"{'long name ' * 6}"[:60] + ", read"),
+        TO_CHANGE_ITSELF,
     ],
 )
 def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep, links: str) -> None:
     parent, fields = page().split("\n")[0].split(" · ", 1)
     sweep.drive.add("a__HLD", f"{parent}\n\n{links}\n\n{fields}\n\nText.\n")
     assert fields_that_differ(sweep.run()[1]) == {}
+
+
+@pytest.mark.parametrize("line", ["To use this, open the page.", TO_USE_OR_CHANGE.replace("tools, read", "x" * 61 + ", read")])
+def test_without_a_line_a_sentence_like_a_line_of_links_ends_the_header(sweep: Sweep, line: str) -> None:
+    parent, fields = page().split("\n")[0].split(" · ", 1)
+    sweep.drive.add("a__HLD", f"{parent}\n\n{line}\n\n{fields}\n\nText.\n")
+    assert "owner" in fields_that_differ(sweep.run()[1])
 
 
 @pytest.mark.parametrize("above, found", [(8, True), (9, False)])
@@ -1092,7 +1108,7 @@ def test_each_kind_of_problem_and_what_is_none(sweep: Sweep, folder: str, values
     assert (problems(output), output["told"]) == ({("b__HLD", kind) for kind in kinds}, len(kinds))
     assert [recipient(message) for message in sweep.messages] == ["pinfo_manager"] * bool(kinds)
     for message in sweep.messages:
-        assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
+        assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message and "--can_wait" in message
         assert "owner_not_live" not in kinds or "old_manager" in message
         commands = [line.partition("nn-gdocs ")[2] for line in message.splitlines() if "nn-gdocs " in line]
         owner_commands = [command for command in commands if command.startswith("doc_owner_set id-b__HLD --owner ")]
@@ -1191,6 +1207,113 @@ def test_a_doc_that_was_never_read_is_not_said_to_lack_a_tag(sweep: Sweep) -> No
     sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
     code, output = sweep.apply()
     assert (code, output["problems"], sweep.messages) == (2, [], [])
+
+
+# --apply: links in the wrong header line (3.3)
+
+
+FOR_CHANGING = ("a__HLD", "tools__deferred", "tools__contract", "tools__test_plan", "tools_risky_cases__list")
+
+
+def links_to(*names: str) -> str:
+    return " · ".join(link_to(name) for name in names)
+
+
+def add_link_targets(drive: Drive) -> None:
+    """The pages that the tests link to, and a roster in which the agents that get messages are live."""
+    drive.texts["agents_roster"] += "| writer_manager | Writing | yes |\n| second_manager | More | yes |\n"
+    for title in (*FOR_CHANGING[1:], "contract_writing__runbook"):
+        drive.add(title, page())
+
+
+def add_owned(drive: Drive, title: str, owner: str, text: str, folder: str = "tools/docs") -> None:
+    drive.add(title, text, folder)
+    drive.drive_values[title] = in_drive(owner, chosen=True)
+
+
+USERS_LINK = f"\n\nRead to use: {links_to('a__HLD')}"
+WRONG_LINK = {"link_for_changing a__HLD"}
+
+
+@pytest.mark.parametrize(
+    "title, more, text, kinds",
+    [
+        ("b__runbook", f"\n\nRelated: {links_to('tools__AA')}", "", {"related_line"}),
+        ("b__runbook", f" · Related: {links_to('tools__AA')}", "", {"related_line"}),
+        ("b__runbook", f"\n\nRead to use: {links_to('tools__AA', *FOR_CHANGING)}", "", {f"link_for_changing {name}" for name in FOR_CHANGING}),
+        ("b__AA", f"\n\n**To use or change tools, read:** {links_to('tools__AA', 'a__HLD')}", "", WRONG_LINK),
+        ("b__runbook", f"{USERS_LINK}\n\nRelated: {links_to('tools__AA')}", "", {"related_line", *WRONG_LINK}),
+        ("b__runbook", f"\n\nRead to use: {links_to('contract_writing__runbook')}\n\nRead to change: {links_to(*FOR_CHANGING)}", "", set()),
+        ("b__runbook", f"\n\nTo change how tools itself works (its rules, code or tests), also read: {links_to(*FOR_CHANGING)}", "", set()),
+        ("b__runbook", "", f"See {links_to('a__HLD')}.\n\nRead to use: {links_to('a__HLD')}\n\nRelated: {links_to('a__HLD')}", set()),
+        ("b__runbook", f"\n\nRead to use: {links_to('elsewhere__HLD')}", "", set()),
+        *((f"b{ending}", USERS_LINK, "", set()) for ending in ("__HLD", "__contract", "__prompt", "__instructions")),
+        ("b__HLD", f"\n\nRelated: {links_to('tools__AA')}", "", {"related_line"}),
+        ("writer_manager__handoff", f"{USERS_LINK}\n\nRelated: {links_to('tools__AA')}", "", set()),
+    ],
+)
+def test_a_link_in_the_wrong_header_line_is_told_to_the_docs_owner(sweep: Sweep, title: str, more: str, text: str, kinds: set[str]) -> None:
+    add_link_targets(sweep.drive)
+    add_owned(sweep.drive, title, "writer_manager", page("writer_manager", more=more, text=text or "Text."))
+    code, output = sweep.apply()
+    assert (code, problems(output), output["told"]) == (0, {(title, kind) for kind in kinds}, len(kinds))
+    assert [recipient(message) for message in sweep.messages] == ["writer_manager"] * bool(kinds)
+    for message in sweep.messages:
+        assert f"[{title}](https://docs.google.com/document/d/id-{title}" in message and "--can_wait" in message
+        assert all(kind.partition(" ")[2] in message for kind in kinds)
+
+
+def test_each_owner_is_told_once_of_its_own_docs_and_again_if_the_message_failed_or_the_link_comes_back(sweep: Sweep) -> None:
+    """Drive's owner of d__runbook isn't in the agents field, so pinfo_manager is told."""
+    add_link_targets(sweep.drive)
+    wrong, right = page(more=USERS_LINK), page()
+    owners = {"b__runbook": "writer_manager", "c__runbook": "writer_manager", "d__runbook": "tools_manager", "e__runbook": "second_manager"}
+    for title, owner in owners.items():
+        add_owned(sweep.drive, title, owner, wrong)
+    all_wrong = {(title, "link_for_changing a__HLD") for title in owners}
+
+    def told() -> dict[str, set[str]]:
+        agents = [recipient(message) for message in sweep.messages]
+        assert len(set(agents)) == len(agents)
+        return {agent: {title for title in owners if f"[{title}](" in message} for agent, message in zip(agents, sweep.messages, strict=True)}
+
+    everyone = {"writer_manager": {"b__runbook", "c__runbook"}, "pinfo_manager": {"d__runbook"}, "second_manager": {"e__runbook"}}
+    code, output = sweep.apply("--dry_run")
+    assert (code, output["changed"], problems(output), output["told"], sweep.messages) == (0, True, all_wrong, 4, [])
+    sweep.message_failures["writer_manager"] = 1
+    code, output = sweep.apply()
+    assert (code, output["output_state"], problems(output), told()) == (2, "error", all_wrong, everyone)
+    reason_with(output, "may not have arrived")
+    sweep.message_failures.clear()
+    code, output = sweep.apply()
+    assert (code, output["told"], told()) == (0, 2, {"writer_manager": everyone["writer_manager"]})
+    output = sweep.apply()[1]
+    assert (output["changed"], problems(output), output["told"], told()) == (False, all_wrong, 0, {})
+    sweep.drive.edit("e__runbook", right)
+    assert (("e__runbook", "link_for_changing a__HLD") in problems(sweep.apply()[1]), told()) == (False, {})
+    sweep.drive.edit("e__runbook", wrong)
+    assert (sweep.apply()[1]["told"], told()) == (1, {"second_manager": {"e__runbook"}})
+
+
+def without_link_problems(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: without_link_problems(part) for key, part in value.items() if key != "link_problems"}
+    return [without_link_problems(part) for part in value] if isinstance(value, list) else value
+
+
+def test_a_doc_whose_record_is_from_before_links_were_checked_is_read_again(sweep: Sweep) -> None:
+    """The text changes without the doc's time, so that only a second reading finds the link."""
+    add_link_targets(sweep.drive)
+    add_owned(sweep.drive, "b__runbook", "writer_manager", page())
+    sweep.apply()
+    sweep.drive.texts["b__runbook"] = page(more=USERS_LINK)
+    assert (sweep.apply()[1]["docs_read"], sweep.messages) == (0, [])
+    records = sweep.state.read_text(encoding="utf-8")
+    assert "link_problems" in records
+    sweep.state.write_text(json.dumps(without_link_problems(json.loads(records))), encoding="utf-8")
+    output = sweep.apply()[1]
+    assert (problems(output), [recipient(message) for message in sweep.messages]) == ({("b__runbook", "link_for_changing a__HLD")}, ["writer_manager"])
+    assert sweep.apply()[1]["docs_read"] == 0
 
 
 # --apply: the state file, and two runs at once
@@ -1344,10 +1467,6 @@ def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> 
 
 
 # --check_new_docs (3.5)
-
-
-def link_to(title: str, name: str = "", more: str = "/edit") -> str:
-    return f"[{name or title}](https://docs.google.com/document/d/id-{title}{more})"
 
 
 ADDRESS = "https://docs.google.com/document/d/id-b__HLD/edit"
@@ -1768,7 +1887,7 @@ def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("links", [READ_TO_USE, READ_TO_CHANGE])
+@pytest.mark.parametrize("links", [READ_TO_USE, READ_TO_CHANGE, TO_USE_OR_CHANGE, TO_CHANGE_ITSELF])
 def test_without_a_line_a_new_docs_parent_below_a_line_of_links_is_found(sweep: Sweep, links: str) -> None:
     sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
     parent, fields = page().split("\n")[0].split(" · ", 1)
