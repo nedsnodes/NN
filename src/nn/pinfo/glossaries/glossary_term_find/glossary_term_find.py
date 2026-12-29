@@ -72,7 +72,7 @@ def main(
         terms = [find_term(term, glossaries) for term in args.terms]
         output: dict[str, Any] = {"output_state": "found" if all(term["entries"] for term in terms) else "not_found", "terms": terms, "warnings": warnings}
     except Exception as error:  # noqa: BLE001
-        output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
+        output = {"output_state": "error", "reasons": [str(error) or type(error).__name__], "warnings": warnings}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 
