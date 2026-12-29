@@ -315,6 +315,7 @@ class DocNameLinker:
         self._load_titles = load_titles
         self._forget_titles = forget_titles  # makes the next load list the folder again; None once that was done
         is_left_alone = doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
+        self._warns_of_stars = not is_left_alone  # they are meant in a file's exact source
         self._links_names = load_titles is not None and not is_left_alone
         self._load_terms = None if is_left_alone or not glossaries else load_terms
         self._glossaries = glossaries
@@ -426,7 +427,7 @@ class DocNameLinker:
         Brackets stay if the replaced text of the doc has them too, as many times, or if they are wholly in code, given what the text lands in.
         All new text that isn't a comment comes through here, so this also warns of ** that agents take for bold. Drive makes real bold of it.
         """
-        may_have_stars = "**" in text and not markdown
+        may_have_stars = "**" in text and not markdown and self._warns_of_stars
         if not may_have_stars and not SHORT_LINK_RE.search(text):
             return text
         code = markdown_code_spans(text) if markdown else _code_spans(text, around)
