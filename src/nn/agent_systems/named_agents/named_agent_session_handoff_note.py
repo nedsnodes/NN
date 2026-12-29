@@ -37,6 +37,7 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
     run_named_agent_start_context_nn_gdocs,
 )
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
+from nn.common.json_file__common import append_json_line
 from nn.common.prompt_file__common import read_prompt_file
 
 RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_resumed__prompt.md")
@@ -54,10 +55,7 @@ NO_DIALOG_STEP = "The user typed nothing in that session, and it left no unread 
 
 
 def add_session_list_line(session_list: Path, event: str, **fields: object) -> None:
-    session_list.parent.mkdir(parents=True, exist_ok=True)
-    line = {"event": event, "at": datetime.now(PACIFIC).isoformat(timespec="seconds"), **fields}
-    with session_list.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(line) + "\n")
+    append_json_line(session_list, {"event": event, "at": datetime.now(PACIFIC).isoformat(timespec="seconds"), **fields})
 
 
 def find_last_session_transcript(session_list: Path, claude_projects_folder: Path) -> Path | None:

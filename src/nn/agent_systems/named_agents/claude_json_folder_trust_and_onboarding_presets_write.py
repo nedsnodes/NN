@@ -18,14 +18,12 @@ JSON object is never overwritten: replacing it would sign the machine out.
 from __future__ import annotations
 
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
+from nn.common.atomic_file_write__common import write_file_atomically
+
 THEME_SET_WHEN_NONE_IS_SET = "light"
-CLAUDE_JSON_TEMPORARY_FILE_PREFIX = ".claude.json."
-CLAUDE_JSON_TEMPORARY_FILE_SUFFIX = ".named-agent-start-writing"
 
 
 class ClaudeJsonNotAJsonObjectError(ValueError):
@@ -51,25 +49,12 @@ def replace_claude_json_settings(claude_json: Path, settings: dict) -> None:
     """Replace claude_json atomically, keeping its file mode (0600 for a new file).
 
     Running Claude Code sessions write this file too, so it is replaced, never
-    truncated: a reader sees the whole old file or the whole new one. The
-    temporary file sits in the same folder because os.replace is atomic only
-    within one filesystem. A session's write between our read and this replace
-    is lost; that window is milliseconds at launch time.
+    truncated: a reader sees the whole old file or the whole new one. A session's
+    write between our read and this replace is lost; that window is milliseconds
+    at launch time.
     """
     mode = claude_json.stat().st_mode & 0o777 if claude_json.exists() else 0o600
-    handle, temporary = tempfile.mkstemp(
-        dir=claude_json.parent,
-        prefix=CLAUDE_JSON_TEMPORARY_FILE_PREFIX,
-        suffix=CLAUDE_JSON_TEMPORARY_FILE_SUFFIX,
-    )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as temporary_file:
-            json.dump(settings, temporary_file, indent=2)
-        os.chmod(temporary, mode)
-        os.replace(temporary, claude_json)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    write_file_atomically(claude_json, json.dumps(settings, indent=2), mode)
 
 
 def write_claude_json_folder_trust_and_onboarding_presets(claude_json: Path, folder: Path, *, dry_run: bool = False) -> bool:
