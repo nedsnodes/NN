@@ -19,7 +19,7 @@ itself with
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
 
-and --effort=high for a coder or test_coder. Unless claude_ai_plugins_agents in nn-agents.json names the agent, --settings also turns off
+and --effort=high for a coder, a test_coder or nn-leader. Unless claude_ai_plugins_agents in nn-agents.json names the agent, --settings also turns off
 the plugins and skills that the user's claude.ai account syncs to Claude Code, because they fill about 6,000 tokens at every start.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
