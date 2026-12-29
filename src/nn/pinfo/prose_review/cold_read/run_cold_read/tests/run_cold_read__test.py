@@ -537,10 +537,14 @@ LISTED = [[finding("Kappa lambda")], [finding("nowhere")], [finding("Kappa lambd
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "codex"], "codex")])
-def test_next_gives_the_command_that_applies_a_google_docs_doc_change_list(tool, argv, account, findings):
+def test_next_gives_the_commands_that_count_the_words_of_a_google_docs_doc_change_list_and_apply_it(tool, argv, account, findings):
     code, result = tool.doc(*argv, records={"sentence_restater": answered(*findings)})
-    (command,) = re.findall(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["next"])
-    words = shlex.split(command)
+    (count,) = re.finditer(r"nn\.pinfo\.prose_review\.doc_change_list_words_count ([^`\n]*)", result["next"])
+    (apply,) = re.finditer(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["next"])
+    words = shlex.split(count[1])
+    options = {words[place]: words[place + 1] for place in (words.index("--doc"), words.index("--account"))}
+    assert options == {"--doc": "DOC9", "--account": account} and str(tool.out) in words and len(words) == 5 and count.start() < apply.start()
+    words = shlex.split(apply[0])
     assert code == 1 and words[1:5] == ["--account", account, "doc_change_list_apply", "DOC9"]
     assert words[5:] == ["--changes", str(tool.out)]
 
@@ -550,7 +554,7 @@ def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exporte
     code, result = tool.file(records={"sentence_restater": answered(*findings)})
     assert code == 1 and str(tool.tmp_path / "doc.md") in result["next"]
     assert "yourself" in result["next"] and re.search(r"exported from a Google Doc.*change that doc", result["next"])
-    assert "doc_change_list_apply" not in result["next"]
+    assert "doc_change_list_apply" not in result["next"] and "doc_change_list_words_count" not in result["next"]
 
 
 @pytest.mark.parametrize("findings", LISTED)
