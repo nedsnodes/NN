@@ -1,0 +1,9 @@
+[Unit]
+Description=Every minute, look for named agents that lost Remote Control or that the usage limit stopped
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

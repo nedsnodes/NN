@@ -30,9 +30,9 @@ their message again.
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
 there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. The send then goes
 ahead unchanged, and the hook tells the sender the session's bridge: address, for the case that SendMessage refuses the
-name: Claude Code's Remote Control list can still hold an ended session of the same name. The hook doesn't change `to`
-there, because nn-leader doesn't run in bypassPermissions mode. If ssh fails, the send goes ahead, and SendMessage says
-itself whether NAME can be reached.
+name: Claude Code's Remote Control list can still hold an ended session of the same name, or show NAME under another title
+after it was connected again. The hook doesn't change `to` there, because nn-leader doesn't run in bypassPermissions mode.
+If ssh fails, the send goes ahead, and SendMessage says itself whether NAME can be reached.
 
 --wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1) or
 "error" (exit 2), with reasons. With --over-remote-control, can_receive also has bridge_session_id. The hook always exits 0.
@@ -216,6 +216,11 @@ def wake_named_agent(
         return WakeResult(
             refusal=f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
         )
+    if over_remote_control and find_live_session(name, paths.sessions):
+        return WakeResult(
+            refusal=f"{name} runs, but isn't on Remote Control, so no message from the Mac can reach it. The program named_agents_reconnect_and_continue "
+            f"connects it again within a few minutes, once {name} is idle. Send again later."
+        )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
         f"Send again once; if that fails too, tell agent_systems_manager, and look at it on ned-box with: tmux capture-pane -p -t ={name}:"
@@ -253,7 +258,7 @@ def decide_send_from_mac(name: str, sender: str, destination: str, run: Runner) 
         return None
     if not session_id:
         return None
-    return {"additionalContext": f"If SendMessage refuses the name {name} because several agents have it, send to {BRIDGE_PREFIX}{session_id} instead."}
+    return {"additionalContext": f"If SendMessage refuses the name {name}, send to {BRIDGE_PREFIX}{session_id} instead."}
 
 
 def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Runner) -> dict:

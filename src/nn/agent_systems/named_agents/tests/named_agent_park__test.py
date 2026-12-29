@@ -16,8 +16,9 @@ from nn.agent_systems.named_agents.named_agent_park import (
     report_named_agent_park_helper_failure,
     run_named_agent_park_helper,
 )
-from nn.agent_systems.named_agents.named_agent_session_dialog import LAUNCH_PROVENANCE_PROMPT_FILE
 from nn.agent_systems.named_agents.named_agent_start import main as start_main
+from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
+from nn.agent_systems.tests.claude_terminals__common import api_error
 
 # --- The promises in section 3 of agent_systems__contract, through the functions that it names.
 
@@ -727,6 +728,24 @@ def test_a_background_command_that_ran_when_the_parking_turn_ended_counts_as_qui
     assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), 33 if new_turn else 5, 60)
 
 
+# --- a session that the usage limit stopped
+
+
+def stop_at_the_limit_until_210(box, *before):
+    """The parking turn ends at the limit. Three quiet waits of 60 seconds later, the agent goes on, in a turn that ends in the ordinary way."""
+    stopped = [*before, api_error(), subagent_reported(0)]
+    write_entries(box, *stopped)
+    busy(box, 0, 5)
+    busy(box, 200, 210)
+    box.at(205, lambda: write_entries(box, *stopped, program_wrote(-195 / 60), WITH_ROOM))
+
+
+def test_a_session_that_the_usage_limit_stopped_stays_open_until_it_has_gone_on(ready, helper):
+    stop_at_the_limit_until_210(ready)
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), 210, 60)
+    assert len(ready.renames) == 1
+
+
 # --- how long the quiet wait is
 
 
@@ -748,7 +767,7 @@ def agent_wrote(minutes_ago):
 
 def program_wrote(minutes_ago):
     """named_agent_start's prompt, which Claude Code records like a message from the user."""
-    return entry(minutes_ago, f"You had parked.\n\n{LAUNCH_PROVENANCE_PROMPT_FILE.read_text()}", {"kind": "human"})
+    return entry(minutes_ago, f"You had parked.\n\n{NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE.read_text()}", {"kind": "human"})
 
 
 def subagent_reported(minutes_ago):
@@ -1499,6 +1518,13 @@ def test_a_new_turn_in_the_last_20_seconds_gives_an_automatic_park_its_name_and_
     code = automatic()
     assert_parked_by_itself(ready, code, ends[0])
     assert [name for _, name in ready.renames] == ["park", "automatic-park", "park"]
+
+
+@A_CODER
+def test_an_automatic_park_leaves_a_session_that_the_usage_limit_stopped_open_until_it_has_gone_on(ready, automatic):
+    stop_at_the_limit_until_210(ready, WITH_ROOM)
+    assert_parked_by_itself(ready, automatic(), 210)
+    assert len(ready.renames) == 1
 
 
 @A_CODER
