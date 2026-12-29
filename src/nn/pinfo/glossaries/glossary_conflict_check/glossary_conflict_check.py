@@ -11,7 +11,9 @@ A mini-agent reads all entries at once and lists the pairs that conflict:
 Without --file it reads NN_glossary from its Google Doc, as if every pending suggestion were accepted. With --file it reads
 the files instead, all together, one glossary in each. --term compares only that term, with all others: use it for a term
 that you add or change. The findings are advice: read both entries before you change one. A run takes about a minute and
-costs about $0.20 at list prices. own_terms counts the terms of each section, without #tags, $states and file subtypes.
+costs about $0.20 at list prices. The output is one JSON object. Its
+conflicts have a verdict, the two entries with their names, place (glossary and section) and meaning, what_goes_wrong and
+fix. own_terms counts the terms of each section, without #tags, $states and file subtypes.
 """
 
 from __future__ import annotations
