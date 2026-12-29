@@ -11,7 +11,7 @@ A mini-agent reads all entries at once and lists the pairs that conflict:
 Without --file it reads NN_glossary from its Google Doc, as if every pending suggestion were accepted. With --file it reads
 the files instead, all together, one glossary in each. --term compares only that term, with all others: use it for a term
 that you add or change. The findings are advice: read both entries before you change one. A run takes about a minute and
-costs about $0.20 at list prices.
+costs about $0.20 at list prices. own_terms counts the terms of each section, without #tags, $states and file subtypes.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,6 +121,11 @@ def find_conflicts(
     return None, cost, failure
 
 
+def count_own_terms(entries: Sequence[GlossaryEntry]) -> dict[str, int]:
+    """For each section, how many terms it has that are no #tag, $state or file subtype: from 10, a subsystem gets a glossary of its own (glossaries__AA)."""
+    return dict(Counter(entry.place for entry in entries if not entry.names[0].startswith(("#", "$", "__"))))
+
+
 def show_conflict(conflict: Conflict) -> dict[str, Any]:
     entries = [{"names": list(entry.names), "place": entry.place, "meaning": entry.meaning} for entry in conflict.pair]
     return {"verdict": conflict.verdict, "entries": entries, "what_goes_wrong": conflict.what_goes_wrong, "fix": conflict.fix}
@@ -145,9 +151,9 @@ def _run(args: argparse.Namespace, *, home: Path, runner: Callable[..., subproce
         raise ConflictCheckError(f"no row of a term in {', '.join(empty)}. A row is a line such as | TERM | MEANING |.")
     only = find_entries(args.term, entries) if args.term else None
     if args.dry_run:
-        return {"output_state": "planned", "entries": len(entries), "dry_run": True, "warnings": warnings}
+        return {"output_state": "planned", "entries": len(entries), "own_terms": count_own_terms(entries), "dry_run": True, "warnings": warnings}
     conflicts, cost, failure = find_conflicts(entries, only, read_mini_agent_setup(SETUP_FILE), home, job_runner)
-    result = {"entries": len(entries), "cost_usd": round(cost, 4), "warnings": warnings}
+    result = {"entries": len(entries), "own_terms": count_own_terms(entries), "cost_usd": round(cost, 4), "warnings": warnings}
     if conflicts is None:
         reason = f"the mini-agent gave no usable answer in {TRIES} tries: {failure}. Run the same command again once. If it fails the same way, tell glossaries_manager."
         return {"output_state": "error", **result, "reasons": [reason]}
