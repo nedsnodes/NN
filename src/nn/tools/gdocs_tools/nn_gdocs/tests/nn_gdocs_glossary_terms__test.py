@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 GLOSSARY_ID = "GlossaryForTests_0123456789-abcdefghijklmno"
+SECOND_ID, THIRD_ID = "SecondGlossary_0123456789-abcdefghijklmno", "ThirdGlossary_0123456789-abcdefghijklmno"
 TERMS = ["tester", "test plan", "test plan row", "NN Glossary", "uv run", "#edit", "read_it", "work"]
 TITLES = {"IdContract_0123456789-abcdefghijklmnopqrstuv": "tools__contract", "IdGlossary_0123456789-abcdefghijklmnopqrstuv": "NN Glossary"}
 LINKS = {title: f"[{title}](https://docs.google.com/document/d/{doc_id}/edit)" for doc_id, title in TITLES.items()}
@@ -104,8 +105,8 @@ def _keep(path: str, *, age: timedelta = timedelta(minutes=10), **content) -> Pa
     return kept
 
 
-def keep_terms(terms, **options) -> Path:
-    return _keep(f"glossary-terms/{GLOSSARY_ID}.json", terms=terms, **options)
+def keep_terms(terms, *, glossary_id: str = GLOSSARY_ID, **options) -> Path:
+    return _keep(f"glossary-terms/{glossary_id}.json", terms=terms, **options)
 
 
 @pytest.fixture
@@ -125,7 +126,11 @@ def terms(folder) -> None:
 @pytest.fixture
 def glossary(google, folder):
     """The same, with no kept list of terms, but a glossary doc that has the terms tester and test plan."""
-    return google.add(google.text("Words.\n"), google.table(["Term", "Meaning"], ["tester, test plan", "x"]), google.text("End.\n"), doc_id=GLOSSARY_ID)
+    return add_glossary(google, GLOSSARY_ID, "tester, test plan")
+
+
+def add_glossary(google, glossary_id: str, terms: str):
+    return google.add(google.text("Words.\n"), google.table(["Term", "Meaning"], [terms, "x"]), google.text("End.\n"), doc_id=glossary_id)
 
 
 @pytest.fixture
@@ -363,10 +368,10 @@ def test_a_term_in_the_header_lines_on_what_to_read_of_a_new_text_stays_plain(go
 ELSEWHERE = "Other_0123456789-abcdefghijklmnopqrstuvwxyz"
 
 
-def _append_to_both(google, run_mcp_tool) -> str:
-    """Append a term to the doc and to one elsewhere, and give the doc as shown."""
+def _append_to_both(google, run_mcp_tool, text: str = " tester") -> str:
+    """Append the text to the doc and to one elsewhere, and give both as shown."""
     doc, other = google.docs[google.doc_id], google.add(google.text("Text.\n"), doc_id=ELSEWHERE, title="Elsewhere")
-    changes = [{"op": "append", "text": " tester"}, {"op": "append", "doc": ELSEWHERE, "text": " tester"}]
+    changes = [{"op": "append", "text": text}, {"op": "append", "doc": ELSEWHERE, "text": text}]
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     assert out.get("output_state") == "applied" and all(result["warnings"] == [] for result in out["docs"]), out
     return shown(doc) + shown(other)
@@ -378,9 +383,10 @@ def test_no_terms_are_colored_in_a_doc_with_such_a_title(google, terms, run_mcp_
 
 
 def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) -> None:
-    configure(glossary_id=GLOSSARY_ID, website_docs=["another", google.doc_id])
+    configure(glossary_id=GLOSSARY_ID, more_glossary_ids=[SECOND_ID], website_docs=["another", google.doc_id])
+    keep_terms(["painter"], glossary_id=SECOND_ID)
     google.add(google.text("Text.\n"))
-    assert _append_to_both(google, run_mcp_tool) == "Text. tester\nText. {tester}\n"
+    assert _append_to_both(google, run_mcp_tool, " tester, painter") == "Text. tester, painter\nText. {tester}, {painter}\n"
 
 
 def test_a_damaged_list_of_website_docs_stops_all_color(google, terms, run_mcp_tool) -> None:
@@ -550,13 +556,36 @@ def test_the_terms_are_in_the_first_columns_of_the_first_tabs_tables(google, fol
     assert shown(doc) == "Text. {one} {two words} {three} second Head Mean outside between {kept} gone {added} later\n" and out["warnings"] == []
 
 
-def test_the_glossary_is_read_once_and_then_kept(google, glossary, run_ok) -> None:
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({"glossary_id": GLOSSARY_ID, "more_glossary_ids": [SECOND_ID, THIRD_ID]}, "{tester}, {painter}, {sculptor}, {tester desk}"),
+        ({"glossary_id": GLOSSARY_ID, "more_glossary_ids": SECOND_ID}, "{tester}, painter, sculptor, {tester} desk"),
+        ({"glossary_id": GLOSSARY_ID, "more_glossary_ids": [SECOND_ID, 1]}, "{tester}, painter, sculptor, {tester} desk"),
+        ({"more_glossary_ids": [SECOND_ID]}, "tester, {painter}, sculptor, {tester desk}"),
+        ({"glossary_id": 1, "more_glossary_ids": [SECOND_ID]}, "tester, {painter}, sculptor, {tester desk}"),
+    ],
+    ids=["three", "more_is_no_list", "more_has_a_number", "only_more", "glossary_id_is_a_number"],
+)
+def test_the_terms_of_every_glossary_in_the_settings_become_green(google, glossary, run_ok, settings, expected) -> None:
+    add_glossary(google, SECOND_ID, "painter, tester desk")
+    add_glossary(google, THIRD_ID, "sculptor")
+    configure(**settings)
     doc = google.add(google.text("Text.\n"))
-    run_ok("edit-append", "--text", " tester")
-    reads = google.docs_read.count(GLOSSARY_ID)
-    assert reads > 0
-    run_ok("edit-append", "--text", ", test plan")
-    assert google.docs_read.count(GLOSSARY_ID) == reads and shown(doc) == "Text. {tester}, {test plan}\n"
+    out = run_ok("edit-append", "--text", " tester, painter, sculptor, tester desk")
+    assert shown(doc) == f"Text. {expected}\n" and out["warnings"] == [], out
+
+
+def test_the_glossary_is_read_once_and_then_kept(google, glossary, run_ok) -> None:
+    add_glossary(google, SECOND_ID, "painter")
+    configure(glossary_id=GLOSSARY_ID, more_glossary_ids=[SECOND_ID])
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", " tester, painter")
+    reads = [google.docs_read.count(glossary_id) for glossary_id in (GLOSSARY_ID, SECOND_ID)]
+    assert all(reads)
+    run_ok("edit-append", "--text", ", test plan, painter")
+    assert [google.docs_read.count(glossary_id) for glossary_id in (GLOSSARY_ID, SECOND_ID)] == reads
+    assert shown(doc) == "Text. {tester}, {painter}, {test plan}, {painter}\n"
 
 
 def test_a_kept_list_that_cannot_be_used_is_ignored_and_written_again(google, glossary, run_ok) -> None:
@@ -569,11 +598,20 @@ def test_a_kept_list_that_cannot_be_used_is_ignored_and_written_again(google, gl
     assert google.docs_read.count(GLOSSARY_ID) == reads and shown(doc) == "Text. runner, {tester}, {tester}\n"
 
 
-def test_without_a_readable_glossary_the_text_goes_in_plain_with_a_warning(google, glossary, run_ok) -> None:
+@pytest.mark.parametrize(
+    ("more", "failing", "expected"),
+    [([], GLOSSARY_ID, "tester, painter"), ([SECOND_ID], GLOSSARY_ID, "tester, {painter}"), ([SECOND_ID], SECOND_ID, "{tester}, painter")],
+    ids=["the_only_one", "the_first_of_two", "the_second_of_two"],
+)
+def test_without_a_readable_glossary_the_text_goes_in_plain_with_a_warning(google, glossary, run_ok, more, failing, expected) -> None:
+    add_glossary(google, SECOND_ID, "painter")
+    configure(glossary_id=GLOSSARY_ID, more_glossary_ids=more)
     doc = google.add(google.text("Text.\n"))
-    google.doc_failures[GLOSSARY_ID] = 403
-    out = run_ok("edit-append", "--text", " tester of tools__contract")
-    assert shown(doc) == f"Text. tester of {LINKS['tools__contract']}\n" and out["changed"] is True and out["warnings"], out
+    google.doc_failures[failing] = 403
+    out = run_ok("edit-append", "--text", " tester, painter of tools__contract")
+    assert shown(doc) == f"Text. {expected} of {LINKS['tools__contract']}\n" and out["changed"] is True, out
+    warnings = "\n".join(out["warnings"])
+    assert [glossary_id for glossary_id in (GLOSSARY_ID, SECOND_ID) if glossary_id in warnings] == [failing], out
     google.doc_failures.clear()
     assert run_ok("edit-append", "--text", " tester")["warnings"] == [] and shown(doc).endswith(" {tester}\n")
 
