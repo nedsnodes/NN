@@ -2,7 +2,7 @@ Owner: tools_manager
 
 Parent: [tools\_\_AA](./tools__AA.md)
 
-Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) · [agent\_instructions\_\_AA](../agent_systems/agent_instructions/agent_instructions__AA.md)
+Read to use: [tools\_\_list](./tools__list.md) · [agent\_instructions\_\_AA](../agent_systems/agent_instructions/agent_instructions__AA.md)
 
 ---
 
