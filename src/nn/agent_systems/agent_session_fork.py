@@ -144,11 +144,11 @@ def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path | None
         if message_id in source_ids or model == "<synthetic>":  # Claude Code's placeholder messages make no model call
             continue
         usage["requests"] += 1
-        for spent in [response_usage, *(extra for _, extra in list_extra_requests(model, response_usage))]:
+        for request_model, spent in [(model, response_usage), *list_extra_requests(model, response_usage)]:
             for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
                 usage[key] += int(spent.get(key) or 0)
-        if price_turn(model, {"output_tokens": 1_000_000}) == 0:
-            unpriced.add(str(model))
+            if price_turn(request_model, {"output_tokens": 1_000_000}) == 0:
+                unpriced.add(str(request_model))
         usage["cost_usd"] += price_turn(model, response_usage)
     usage["cost_usd"] = round(usage["cost_usd"], 4)
     warnings = [f"no price known for model {model}; its responses count as $0 in fork_own_usage.cost_usd" for model in sorted(unpriced)]
