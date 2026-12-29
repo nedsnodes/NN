@@ -5,6 +5,7 @@ import fcntl
 import itertools
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -493,6 +494,12 @@ def test_after_a_merge_call_that_failed_no_later_pr_is_merged(state, wait, error
     result = merge(gh)
     assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
     assert gh.merge_calls == [7, 8, 9] and gh.merged == [7, 8]
+    [line] = read_log(state)
+    if error is REFUSED:
+        [reason] = line["group_reasons"]
+        assert re.search(r"\b9\b", reason) and str(error) in reason
+    else:
+        assert line["group_reasons"] == []
     assert read_note(state, 8)["state"] == "merged"
     if error is REFUSED:
         assert_still_waits(state, 9, 10)
