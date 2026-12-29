@@ -127,16 +127,17 @@ class World:
         if words[0] != "check_cold_read":
             self.refused.append(words)
             return 2, {"output_state": "error", "reasons": ["not for this job"]}
-        answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "words_changed": None, "read_at": None, "reasons": []}
+        answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "words_changed": None, "words_unread": None, "read_at": None, "reasons": []}
         answer["fingerprint"] = fingerprint(text) if self.gives_fingerprint else None
         if name in self.exempt_docs:
             return 0, {"output_state": "exempt", **answer}
         if not (self.snapshots / f"ID-{name}.json").exists():
             return 1, {"output_state": "never", **answer}
         snapshot = self.read_snapshot(name)
-        changed = words_changed(snapshot["text"], text)
-        answer |= {"read_at": snapshot["read_at"], "words_changed": min(changed, 31)}
-        return int(changed > 30), {"output_state": "changed" if changed > 30 else "current", **answer}
+        changed, unread = (words_changed(snapshot.get(field, snapshot["text"]), text) for field in ("text", "quick_read_text"))
+        state = "changed" if changed > 100 else "changed_a_little" if unread > 10 else "current"
+        answer |= {"read_at": snapshot["read_at"], "words_changed": min(changed, 101), "words_unread": min(unread, 11)}  # as the real one counts
+        return int(state != "current"), {"output_state": state, **answer}
 
     def _listed(self, name: str, drive_values: bool) -> dict:
         file = {"id": f"ID-{name}", "name": name, "folder": self.folders.get(name, "tools"), "mimeType": "application/vnd.google-apps.document"}
@@ -216,10 +217,10 @@ def comment(quote: str, *problems: str, start: str = "Cold read: ") -> dict:
 
 
 def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_worth_a_look(world):
-    world.add_doc("a__notes", 40)
-    world.add_doc("b__notes", 80)
-    world.add_doc("current__notes", 20)
-    world.add_doc("tools__AA", 80)  # in changed_docs_cold_read_left_out.json
+    world.add_doc("a__notes", 120)
+    world.add_doc("b__notes", 160)
+    world.add_doc("current__notes", 88)
+    world.add_doc("tools__AA", 160)  # in changed_docs_cold_read_left_out.json
     world.findings["a__notes"] = (
         [
             comment("New line a__notes 1", "Who does this?", 'Bad name: "line".', "Why?"),
@@ -262,7 +263,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 
 def test_a_run_reads_the_ten_docs_that_changed_most(world):
     for number in range(12):
-        world.add_doc(f"doc_{number}__notes", 40 + 4 * number)
+        world.add_doc(f"doc_{number}__notes", 120 + 4 * number)
     (world.snapshots / "ID-doc_11__notes.json").unlink()  # it never had a read
     world.command("run")
     world.run_next_day()
@@ -270,7 +271,7 @@ def test_a_run_reads_the_ten_docs_that_changed_most(world):
 
 
 def test_a_doc_that_its_owner_had_read_in_between_waits_another_day(world):
-    world.add_doc("a__notes", 40)
+    world.add_doc("a__notes", 120)
     world.command("run")
     world.save_snapshot("a__notes", world.now.isoformat(), OLD_LINE)
     world.run_next_day()
@@ -280,11 +281,11 @@ def test_a_doc_that_its_owner_had_read_in_between_waits_another_day(world):
 
 
 def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
-    world.add_doc("a__notes", 40)
+    world.add_doc("a__notes", 120)
     world.findings["a__notes"] = ([comment("New line a__notes 1", "Who does this?"), comment("New line a__notes 2", "When?")], [])
     world.command("run")
     world.run_next_day()
-    world.texts["a__notes"] += "\nfix" * 50
+    world.texts["a__notes"] += "\nfix" * 150
     world.run_next_day()
     world.run_next_day()
     assert world.reads == []  # its owner hasn't recorded anything yet
@@ -294,7 +295,7 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
 
     text_after_fixes = world.texts["a__notes"]
     assert world.read_snapshot("a__notes")["text"] == text_after_fixes
-    world.texts["a__notes"] += "\nlater" * 50
+    world.texts["a__notes"] += "\nlater" * 150
     assert world.command("record_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")[0] == 0
     assert world.read_snapshot("a__notes")["text"] == text_after_fixes
     code, report = world.command("taken_report")
@@ -302,7 +303,7 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
 
 
 def test_a_warning_without_a_failed_reader_is_no_failure(world):
-    world.add_doc("a__notes", 40)
+    world.add_doc("a__notes", 120)
     world.cold_read_warnings = ["the live glossary couldn't be read."]
     world.command("run")
     code, output = world.run_next_day()
@@ -311,13 +312,13 @@ def test_a_warning_without_a_failed_reader_is_no_failure(world):
 
 def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_the_report_keeps_it_apart(world):
     for name in ("a__notes", "b__notes"):
-        world.add_doc(name, 40)
+        world.add_doc(name, 120)
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
     world.owners["b__notes"] = "docs_manager"
     world.command("run")
     del world.texts["b__notes"]
     world.run_next_day()
-    world.add_doc("b__notes", 40)
+    world.add_doc("b__notes", 120)
     world.readers, world.failed_readers, world.cold_read_warnings = (
         ["sentence_restater"],
         ["defect_hunt"],
@@ -335,7 +336,7 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
 
 
 def test_record_taken_leaves_a_newer_read_alone(world):
-    world.add_doc("a__notes", 40)
+    world.add_doc("a__notes", 120)
     world.findings["a__notes"] = ([comment("New line a__notes 1", "Who does this?")], [])
     world.command("run")
     world.run_next_day()
@@ -345,25 +346,25 @@ def test_record_taken_leaves_a_newer_read_alone(world):
 
 
 def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
-    world.add_doc("a__notes", 40)
-    world.add_doc("b__notes", 40)
+    world.add_doc("a__notes", 120)
+    world.add_doc("b__notes", 120)
     for name in ("a__notes", "b__notes"):
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
     world.owners["b__notes"] = "docs_manager"
     world.failing, world.send_problem = {("a__notes", "fast"): ["defect_hunt", "sentence_restater"]}, "no session"
     world.command("run")
-    world.add_doc("c__HLD", 48, full_read_text=OLD_LINE)
+    world.add_doc("c__HLD", 148, full_read_text=OLD_LINE)
     code, output = world.run_next_day()
     assert code == 2 and len(output["reasons"]) == 2
 
     world.failing, world.send_problem = {}, None
     world.now += timedelta(days=1)
     world.reads, world.notices = [], []
-    world.add_doc("d__HLD", 40, full_read_text=OLD_LINE)  # the dry run is the first to see it
+    world.add_doc("d__HLD", 120, full_read_text=OLD_LINE)  # the dry run is the first to see it
     files_before = {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()}
     code, plan = world.command("run", "--dry_run")
     assert code == 1 and plan["to_send"] == ["b__notes"]
-    assert sorted((doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]) == [("a__notes", "fast", 40), ("c__HLD", "full", 48)]
+    assert sorted((doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]) == [("a__notes", "fast", 120), ("c__HLD", "full", 148)]
     assert world.reads == world.notices == []
     assert {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
 
@@ -377,8 +378,8 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
 
 # Full reads
 
-PRESENT = f"{OLD_LINE}\n{lines('new', 40)}"
-NEARLY = f"{OLD_LINE}\n{lines('new', 28)}"  # 12 words less
+PRESENT = f"{OLD_LINE}\n{lines('new', 120)}"
+NEARLY = f"{OLD_LINE}\n{lines('new', 28)}"  # 92 words less
 OTHER = "Another text."
 
 
@@ -412,15 +413,15 @@ def test_which_read_a_settled_doc_gets(world, title: str, snapshot: dict[str, An
     assert world.run_next_day()[0] == 0 and world.reads == ([(title, read)] if read else [])
 
 
-def test_a_doc_has_settled_once_it_has_kept_its_text_for_a_day_but_for_30_words(world):
+def test_a_doc_has_settled_once_it_has_kept_its_text_for_a_day_but_for_100_words(world):
     world.add_doc("busy__HLD", 0, full_read_text=OLD_LINE)
-    world.add_doc("calm__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("calm__HLD", 120, full_read_text=OLD_LINE)
     reads = []
     for day in range(4):
         if day < 3:
-            world.texts["busy__HLD"] += f"\n{lines(f'day_{day}', 40)}"
+            world.texts["busy__HLD"] += f"\n{lines(f'day_{day}', 120)}"
         if day == 1:
-            world.texts["calm__HLD"] += f"\n{lines('more', 12)}"
+            world.texts["calm__HLD"] += f"\n{lines('more', 88)}"
         assert world.run_next_day()[0] == 0
         reads.append(sorted(world.reads))
     assert reads == [[], [("busy__HLD", "fast"), ("calm__HLD", "full")], [], [("busy__HLD", "full")]]
@@ -430,14 +431,14 @@ def add_docs_due_for_both(world: World, count: int) -> list[str]:
     """The later a doc, the more often agents read it, and the fewer of its words have changed."""
     names = [f"both_{number:02}__HLD" for number in range(count)]
     for number, name in enumerate(names):
-        world.add_doc(name, 40 + 4 * (count - number), full_read_text=OLD_LINE)
+        world.add_doc(name, 120 + 4 * (count - number), full_read_text=OLD_LINE)
     world.save_uses({name: number for number, name in enumerate(names)})
     return names
 
 
 def add_doc_due_for_full_only(world: World) -> str:
     """More of its words have changed than of the docs above."""
-    world.texts["only_full__HLD"] = text = f"{OLD_LINE}\n{lines('only_full', 200)}"
+    world.texts["only_full__HLD"] = text = f"{OLD_LINE}\n{lines('only_full', 300)}"
     world.save_snapshot("only_full__HLD", FIRST_READ, text, full_read_text=OLD_LINE)
     return "only_full__HLD"
 
@@ -467,7 +468,7 @@ def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
     names = add_docs_due_for_both(world, FULL_LIMIT)
     notes = [f"some_{number:02}__notes" for number in range(FAST_LIMIT + 1)]
     for number, name in enumerate(notes):
-        world.add_doc(name, 40 + 4 * number)
+        world.add_doc(name, 120 + 4 * number)
     world.command("run")
     world.run_next_day()
     assert world.docs_read("full") == names and world.docs_read("fast") == notes[1:]
@@ -495,7 +496,7 @@ def test_after_a_full_read_without_any_defect_hunt_the_run_starts_no_other(world
 
 
 def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
-    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("a__HLD", 120, full_read_text=OLD_LINE)
     world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
     world.failed_readers, world.cold_read_warnings = ["defect_hunt_2"], ["the defect_hunt_2 reader failed (error): no credits."]
     world.command("run")
@@ -509,14 +510,14 @@ def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
 
 
 def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_read(world):
-    middle = f"{OLD_LINE}\n{lines('middle', 40)}"
+    middle = f"{OLD_LINE}\n{lines('middle', 120)}"
     for name, more in (("a__HLD", {"full_read_text": OLD_LINE}), ("b__HLD", {})):
         world.save_snapshot(name, FIRST_READ, middle, **more)
-        world.texts[name] = f"{middle}\n{lines('last', 8)}"
-    world.add_doc("c__notes", 40)
-    world.add_doc("leaders__notes", 40)
-    world.add_doc("strangers__notes", 40)
-    world.add_doc("nobodys__notes", 40)
+        world.texts[name] = f"{middle}\n{lines('last', 120)}"
+    world.add_doc("c__notes", 120)
+    world.add_doc("leaders__notes", 120)
+    world.add_doc("strangers__notes", 120)
+    world.add_doc("nobodys__notes", 120)
     world.owners |= {"leaders__notes": "nn-leader", "strangers__notes": "gone_manager", "nobodys__notes": None}
     for name in ("a__HLD", "b__HLD"):
         world.findings[name] = ([comment(OLD_LINE, "Old?"), comment("New line middle 1.", "Middle?"), comment("New line last 1.", "Last?")], [])
@@ -540,7 +541,7 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
 
 def make_a_full_read(world: World) -> None:
     """The job makes a full read of a__HLD, with one finding."""
-    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("a__HLD", 120, full_read_text=OLD_LINE)
     world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
     world.command("run")
     assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "full")] and world.drive == {}
@@ -563,10 +564,10 @@ def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
 
 
 def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_taken(world):
-    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("a__HLD", 120, full_read_text=OLD_LINE)
     world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
     world.command("run")
-    world.texts["a__HLD"] += f"\n{lines('more', 40)}"  # so it hasn't settled
+    world.texts["a__HLD"] += f"\n{lines('more', 120)}"  # so it hasn't settled
     assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "fast")]
     for _ in range(2):
         assert world.run_next_day()[0] == 0 and world.reads == []
@@ -577,7 +578,7 @@ def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_taken(wor
 
 def test_after_a_full_read_with_findings_every_read_waits_for_record_taken(fully_read):
     world = fully_read
-    world.texts["a__HLD"] += f"\n{lines('more', 48)}"
+    world.texts["a__HLD"] += f"\n{lines('more', 148)}"
     for _ in range(2):
         assert world.run_next_day()[0] == 0 and world.reads == []
     assert record_taken(world, "a__HLD", 1) == 0
@@ -586,7 +587,7 @@ def test_after_a_full_read_with_findings_every_read_waits_for_record_taken(fully
 
 
 def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
-    world.add_doc("a__HLD", 20)
+    world.add_doc("a__HLD", 88)
     world.save_snapshot("a__HLD", FIRST_READ, OLD_LINE, readers=FULL, full_read_text=OLD_LINE)
     world.save_drive("a__HLD", FIRST_READ, OLD_LINE)
     world.command("run")
@@ -598,7 +599,7 @@ def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
 @pytest.mark.parametrize(
     ("read_since", "taken", "text", "full_read_text", "gives_fingerprint"),
     [
-        (None, 1, "now", "now", True),
+        ("quick", 1, "now", "now", True),
         (None, 0, "read", "read", True),
         (None, 0, "read", "read", False),
         ("fast", 1, "since", "now", True),
@@ -606,7 +607,7 @@ def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
     ],
 )
 def test_record_taken_after_a_full_read(world, read_since: str | None, taken: int, text: str, full_read_text: str, gives_fingerprint: bool):
-    """The doc changes twice after the read, by 40 words and by 48. read_since is a read that someone else makes between the two.
+    """The doc changes twice after the read, by 120 words and by 148. read_since is a read that someone else makes between the two.
 
     If check_cold_read gave no fingerprint at the read, Drive gets only its time.
     """
@@ -614,10 +615,12 @@ def test_record_taken_after_a_full_read(world, read_since: str | None, taken: in
     make_a_full_read(world)
     world.gives_fingerprint, read_at = True, world.now
     texts = {"read": world.texts["a__HLD"]}
-    texts["since"] = f"{texts['read']}\n{lines('since', 40)}"
-    texts["now"] = f"{texts['since']}\n{lines('fix', 48)}"
+    texts["since"] = f"{texts['read']}\n{lines('since', 120)}"
+    texts["now"] = f"{texts['since']}\n{lines('fix', 148)}"
     world.now += timedelta(hours=1)
-    if read_since == "fast":
+    if read_since == "quick":
+        world.save_snapshot("a__HLD", read_at.isoformat(), texts["read"], **full_read_fields(world.read_snapshot("a__HLD")), quick_read_text=texts["since"])
+    elif read_since == "fast":
         world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], **full_read_fields(world.read_snapshot("a__HLD")))
     elif read_since == "full":
         world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], readers=FULL, full_read_text=texts["since"], full_read_at=world.now.isoformat())
@@ -627,13 +630,14 @@ def test_record_taken_after_a_full_read(world, read_since: str | None, taken: in
     world.now += timedelta(hours=1)
     expected = (texts[text], texts[full_read_text], fingerprint(texts[full_read_text]) if gives_fingerprint else None, read_at)
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
-    world.texts["a__HLD"] += f"\n{lines('later', 48)}"
+    world.texts["a__HLD"] += f"\n{lines('later', 148)}"
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
+    assert world.read_snapshot("a__HLD").get("quick_read_text") == (texts["now"] if read_since == "quick" else None)
 
 
 def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_reads_apart(fully_read):
     world = fully_read
-    world.add_doc("b__notes", 40, full_read_text=OLD_LINE)
+    world.add_doc("b__notes", 120, full_read_text=OLD_LINE)
     world.save_drive("b__notes", FIRST_READ, OLD_LINE)
     world.findings["b__notes"] = ([comment("New line b__notes 1.", "Who?"), comment("New line b__notes 2.", "When?")], [])
     world.run_next_day()
@@ -641,7 +645,7 @@ def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_rea
     assert world.reads == [("b__notes", "fast")]
     drive_before = world.drive["b__notes"]
     for name in ("a__HLD", "b__notes"):
-        world.texts[name] += f"\n{lines('fix', 48)}"
+        world.texts[name] += f"\n{lines('fix', 148)}"
         assert record_taken(world, name, 1) == 0
     assert world.read_snapshot("b__notes")["full_read_text"] == OLD_LINE and world.drive["b__notes"] == drive_before
     for _ in range(3):
@@ -653,22 +657,22 @@ def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_rea
 
 def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_time(fully_read):
     world, read_at = fully_read, fully_read.now
-    world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    world.texts["a__HLD"] += f"\n{lines('fix', 148)}"
     text = world.texts["a__HLD"]
     world.drive_problem = "Drive is down"
     assert record_taken(world, "a__HLD", 1) == 2 and world.drive == {}
     world.drive_problem = None
-    world.texts["a__HLD"] += f"\n{lines('later', 48)}"
+    world.texts["a__HLD"] += f"\n{lines('later', 148)}"
     assert record_taken(world, "a__HLD", 1) == 0
     assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
 
 
 def test_record_taken_while_a_run_reads_another_doc_and_neither_loses_what_the_other_saves(fully_read):
     world, read_at, codes = fully_read, fully_read.now, []
-    world.add_doc("b__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("b__HLD", 120, full_read_text=OLD_LINE)
     world.findings["b__HLD"] = ([comment("New line b__HLD 1.", "Who?"), comment("New line b__HLD 2.", "When?")], [])
     world.run_next_day()
-    world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    world.texts["a__HLD"] += f"\n{lines('fix', 148)}"
     text = world.texts["a__HLD"]
     world.while_reading["b__HLD"] = lambda: codes.append(record_taken(world, "a__HLD", 1))
     code, output = world.run_next_day()
@@ -684,7 +688,7 @@ def test_record_taken_while_a_run_reads_another_doc_and_neither_loses_what_the_o
 
 @pytest.mark.parametrize("problem", [None, "Drive is down"])
 def test_the_run_itself_records_a_full_read_without_findings(world, problem: str | None):
-    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.add_doc("a__HLD", 120, full_read_text=OLD_LINE)
     world.command("run")
     world.drive_problem = problem
     assert world.run_next_day()[0] == (2 if problem else 0) and world.reads == [("a__HLD", "full")]

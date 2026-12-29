@@ -1105,7 +1105,8 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     if session:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     tool.snapshots.mkdir()
-    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect_hunt"], "context": "minimal"}), encoding="utf-8")
+    quick = {"quick_read_text": "E.", "quick_read_at": "2026-12-01T00:00:00+00:00", "quick_read_session_id": "session-0", "quick_read_fixes_included": True}
+    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect_hunt"], "context": "minimal", **quick}), encoding="utf-8")
     tool.check["text"] = "As it was.\n"
     # Someone edits the doc while the readers run.
     tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")

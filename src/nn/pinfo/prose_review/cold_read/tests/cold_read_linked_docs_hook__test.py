@@ -251,7 +251,10 @@ def test_a_doc_linked_twice_is_checked_once(home):
     assert sorted(home.calls) == [["DOC1"], ["DOC2"]] and home.timeouts == [20, 20]
 
 
-@pytest.mark.parametrize(("state", "stops"), [("never", True), ("changed", True), ("current", False), ("exempt", False), ("unknown", False), ("error", False)])
+@pytest.mark.parametrize(
+    ("state", "stops"),
+    [("never", True), ("changed", True), ("changed_a_little", True), ("current", False), ("exempt", False), ("unknown", False), ("error", False)],
+)
 def test_which_answers_of_check_cold_read_stop_a_reply(home, state, stops):
     home.docs["DOC1"] = due(state, reasons=["why"])
     assert bool(home.stop(link("DOC1"))) == stops
@@ -267,8 +270,17 @@ def test_only_the_docs_that_are_due_are_named_by_title_and_id(home):
 @pytest.mark.parametrize(("state", "why", "not_why"), [("never", "never|no cold read", "changed"), ("changed", "changed", "never|no cold read")])
 def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state, why, not_why):
     home.docs["DOC1"] = due(state)
-    beside_the_id = re.search(r"DOC1([^)\n]*)", home.stop(link("DOC1")))[1]
-    assert re.search(why, beside_the_id) and not re.search(not_why, beside_the_id)
+    after_the_id = re.search(r"DOC1(.*)", home.stop(link("DOC1")))[1]
+    assert re.search(why, after_the_id) and not re.search(not_why, after_the_id)
+
+
+def test_the_text_gives_the_quick_read_for_a_doc_that_has_changed_a_little(home):
+    home.docs["DOC1"] = due("changed_a_little")
+    command = "changed_paragraphs_cold_read --doc DOC"
+    text = home.stop(link("DOC1"))
+    assert f"{command}1" in text and "run_cold_read" not in text and not asks_for_a_cold_read(text)
+    text = home.stop(link("DOC1", "DOC2"), project="NN-worktrees/other_manager")
+    assert f"{command}1" in text and f"{command}2" not in text and asks_for_a_cold_read(text) and "DOC2" in text
 
 
 def test_the_text_asks_for_one_of_three_answers(home):
@@ -628,6 +640,33 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
+QUICK_MOVES, TEXT_MOVES = {"quick_read_text": "Text now.", "quick_read_fixes_included": True}, {"text": "Text now.", "fixes_included": True}
+
+
+@pytest.mark.parametrize(
+    ("whole_read", "stops", "moves"),
+    [
+        ({"session": "s0", "fixes_included": True}, "s1", QUICK_MOVES),
+        ({"session": "s1"}, "s1", QUICK_MOVES | TEXT_MOVES),
+        ({"session": "s0"}, "s0", TEXT_MOVES | {"quick_read_text": "Text now."}),
+    ],
+    ids=["another session made the whole read", "it made the whole read too", "the first stop of the session that made only the whole read"],
+)
+def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read, stops, moves):
+    """s1 made the quick read. A quick_read_text goes along when text moves."""
+    before = home.save_snapshot(**whole_read, quick_read_text="Text as read quickly.", quick_read_at=READ_AT, quick_read_session_id="s1")
+    home.docs["DOC1"] = due("changed_a_little")
+    home.stop("Fixed.", session="s2")
+    assert home.snapshot() == before
+    for text in ("Text now.", "Later text."):
+        home.docs["DOC1"] = due("changed_a_little", text=text)
+        home.stop("Fixed.", session=stops)
+        after = home.snapshot()
+        if stops == "s0":
+            after.pop("quick_read_fixes_included", None)  # the contract doesn't say whether it is set then
+        assert after == before | moves
+
+
 @pytest.mark.parametrize(
     ("reads", "full_read_text"),
     [
@@ -680,8 +719,8 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
 
 
 def test_a_block_and_its_ending_are_logged(home):
-    home.docs["DOC2"] = due("changed", revision=None)
-    home.stop(link("DOC1", "DOC2"))
+    home.docs |= {"DOC2": due("changed", revision=None), "DOC3": due("changed_a_little")}
+    home.stop(link("DOC1", "DOC2", "DOC3"))
     answer = 'It says "wait".\nOne line\u2028another ' + "x" * 600
     home.stop(answer, active=True)
     home.stop("A later stop of the same turn.", active=True)
@@ -691,11 +730,11 @@ def test_a_block_and_its_ending_are_logged(home):
         "event": "block",
         "session_id": "s1",
         "agent": AGENT,
-        "docs": {"DOC1": "never", "DOC2": "changed"},
-        "revisions": {"DOC1": "R1", "DOC2": None},
+        "docs": {"DOC1": "never", "DOC2": "changed", "DOC3": "changed_a_little"},
+        "revisions": {"DOC1": "R1", "DOC2": None, "DOC3": "R1"},
     }
     assert (ending["event"], ending["session_id"], ending["agent"], ending["answer"]) == ("ending", "s1", AGENT, answer[:500])
-    assert set(ending["docs"]) == {"DOC1", "DOC2"}
+    assert set(ending["docs"]) == {"DOC1", "DOC2", "DOC3"}
     assert (home.logs / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
 
 
@@ -707,11 +746,13 @@ def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
     assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_read"}
 
 
+@pytest.mark.parametrize("field", ["read_at", "quick_read_at"])
 @pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_read")])
-def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, seconds, logged):
+def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, field, seconds, logged):
+    """Beside a quick read, the whole read is older."""
     home.stop(link("DOC1"))
     blocked_at = datetime.fromisoformat(home.blocks()[0]["at"])
-    home.save_snapshot("DOC1", session="s0", read_at=(blocked_at + timedelta(seconds=seconds)).isoformat())
+    home.save_snapshot("DOC1", session="s0", **{field: (blocked_at + timedelta(seconds=seconds)).isoformat()})
     home.stop("It isn't ready.", active=True)
     assert home.blocks()[1]["docs"] == {"DOC1": logged}
 
