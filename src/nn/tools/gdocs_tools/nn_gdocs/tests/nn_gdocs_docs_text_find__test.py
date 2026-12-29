@@ -383,7 +383,7 @@ def test_an_export_that_drive_refuses_is_logged_unless_the_doc_is_too_large(goog
     assert _names(out) == ["Large", "Refused"] and not out.get("docs_failed"), out
     log = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/unusual_events"
     (event,) = [json.loads(line) for file in log.glob("*") for line in file.read_text().splitlines()]
-    assert (event["kind"], event["values"]) == ("warning", {"status": "403", "reason": "insufficientFilePermissions"}), event
+    assert (event["kind"], event["values"]) == ("outside_service_failed", {"status": "403", "reason": "insufficientFilePermissions"}), event
     assert all(event[name].startswith("src/nn/tools/gdocs_tools/nn_gdocs/") for name in ("file", "error_at")), event
 
 

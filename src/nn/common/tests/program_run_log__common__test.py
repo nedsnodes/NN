@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import os
 import re
 import shutil
 import signal
@@ -16,6 +18,7 @@ from typing import Any
 import pytest
 
 import nn
+from nn.common.program_run_log__common import EVENT_KINDS
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES
 
 Json = dict[str, Any]
@@ -191,7 +194,7 @@ def test_an_event_of_code_without_a_file_names_no_run(trial: LogTrial) -> None:
     assert len(trial.lines) == 2  # those of the program that started it
     (event,) = trial.events
     assert (event["id"], event["message"], event["values"]) == ("0a" * 16, "The red car is late", {})
-    assert {event[name] for name in ("program", "run", "session", "error", "error_at")} == {""}
+    assert {event[name] for name in ("program", "run", "session", "agent", "owner", "error", "error_at")} == {""}
 
 
 # Presses Ctrl-C, also where whoever started pytest has it ignored.
@@ -327,7 +330,7 @@ def log_first():
     try:
         read_text()
     except ValueError as error:
-        log_unusual_event("0a" * 16, "unexpected", "The text isn't JSON", error=error, **VALUES)
+        log_unusual_event("0a" * 16, "unexpected", "The text isn't JSON", error=error, owner="blue_car_manager", **VALUES)
 def log_second():
     log_unusual_event("0b" * 16, "warning", "Nothing raised this", error=KeyError(TOKEN))
 log_first()
@@ -350,16 +353,27 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
     }
     values = {name: value for name, (value, _) in shown.items()}
     trial.umask = 0o077
-    assert trial.run(f"VALUES, TOKEN = {values!r}, {token_of_the_error!r}{TWO_EVENTS}", CLAUDE_CODE_SESSION_ID="red_session") == (0, "", "")
+    body = f"VALUES, TOKEN = {values!r}, {token_of_the_error!r}{TWO_EVENTS}"
+    assert trial.run(body, CLAUDE_CODE_SESSION_ID="red_session", NN_AGENT_NAME="red_car_manager") == (0, "", "")
     script = trial.script.read_text().splitlines()
     line_of = {text: number for number, line in enumerate(script, 1) for text in ("json.loads", "error=error", "error=KeyError") if text in line}
     start, _ = trial.lines
     first, second = trial.events
-    of_both = {"program": "trial_script.py", "run": start["run"], "session": "red_session", "checkout": start["checkout"], "file": str(trial.script)}
+    order = "time agent session run program kind owner id message values error error_at checkout file function line"
+    assert [list(event) for event in (first, second)] == [order.split()] * 2
+    of_both = {
+        "agent": "red_car_manager",
+        "session": "red_session",
+        "run": start["run"],
+        "program": "trial_script.py",
+        "checkout": start["checkout"],
+        "file": str(trial.script),
+    }
     assert first == of_both | {
-        "at": first["at"],
-        "id": "0a" * 16,
+        "time": first["time"],
         "kind": "unexpected",
+        "owner": "blue_car_manager",
+        "id": "0a" * 16,
         "message": "The text isn't JSON",
         "values": {name: text for name, (_, text) in shown.items()},
         "error": "JSONDecodeError",
@@ -368,9 +382,10 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
         "line": line_of["error=error"],
     }
     assert second == of_both | {
-        "at": second["at"],
-        "id": "0b" * 16,
+        "time": second["time"],
         "kind": "warning",
+        "owner": "",
+        "id": "0b" * 16,
         "message": "Nothing raised this",
         "values": {},
         "error": "KeyError",
@@ -378,13 +393,34 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
         "function": "log_second",
         "line": line_of["error=KeyError"],
     }
-    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["at"]) for event in (first, second))
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["time"]) for event in (first, second))
     files = list(trial.event_folder.iterdir())
-    assert {file.name for file in files} == {f"{event['at'][:10]}.jsonl" for event in (first, second)}
+    assert {file.name for file in files} == {f"{event['time'][:10]}.jsonl" for event in (first, second)}
     assert {stat.S_IMODE(file.stat().st_mode) for file in files} == {0o644}
     assert stat.S_IMODE(trial.event_folder.stat().st_mode) == 0o755
     log = "".join(file.read_text() for file in files)
     assert not [text for text in (token, token_of_the_error, "Expecting value") if text in log]
+
+
+def kinds_in_code() -> list[tuple[str, int, str]]:
+    """The file below src, the line and the kind of each call of log_unusual_event, without the tests. A kind that isn't a plain string is shown in brackets."""
+    source, calls = Path(str(nn.__file__)).parents[1], []
+    for folder, folders, names in os.walk(source):
+        folders[:] = [name for name in folders if name not in ("tests", ".venv", "__pycache__", "node_modules")]
+        for path in (Path(folder, name) for name in names if name.endswith(".py") and not name.endswith("_test.py")):
+            text = path.read_text(encoding="utf-8")
+            for node in ast.walk(ast.parse(text)) if "log_unusual_event" in text else ():
+                if isinstance(node, ast.Call) and "log_unusual_event" in (getattr(node.func, "id", ""), getattr(node.func, "attr", "")):
+                    kind = getattr(node.args[1], "value", None) if len(node.args) > 1 else None
+                    calls.append((str(path.relative_to(source)), node.lineno, kind if isinstance(kind, str) else "(no plain string)"))
+    return calls
+
+
+def test_each_call_in_the_code_gives_an_allowed_kind() -> None:
+    calls = kinds_in_code()
+    assert {file.startswith("nn/tools/gdocs_tools/nn_gdocs/") for file, _, _ in calls} == {True, False}, "no call found in nn_gdocs, or none elsewhere"
+    not_allowed = [call for call in calls if call[2] not in EVENT_KINDS]
+    assert not not_allowed, f"file, line and kind: {not_allowed}"
 
 
 # Whatever goes wrong with the log, the program goes on
@@ -429,6 +465,7 @@ def test_an_event_that_cannot_be_written_changes_nothing(trial: LogTrial, hindra
         trial.event_folder.write_text("")
     call = f"from nn import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late', car=Value())"
     assert trial.run(f"{HINDRANCES_OF_AN_EVENT[hindrance]}\nprint('before')\n{call}\nprint('after')\nsys.exit(3)") == (3, "before\nafter\n", "")
+    assert {path.name for path in trial.folder.iterdir()} == {"home", trial.script.name}  # without a home folder, nothing is written anywhere else
 
 
 def test_an_argument_that_is_no_text_changes_nothing(trial: LogTrial) -> None:
