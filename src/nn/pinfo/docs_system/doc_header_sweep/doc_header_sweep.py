@@ -5,7 +5,7 @@ from the value below, and whether a pending suggestion already corrects it (sugg
 "NN Test —" and trial_ docs, and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
-    deliberate, and is kept, as is a second __AA page in the doc's own system folder.
+    deliberate, and is kept, as is a second __AA page in the doc's own system folder. A subsystem's __glossary may have glossaries__AA instead.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager or SYSTEM_system_manager (as in code_review_system_manager);
     if neither is live, the manager whose roster row names that folder's __AA page, if only one does;
     for a __test_plan, first the same with _test_manager, if live.
@@ -57,6 +57,7 @@ LEADER = "nn-leader"
 TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
+GLOSSARIES_PAGE = "glossaries__AA"  # it links every glossary, whatever subsystem's folder that is in
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
@@ -252,6 +253,8 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
     if current and current.subtype != "AA" and not is_main_page and (below_expected or current.system_folder == doc.system_folder != ""):
         return None
     if current and current.subtype == "AA" and current.system_folder == doc.system_folder != "":
+        return None
+    if doc.subtype == "glossary" and current and current.name == GLOSSARIES_PAGE:
         return None
     if doc.system_folder.split("/")[0] in FOLDERS_OF_NO_SYSTEM:
         return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
