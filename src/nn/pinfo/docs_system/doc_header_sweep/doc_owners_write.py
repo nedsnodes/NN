@@ -233,8 +233,9 @@ def write_owners(run: GdocsRunner, docs: list[Doc], tree: DocTree, *, dry_run: b
             left_over.append(row)
             continue
         try:
-            run(["doc_owner_set", doc.doc_id, "--folder_owner", owner, *(["--dry-run"] if dry_run else [])])
-            written.append(row)
+            result = run(["doc_owner_set", doc.doc_id, "--folder_owner", owner, *(["--dry-run"] if dry_run else [])])
+            # doc_owner_set keeps an owner that was set on purpose since the folder was listed, and returns the owner that holds.
+            written.append({**row, "owner": result.get("owner") or owner})
         except DocsExportError as error:
             why = " ".join(str(error).split())
             if why.startswith("nn-gdocs exited 1 "):  # its code for a change it refuses
