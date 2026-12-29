@@ -478,7 +478,7 @@ def _run(
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    if target.owner_problem and not target.owner and len(glossaries) > 1:
+    if target.owner_problem and not target.owner and len(glossaries) > 1 and not args.zero_context:
         warning = (
             f"nn-gdocs couldn't read who owns this doc: {target.owner_problem}. So the readers got NN_glossary, but not the glossary of the owner's subsystem. "
             "Before you fix a finding that a term is undefined, look the term up with uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_term_find TERM."

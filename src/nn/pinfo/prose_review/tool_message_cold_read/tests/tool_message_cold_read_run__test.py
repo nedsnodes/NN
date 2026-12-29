@@ -14,12 +14,12 @@ import pytest
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     CALL_COST,
     COMPARE,
-    FIRST_FILES,
     LIST,
     NO_ANSWER,
     READ,
     TOOLS_PAGE,
     UNPARSED_ANSWER,
+    context_files,
     fail_without_a_folder,
     give_one_twice,
     in_batches,
@@ -432,9 +432,7 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
 @pytest.mark.parametrize(
     ("name", "options"),
     [
-        ("AGENTS.md", ()),
-        ("src/nn/pinfo/glossaries/docs/NN_glossary.md", ()),
-        ("src/nn/pinfo/naming__AA.md", ()),
+        *((name, ()) for name in context_files()),
         ("AGENTS.md", ("--dry_run",)),
     ],
 )
@@ -445,7 +443,7 @@ def test_without_a_context_file_on_main_no_model_is_called(world, name, options)
     ran = world.run(*options)
     assert ran.code == 2 and world.calls == [] and world.notices == [] and Path(name).name in " ".join(ran["reasons"])
     assert not options or read_tree(world.home) == before
-    world.commit({name: FIRST_FILES[name]})
+    world.commit({name: context_files()[name]})
     assert world.run()["pieces_read"] == 1 and world.batches() == [texts("a", 1)]
 
 
