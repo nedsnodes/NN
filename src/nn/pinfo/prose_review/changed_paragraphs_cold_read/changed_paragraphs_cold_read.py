@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import itertools
 import json
 import math
 import os
@@ -34,7 +35,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -53,7 +54,9 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_quick_read import NN
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK, HEADING_MARK
 from nn.pinfo.prose_review.glossary_read__common import (
     Runner,
     build_glossary_pack,
@@ -102,6 +105,7 @@ class Line:
     text: str
     words: str  # what is compared with the old text; empty if the line holds no letter or digit
     heading: str | None  # the nearest one at or above this line
+    is_heading: bool
 
 
 @dataclass(frozen=True)
@@ -135,9 +139,10 @@ def list_lines(text: str, headings: Collection[str] | None = None) -> list[Line]
         if not line.strip():
             continue
         in_code = IN_CODE in marked
-        if not in_code and HEADING_MARK.match(line) and (headings is None or line.removeprefix("## ").strip() in headings):
+        is_heading = not in_code and bool(HEADING_MARK.match(line)) and (headings is None or line.removeprefix("## ").strip() in headings)
+        if is_heading:
             heading = HEADING_MARK.sub("", line).strip()
-        lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading))
+        lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading, is_heading))
     header = ((find_header(text) if headings is None else None) or "").splitlines()
     as_in_header = [line.text.strip().replace("\\_", "_") for line in lines]  # find_header gives its lines so
     start = next((start for start in range(len(lines)) if as_in_header[start : start + len(header)] == header), 0)
@@ -167,6 +172,7 @@ class Change:
     paragraphs: list[int]  # for each paragraph, the number of its line
     changed: list[int]
     gone: list[str]  # the paragraphs of the old text that the new one has less often: deleted, or the old wording of a changed one
+    messages: tuple[range, ...] = ()  # in a file of messages, the numbers of each message's lines
 
     def paragraph(self, number: int) -> Line:
         return self.lines[self.paragraphs[number]]
@@ -180,6 +186,22 @@ def find_change(new: str, old: str | None, headings: Collection[str] | None = No
     changed = [number for number, line in enumerate(paragraphs) if copies[lines[line].words] > old_copies[lines[line].words]]
     gone = dict.fromkeys(line.text for line in old_lines if line.words and old_copies[line.words] > copies[line.words])
     return Change(lines, paragraphs, changed, list(gone))
+
+
+def split_into_messages(change: Change, title: str, message_headings: Collection[str] | None) -> Change:
+    """The change in a file of messages, without what changed above its first message, because no agent gets that.
+
+    message_headings: those of a Google Doc, because there every heading has "## " before it.
+    """
+
+    def starts_message(line: Line) -> bool:
+        return line.is_heading and bool(line.heading) and line.text.startswith(MESSAGE_HEADING) and (message_headings is None or line.heading in message_headings)
+
+    starts = [number for number, line in enumerate(change.lines) if starts_message(line)]
+    if not starts:
+        raise ValueError(f"{title} {NO_MESSAGES}")
+    messages = tuple(range(start, end) for start, end in itertools.pairwise([*starts, len(change.lines)]))
+    return replace(change, messages=messages, changed=[number for number in change.changed if change.paragraphs[number] >= starts[0]])
 
 
 # --- Places: from the first changed paragraph to the last, without the one above and the one below ---
@@ -223,8 +245,16 @@ def share_out(parts: Sequence[range], change: Change) -> list[list[range]]:
     return shares
 
 
+def find_changed_messages(change: Change) -> list[range]:
+    """The places in a file of messages: each message with a changed paragraph, whole."""
+    numbers = [[number for number, line in enumerate(change.paragraphs) if line in message] for message in change.messages]
+    return [range(message[0], message[-1] + 1) for message in numbers if not set(message).isdisjoint(change.changed)]
+
+
 def find_shown_lines(part: range, change: Change) -> range:
-    """The numbers of the lines that a reader sees: the part, with the paragraph above and the one below."""
+    """The numbers of the lines that a reader sees: the part, with the paragraph above and the one below. A message is shown alone."""
+    if change.messages:
+        return next(message for message in change.messages if change.paragraphs[part.start] in message)
     first, last = max(0, part.start - 1), min(len(change.paragraphs) - 1, part.stop)
     return range(change.paragraphs[first], change.paragraphs[last] + 1)
 
@@ -402,13 +432,20 @@ def read_change(
     if not text.strip():
         raise ValueError(f"{'stdin' if args.file == '-' else args.doc or args.file} has no text, so there is nothing to read.")
     change = find_change(text, old, doc.headings if doc else None)
-    places = group_in_places(change.changed)
-    shares = share_out([part for place in places for part in split_place(place, change)], change)
+    about_message = ""
+    if is_file_of_messages(title):
+        change = split_into_messages(change, title, doc.message_headings if doc else None)
+        places = find_changed_messages(change)
+        shares = [[place] for place in places]  # an agent gets only one message at a time, so a reader does too
+        about_message = read_prompt_file(ONE_MESSAGE_FILE) + "\n\n"
+    else:
+        places = group_in_places(change.changed)
+        shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
-    briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
+    briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places=about_message + "\n\n".join(parts)) for parts in shown]
     readers, name_reader, page_reader, new_names = [], None, None, []
-    has_page_reader = old is not None and needs_page_reader(change)
+    has_page_reader = old is not None and needs_page_reader(change) and not change.messages
     if shares or has_page_reader:
         glossaries = read_all_glossaries(TOOL_NAME, account=args.account or "claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
         if doc and doc.owner_problem and not doc.owner and len(glossaries) > 1:
