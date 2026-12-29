@@ -1347,6 +1347,19 @@ def test_the_owner_that_a_doc_has_after_the_run_is_told_of_its_wrong_links(
     assert [entry["owner"] for entry in output["written"]] == ([told] if is_written else [])
 
 
+def test_the_owner_in_drive_is_told_of_wrong_links_in_a_doc_that_is_left_over(sweep: Sweep) -> None:
+    add_link_targets(sweep.drive)
+    for number in range(20):
+        sweep.drive.add(f"doc_{number:02}__HLD", page())
+        sweep.drive.has_wrong_owner(f"doc_{number:02}__HLD")
+    sweep.drive.add("writer__AA", page("writer_manager", parent="NN__AA"), "writer")
+    sweep.drive.add("b__runbook", page("second_manager", parent="writer__AA", more=USERS_LINK), "writer/docs")
+    sweep.drive.drive_values["b__runbook"] = in_drive("second_manager")
+    code, output = sweep.apply()
+    assert (code, titles(output["left_over"])) == (0, ["b__runbook"])
+    assert [recipient(message) for message in sweep.messages] == ["second_manager"]
+
+
 @pytest.mark.parametrize("error, landed", [(FAILURES[0], False), *((error, True) for error in FAILURES)])
 def test_after_a_write_that_is_not_confirmed_the_next_run_tells_the_owner_of_wrong_links(sweep: Sweep, error: str, landed: bool) -> None:
     add_link_targets(sweep.drive)
