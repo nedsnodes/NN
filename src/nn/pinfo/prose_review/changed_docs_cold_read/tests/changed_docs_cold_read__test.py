@@ -975,7 +975,7 @@ def test_run_waits_for_a_run_quick_that_is_going(world):
         output, end = json.JSONDecoder().raw_decode(printed)
         outputs.append(output)
         printed = printed[end:].strip()
-    assert sorted([(doc["doc"], doc["read"]) for doc in output["docs_read"]] for output in outputs) == [
+    assert sorted(sorted((doc["doc"], doc["read"]) for doc in output["docs_read"]) for output in outputs) == [
         [("a__notes", "fast")],
         [("b__notes", "quick"), ("c__notes", "quick")],
     ]
