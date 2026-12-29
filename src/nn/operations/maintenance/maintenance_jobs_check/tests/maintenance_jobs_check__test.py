@@ -400,6 +400,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
+    "a log with only a late search for signs": (lambda box: box.digest_runs(signs=27 + A_BIT), "failed-calls-digest.jsonl"),
     "a late search for signs": (lambda box: box.late_signs(27 + A_BIT), "signs"),
     "no search for signs": (lambda box: box.late_signs(None), "signs"),
     "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
