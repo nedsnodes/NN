@@ -375,7 +375,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 resolve=args.resolve,
                 reopen=args.reopen,
             )
-            _print_json(_with_output_state(note_calling_agent_after(client, res, post=args.text).model_dump()))
+            _print_json(_with_output_state(note_calling_agent_after(client, res, post=args.text).to_dict()))
         elif args.command == "notified_agents_change":
             named = change_notified_agents(
                 client,
@@ -449,13 +449,13 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
         elif args.command == "accept-suggestion":
             res = client.accept_suggestions(args.doc, suggestion_ids=args.suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=args.dry_run)
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_output_state(res.to_dict()))
         elif args.command == "reject-suggestion":
             res = client.reject_suggestion(args.doc, suggestion_id=args.suggestion_id)
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_output_state(res.to_dict()))
         elif args.command == "delete-suggestion":
             res = client.delete_suggestion(args.doc, suggestion_id=args.suggestion_id)
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_output_state(res.to_dict()))
         elif args.command == "delete-dead-threads":
             if not (args.comment_ids or args.suggestion_ids):
                 parser.error("Name the threads to delete with --comment-id or --suggestion-id.")

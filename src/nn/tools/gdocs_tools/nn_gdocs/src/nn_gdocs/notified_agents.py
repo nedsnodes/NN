@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -59,7 +60,7 @@ def note_calling_agent_after(client: GoogleDocsClient, result: WriteResult, *, p
     """As note_calling_agent, after a write that may have made a suggestion or posted post."""
     if result.dry_run or not result.changed or result.is_agent_settled or not (result.write_mode == "SUGGEST" or asks_something(post)):
         return result
-    return result.model_copy(update=note_calling_agent(client, {"document_id": result.document_id, "warnings": result.warnings}))
+    return replace(result, **note_calling_agent(client, {"document_id": result.document_id, "warnings": result.warnings}))
 
 
 if __name__ == "__main__":

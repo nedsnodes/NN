@@ -305,7 +305,7 @@ def gdocs_suggest_replace(
             preserve_link=preserve_link,
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -328,7 +328,7 @@ def gdocs_suggest_insert(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -413,7 +413,7 @@ def gdocs_edit_replace(
             preserve_link=preserve_link,
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -443,7 +443,7 @@ def gdocs_edit_insert(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -469,7 +469,7 @@ def gdocs_edit_append(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -490,7 +490,7 @@ def gdocs_overwrite_body_below_rule(
             tab_id=tab_id,
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
-        ).model_dump()
+        ).to_dict()
 
 
 @_tool
@@ -537,7 +537,7 @@ def gdocs_edit_link(
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         )
-        return note_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).to_dict()
 
 
 @_tool
@@ -557,7 +557,7 @@ def gdocs_comment(
             occurrence=occurrence,
             tab_id=tab_id,
         )
-        return note_calling_agent_after(client, res, post=text).model_dump()
+        return note_calling_agent_after(client, res, post=text).to_dict()
 
 
 @_tool
@@ -584,7 +584,7 @@ def gdocs_reply(
             resolve=resolve,
             reopen=reopen,
         )
-        return note_calling_agent_after(client, res, post=text).model_dump()
+        return note_calling_agent_after(client, res, post=text).to_dict()
 
 
 @_tool
@@ -644,7 +644,7 @@ def gdocs_accept_suggestion(
     tag, since only the user accepts those. dry_run runs every check without accepting.
     """
     with _client() as client:
-        return client.accept_suggestions(doc_id_or_url, suggestion_ids=suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=dry_run).model_dump()
+        return client.accept_suggestions(doc_id_or_url, suggestion_ids=suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=dry_run).to_dict()
 
 
 @_tool
@@ -657,7 +657,7 @@ def gdocs_reject_suggestion(
         return client.reject_suggestion(
             doc_id_or_url,
             suggestion_id=suggestion_id,
-        ).model_dump()
+        ).to_dict()
 
 
 @_tool
@@ -670,7 +670,7 @@ def gdocs_delete_suggestion(
         return client.delete_suggestion(
             doc_id_or_url,
             suggestion_id=suggestion_id,
-        ).model_dump()
+        ).to_dict()
 
 
 @_tool

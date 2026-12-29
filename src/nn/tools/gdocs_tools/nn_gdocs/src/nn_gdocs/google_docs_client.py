@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import dataclasses
 import functools
 import json
 import os
@@ -21,7 +22,6 @@ from time import sleep
 from typing import Any, Literal, Self
 
 import httpx
-from pydantic import BaseModel, Field
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.agent_written_lines__common import keep_agent_edit, note_agent_write, read_before_watched_edit
@@ -147,7 +147,8 @@ def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *,
     return (live.start_index, live.end_index) == (target.start_index, target.end_index)
 
 
-class WriteResult(BaseModel):
+@dataclasses.dataclass(kw_only=True)
+class WriteResult:
     output_state: str = "ok"
     changed: bool = True
     dry_run: bool = False
@@ -156,12 +157,16 @@ class WriteResult(BaseModel):
     write_mode: str
     revision_id: str | None = None
     comment_update_state: str | None = None
-    replies: list[dict[str, Any]] = []
+    replies: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
-    warnings: list[str] = []
-    how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
-    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't note the calling agent
+    warnings: list[str] = dataclasses.field(default_factory=list)
+    how_to_change: str | None = None  # only the command prints it, so to_dict leaves it out
+    is_agent_settled: bool = False  # not in to_dict either: by the read before this write, notified_agents.py needn't note the calling agent
+
+    def to_dict(self) -> dict[str, Any]:
+        """The result as commands print it and MCP tools return it."""
+        return {name: value for name, value in dataclasses.asdict(self).items() if name not in ("how_to_change", "is_agent_settled")}
 
 
 _NO_NN_FOLDER = (
@@ -1051,14 +1056,8 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, {"requests": requests, "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")}})
-        return result.model_copy(
-            update={
-                "how_to_change": how,
-                "is_agent_settled": is_calling_agent_settled(raw),
-                "mode_reason": mode_reason,
-                "cold_read": cold_read_line(raw),
-                "warnings": warnings,
-            }
+        return dataclasses.replace(
+            result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), mode_reason=mode_reason, cold_read=cold_read_line(raw), warnings=warnings
         )
 
     def insert_after(
@@ -1126,14 +1125,8 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(
-            update={
-                "how_to_change": how,
-                "is_agent_settled": is_calling_agent_settled(raw),
-                "mode_reason": mode_reason,
-                "cold_read": cold_read_line(raw),
-                "warnings": warnings,
-            }
+        return dataclasses.replace(
+            result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), mode_reason=mode_reason, cold_read=cold_read_line(raw), warnings=warnings
         )
 
     def _build_append_payload(
@@ -1258,14 +1251,13 @@ class GoogleDocsClient:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:
                     raise
                 raw, write_mode, mode_reason, payload = read_and_plan()
-        return result.model_copy(
-            update={
-                "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
-                "is_agent_settled": is_calling_agent_settled(raw),
-                "mode_reason": mode_reason,
-                "cold_read": cold_read_line(raw),
-                "warnings": [*(names.warnings if names else []), *number_warnings],
-            }
+        return dataclasses.replace(
+            result,
+            how_to_change=how_to_change(raw, effective_tab, tab_id_only),
+            is_agent_settled=is_calling_agent_settled(raw),
+            mode_reason=mode_reason,
+            cold_read=cold_read_line(raw),
+            warnings=[*(names.warnings if names else []), *number_warnings],
         )
 
     def export_html(self, doc_id: str) -> str:
@@ -1655,7 +1647,7 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"how_to_change": how, "cold_read": cold_read_line(raw), "warnings": warnings})
+        return dataclasses.replace(result, how_to_change=how, cold_read=cold_read_line(raw), warnings=warnings)
 
     def accept_suggestions(
         self,
@@ -1716,7 +1708,7 @@ class GoogleDocsClient:
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"mode_reason": reason, "cold_read": cold_read_line(raw)})
+        return dataclasses.replace(result, mode_reason=reason, cold_read=cold_read_line(raw))
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
         """Reject an agent's pending suggestion via Google Docs API v1 ``rejectSuggestion``.
@@ -1787,13 +1779,8 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(
-            update={
-                "how_to_change": how,
-                "is_agent_settled": is_calling_agent_settled(raw),
-                "mode_reason": mode_reason,
-                "cold_read": cold_read_line(raw),
-            }
+        return dataclasses.replace(
+            result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), mode_reason=mode_reason, cold_read=cold_read_line(raw)
         )
 
     def comment(
@@ -1815,7 +1802,7 @@ class GoogleDocsClient:
             text,
             required_revision_id=raw.get("revisionId"),
         )
-        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how, "is_agent_settled": is_calling_agent_settled(raw)})
+        return dataclasses.replace(self.batch_update(doc_id, payload), how_to_change=how, is_agent_settled=is_calling_agent_settled(raw))
 
     def reply(
         self,
@@ -1854,7 +1841,7 @@ class GoogleDocsClient:
         if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
             raise ReplyRefusedError(lacks)
         result = self.batch_update(doc_id_or_url, payload)
-        return result.model_copy(update={"warnings": [*result.warnings, *warnings]}) if warnings else result
+        return dataclasses.replace(result, warnings=[*result.warnings, *warnings]) if warnings else result
 
     def format_tables(
         self,
