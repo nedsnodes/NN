@@ -1,4 +1,5 @@
-"""Write each doc's owner to Drive's file properties, and tell pinfo_manager which owners and approvals only an agent can settle.
+"""Write each doc's owner to Drive's file properties, and report what only an agent can settle: owners and approvals to pinfo_manager, and wrong
+links in a header (link_lines_check) to the doc's owner.
 
   - Owner: the one that the doc's folder gives, where Drive has none or another one. An owner that was set on purpose stays. nn-gdocs
     doc_owner_set writes it, and also corrects an Owner that the header still has.
@@ -7,9 +8,10 @@
 
 A handoff is left out: nobody uses the old ones any more.
 
-The owner depends only on Drive's list of the folder and on the roster, so no doc is read for it. The tag is in the doc's header. So the state
-file keeps, per doc, the tag and Drive's modified time from the list, and a run reads only the docs whose time has changed. The list can lag
-behind a change, but then a later list shows a newer time, and the doc is read again. The file also keeps which problems pinfo_manager was told of.
+The owner depends only on Drive's list of the folder and on the roster, so no doc is read for it. The tag and the links are in the doc's header. So the state
+file keeps, per doc, what was found there and Drive's modified time from the list, and a run reads only the docs whose time has changed. The list can lag
+behind a change, but then a later list shows a newer time, and the doc is read again. The file also keeps which problems were reported. One that was
+settled and comes back is reported again.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
     parse_doc_header,
     read_doc_tree,
 )
+from nn.pinfo.docs_system.doc_header_sweep.link_lines_check import build_link_line_message, find_link_line_problems
 from nn.pinfo.docs_system.docs_export.docs_export import DocsExportError
 
 # A mistake in this tool must not reach every doc in one run. The docs left over wait for the next run.
@@ -48,12 +51,12 @@ PROBLEM_RECIPIENT = "pinfo_manager"
 class DocRecords:
     """What the state file holds, by doc ID."""
 
-    read: dict[str, dict[str, str]] = field(default_factory=dict)  # modified_time, and approval_tag as the header had it then
-    told: dict[str, list[str]] = field(default_factory=dict)  # the kinds of problem that pinfo_manager was told of
+    read: dict[str, dict[str, Any]] = field(default_factory=dict)  # modified_time, and approval_tag and link_problems as the header had them then
+    told: dict[str, list[str]] = field(default_factory=dict)  # the kinds of problem that were reported
 
 
 def load_doc_records(state_path: Path) -> DocRecords:
-    """Empty before the first run. A damaged file stops the run, since starting over would tell pinfo_manager everything again."""
+    """Empty before the first run. A damaged file stops the run, since starting over would report everything again."""
     try:
         text = state_path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -71,7 +74,7 @@ def load_doc_records(state_path: Path) -> DocRecords:
 def build_damaged_state_error(state_path: Path, why: object) -> DocHeaderSweepError:
     return DocHeaderSweepError(
         f"can't use the state file {state_path}: {why}. Nothing was written. docs_manager: delete the file. The next run then reads every doc again, "
-        f"and tells {PROBLEM_RECIPIENT} again of each problem that is still there."
+        "and reports again each problem that is still there."
     )
 
 
@@ -84,18 +87,25 @@ def hold_state_lock(state_path: Path) -> Iterator[None]:
         yield
 
 
-def update_read_records(run: GdocsRunner, docs: list[Doc], old: dict[str, dict[str, str]]) -> tuple[dict[str, dict[str, str]], int, list[str]]:
+def update_read_records(
+    run: GdocsRunner, docs: list[Doc], old: dict[str, dict[str, Any]], all_docs: dict[str, Doc]
+) -> tuple[dict[str, dict[str, Any]], int, list[str]]:
     """The records of these docs, with those that changed read again; how many were read; and why others couldn't be. Those keep their old record."""
 
-    def read_record(doc: Doc) -> dict[str, str] | str:
+    def read_record(doc: Doc) -> dict[str, Any] | str:
         try:
             markdown = run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"]
-            return {"modified_time": doc.modified_time, "approval_tag": parse_doc_header(markdown).approval_tag}
+            return {
+                "modified_time": doc.modified_time,
+                "approval_tag": parse_doc_header(markdown).approval_tag,
+                "link_problems": find_link_line_problems(doc, markdown, all_docs),
+            }
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             return f"Not read: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again."
 
     records = {doc.doc_id: old[doc.doc_id] for doc in docs if doc.doc_id in old}
-    due = [doc for doc in docs if doc.doc_id not in records or records[doc.doc_id]["modified_time"] != doc.modified_time]
+    # A record from before the links were checked has no link_problems.
+    due = [doc for doc in docs if (record := records.get(doc.doc_id, {})).get("modified_time") != doc.modified_time or "link_problems" not in record]
     with ThreadPoolExecutor(PARALLEL_READS) as pool:
         results = dict(zip([doc.doc_id for doc in due], pool.map(read_record, due), strict=True))
     errors = [result for result in results.values() if isinstance(result, str)]
@@ -103,8 +113,8 @@ def update_read_records(run: GdocsRunner, docs: list[Doc], old: dict[str, dict[s
     return records, len(due) - len(errors), errors
 
 
-def find_doc_problems(doc: Doc, tree: DocTree, record: dict[str, str] | None) -> list[str]:
-    """The kinds of problem that only an agent can settle. record is None for a doc that couldn't be read yet."""
+def find_doc_problems(doc: Doc, tree: DocTree, record: dict[str, Any] | None) -> list[str]:
+    """The kinds of problem with its owner or approval that only an agent can settle. record is None for a doc that couldn't be read yet."""
     problems = []
     if not tree.find_expected_owner(doc) and not doc.drive_owner:
         problems.append("no_owner")
@@ -152,34 +162,45 @@ def write_doc_owners(
         docs = sorted((doc for doc in tree.docs.values() if doc.subtype != "handoff"), key=lambda doc: (doc.folder, doc.name))
         output = write_owners(run, docs, tree, dry_run=dry_run)
         reasons = output["reasons"]
-        read, docs_read, read_errors = update_read_records(run, docs, old.read)
+        read, docs_read, read_errors = update_read_records(run, docs, old.read, tree.docs)
         reasons += read_errors
-        found = {doc.doc_id: find_doc_problems(doc, tree, read.get(doc.doc_id)) for doc in docs}
-        known = {doc_id: [kind for kind in kinds if kind in old.told.get(doc_id, [])] for doc_id, kinds in found.items()}
-        news = [(doc, kind) for doc in docs for kind in found[doc.doc_id] if kind not in known[doc.doc_id]]
-        told = known
-        is_sent = False
-        if news and not dry_run:
+        owner_problems = {doc.doc_id: find_doc_problems(doc, tree, read.get(doc.doc_id)) for doc in docs}
+        link_problems = {doc.doc_id: read.get(doc.doc_id, {}).get("link_problems", []) for doc in docs}
+        found = {doc_id: [*kinds, *link_problems[doc_id]] for doc_id, kinds in owner_problems.items()}
+        told = {doc_id: [kind for kind in kinds if kind in old.told.get(doc_id, [])] for doc_id, kinds in found.items()}
+        news = [(doc, kind) for doc in docs for kind in owner_problems[doc.doc_id] if kind not in told[doc.doc_id]]
+        messages: list[tuple[str, str, list[tuple[Doc, str]]]] = []  # recipient, text, and the problems it reports
+        if news:
             problems = [build_problem_text(doc, kind, read.get(doc.doc_id, {}).get("approval_tag", "")) for doc, kind in news]
             text = "\n".join(["Please settle the owner or the approval of these Google Docs. Each problem is reported to you only once.", "", *problems])
-            if failure := send(PROBLEM_RECIPIENT, text):
-                reasons.append(f"The message to {PROBLEM_RECIPIENT} about owners and approvals may not have arrived: {failure}. The next run sends it again.")
-            else:
-                told, is_sent = found, True
+            messages.append((PROBLEM_RECIPIENT, text, news))
+        by_owner: dict[str, list[tuple[Doc, str]]] = {}
+        for doc in docs:
+            owner = doc.drive_owner if doc.drive_owner in config.named_agents else PROBLEM_RECIPIENT
+            by_owner.setdefault(owner, []).extend((doc, kind) for kind in link_problems[doc.doc_id] if kind not in told[doc.doc_id])
+        messages += [(owner, build_link_line_message(problems), problems) for owner, problems in sorted(by_owner.items()) if problems]
+        told_now = 0
+        for recipient, text, problems in messages:
+            if not dry_run and (failure := send(recipient, text)):
+                reasons.append(f"The message to {recipient} about doc headers may not have arrived: {failure}. The next run sends it again.")
+                continue
+            told_now += len(problems)
+            for doc, kind in problems:
+                told[doc.doc_id].append(kind)
         new = DocRecords(read, {doc_id: kinds for doc_id, kinds in told.items() if kinds})
         if not dry_run and new != old:
             try:
                 write_file_atomically(state_path, json.dumps(vars(new), indent=1, sort_keys=True) + "\n", 0o600)
             except OSError as error:
-                reasons.append(f"Couldn't save {state_path}: {error}. The owners were written; the next run may repeat a message to {PROBLEM_RECIPIENT}.")
+                reasons.append(f"Couldn't save {state_path}: {error}. The owners were written; the next run may repeat a message.")
     return {
         "output_state": "error" if reasons else "refused" if output["refused"] else "done",
-        "changed": bool(output["written"]) or is_sent or (dry_run and bool(news)),
+        "changed": bool(output["written"]) or bool(told_now),
         "dry_run": dry_run,
         "docs_read": docs_read,
         **output,
         "problems": [{"doc": doc.name, "doc_id": doc.doc_id, "kind": kind} for doc in docs for kind in found[doc.doc_id]],
-        "told": len(news) if is_sent or dry_run else 0,
+        "told": told_now,
     }
 
 

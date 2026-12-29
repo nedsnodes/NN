@@ -42,7 +42,7 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         "without --apply. Exit 0 if none differs, 1 if some do, 2 if it could not tell. "
         "With --apply, write the owner that each doc's folder gives to Drive, where Drive has none or another one that wasn't set on purpose, in at most "
         f"{MAX_DOCS_WRITTEN} docs per run (the rest are in left_over), and message {PROBLEM_RECIPIENT} once about each owner or approval that an agent must "
-        "settle. Then exit 0 if every write landed or none was needed, 1 if nn-gdocs refused some, 2 if it could not finish.",
+        "settle, and a doc's owner once about each wrong link in its header. Then exit 0 if every write landed or none was needed, 1 if nn-gdocs refused some, 2 if it could not finish.",
     )
     parser.add_argument("--field", action="append", choices=HEADER_FIELDS, help="In the report: only this field (repeatable; default: all).")
     parser.add_argument("--apply", action="store_true", help="Write owners to Drive.")
