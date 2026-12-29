@@ -710,13 +710,13 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
         return output
 
 
-def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner, requested_sha: str | None) -> None:
+def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner) -> None:
     sha = output.get("sha", "")
     command = f"python -m nn.test_systems.{END_TO_END_TEST_TOOL_NAME} --config {output['config']}"
     details = (
         f"Park log: {paths.park_log(output['name'])}.\n"
         f"To run it again on the newest main, on ned-box:\nuv run --project ~/NN {command}\n"
-        f"To run it again on a commit that isn't merged, on ned-box, in a worktree at that commit:\nuv run {command} --sha {sha or requested_sha or 'COMMIT'}"
+        f"To test a commit that isn't merged, push it, and run in its worktree on ned-box:\nuv run {command} --sha $(git rev-parse HEAD)"
     )
     record_test_result(
         output,
@@ -778,7 +778,7 @@ def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: 
         }
     if not args.dry_run:  # a crash is recorded too, so a timer run never fails silently
         try:
-            record_end_to_end_test_result(output, paths, run, args.sha)
+            record_end_to_end_test_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
     return print_tool_output(END_TO_END_TEST_TOOL_NAME, output, END_TO_END_TEST_EXIT_CODES)
