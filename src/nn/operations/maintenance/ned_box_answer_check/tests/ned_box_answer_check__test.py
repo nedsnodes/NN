@@ -155,6 +155,15 @@ def test_show_alert_only_shows_the_alert(mac: Mac) -> None:
     assert len(mac.alerts) == 1 and mac.memory.read_bytes() == before
 
 
+def test_an_alert_that_fails_is_an_error(mac: Mac) -> None:
+    mac.ssh = NO_ANSWER
+    mac.looks(3)
+    mac.now += timedelta(minutes=5)
+    mac.alert_exit_code = 1
+    code, output = mac.check()
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+
+
 def test_when_ssh_is_missing_it_is_an_error(mac: Mac) -> None:
     mac.ssh = FileNotFoundError("ssh")
     code, output = mac.check()
