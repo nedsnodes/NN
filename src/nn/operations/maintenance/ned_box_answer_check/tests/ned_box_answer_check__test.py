@@ -28,7 +28,7 @@ class Mac:
         self.ssh: SshResult = ANSWERS
         self.router: str | None = HOME_ROUTER  # None: no network
         self.alerts: list[str] = []
-        self.alert_exit_code = 0
+        self.alert_failure: int | Exception = 0  # the exit code of osascript, or why it can't be started
         assert self.look() == "answers"
 
     def run(self, command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -45,8 +45,12 @@ class Mac:
         if program == "arp":
             return subprocess.CompletedProcess(command, 0, f"? (192.168.1.1) at {self.router} on en0 ifscope [ethernet]\n", "")
         assert program == "osascript", command
+        if isinstance(self.alert_failure, Exception):
+            raise self.alert_failure
+        if self.alert_failure:
+            return subprocess.CompletedProcess(command, self.alert_failure, "", "it failed")
         self.alerts.append(" ".join(command))
-        return subprocess.CompletedProcess(command, self.alert_exit_code, "", "it failed" if self.alert_exit_code else "")
+        return subprocess.CompletedProcess(command, 0, "", "")
 
     def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         code = run_ned_box_answer_check_cli(list(arguments), home=self.home, now=self.now, run=self.run)
@@ -155,13 +159,17 @@ def test_show_alert_only_shows_the_alert(mac: Mac) -> None:
     assert len(mac.alerts) == 1 and mac.memory.read_bytes() == before
 
 
-def test_an_alert_that_fails_is_an_error(mac: Mac) -> None:
+@pytest.mark.parametrize("failure", [1, FileNotFoundError("osascript")], ids=["exit 1", "missing"])
+def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac, failure: int | Exception) -> None:
     mac.ssh = NO_ANSWER
     mac.looks(3)
-    mac.now += timedelta(minutes=5)
-    mac.alert_exit_code = 1
-    code, output = mac.check()
-    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+    mac.alert_failure = failure
+    for _ in range(2):
+        mac.now += timedelta(minutes=5)
+        code, output = mac.check()
+        assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+    mac.alert_failure = 0
+    assert mac.looks(2) == ["told", "told_before"]
 
 
 def test_when_ssh_is_missing_it_is_an_error(mac: Mac) -> None:
