@@ -84,9 +84,9 @@ class Trial:
                     answer = {"output_state": "ok", "document_id": doc_id, "title": title, "owner": owner, "text": ""}
                     return nn_gdocs_result(cmd, self.doc_failures.get(title, answer))
             return nn_gdocs_result(cmd, {"output_state": "not_found", "reasons": ["no Google Doc has that title"]}, 1)
-        assert cmd[-2] == "--to"
+        owner = cmd[cmd.index("--to") + 1]
         self.on_message()
-        failure, message = self.message_failures.get(cmd[-1]), (cmd[-1], kwargs["input"])
+        failure, message = self.message_failures.get(owner), (owner, kwargs["input"])
         (self.failed_messages if failure else self.messages).append(message)
         if isinstance(failure, Exception):
             raise failure

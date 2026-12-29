@@ -137,6 +137,25 @@ def test_other_commands_lose_nothing_while_send_is_sending(trial):
     assert new not in ids and "A new line." in trial.messages[3][1]
 
 
+def test_a_second_send_at_the_same_time_sends_nothing(trial):
+    ids = [trial.save(CAR), trial.save(RUNBOOK)]
+    codes, results = [], []
+
+    def on_message():
+        trial.on_message = lambda: None
+        second = threading.Thread(target=lambda: codes.append(trial.call("send")))
+        second.start()
+        second.join(5)
+        assert codes == [2] and trial.messages == []
+        results.append(json.loads(trial.capsys.readouterr().out))
+
+    trial.on_message = on_message
+    assert sorted(trial.send()) == sorted(ids)
+    assert [result["output_state"] for result in results] == ["error"] and results[0]["reasons"]
+    texts = "".join(text for _, text in trial.messages)
+    assert len(trial.messages) == 2 and all(one in texts for one in ids) and trial.send(state="nothing_to_send") == []
+
+
 # Same reports
 
 QUOTE = "The walrus_tusk is long."
