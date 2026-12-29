@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import AgentTaskWaitsCheckPaths, run_agent_task_waits_check
+from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, run_due_agent_messages_send
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents import send_named_agent_message
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
@@ -24,7 +24,7 @@ MINUTE = timedelta(minutes=1)
 NAMES = ("trial", "other", "trial_manager", "other_manager", "nn-leader")  # the hand-off reminder comes only for a name like the last three
 SESSIONS = {name: f"6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d{number}" for number, name in enumerate(NAMES)}
 SSH_DESTINATION = "someone@ned-box"
-SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "agent_task_waits_check", "--to"]
+SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "due_agent_messages_send", "--to"]
 TABLE_HEAD = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
 
 
@@ -49,7 +49,7 @@ class Home:
         self.table_can_be_read = True
         self.send_failure: tuple | Exception | None = None
         self.while_sending = lambda: None
-        self.attempts: list[tuple[str, str]] = []  # recipient and text of each message that agent_task_waits_check tried to send
+        self.attempts: list[tuple[str, str]] = []  # recipient and text of each message that due_agent_messages_send tried to send
 
     def write_config(self, *agents: str, **more: str) -> None:
         self.config.write_text(json.dumps({"agents": {name: {"github_account": "nn-claude"} for name in agents}} | more))
@@ -98,7 +98,7 @@ class Home:
         return run_hook(self.hook_input(name, session), self.environment(name), self.folder, no_tmux_session, "linux")
 
     def run(self, command, **options) -> subprocess.CompletedProcess:
-        """What agent_task_waits_check gets in place of subprocess.run."""
+        """What due_agent_messages_send gets in place of subprocess.run."""
         command = [str(part) for part in command]
         if Path(command[0]).name == "nn-gdocs" and command[3] == "read":
             rows = "".join(f"| {row} | A title | trial | $agent_task_proposed | {blocked_by} | | | A step |\n" for row, blocked_by in self.rows.items())
@@ -120,10 +120,10 @@ class Home:
         return subprocess.CompletedProcess(command, *answer)
 
     def check(self, now: datetime, **options) -> tuple[dict, list[tuple[str, str]]]:
-        """One run of agent_task_waits_check: its result, and the messages that it tried to send."""
+        """One run of due_agent_messages_send: its result, and the messages that it tried to send."""
         self.attempts = []
-        paths = AgentTaskWaitsCheckPaths(config=self.config, state_folder=self.folder / "waits_check", agents_state_folder=self.state)
-        return run_agent_task_waits_check(paths, now, run=self.run, **options), self.attempts
+        paths = DueAgentMessagesSendPaths(config=self.config, state_folder=self.folder / "waits_check", agents_state_folder=self.state)
+        return run_due_agent_messages_send(paths, now, run=self.run, **options), self.attempts
 
 
 def no_tmux_session(command, **options):
@@ -369,7 +369,7 @@ def test_the_command_finds_the_waiting_messages_without_being_told_where(home):
     home.keep("A waiting text", at=datetime(2020, 1, 3, 18, 5, tzinfo=UTC))
     program = """
 import json, subprocess, sys
-from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import main
+from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import main
 def run(command, **options):
     if "read" in command:
         return subprocess.CompletedProcess(command, 0, json.dumps({"text": sys.argv[1]}), "")

@@ -1,11 +1,9 @@
-"""Tell the owner of each task in agent_tasks__list when the date, pull request or other task that it waited for is over.
-
-It also sends the messages between agents that have waited a day for a prompt of their receiver.
+"""Send an agent a message once it is due: the wait of its task in agent_tasks__list is over, or another agent's message has waited a day for its next prompt.
 
 Usage:
-    uv run --project ~/NN python -m nn.agent_systems.agent_tasks.agent_task_waits_check [--dry-run]
+    uv run --project ~/NN python -m nn.agent_systems.agent_tasks.due_agent_messages_send [--dry-run]
 
-The timer nn-agent-task-waits-check runs it every five minutes on ned-box. It uses no model. A row is due when all the dates
+The timer nn-due-agent-messages-send runs it every five minutes on ned-box. It uses no model. A row is due when all the dates
 in its #blocked_by have come, all its pull requests are merged or closed, all its tasks are done, dropped or no longer in the
 table, and nothing else there blocks it. Its owner then gets a message, which starts a parked agent, and after that the program
 sets the cell to none. An entry that can't be right is reported to the owner once. The promises are in agent_systems__contract,
@@ -15,7 +13,7 @@ A message that send_named_agent_message --can_wait kept waits for its receiver's
 agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
 read. An agent gets at most one message in a run, and none for an hour after one failed, whichever of the two kinds it was.
 
-~/.local/state/agent_task_waits_check/state.json holds what one run must tell the next: see WaitsState.
+~/.local/state/due_agent_messages_send/state.json holds what one run must tell the next: see WaitsState.
 """
 
 from __future__ import annotations
@@ -58,7 +56,7 @@ from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgu
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
-TOOL_NAME = "agent_task_waits_check"
+TOOL_NAME = "due_agent_messages_send"
 EXIT_CODES = {"told": 0, "would_tell": 0, "nothing_to_do": 0}
 FALLBACK_RECIPIENT = "agent_systems_manager"  # for a row whose owner no program can message, such as nn-leader on the Mac
 REPOSITORY = "nedsnodes/NN"
@@ -75,7 +73,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 
 @dataclass(frozen=True)
-class AgentTaskWaitsCheckPaths:
+class DueAgentMessagesSendPaths:
     config: Path = field(default_factory=nn_agents_config_path)
     state_folder: Path = Path.home() / ".local" / "state" / TOOL_NAME
     agents_state_folder: Path | None = None  # where messages wait for a prompt; None: leave them alone
@@ -159,7 +157,7 @@ def plan_cell_clear(task: AgentTask) -> str:
 class CheckRun:
     """One run: the config and the state as they were read, the output as it grows, and the messages that go out."""
 
-    paths: AgentTaskWaitsCheckPaths
+    paths: DueAgentMessagesSendPaths
     now: datetime
     dry_run: bool
     run: Runner
@@ -196,7 +194,9 @@ class CheckRun:
         problem = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run).problem
         if problem:
             self.state.failed_messages[recipient] = self.now.isoformat()
-            self.output["reasons"].append(f"{recipient} may not have been told about {about}: {problem}")
+            self.output["reasons"].append(
+                f"{recipient} may not have been told about {about}: {problem.rstrip('.')}. This program tries again after an hour, so send nothing yourself."
+            )
         else:
             self.output["changed"] = True
         return not problem
@@ -274,7 +274,7 @@ class WaitsCheck:
             errors = [
                 *task.blocker_errors,
                 *(
-                    f"Task {task.task_id}: #blocked_by names PR-{number}, but {REPOSITORY} has no such pull request. Fix it in the doc."
+                    f"Task {task.task_id}: #blocked_by names PR-{number}, but {REPOSITORY} has no such pull request. Fix it in the Google Doc agent_tasks__list."
                     for number in numbers
                     if pull_requests[number] == "unknown"
                 ),
@@ -415,7 +415,7 @@ def send_to_recipient(check_run: CheckRun, agents_state_folder: Path, recipient:
             check_run.output["warnings"] += log_delivery(agents_state_folder, message, "after_a_day", check_run.now)
 
 
-def run_agent_task_waits_check(paths: AgentTaskWaitsCheckPaths, now: datetime, dry_run: bool = False, run: Runner = subprocess.run) -> dict[str, Any]:
+def run_due_agent_messages_send(paths: DueAgentMessagesSendPaths, now: datetime, dry_run: bool = False, run: Runner = subprocess.run) -> dict[str, Any]:
     """Tell the owners of the rows whose wait is over, and send the messages that waited a day, or with dry_run only find both.
 
     Return the output, with the exit code.
@@ -443,7 +443,7 @@ def run_agent_task_waits_check(paths: AgentTaskWaitsCheckPaths, now: datetime, d
     return output | {"exit_code": EXIT_CODES.get(output["output_state"], COULD_NOT_ANSWER_EXIT_CODE)}
 
 
-def main(arguments: Sequence[str] | None = None, paths: AgentTaskWaitsCheckPaths | None = None, run: Runner = subprocess.run) -> int:
+def main(arguments: Sequence[str] | None = None, paths: DueAgentMessagesSendPaths | None = None, run: Runner = subprocess.run) -> int:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
@@ -454,8 +454,8 @@ def main(arguments: Sequence[str] | None = None, paths: AgentTaskWaitsCheckPaths
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")
     options = parser.parse_args(arguments)
-    output = run_agent_task_waits_check(
-        paths or AgentTaskWaitsCheckPaths(agents_state_folder=AGENTS_STATE_FOLDER), datetime.now(UTC), dry_run=options.dry_run, run=run
+    output = run_due_agent_messages_send(
+        paths or DueAgentMessagesSendPaths(agents_state_folder=AGENTS_STATE_FOLDER), datetime.now(UTC), dry_run=options.dry_run, run=run
     )
     del output["exit_code"]  # print_tool_output takes it from the same table
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
