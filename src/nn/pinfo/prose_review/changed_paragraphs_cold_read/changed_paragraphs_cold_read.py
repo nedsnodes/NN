@@ -184,6 +184,7 @@ class Change:
     changed: list[int]
     gone: list[str]  # the paragraphs of the old text that the new one has less often: deleted, or the old wording of a changed one
     messages: tuple[range, ...] = ()  # in a file of messages, the numbers of each message's lines
+    old_messages: frozenset[tuple[str, ...]] = frozenset()  # the words of each one's paragraphs in the old text
 
     def paragraph(self, number: int) -> Line:
         return self.lines[self.paragraphs[number]]
@@ -199,22 +200,31 @@ def find_change(new: str, old: str | None, headings: Collection[str] | None = No
     return Change(lines, paragraphs, changed, list(gone))
 
 
-def split_into_messages(change: Change, title: str, message_headings: Collection[str] | None) -> Change:
-    """The change in a file of messages, without what changed above its first message, because no agent gets that.
-
-    message_headings: those of a Google Doc, because there every heading has "## " before it.
-    """
+def split_into_messages(change: Change, title: str, old: str | None, doc: DocChange | None) -> Change:
+    """The change in a file of messages, without what changed above its first message, because no agent gets that."""
 
     def starts_message(line: Line) -> bool:
-        return (
-            line.is_heading and bool(line.heading) and line.text.startswith(MESSAGE_HEADING) and (message_headings is None or line.heading in message_headings)
-        )
+        # In a Google Doc's text, every heading has "## " before it.
+        return line.is_heading and bool(line.heading) and line.text.startswith(MESSAGE_HEADING) and (doc is None or line.heading in doc.message_headings)
 
-    starts = [number for number, line in enumerate(change.lines) if starts_message(line)]
-    if not starts:
+    def find_messages(lines: Sequence[Line]) -> tuple[range, ...]:
+        starts = [number for number, line in enumerate(lines) if starts_message(line)]
+        return tuple(range(start, end) for start, end in itertools.pairwise([*starts, len(lines)]))
+
+    messages = find_messages(change.lines)
+    if not messages:
         raise ValueError(f"{title} {NO_MESSAGES}")
-    messages = tuple(range(start, end) for start, end in itertools.pairwise([*starts, len(change.lines)]))
-    return replace(change, messages=messages, changed=[number for number in change.changed if change.paragraphs[number] >= starts[0]])
+    old_lines = list_lines(old or "", doc.headings if doc else None)
+    return replace(
+        change,
+        messages=messages,
+        old_messages=frozenset(_list_words(old_lines, message) for message in find_messages(old_lines)),
+        changed=[number for number in change.changed if change.paragraphs[number] >= messages[0].start],
+    )
+
+
+def _list_words(lines: Sequence[Line], message: range) -> tuple[str, ...]:
+    return tuple(lines[number].words for number in message if lines[number].words)
 
 
 # --- Places: from the first changed paragraph to the last, without the one above and the one below ---
@@ -259,9 +269,13 @@ def share_out(parts: Sequence[range], change: Change) -> list[list[range]]:
 
 
 def find_changed_messages(change: Change) -> list[range]:
-    """The places in a file of messages: each message with a changed paragraph, whole."""
-    numbers = [[number for number, line in enumerate(change.paragraphs) if line in message] for message in change.messages]
-    return [range(message[0], message[-1] + 1) for message in numbers if not set(message).isdisjoint(change.changed)]
+    """The places in a file of messages: whole, each message with a changed paragraph, or that the old text has with other paragraphs or in another order."""
+    places = []
+    for message in change.messages:
+        numbers = [number for number, line in enumerate(change.paragraphs) if line in message]
+        if numbers and (not set(numbers).isdisjoint(change.changed) or _list_words(change.lines, message) not in change.old_messages):
+            places.append(range(numbers[0], numbers[-1] + 1))
+    return places
 
 
 def find_shown_lines(part: range, change: Change) -> range:
@@ -272,13 +286,18 @@ def find_shown_lines(part: range, change: Change) -> range:
     return range(change.paragraphs[first], change.paragraphs[last] + 1)
 
 
+def list_marked(part: range, change: Change) -> list[int]:
+    """The paragraphs that the reader is asked about. A message from which some were only deleted or moved has no changed one, so there it is all of them."""
+    return [number for number in part if number in change.changed] or list(part)
+
+
 def find_first_heading(part: range, change: Change) -> str | None:
-    return next(change.paragraph(number).heading for number in part if number in change.changed)
+    return change.paragraph(list_marked(part, change)[0]).heading
 
 
 def show_part(part: range, change: Change) -> str:
     """The prompt was tested with this layout. Only the part's own changes are marked, so that two readers don't report the same one."""
-    marked = {change.paragraphs[number] for number in part if number in change.changed}
+    marked = {change.paragraphs[number] for number in list_marked(part, change)}
     lines = [f"{CHANGED_MARK if number in marked else ''}{change.lines[number].text}" for number in find_shown_lines(part, change)]
     return "\n".join([f"--- Section: {find_first_heading(part, change) or '(top of the page)'} ---", *lines])
 
@@ -475,7 +494,7 @@ def read_change(
     change = find_change(text, old, doc.headings if doc else None)
     about_message = ""
     if is_file_of_messages(title):
-        change = split_into_messages(change, title, doc.message_headings if doc else None)
+        change = split_into_messages(change, title, old, doc)
         places = find_changed_messages(change)
         shares = [[place] for place in places]  # an agent gets only one message at a time, so a reader does too
         about_message = read_prompt_file(ONE_MESSAGE_FILE) + "\n\n"

@@ -249,9 +249,8 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
         done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
             readers = json.loads(done.stdout or "{}").get("readers", [])
-            failed = {(reader["reader"], reader.get("section")) for reader in readers if reader["output_state"] != "answered"}
-            both_failed = any((SECOND_FAST_READER, section) in failed for reader, section in failed if reader == FAST_READER)
-            error_type = BothDefectHuntsFailedError if both_failed else ChangedDocsColdReadError
+            failed = {reader["reader"] for reader in readers if reader["output_state"] != "answered"}
+            error_type = BothDefectHuntsFailedError if {FAST_READER, SECOND_FAST_READER} <= failed else ChangedDocsColdReadError
             raise error_type(describe_failed_command("run_cold_read", done))
         output = json.loads(done.stdout)
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
