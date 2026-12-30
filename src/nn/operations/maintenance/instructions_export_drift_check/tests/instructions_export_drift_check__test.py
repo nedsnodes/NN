@@ -576,8 +576,8 @@ def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp
     out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert (code, out["output_state"]) == (2, "error")
     assert "orphan_copy" in [f["kind"] for f in out["findings"]]
-    expected = f"git {failing}: TimeoutExpired: Command" if timeout else f"git {failing} exited 128: fatal: unable to access"
-    assert any(expected in reason and "went unchecked" in reason for reason in out["reasons"])
+    why = "TimeoutExpired" if timeout else "fatal: unable to access"
+    assert any(all(part in reason for part in ("git -C", f" {failing} ", why, "went unchecked")) for reason in out["reasons"])
 
 
 def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, capsys):
@@ -679,7 +679,7 @@ def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
     broken.mkdir(parents=True)
     (broken / ".git").write_text("gitdir: /nowhere/.git/worktrees/broken\n")
     findings, unchecked, errors = find_behind_worktrees(tmp_path / "NN-worktrees", subprocess.run, MAIN_CHANGED)
-    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "broken (git rev-parse exited" in errors[0]
+    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "NN-worktrees/broken" in errors[0] and "not a git repository" in errors[0]
 
 
 def test_post_new_posts_check_errors_once(tmp_path, capsys):
