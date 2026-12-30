@@ -3586,18 +3586,29 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
 
 
 @pytest.mark.parametrize("agent_name", ["agent_systems_manager"])
-def test_a_message_passed_on_for_an_agent_that_left_the_config_is_listed_with_that_agents_name(box, start_and_read_prompt):
+def test_messages_passed_on_for_an_agent_that_left_the_config_are_listed_with_that_agents_name(box, start_and_read_prompt):
     """Otherwise agent_systems_manager would take a request to another agent for its own."""
-    agents = {name: {"github_account": ACCOUNT} for name in (box.name, "other_manager")}
+    a_day_ago = NOON - 25 * 60 * MINUTE
+    agents = {name: {"github_account": ACCOUNT} for name in (box.name, "other_manager", "third_manager")}
     box.write_config(agents={**agents, "renamed_manager": {"github_account": ACCOUNT}})
-    keep(box, "other_manager", "renamed_manager", "PLEASE REVIEW IT", NOON - 25 * 60 * MINUTE)
+    keep(box, "other_manager", "renamed_manager", "PLEASE REVIEW IT", a_day_ago)
+    keep(box, "third_manager", "renamed_manager", "IT IS MERGED", a_day_ago + MINUTE)
     box.write_config(agents=agents)
     request, _ = ask_to_read_what_is_due(box, NOON)
-    transcript = write_session(box, OLD_ID, of_time(NOON, hears(request, "message_from_due_agent_messages_send"), writes("Done.")))
-    start_and_read_prompt("--previous_transcript", str(transcript))
-    [(time_shown, direction, *about)] = read_last_messages(box)
-    assert (time_shown, direction) == (shows(NOON - 25 * 60 * MINUTE), "FROM")
-    assert all(part in str(about) for part in ("other_manager", "renamed_manager", "PLEASE REVIEW IT"))
+    keep(box, "other_manager", box.name, "FOR YOU", NOON + MINUTE)
+    records = [
+        *of_time(NOON, hears(request, "message_from_due_agent_messages_send")),
+        *of_time(NOON + 2 * MINUTE, hears_what_waited(box), writes("Done.")),
+    ]
+    start_and_read_prompt("--previous_transcript", str(write_session(box, OLD_ID, records)))
+    expected = [
+        (a_day_ago, "other_manager", "PLEASE REVIEW IT", True),
+        (a_day_ago + MINUTE, "third_manager", "IT IS MERGED", True),
+        (NOON + MINUTE, "other_manager", "FOR YOU", False),
+    ]
+    for listed, (moment, sender, text, is_passed_on) in zip(read_last_messages(box), expected, strict=True):
+        assert listed[:2] == (shows(moment), "FROM") and listed[2].startswith(sender) and text in listed[-1]
+        assert ("renamed_manager" in str(listed)) is is_passed_on
 
 
 def write_message_sessions(box, sessions, unlisted=()):
