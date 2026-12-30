@@ -68,6 +68,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 | Spare | nobody yet | nothing until it gets a role | the three dormant spares | the user | none |
 | The user | the user's | everything. Admin actions (rulesets, App permissions, keys, secrets, token scopes) are the user's alone. The `user` posts no approvals on GitHub, since a reviewed PR merges without asking. In an emergency merge, the `user` merges as admin and gives the reason in a comment, and posts an approval only if GitHub refuses the merge without one (claude\_down\_\_runbook (Drive only)) | nedlern | nedlern | admin |
 
+- nn-codex's token has less than its role in the table: Pull requests write, but Contents only read, because nn-codex only posts reviews.
 - One App per named agent lets GitHub show which agent acted. Not built yet: Apps for named Codex and Antigravity agents.
 - Tools without an App of their own share nn-tools, so each tool writes its own name in what it posts, for example "Filed by failed\_calls\_digest".
 - Mini-agents hold no GitHub token. So none is in the sandboxes they run in. The common case is a mini-agent inside a meta-tool, for example those inside the Claude reviewer.

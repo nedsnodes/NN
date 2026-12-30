@@ -22,7 +22,7 @@ An agent can do most of the setup, but get these choices from the `user` before 
 | --- | --- |
 | Machines | One desktop, or a desktop plus a headless Linux server sharing files over SSH and SMB ([setup\_\_AA](../setup__AA.md) shows `NN`'s own setup). The steps below are written for two machines, and only for a Mac as the desktop. With one desktop, do the steps for both machines and for the Mac, and skip the ned-box ones. This page doesn't yet say where reviews and merges run on one desktop |
 | GitHub organization and repositories | The main repository (for `NN`, nedsnodes/NN), which also holds the Google Docs tool |
-| Where docs are exported | The places in the main repository that get Git copies of the live Google Docs. `NN` uses each subsystem's directory (`src/nn/`), plus `NN__AA.md`, `README.md` and `AGENTS.md` at its root |
+| Where docs are exported | The places in the main repository that get Git copies of the live Google Docs. `NN` uses each subsystem's directory (`src/nn/`), plus NN\_\_AA.md and AGENTS.md at its root (README.md there is only a symbolic link to NN\_\_AA.md) |
 | Gmail accounts | One free Gmail account per AI tool (agy, claude, codex), so each comment and suggestion shows which one made it |
 | Google Drive folder | One folder the `user` owns, shared with each AI tool's Gmail account as Editor, or as Commenter to allow only comments and suggestions (agents then can't edit any doc directly, not even an `#edit` doc) |
 
@@ -105,8 +105,8 @@ First read "Google Setup Mistakes to Avoid" below.
 **Last, set up the `merge gate`** on ned-box. It runs reviews and merges.
 
 1. Run merge\_gate\_install, as the comment at the top of its file in `src/nn/design_to_main/merge/merge_gate` says. It creates the Unix `user` nn-merge-gate, but gives it no keys, tokens or sign-ins.
-2. Put the nn-merge and `nn-review1` keys into the home of nn-merge-gate, readable only by nn-merge-gate. Copy them with a script over SSH from the Mac, so that they never pass through a chat or a model's context. nn-codex's token belongs in nn-merge-gate's \~/.config/nn-codex/github-token. `NN` has no command yet that stores a new one there: ask identity\_and\_security\_manager before this step.
-3. Have the `user` store nn-agy's token in the gate. The `user` runs this in the Mac's Terminal, and it asks for the token: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'
+2. Put the nn-merge and `nn-review1` keys into the home of nn-merge-gate, readable only by nn-merge-gate. Copy them with a script over SSH from the Mac, so that they never pass through a chat or a model's context.
+3. Have the `user` store nn-agy's and nn-codex's tokens in the gate. For nn-agy's, the `user` runs the command below in the Mac's Terminal, and it asks for the token. For nn-codex's, the `user` runs it again with store\_codex\_token in place of store\_agy\_token. ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'
 4. Have the `user` sign claude, agy and codex in as nn-merge-gate. [identity\_and\_security\_manager\_\_runbook](../../../identity_and_security/docs/identity_and_security_manager__runbook.md), section "When the Merge Gate's Sign-Ins Need Checking or Renewing", has the commands for all three.
 5. Check: `sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys` must answer valid. That covers only the App keys. Check the sign-ins as the section named in item 4 says.
 

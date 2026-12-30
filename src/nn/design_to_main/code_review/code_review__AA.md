@@ -12,7 +12,7 @@ To change how code\_review itself works (its rules, code or tests), also read: [
 
 Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: once one passes review and CI, its author merges it with the merge skill, without asking the user. The review system doesn't merge PRs or cold-read docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)).
 
-Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the same time, and the Claude reviewer (`nn-review1`) once codex has approved the commit. codex doesn't review a PR that codex wrote, nor agy one that agy wrote. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's, and every request for changes must be settled, as step 6 of the runbook says. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
+Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the same time, and the Claude reviewer (`nn-review1`) once codex has approved the commit, or at once if codex wrote the PR or can't review. codex doesn't review a PR that codex wrote, nor agy one that agy wrote. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's, and every request for changes must be settled, as step 6 of the runbook says. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
 
 ## What You Do
 

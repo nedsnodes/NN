@@ -137,6 +137,6 @@ Don't start this yourself. It would overwrite the running system, so it is the `
 ## 10. What Isn't Backed Up
 
 - **ned-box, on the USB disk** (the hourly snapshots of section 2 do hold these)**:** /root, /tmp, Docker's data (/var/lib/docker), and in nedlern's home folder: .cache, .npm, Downloads, .local/share/Trash, .local/share/claude/versions and some large folders that can be downloaded again. Each snapshot's exclude.list has the full list.
-- **Outside ned-box:** nothing copies the snapshots. An encrypted cloud copy of the records is approved but not running yet. The durable records are also on the Mac (section 7), and what was pushed to GitHub is safe there. Anything else is lost if both the machine and its USB disk are.
+- **Outside ned-box:** nothing copies the snapshots. The durable records are also on the Mac (section 7) and, encrypted, in cloud storage ([records\_cloud\_copy\_after\_a\_fire\_\_runbook](./records_cloud_copy_after_a_fire__runbook.md) says how the `user` gets them back), and what was pushed to GitHub is safe there. Anything else is lost if both the machine and its USB disk are lost.
 - **Google Docs:** Timeshift doesn't copy them. Section 6 says what copies there are.
 - **The Mac:** Time Machine backs up to one external disk. It covers /private/tmp and, in the `user`'s home folder, .claude, .codex, .config, .local/state, agents, Documents, Downloads, `NN`, NN-worktrees, NN\_records\_from\_ned-box and Projects. For another folder, run `tmutil isexcluded FOLDER` on the Mac.

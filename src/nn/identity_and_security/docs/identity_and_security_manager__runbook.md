@@ -17,7 +17,7 @@ For identity\_and\_security\_manager, nn-leader, maintenance\_manager (which get
 How the `user`'s steps are done:
 
 - **Admin commands:** nn-leader prepares each command. The `user` runs it with `! COMMAND` in nn-leader's chat, or approves it step by step, and so sees every admin action.
-- **Browser pages:** a browser agent can open and fill them, in Brave on the Mac, or in Chrome when Brave can't be connected ([browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)). The `user` signs in and does two-factor checks. The agent never types a password and never reads a secret off the page. A token or key goes from the page straight into an install script that stores it without echoing it.
+- **Browser pages:** a browser agent can open and fill them, in Brave on the Mac, or in Chrome when Brave can't be connected ([browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)). The `user` signs in and does two-factor checks. The agent never types a password and never reads a secret off the page. The `user` pastes a token straight into the store command. An App's private key is a downloaded file, which nn-leader moves into place without printing it.
 
 ## When transcript\_sweep Raises a Flag
 
@@ -26,7 +26,7 @@ maintenance\_manager gets the flags and judges them as [maintenance\_manager\_\_
 - any nn-merge or `nn-review1` mint, or read of their keys, outside the merge and review tools
 - any command run as nn-merge-gate other than its launcher
 - any nn-tools token minted with the workflows permission outside `pull_request_workflow_push`, even if nothing touches `.github/`
-- any git push or gh api call on .github/ with an nn-tools token other than by `pull_request_workflow_push`. It looks for this each hour, in the agents' session records that it reads. The tool logs each of its own pushes to `~/.local/state/nn-agents/code-review/pull_request_workflow_push.jsonl`.
+- any git push, whatever it changes, and any gh api call on .github/, with an nn-tools token other than by pull\_request\_workflow\_push. It looks for this each hour, in the agents' session records that it reads. The tool logs each of its own pushes to `~/.local/state/nn-agents/code-review/pull_request_workflow_push.jsonl`.
 
 Reads of other key files raise no flag. To look for a misuse, search the agents' commands with `transcript_search`. transcript\_search doesn't cover codex or agy sessions, or what a script does inside.
 
@@ -62,7 +62,7 @@ Reads of other key files raise no flag. To look for a misuse, search the agents'
 | --- | --- | --- |
 | nn-agy's (named nn-ubuntu-claude on GitHub) | 2027-12-01 | the row github-tokens-renew in agent\_tasks\_\_list (Drive only), which wakes identity\_and\_security\_manager on 2027-11-01 |
 | nn-codex's | 2027-12-12 | the same row |
-| nn-claude's | 2027-12-26 | the same row. Also, outside\_dependency\_tests fail when ned-box's token has less than 14 days left |
+| nn-claude's | 2027-12-26 | the same row. Also, the daily outside\_dependency\_tests fail when ned-box's token has less than 14 days left |
 
 These are fine-grained personal access tokens (PATs), each expiring within a year. GitHub's limit is 366 days.
 
@@ -72,15 +72,15 @@ This is for a token that hasn't leaked. If it has, follow "When a Key Leaks" ins
 
 Before making one, verify in the nedsnodes organization's settings whether it requires nedlern's approval for fine-grained PATs on its repositories. It may. If it does, the `user` approves the new token there, as nedlern, before storing it.
 
-The store command is `uv run --project ~/NN python -m nn.identity_and_security.github_account_token_store ACCOUNT`. For every account, it first proves that the token belongs to ACCOUNT and may write contents and pull requests on nedsnodes/NN.
+The program github\_account\_token\_store stores it, with the command given below for each account. It first proves that the token belongs to ACCOUNT and has write access on nedsnodes/NN: to contents and pull requests for nn-claude and nn-agy, and only to pull requests for nn-codex. It doesn't test other permissions, such as Issues.
 
-The `user` makes the new token on GitHub. A browser agent can open the page and fill the scopes. The `user` signs in, generates the token and pastes it into the store command. The token's owner is nedsnodes. nn-claude's and nn-agy's get the permissions of the agents' role in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §4, and never Workflows. They cover the same repositories as the old token, which its page on GitHub shows.
+The `user` makes the new token on GitHub. A browser agent can open the page and fill the scopes. The `user` signs in as that account, generates the token with nedsnodes as its resource owner, and pastes it into the store command. nn-claude's and nn-agy's get the permissions of the agents' role in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §4, and never Workflows. They cover the same repositories as the old token, which its page on GitHub shows.
 
 **nn-claude:**
 
 1. On the Mac, the `user` stores it on both machines: `uv run --project ~/NN python -m nn.identity_and_security.github_account_token_store nn-claude --also_on nedlern@ned-box`
-2. The command also renews gh's saved sign-in if that is this account's, as on ned-box.
-3. On ned-box, sessions use the new token at once, because `named_agent_start` gives them no token of their own there. On the Mac, agents keep the old token until their next start, so nn-leader gets them restarted.
+2. The command also renews gh's saved sign-in if that is this account's, as on ned-box. If it answers error, first do what its reasons say.
+3. On ned-box, every new command uses the new token at once, because `named_agent_start` gives them no token of their own there. On the Mac, agents keep the old token until their next start, so nn-leader gets them restarted.
 4. On ned-box, uv run --project \~/NN python -m nn.identity\_and\_security.github\_account\_token\_store --check nn-claude must answer unused. If it answers still\_used, restart what it names and run it again. If it answers error, do what its reasons say. Until it answers unused, the old token stays.
 5. Only when the Mac's sessions have restarted and step 4 finds nothing does the `user` delete the old token on GitHub.
 
@@ -88,9 +88,9 @@ The `user` makes the new token on GitHub. A browser agent can open the page and 
 
 1. The `user` stores it in the `merge gate` on ned-box, not on the Mac. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'. It asks for the token without showing it, and stores it with github\_account\_token\_store.
 2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy\_review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start.
-3. Then the `user` deletes the old token.
+3. Only then does the `user` delete the old token on GitHub.
 
-**nn-codex:** a new token can't be stored yet; see "What Isn't Done Yet". The current one has the owner nedsnodes and covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read. The check is the same as step 2 for nn-agy, with codex\_review and nn-codex.
+nn-codex: the same steps as for nn-agy, with store\_codex\_token, codex\_review and nn-codex in place of store\_agy\_token, agy\_review and nn-agy. The very first time, the `user` runs store\_codex\_token with --dry-run at its end, inside the quotes, before the real store: it checks the token and stores nothing. This matters because the check hasn't been tried yet with a personal token that has only nn-codex's permissions. The new token covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read.
 
 ## When a Key Leaks
 
@@ -98,16 +98,16 @@ Whoever finds a leak tells nn-leader and identity\_and\_security\_manager at onc
 
 Any agent on a machine can read the key files there, except the `merge gate`'s on ned-box. So a key that leaked on one machine counts as leaked on all.
 
-- An App's token stops working an hour after it was minted. Nothing has to be replaced.
-- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and deletes the leaked one there. nn-leader copies the new one to the machines.
+- An App's token stops working an hour after it was minted. Nothing has to be replaced, but identity\_and\_security\_manager then looks at what the App did in that hour, as in step 4 below.
+- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and deletes the leaked one there. nn-leader copies the new one to the machines and checks it there (step 4 of "When an Agent or Tool Needs a New App").
 - An account's token (nn-claude's, nn-agy's or nn-codex's) works until it is deleted or expires, so here the old token goes first, even though that stops whoever uses it.
 
 After a leak of an account's token:
 
 1. The `user` signs in to GitHub as that account and deletes the leaked token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens.
-2. The `user` makes a new token and stores it with the command for that account in "When a Family Account's Token Must Be Replaced". For nn-codex that isn't possible yet. Until it is, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once the new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
+2. The `user` makes a new token and stores it, all as "When a Family Account's Token Must Be Replaced" says for that account. While nn-codex has no working token, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So until the new one is stored, nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once nn-codex's new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
 3. For nn-claude, nn-leader gets the Mac's agents restarted. Until the new token is stored, no agent that acts as nn-claude can push or comment. On ned-box, agents use the new one as soon as it is stored.
-4. identity\_and\_security\_manager looks on GitHub at what the account did since the leak, or since the token was made if nobody knows when it leaked: pushes, PR changes, comments, issues and approvals that none of our agents or tools made. It tells nn-leader what it finds, and nn-leader tells the `user`. For nn-agy and nn-codex, it checks every PR that merged with that account's approval since then.
+4. identity\_and\_security\_manager looks on GitHub at what the account did since the leak, or since the token was made if nobody knows when it leaked: pushes, PR changes, comments, issues and approvals that none of our agents or tools made. It tells nn-leader what it finds, and nn-leader tells the `user`. For nn-agy and nn-codex, it checks every PR that got that account's approval since then, merged or not.
 
 ## Which Key and Token Belongs on Which Machine
 
@@ -119,9 +119,9 @@ Every key goes to every machine that runs its tools. Key and token files have mo
 | nn-merge and `nn-review1` keys | On ned-box, only the Unix `user` nn-merge-gate has the keys in use. A sealed backup is in its home, and a root-only one in /root/nn-app-keys. The Mac keeps its copies of both |
 | nn-claude's token | `~/.config/nedsnodes/nn-claude.token` on both machines |
 | nn-codex's token | Only in the `merge gate` on ned-box, in nn-merge-gate's `~/.config/nn-codex/github-token` |
-| nn-agy's one token | Only in the `merge gate` on ned-box. The Mac still has old files of it: see "What Isn't Done Yet" |
+| nn-agy's one token | Only in the `merge gate` on ned-box, in nn-merge-gate's \~/.config/nn-agy/github-token. The Mac still has old files of it: see "What Isn't Done Yet" |
 
-- Keys move between machines only by a script over SSH from the Mac.
+- Keys move only over SSH from the Mac, piped straight into place, never printed or saved elsewhere. On the Mac: ssh nedlern@ned-box 'umask 077 && cat \> \~/.config/nedsnodes/github-apps/ROLE.pem' \< ROLE.pem. A key of the `merge gate` goes into the gate's home in the same way, as nn-merge-gate, once the `user` approves that command.
 - When you clear out old token files, keep every file named here, and `mac-claude.token`, which `nn-claude.token` links to.
 - The launcher's verb for the gate's App keys is `validate_app_keys`.
 
@@ -129,32 +129,31 @@ Every key goes to every machine that runs its tools. Key and token files have mo
 
 Each named agent that works on GitHub gets its own App. An unnamed session doesn't.
 
-1. **Choose the name:** the prefix nn-, and for an agent its name, for example nn-docs-manager. GitHub allows at most 34 characters, and no two Apps on GitHub can have the same name. If the name is too long or taken, nn-leader proposes the nearest one that works. For a tool, use that. An agent's App can't have another name yet, because named\_agent\_start works the name out from the agent's. So for an agent, before the App is created, ask agent\_systems\_manager to change named\_agent\_start so that the agent's entry in nn-agents.json can give the proposed name. Too long are identity\_and\_security\_test\_manager (37 with the prefix) and prose\_review\_system\_test\_manager (35).
-2. **Create it:** the `user` does this, under the agent's family account. An App that guards or serves everyone goes under the nedsnodes organization. The App manifest flow in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §7 needs one click per App.
-3. **Install it:** the `user` installs it on the nedsnodes organization, only on the repositories that it works on, with the permissions of its role in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §4. A browser agent can walk the pages, and the `user` confirms each install.
-4. **Copy the key:** nn-leader copies it to the machines that run the agent or tool. On each, check it with this command, which must print the number of repositories chosen in step 3: uv run --project \~/NN python -m nn.identity\_and\_security.github\_token\_mint ROLE -- gh api installation/repositories --jq .total\_count
-5. Switch the agent: on the machine where it runs, put "github\_app": true in its entry in \~/.config/nn-agents/nn-agents.json, and also the App's name if step 1 gave it another one. It uses the App from its next start. A tool is switched to `github_token_mint` by PR, with agent\_systems\_manager and tools\_manager.
+1. Choose the name: the prefix nn-, and for an agent its name with hyphens in place of underscores, for example nn-docs-manager for docs\_manager. GitHub allows at most 34 characters, and no two Apps on GitHub can have the same name. If the name is too long or taken, nn-leader proposes the nearest one that works. For a tool, use that. An agent's App can't have another name yet, because named\_agent\_start works the name out from the agent's. So for an agent, agent\_systems\_manager must first get a change to named\_agent\_start onto main, so that the agent's entry in nn-agents.json can give the proposed name. Too long are identity\_and\_security\_test\_manager (37 with the prefix) and prose\_review\_system\_test\_manager (35).
+2. Create it: the `user` does this, with the permissions of its role in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §4. An agent's App goes under the agent's family account, and a tool's under the nedsnodes organization. The App manifest flow in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §7 needs one click per App.
+3. **Install it:** the `user` installs it on the nedsnodes organization, only on the repositories that it works on. A browser agent can walk the pages, and the `user` confirms each install.
+4. Copy the key: nn-leader copies it, with its JSON file, to the machines that run the agent or tool. On each, check it with this command, which must print the names of the repositories that the App is installed on: uv run --project \~/NN python -m nn.identity\_and\_security.github\_token\_mint ROLE -- gh api installation/repositories --jq '.repositories\[\].name'
+5. Switch the agent: on each machine where it runs, put "github\_app": true in its entry in \~/.config/nn-agents/nn-agents.json, and also the App's name if step 1 gave it another one. It uses the App from its next start. A tool is switched to `github_token_mint` by PR, with agent\_systems\_manager and tools\_manager.
 
 ## When an App Is Renamed or Deleted
 
-If an agent is renamed:
+If an agent or tool that has its own App is renamed:
 
 1. The `user` renames its App on GitHub. The id and the key stay the same.
-2. On each machine, rename the App's two files in `~/.config/nedsnodes/github-apps` to the new slug.
-3. Correct `name`, `slug` and `html_url` in the JSON.
-4. On each machine, run the check in step 4 of "When an Agent or Tool Needs a New App".
+2. On each machine, nn-leader renames the App's two files in `~/.config/nedsnodes/github-apps` to the new slug.
+3. It corrects name, slug and html\_url in the JSON.
+4. On each machine, it runs the check in step 4 of "When an Agent or Tool Needs a New App".
 
 Only the `user` can delete an App. First set its agent's github\_app to false and restart the agent, or move the tool to another App by PR. After the deletion, remove the App's two files on each machine.
 
 ## When a New Machine Is Set Up
 
-1. nn-leader copies the App keys and nn-claude's token that belong there, by the script over SSH. Leave the `merge gate`'s tokens out: they belong only in the gate (step 3).
-2. On ned-box, sign gh in once as nn-claude, as [machine\_setup\_\_runbook](../../operations/setup/docs/machine_setup__runbook.md), step 4, says. On every machine, run gh auth setup-git once, and use HTTPS remotes.
+1. nn-leader copies the App keys and nn-claude's token that belong there, over SSH, as "Which Key and Token Belongs on Which Machine" says. Leave the `merge gate`'s tokens out: they belong only in the gate (step 3).
+2. If the machine is ned-box, sign gh in once as nn-claude, as [machine\_setup\_\_runbook](../../operations/setup/docs/machine_setup__runbook.md), step 4, says. On every machine, run gh auth setup-git once, and use HTTPS remotes.
 3. If ned-box itself is rebuilt, it needs its `merge gate` again: [machine\_setup\_\_runbook](../../operations/setup/docs/machine_setup__runbook.md), step 4, has the steps.
 
 ## What Isn't Done Yet
 
-- **Storing a new nn-codex token.** `github_account_token_store` refuses a token that may not write contents, and the launcher has a store command only for nn-agy's. Both must change before the token expires.
 - **Old sign-ins on the Mac:** nn-agy's token files, `nn-agy.token` and `ubuntu-claude.token`, and the folder `~/.config/gh-mac-claude`, nn-claude's old sign-in. The `user` chose to keep them until agy and codex have GitHub keys of their own. Once those keys work, nn-leader asks the `user` again whether the old files may be deleted, and deletes them only on a yes.
 - **The later Windows box.** Its keys have not been copied.
 - **The canary test:** [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §6.
