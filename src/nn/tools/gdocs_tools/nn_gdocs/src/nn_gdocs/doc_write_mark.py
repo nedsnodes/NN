@@ -10,16 +10,19 @@ import contextlib
 import sys
 from collections.abc import Iterator
 
+from nn_gdocs import log_unusual_event
 from nn_gdocs.doc_name_links import state_folder
 from nn_gdocs.nn_gdocs_errors import WriteUnconfirmedError
 
 
 def mark_doc_write(doc_id: str) -> None:
     """Set the time of the doc's mark to now."""
-    with contextlib.suppress(OSError):  # the write has landed, whatever becomes of its mark
+    try:
         folder = state_folder() / "doc_writes"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / doc_id).touch()
+    except OSError as error:  # the write has landed, whatever becomes of its mark
+        log_unusual_event("3761b17b5c304028b7c8dff84b924dc8", "file_unusable", "The mark of a write to a doc can't be made", error)
 
 
 @contextlib.contextmanager
