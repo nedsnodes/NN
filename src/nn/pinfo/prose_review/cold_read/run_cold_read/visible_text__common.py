@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import re
 import sys
+from collections.abc import Iterator
 
 from nn.pinfo.prose_review.suggestions_accept__common import split_at_suggestions
 
@@ -40,19 +41,26 @@ def visible_text_from_gdocs_read(text: str) -> str:
     return HEADING_MARK.sub("", INLINE_LINK.sub(r"\1", text))
 
 
-def add_sentence_ids(text: str) -> str:
-    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it. A table row or a fenced code block is one sentence."""
-    ids = itertools.count(1)
+def find_sentences(text: str) -> Iterator[tuple[re.Match, list[tuple[int, int]]]]:
+    """Each line that isn't blank, or each fenced code block, with where its sentences start and stop in the text.
 
-    def tag(match: re.Match) -> str:
+    A new sentence starts after a SENTENCE_END. A table row or a fenced code block is one sentence.
+    """
+    for match in FENCED_BLOCK_OR_LINE.finditer(text):
         block, starts = match[0], [0]
         if not match["fence"] and not TABLE_ROW.fullmatch(block):
             starts += [end.end() for end in SENTENCE_END.finditer(block) if not (end[0][0] == "." and NO_SENTENCE_END.search(block[: end.start()]))]
-        return "".join(f"[s{next(ids)}] {block[start:stop]}" for start, stop in itertools.pairwise([*starts, len(block)]))
+        yield match, [(match.start() + start, match.start() + stop) for start, stop in itertools.pairwise([*starts, len(block)])]
 
+
+def add_sentence_ids(text: str) -> str:
+    """Prefix each sentence (find_sentences) with [sN]."""
     # nn-gdocs read gives a line break in a table cell as \x0b, which splitlines splits at too, so a row is kept whole.
     lines = [part for line in text.split("\n") for part in ([line] if TABLE_ROW.fullmatch(line) else line.splitlines() or [""])]
-    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(lines)) + "\n"
+    text = "\n".join(lines)
+    starts = [start for _, sentences in find_sentences(text) for start, _ in sentences]
+    parts = [f"[s{number}] {text[start:stop]}" for number, (start, stop) in enumerate(itertools.pairwise([*starts, len(text)]), 1)]
+    return "".join([text[: starts[0]] if starts else text, *parts]) + "\n"
 
 
 if __name__ == "__main__":
