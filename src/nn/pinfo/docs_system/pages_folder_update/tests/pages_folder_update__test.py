@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import stat
 import subprocess
 import threading
@@ -106,7 +107,14 @@ class Pages:
         doc, how = self.docs[doc_id], arguments[arguments.index("--pending-suggestions") + 1]
         assert how in ("apply", "exclude")
         text = doc["excluded"] if how == "exclude" and doc["excluded"] is not None else doc["text"]
-        answer = {"output_state": "ok", "title": doc["title"], "markdown": text, "applied_suggestion_ids": []}
+        answer: dict[str, Any] = {"output_state": "ok", "title": doc["title"], "markdown": text, "applied_suggestion_ids": []}
+        if "--tab" in arguments:
+            tab_id = arguments[arguments.index("--tab") + 1]
+            if tab_id in self.failing:
+                raise NnGdocsError("HTTP 429: too many requests", exit_code=2)
+            return answer | {"markdown": doc["tabs"][tab_id][how]}
+        if doc.get("tabs"):
+            answer["skipped_tabs"] = [{"tab_id": tab_id, "title": f"Title of {tab_id}"} for tab_id in doc["tabs"]]
         if self.during_export:
             step, self.during_export = self.during_export, None
             step()
@@ -198,7 +206,7 @@ def nothing() -> None:
 
 def test_one_run_writes_every_page_and_shows_closed_pages_only_in_the_closed_folder(pages: Pages) -> None:
     pages.put("A", "tools__AA", "The tools.\n")
-    pages.put("B", "a/b page", "Deep down.\n", folder="tools/deep")
+    pages.put("B", "Ned's a/b page", "Deep down.\n", folder="tools/deep")
     pages.put("PLAN", "tools__test_plan", "Secret plan.\n", folder="tools")
     pages.put("RISKY", "tools_risky_cases__list", "Secret cases.\n", folder="tools")
     left_out = [
@@ -213,15 +221,17 @@ def test_one_run_writes_every_page_and_shows_closed_pages_only_in_the_closed_fol
     code, (output,) = pages.run(once=True)
     closed = {"closed/test_plans/tools__test_plan.md", "closed/risky_cases/tools_risky_cases__list.md"}
     assert (code, output["output_state"], output["removed"], output["reasons"]) == (0, "up_to_date", [], [])
-    assert sorted(output["written"]) == sorted(["tools__AA", "a/b page", "tools__test_plan", "tools_risky_cases__list"])
-    assert pages.files() == {"tools__AA.md", "a_b page.md"} | closed
-    first, text = pages.read("tools__AA.md").split("\n", 1)
-    assert first.startswith("(") and first.endswith(")") and "doc_change_list_apply" in first and "tools__AA" in first
+    assert sorted(output["written"]) == sorted(["tools__AA", "Ned's a/b page", "tools__test_plan", "tools_risky_cases__list"])
+    assert pages.files() == {"tools__AA.md", "Ned's a_b page.md"} | closed
+    text = pages.read("tools__AA.md").split("\n", 1)[1]
+    first = pages.read("Ned's a_b page.md").splitlines()[0]
+    assert first.startswith("(") and first.endswith(")")
+    assert shlex.split(first.split("nn-gdocs doc_change_list_apply ")[1].split(" --changes ")[0]) == ["Ned's a/b page"]
     assert text.strip() == "The tools."
     assert not any("Secret" in path.read_text(errors="replace") for path in pages.folder.rglob("*") if path.is_file())
     assert "Secret plan." in (pages.closed / "test_plans/tools__test_plan.md").read_text()
     assert stat.S_IMODE((pages.folder / "tools__AA.md").stat().st_mode) == 0o444
-    assert "Deep down." in pages.versions("a_b page.md")[0]
+    assert "Deep down." in pages.versions("Ned's a_b page.md")[0]
     entries = [json.loads(line) for line in pages.log.read_text().splitlines()]
     assert sorted(entry["title"] for entry in entries) == sorted(output["written"])
     assert {datetime.fromisoformat(entry["changed_at"]) for entry in entries} == {START}
@@ -397,11 +407,37 @@ def test_no_change_is_lost_and_no_file_goes_when_google_gives_no_list(pages: Pag
     assert "New." in pages.read("a__AA.md") and pages.files() == {"a__AA.md", "b__AA.md"}
 
 
-def test_once_says_in_its_exit_code_that_a_page_is_missing(pages: Pages) -> None:
+@pytest.mark.parametrize("is_open, how", [(False, "apply"), (True, "exclude")])
+def test_a_file_has_every_tab_of_its_doc_or_stays_as_it_was(pages: Pages, is_open: bool, how: str) -> None:
+    def tabs(words: str) -> dict[str, dict[str, str]]:
+        return {tab: {"apply": f"{words} {tab}, apply.\n", "exclude": f"{words} {tab}, exclude.\n"} for tab in ("t.2", "t.3")}
+
+    pages.put("A", "a__AA", "Old first tab.\n", tabs=tabs("Old"), open=is_open)
+    seen = []
+
+    def change() -> None:
+        pages.put("A", text="New first tab.\n", tabs=tabs("New"))
+        pages.failing = {"t.3"}
+
+    def google_works_again() -> None:
+        seen.append(pages.read("a__AA.md"))
+        pages.failing = set()
+        pages.later(minutes=1)
+
+    pages.run(change, google_works_again)
+    for words, text in (("Old", seen[0]), ("New", pages.read("a__AA.md"))):
+        lines = [line for line in text.splitlines()[1:] if line.strip() and "Title of" not in line]
+        assert lines == [f"{words} first tab.", f"{words} t.2, {how}.", f"{words} t.3, {how}."]
+
+
+@pytest.mark.parametrize("failing, expected", [("A", (1, "incomplete")), ("list-changes", (2, "error")), ("list-folder", (2, "error")), ("git", (2, "error"))])
+def test_once_says_in_its_exit_code_what_went_wrong(pages: Pages, failing: str, expected: tuple[int, str]) -> None:
     pages.put("A", "a__AA", "A.\n")
-    pages.failing = {"A"}
+    pages.failing = {failing}
+    pages.fake_git, pages.failing_git_call = failing == "git", 1
     code, (output,) = pages.run(once=True)
-    assert (code, output["output_state"], output["written"]) == (1, "incomplete", [])
+    assert (code, output["output_state"]) == expected
+    assert output["reasons"] and {"written", "removed", "restored"} <= output.keys()
 
 
 def edit(pages: Pages, words: str) -> None:
@@ -438,6 +474,7 @@ def test_an_agents_edits_are_undone_and_kept_in_git_and_docs_manager_hears_of_ea
     pages.run(once=True)
     assert "Text of a." in pages.read("a__AA.md") and "Text of b." in pages.read("b__AA.md")
     assert len(outputs[1]["restored"]) == 3
+    assert {stat.S_IMODE((pages.folder / name).stat().st_mode) for name in ("a__AA.md", "b__AA.md")} == {0o444}
     kept = undone(pages)
     assert "An agent's own file.\n" in undone(pages, "mine.md").values()
     assert [recipient for recipient, _ in pages.messages] == ["docs_manager"] * 3
@@ -507,9 +544,10 @@ def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: 
 @pytest.mark.parametrize("title, other, file", [("Page", "page", "Page.md"), ("a/b", "a_b", "a_b.md")])
 def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(pages: Pages, title: str, other: str, file: str) -> None:
     pages.put("Z", title, "The first.\n")
-    pages.run(lambda: pages.put("OTHER_ID", other, "The second.\n"))
+    _, outputs = pages.run(lambda: pages.put("OTHER_ID", other, "The second.\n"), nothing)
     assert pages.files() == {file} and "The first." in pages.read(file)
-    assert "OTHER_ID" in pages.errors.err
+    assert len(outputs) == 3 and all("OTHER_ID" in " ".join(output["reasons"]) and other in " ".join(output["reasons"]) for output in outputs[1:])
+    assert pages.run(once=True)[0] == 1
 
 
 def test_a_second_program_does_nothing(pages: Pages) -> None:
