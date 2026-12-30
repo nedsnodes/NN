@@ -82,8 +82,9 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
     run_changed_paragraphs_cold_reads,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
 from nn.pinfo.prose_review.job_pace__common import JobPace, start_round
 
 USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")  # in the home folder
