@@ -110,7 +110,8 @@ class Pages:
                 return {"output_state": "ok", "changes": self.changes[since:], "next_token": str(len(self.changes))}
             if command == "list-folder":
                 assert {"--drive_values", "--open_to_anyone"} <= set(arguments)
-                return {"output_state": "ok", "files": [self.list_entry(doc_id) for doc_id in self.docs]}
+                newest_first = sorted(self.docs, key=lambda doc_id: self.docs[doc_id]["modified"], reverse=True)  # as Drive lists them
+                return {"output_state": "ok", "files": [self.list_entry(doc_id) for doc_id in newest_first]}
             if command == "probe-doc":
                 doc = self.docs[arguments[1]]
                 return {"output_state": "ok", "modified_time": stamp(doc["modified"]), "last_modifying_user": {"permission_id": doc["by"]}}
@@ -686,6 +687,7 @@ def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(pages: Pages, t
     pages.put("Z", title, "The first.\n")
 
     def take_the_name() -> None:
+        # In the case in which the first doc doesn't change, the newcomer now comes first in Drive's list.
         pages.put("OTHER_ID", other, "The second.\n")
         if first_changes_last:
             pages.later(seconds=2)
@@ -734,17 +736,22 @@ def test_a_marked_page_is_written_within_seconds_though_google_reports_nothing(p
 
         return step
 
+    def write_during_the_export() -> None:
+        pages.later(seconds=1)
+        write("Fourth.\n")()
+
     def write_twice() -> None:
         write("Third.\n")()
-        pages.during_export = write("Fourth.\n")  # its mark comes while the page is being exported
+        pages.during_export = write_during_the_export
 
     def make() -> None:
+        seen.append(pages.read("a__AA.md").split("\n", 1)[1].strip())  # before the look at the whole folder that B's mark brings
         pages.put("B", "b__AA", "B.\n", named=False)
         pages.mark("B")
 
     pages.follow({30: write("Second.\n"), 45: write_twice, 60: make}, until=70)
-    assert seen == ["Old.", "Second.", "Second."]
-    assert "Fourth." in pages.read("a__AA.md") and "b__AA.md" in pages.files()
+    assert seen == ["Old.", "Second.", "Second.", "Fourth."]
+    assert "b__AA.md" in pages.files()
 
 
 PAGE = "# A page\n\n## Rules\n\nWrite short words.\n\nTest each rule.\n\n## Tools\n\nUse a hammer.\n\n## People\n\nAsk Ann.\n"
@@ -881,6 +888,38 @@ def test_an_agents_change_half_an_hour_after_the_users_is_not_the_users(pages: P
     pages.follow({30: change(pages, "short words", "plain words"), 2400: change(pages, "Ann", "Bob", AGENT)}, until=3000, interval=60)
     ((_, message),) = pages.messages
     assert "Bob" in pages.read("a__AA.md") and "Bob" not in message
+
+
+def test_words_of_both_that_a_look_at_the_whole_folder_finds_first_are_told(pages: Pages) -> None:
+    page(pages)
+
+    def both_unreported() -> None:
+        text = PAGE.replace("a hammer", "a saw").replace("short words", "plain words")
+        pages.put("A", text=text, by=USER, named=False)
+        pages.mark("A")
+        pages.put("B", "b__AA", "B.\n", named=False)
+        pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
+
+    pages.follow({90: both_unreported, 270: lambda: pages.name_change("A")}, until=600)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "plain words" in message and "can be an agent's" in message
+
+
+def test_nobody_is_told_while_the_pages_last_export_failed(pages: Pages) -> None:
+    page(pages)
+    sent = []
+
+    def type_while_exports_fail() -> None:
+        pages.failing = {"A"}
+        change(pages, "each rule", "every rule")()
+
+    def recover() -> None:
+        sent.extend(pages.messages)
+        pages.failing = set()
+
+    pages.follow({30: change(pages, "short words", "plain words"), 60: type_while_exports_fail, 400: recover}, until=800)
+    ((_, message),) = pages.messages
+    assert sent == [] and "Write plain words." in message and "Test every rule." in message
 
 
 def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages) -> None:

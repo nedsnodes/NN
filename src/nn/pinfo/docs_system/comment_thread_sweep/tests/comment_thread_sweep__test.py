@@ -1837,6 +1837,8 @@ WHO_ANSWERS_AND_HOW = (
     "the doc's Owner does",
     "Start the answer with Done, Suggested, Question, Deferred or Answered",
     "leave the thread open",
+    "right away",
+    "the ID of each suggestion",
 )
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]
 
@@ -1987,6 +1989,7 @@ def test_a_decision_comes_with_what_the_user_wrote_on_that_suggestion(command: C
         assert [(decision["id"], decision["messages"]) for decision in listed["decisions"]] == [("suggest.a", words), ("suggest.b", []), ("suggest.c", [])]
     for message in command.messages:
         assert "Answered long ago." not in message and "The answer." not in message
+        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
         lines = [line for line in message.splitlines() if line.strip()]
         a, b, c = (next(number for number, line in enumerate(lines) if name in line) for name in ("suggest.a", "suggest.b", "suggest.c"))
         between = iter(lines[a + 1 : b])
