@@ -27,7 +27,7 @@ from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.find_draft_changes import _ChangeFinder
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.page_words import words_changed_between
+from nn_gdocs.page_words__common import words_changed_between
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -132,7 +132,7 @@ def _comments_that_cannot_be_posted(
     return found
 
 
-def _as_counted(lines: Iterable[str]) -> list[str]:
+def _space_table_rows(lines: Iterable[str]) -> list[str]:
     """The lines with a space on each side of every | of a table's row, as a read shows them, so that the | count alike however the row was typed."""
     return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else line for line in lines]
 
@@ -216,7 +216,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             ),
         ]
         changes = [*found.changes, *comments]
-        words = words_changed_between(*(_as_counted(version) for version in ([line.text for line in lines], merged)))
+        words = words_changed_between(*(_space_table_rows(version) for version in ([line.text for line in lines], merged)))
         if changes and not raw.get("revisionId"):
             options = (f" --mode {mode}" if mode != "auto" else "") + (" --dry-run" if dry_run else "")
             again = f"nn-gdocs --account NAME doc_draft_apply {shlex.quote(str(draft))}{options}"

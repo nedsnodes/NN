@@ -88,7 +88,7 @@ from nn_gdocs.nn_gdocs_errors import (
     WriteUnconfirmedError,
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
-from nn_gdocs.page_words import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
+from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
@@ -179,7 +179,7 @@ class WriteResult:
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = dataclasses.field(default_factory=list)
-    page_words: dict[str, int] | None = None  # this and the next one: see page_words.py; to_dict leaves them out when they don't apply
+    page_words: dict[str, int] | None = None  # this and the next one: see page_words__common.py; to_dict leaves them out when they don't apply
     page_growth: str | None = None
     how_to_change: str | None = None  # only the command prints it, so to_dict leaves it out
     is_agent_settled: bool = False  # not in to_dict either: by the read before this write, notified_agents.py needn't note the calling agent

@@ -46,7 +46,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
-from nn_gdocs.page_words import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
+from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
 from nn_gdocs.write_mode__common import how_to_change
 
