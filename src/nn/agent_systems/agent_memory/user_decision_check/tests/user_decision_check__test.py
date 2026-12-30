@@ -404,7 +404,7 @@ def peer_message(text):
 
 REPORT = '<agent-message from="a23f83e57847a7d42">\nNOT TYPED\n</agent-message>'
 SUBAGENT = {"kind": "peer", "from": "a23f83e57847a7d42", "senderTaskId": "a23f83e57847a7d42", "name": "Explore"}
-NOT_TYPED_MARK, HOST_ORIGIN = {"hostSaysNotTyped": True}, {"turnOrigin": {"kind": "host_synthetic"}}
+NOT_TYPED_MARK, HOST_ORIGIN = {"hostSaysNotTyped": True}, {"turnOrigin": "host_synthetic"}
 OF_DESKTOP_APP = {
     "a text of the desktop app": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK, **HOST_ORIGIN),
     "a text of the desktop app, with only hostSaysNotTyped": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK),
@@ -428,7 +428,8 @@ def test_only_what_the_user_typed_counts(world, record):
 
 
 def test_with_only_texts_of_the_desktop_app_there_is_nothing_to_check(world):
-    world.chat(*OF_DESKTOP_APP.values())
+    queued_first = queues("NOT TYPED, QUEUED", OLD), desktop_app_puts_in("NOT TYPED, QUEUED", OLD, **NOT_TYPED_MARK, **HOST_ORIGIN)
+    world.chat(*queued_first, *OF_DESKTOP_APP.values())
     assert world.check()["output_state"] == "nothing_to_check"
 
 

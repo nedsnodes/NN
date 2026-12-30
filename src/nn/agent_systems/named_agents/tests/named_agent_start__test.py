@@ -1872,7 +1872,7 @@ def types(text):
 
 def desktop_app_puts_in(text):
     """A text that the desktop app put into the session, although the record looks like one of the user's."""
-    marks = {"turnOrigin": {"kind": "host_synthetic"}, "promptSource": "sdk", "hostSaysNotTyped": True}
+    marks = {"turnOrigin": "host_synthetic", "promptSource": "sdk", "hostSaysNotTyped": True}
     return {"type": "user", "message": {"role": "user", "content": text}, **marks}
 
 
@@ -1968,7 +1968,10 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
         A_REMARK, writes("GONE Noted."), A_REPORT, writes("KEPT 3 Shall I merge it?"), hears("GONE"), writes("KEPT 4 The tests pass."),
     ],
     "nothing typed, and another agent's message never read": [hears("GONE"), writes("GONE"), is_never_read(of_agent("KEPT 1 Please review."))],
-    "a text of the desktop app before the user's": [desktop_app_puts_in("GONE"), writes("KEPT 1 Noted."), types("KEPT 2 Go."), writes("KEPT 3 Done.")],
+    "two texts of the desktop app before the user's, the second queued first": [
+        desktop_app_puts_in("GONE"), writes("GONE"), is_never_read("GONE too"), desktop_app_puts_in("GONE too"), writes("KEPT 1 Noted."),
+        types("KEPT 2 Go."), writes("KEPT 3 Done."),
+    ],
     "nothing typed": [hears("GONE"), writes("GONE")],
     "only a text of the desktop app": [desktop_app_puts_in("GONE"), writes("GONE")],
     "only /login typed": [A_LOGIN, hears("GONE"), writes("GONE")],
@@ -3511,27 +3514,56 @@ def read_last_messages(box):
     return [(*head, text.strip()) for *head, text in messages]
 
 
-def test_without_a_note_the_dialog_holds_each_message_of_another_agent_once_and_no_text_of_the_desktop_app(box, read_dialog):
-    senders = {"WAITED ONE": "other_manager", "WAITED TWO": "third_manager", "AT WORK ONE": "third_manager", "AT WORK TWO": "other_manager"}
-    texts = {f"{start}\n\nwith a second paragraph of {start.lower()}": sender for start, sender in senders.items()}
+def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the_desktop_app(box, read_dialog):
+    at = lambda minutes: NOON + minutes * MINUTE
     box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager", "third_manager")})
-    waited, at_work = (list(texts.items())[part] for part in (slice(2), slice(2, 4)))
-    for text, sender in waited:
-        keep(box, sender, NAME, text, NOON)
-    results = [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "It ran."}]
-    reminders = [
-        {"type": "text", "text": f'<system-reminder id="1">\n{hears(text, sender)["message"]["content"]}\n</system-reminder id="1">'}
-        for text, sender in at_work
+    said = [  # who, and what, in order of time
+        ("MESSAGE FROM other_manager", "WAITED ONE\n\nwith a second paragraph"),
+        ("MESSAGE FROM third_manager", "WAITED TWO\n\n".ljust(12_000, "é")),
+        ("USER", "TYPED before the two were delivered."),
+        ("USER", "TYPED when they were delivered."),
+        ("AGENT TO other_manager", "KEPT FOR TWO\n\nwith a second paragraph"),
+        ("AGENT TO third_manager", "KEPT FOR TWO\n\nwith a second paragraph"),
+        ("MESSAGE FROM third_manager", "AT WORK ONE\n\nwith a second paragraph"),
+        ("MESSAGE FROM other_manager", "AT WORK TWO\n\nwith a second paragraph"),
+        ("AGENT", "WROTE the end."),
     ]
-    sent_to_the_model = {"type": "api-request-blob", "hash": "f0", "message": {"role": "user", "content": results + reminders}}  # Claude Code's own copy
-    dialog = read_dialog(
-        types("Go."), hears_what_waited(box), works("I begin."), *(record for text, sender in at_work for record in is_heard_at_work(text, sender)),
-        sent_to_the_model, writes("Done."), desktop_app_puts_in("NOT TYPED"), writes("Noted."),
-    )  # fmt: skip
-    assert "NOT TYPED" not in dialog and "Noted." in dialog
-    for text, sender in texts.items():
-        assert dialog.count(text) == 1 and dialog.count(text.split("\n")[0]) == 1, dialog
-        assert re.search(rf"\bMESSAGE FROM {sender}\b", dialog[: dialog.index(text)].rstrip().splitlines()[-1]), dialog
+    waited_one, waited_two, typed_before, typed_then, sent, _, work_one, work_two, wrote = (text for _, text in said)
+    keep(box, "other_manager", NAME, waited_one, at(1))
+    keep(box, "user_decision_check", NAME, "GONE, from a program", at(1))
+    keep(box, "third_manager", NAME, waited_two, at(2))
+    waited = hears_what_waited(box)
+    assert waited_one in str(waited["attachment"]["content"][0]) and waited_two not in waited["attachment"]["content"][0]
+    keep(box, NAME, "other_manager,third_manager", sent, at(5))
+    at_work = [(work_one, "third_manager"), (work_two, "other_manager")]
+    copies = [{"type": "text", "text": f"<system-reminder>\n{hears(*each)['message']['content']}\n</system-reminder>"} for each in at_work]
+    result = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "It ran."}
+    records = [
+        *of_time(at(0), types("Go.")),
+        *of_time(at(3), types(typed_before)),
+        *of_time(at(4), types(typed_then), waited, works("I begin.")),
+        *of_time(at(6), *is_heard_at_work(*at_work[0]), *is_heard_at_work(*at_work[1])),
+        {"type": "api-request-blob", "hash": "f0", "message": {"role": "user", "content": [result, *copies]}},  # what Claude Code sent to the model
+        *of_time(at(7), is_never_read("GONE, queued first"), desktop_app_puts_in("GONE, queued first"), desktop_app_puts_in("GONE")),
+        *of_time(at(8), writes(wrote)),
+    ]
+
+    def assert_holds(expected):
+        dialog = read_dialog(*records)
+        lines = [line for line in dialog.splitlines() if line]
+        writers = [re.search(r"\b(USER|MESSAGE FROM \w+|AGENT( TO \w+)?)\b", above) for above in lines]
+        starts = {text.splitlines()[0] for _, text in said}
+        found = [(writer and writer[0], line) for writer, line in zip(writers, lines[1:], strict=False) if line in starts]
+        assert found == [(writer, text.splitlines()[0]) for writer, text in expected], dialog[:3_000]
+        assert all(dialog.count(text) == [each for _, each in expected].count(text) for _, text in expected) and "GONE" not in dialog
+
+    assert_holds(said)
+    box.write_note(OLD_ID, NOTE)
+    with_a_note = read_dialog(*records)
+    assert typed_before in with_a_note and not re.search("WAITED|KEPT FOR TWO|AT WORK|GONE", with_a_note)
+    box.note_file(OLD_ID).unlink()
+    (box.start_paths.state_folder / "waiting_messages_log.jsonl").unlink()
+    assert_holds([each for each in said if "AGENT TO" not in each[0]])
 
 
 def shows(moment):
