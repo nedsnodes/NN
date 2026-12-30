@@ -88,7 +88,7 @@ from nn_gdocs.nn_gdocs_errors import (
     WriteUnconfirmedError,
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
-from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, text_after_change
+from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, text_after_change, words_replaced
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
@@ -1168,7 +1168,7 @@ class GoogleDocsClient:
         text_after = text_after_change(
             raw, target.start_index, target.end_index, replace, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=write_mode == "EDIT"
         )
-        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(count_words(replace), count_words(find)), text_after)
+        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(words_replaced(find, replace), text_after)
         if dry_run:
             return WriteResult(
                 changed=True,

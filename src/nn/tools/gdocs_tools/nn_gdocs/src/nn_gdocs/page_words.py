@@ -14,7 +14,8 @@ from typing import Any, NamedTuple
 
 from nn_gdocs.doc_body_elements__common import _has_deletion_marker, _tab_body, select_tab
 from nn_gdocs.doc_header_lines__common import has_header_line
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links, short_links_as_words
+from nn_gdocs.parse_new_text__common import parse_inline_links
 from nn_gdocs.render_doc_read__common import render_document_markdown
 
 LONG_PAGE_WORDS = 1500  # page_growth comes only on a page with more
@@ -36,6 +37,17 @@ class WordChange(NamedTuple):
         return WordChange(self.added + other.added, self.removed + other.removed)
 
 
+def words_replaced(old: str, new: str) -> WordChange:
+    """The words of a replacement, both texts as they were given. One that only sets or takes off a link changes no words."""
+    if _words_without_links(old) == _words_without_links(new):
+        return WordChange()
+    return WordChange(count_words(new), count_words(old))
+
+
+def _words_without_links(text: str) -> list[str]:
+    return short_links_as_words(parse_inline_links(text)[0]).split()
+
+
 def words_changed_between(old: Sequence[str], new: Sequence[str]) -> WordChange:
     """The words added and removed between two versions of a text, given as lines."""
     total = WordChange()
@@ -55,7 +67,14 @@ def _with_suggestions_accepted(content: list[dict[str, Any]]) -> list[dict[str, 
         if table := element.get("table"):
             if not _has_deletion_marker(table):
                 rows = [
-                    {**row, "tableCells": [{**c, "content": _with_suggestions_accepted(c.get("content") or [])} for c in row.get("tableCells") or []]}
+                    {
+                        **row,
+                        "tableCells": [
+                            {**cell, "content": _with_suggestions_accepted(cell.get("content") or [])}
+                            for cell in row.get("tableCells") or []
+                            if not _has_deletion_marker(cell)
+                        ],
+                    }
                     for row in table.get("tableRows") or []
                     if not _has_deletion_marker(row)
                 ]

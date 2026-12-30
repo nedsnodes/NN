@@ -45,7 +45,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
-from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words
+from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, words_replaced
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -160,9 +160,9 @@ def _word_change(change: dict[str, Any], loc: _Located, old_text: str) -> WordCh
         case "table_row_delete":
             return WordChange(removed=sum(map(count_words, loc.cells or [])))
         case "table_cell_set":
-            return WordChange(count_words(change["text"]), count_words(old_text))
+            return words_replaced(old_text, change["text"])
         case "replace":
-            return WordChange(count_words(change["text"]), count_words(change["find"]))
+            return words_replaced(change["find"], change["text"])
         case "insert_after" | "insert_before" | "append":
             return WordChange(added=count_words(change["text"]))
     return WordChange()
