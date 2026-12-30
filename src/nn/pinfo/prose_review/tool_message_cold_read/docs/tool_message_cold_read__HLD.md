@@ -10,7 +10,7 @@ To change how tool\_message\_cold\_read itself works (its rules, code or tests),
 
 # A Daily Cold Read of the Messages That Programs Give Agents
 
-For whoever tests or changes tool\_message\_cold\_read. It is built, and a timer on ned-box has run it every day at 03:30 Pacific time since December 27, 2026. What it promises is in prose\_review\_\_contract (Drive only), section 3.
+For whoever tests or changes tool\_message\_cold\_read. It is built, except what is marked `#aspirational`: such a mark holds to the end of its paragraph or bullet. A timer on ned-box has run it every day at 03:30 Pacific time since December 27, 2026. What it promises is in prose\_review\_\_contract (Drive only), section 3.
 
 An error, a refusal or a warning of a few words is below the size that asks for a cold read (more than 10 changed words, [prose\_review\_\_AA](../../prose_review__AA.md)), so no cold read of a doc ever covered these messages. Once a day this job gives new messages, and some old ones, to a reader who hasn't seen the code: it gets the message and the situation, and says what it would do next. If the message misleads the reader, or often leaves agents guessing, the program's owner gets the message, the reason and a better wording. If two such messages share a piece of text, only one of them is sent (section 4).
 
@@ -45,7 +45,7 @@ Don't give one reader several messages, although it costs less: one message then
 
 Call 1 can be mistaken about the right step, because it sees only the programs of its batch. That is why a finding shows the right step too, and the owner decides.
 
-The job reports every misled finding that section 4 doesn't leave out, but guessed only for a message that came 5 times or more in the last 7 days. A message came at most as often as its rarest piece, so the lowest count among its pieces that can be counted decides. If none can be counted, the count is 0. Until then it keeps the finding, and each run looks again whether the message now comes that often. If any of its pieces is gone from main before it is sent, the finding is dropped. In the trial on pull\_request\_merge, 32 of 47 messages were guessed, and most weren't worth a change.
+The job reports every misled finding that section 4 doesn't leave out, but guessed only for a message that came 5 times or more in the last 7 days. A message came at most as often as its rarest piece, so the lowest count among its pieces that can be counted decides. If none can be counted, the count is 0. Until then it keeps the finding, and each run looks again whether the message now comes that often. `#aspirational`: It keeps a misled finding too until an agent has got the message at least once, because owners declined such findings on messages that nobody had got. One whose pieces can't be counted is reported at once. If any of its pieces is gone from main before it is sent, the finding is dropped. In the trial on pull\_request\_merge, 32 of 47 messages were guessed, and most weren't worth a change.
 
 ## 4. What the Owner Gets
 
@@ -55,7 +55,7 @@ The job reports every misled finding that section 4 doesn't leave out, but guess
 
 ## 5. When It Runs
 
-`#aspirational`: A timer starts it every 4 hours. It reads only if a piece is unread and the wait since its last round is over: 20 hours at first, twice as long after each round in which no owner accepted a finding, and half as long after one in which an owner did, but never under 20 hours. That is the rule of [maintenance\_\_AA](../../../../operations/maintenance/maintenance__AA.md), section 6. The 20 hours keep the cost at that of a daily run. The other starts only send kept findings whose message an agent has got by now: owners declined findings on messages that nobody had got. They don't wait for a round, because the wait can grow to 30 days. A start every 4 hours, and not every hour, is often enough for that, and each start searches the transcripts of 7 days. While unread pieces are left over from a round, the next one comes after 20 hours, however long the wait has grown: about 310 new pieces came a day in December 2026, and a round takes at most 320.
+`#aspirational`: A timer starts it every 4 hours. It reads only if a piece is unread and the wait since its last round is over: 20 hours at first, twice as long after each round in which no owner accepted a finding, up to 30 days, and half as long after one in which an owner did, but never under 20 hours. That is the rule of [maintenance\_\_AA](../../../../operations/maintenance/maintenance__AA.md), section 6. The 20 hours keep the cost near that of a daily run. The other starts only send kept findings that have become due (section 3). They don't wait for a round, because the wait can grow to 30 days. A start every 4 hours, and not every hour, is often enough for that, and each start searches the transcripts of 7 days. If the limit on batches or a failure left unread pieces out of a round, the next one comes after 20 hours, however long the wait has grown: about 310 new pieces came a day in December 2026, and a round takes at most 320.
 
 Why it doesn't read each change at once:
 
@@ -67,8 +67,8 @@ Why it doesn't read each change at once:
 A batch costs about $0.50 to $0.80 (Sonnet 5.6, December 2026), the most for large programs, because call 1 gets their whole code. About $0.25 of it is for the readers of about 28 messages. The old pieces that are left on December 28, 2026, about 1,700, cost about $40, spread over about four weeks. New ones cost at most about $6 a day. The limits in section 2 keep a run under about $8.
 
 - The old pieces end by themselves. After that, a day without unread pieces costs nothing.
-- Every four weeks, prose\_review\_system\_manager looks at the decisions. The row message-cold-read in agent\_tasks\_\_list (Drive only) holds the date of its next look. If owners accepted fewer than one in three of the findings that they decided on, or left more than half without a decision, it fixes the prompts, or makes the job weekly, or ends it. It also looks in the output of the last run for the warning about pieces that are set aside, and tries their programs (section 2).
-- After the first two weeks, prose\_review\_system\_manager tells nn-leader how many findings were accepted, declined and mistaken, and, if it can be measured, what the owners' work on them cost in model use.
+- The job stays: by 2026-12-29 owners had accepted 36 of the first 57 findings that they decided on. The rule set beforehand was to change, slow or end it if they accepted fewer than one in three, or left more than half without a decision.
+- If the output of a run warns about pieces that are set aside, prose\_review\_system\_manager tries their programs (section 2).
 
 ## 7. The Trial, and How to Try a Change
 
