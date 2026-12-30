@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import Runner, run_command
 from nn.common.program_run_log__common import FOLDER as PROGRAM_RUNS
 
 _TOOL_NAME = "mac_files_push"
@@ -80,8 +81,6 @@ URI_START = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)  # also a Windows d
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 COMMAND_TIMEOUT_S = 60
 RSYNC_TIMEOUT_S = 1800
-
-Runner = Callable[..., subprocess.CompletedProcess]
 
 
 class FolderUnreadable(ValueError):
@@ -437,10 +436,7 @@ def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
     Returns updated, up_to_date, waiting or failed, and why it failed."""
 
     def read(command: list[str]) -> str:
-        done = run(command, capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT_S)
-        if done.returncode:
-            raise OSError(f"{' '.join(command)}: exit {done.returncode}: {done.stderr.strip()[-500:]}")
-        return done.stdout
+        return run_command(command, run, timeout=COMMAND_TIMEOUT_S, error=OSError, errors="replace").stdout
 
     git = ["git", "-C", str(home / "NN")]
     try:
@@ -450,7 +446,7 @@ def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
         if is_module_running(PARK, read(["ps", "-axww", "-o", "command="])):
             return "waiting", None
         read([*git, "merge", "--quiet", "--ff-only", "origin/main"])
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except OSError as error:
         return "failed", f"couldn't update ~/NN ({type(error).__name__}: {error}); the next run tries again"
     return "updated", None
 

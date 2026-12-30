@@ -342,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
         "list-changes",
         help="List the files in the account's Drive that changed since an earlier call.",
         description=(
-            "List the files that changed after TOKEN, with their modified_time, and give the token for the next call as next_token. "
+            "List the files that changed after TOKEN, with their modified_time and last_modifying_user, and give the token for the next call as next_token. "
             "A rename or a move is listed too, and one change can be listed twice: compare modified_time. Exit 0 if listed, 2 on error."
         ),
     )

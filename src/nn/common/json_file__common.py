@@ -1,4 +1,4 @@
-"""How NN programs add a record to a log of JSON lines, write their state as a JSON file, and read a JSON file that they or a person wrote."""
+"""How NN programs add a record to a log of JSON lines, read such a log, write their state as a JSON file, and read a JSON file that they or a person wrote."""
 
 from __future__ import annotations
 
@@ -31,6 +31,18 @@ def write_state_file(path: Path, state: Any) -> None:
     text = json.dumps(state, indent=1) + "\n"
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         write_file_atomically(path, text, 0o600)
+
+
+def read_JSON_lines(path: Path) -> list[dict[str, Any]]:
+    """The records of a log of JSON lines, none if there is no file. A damaged line raises ValueError, which names it."""
+    records = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n") if path.exists() else [], start=1):
+        if line:
+            try:
+                records.append(json.loads(line))
+            except ValueError as error:
+                raise ValueError(f"{path}, line {number}, isn't JSON ({error}); correct or delete that line") from error
+    return records
 
 
 def read_JSON_file(path: Path, shape: type[list | dict], what_to_do: str) -> Any:
