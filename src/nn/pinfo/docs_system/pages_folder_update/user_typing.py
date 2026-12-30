@@ -34,6 +34,14 @@ class UserTyping:
     not_before: str = ""  # after a message that failed
 
 
+@dataclass
+class AgentsVersion:
+    """A version with a mark. If Google reports it under the user's name, it holds words of the user too."""
+
+    text_before: str  # without the user's typing that the owner hasn't heard of
+    mark: int
+
+
 def merge_change(ours: str, before: str, after: str) -> str | None:
     """ours with the change that led from before to after, or None if both changed the same lines."""
     with tempfile.TemporaryDirectory() as folder:

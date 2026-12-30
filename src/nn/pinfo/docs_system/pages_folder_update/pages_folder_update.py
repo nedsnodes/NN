@@ -24,6 +24,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs
 from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     LEFT_OUT_TITLES,
+    AgentsVersion,
     UserTyping,
     build_typing_message,
     is_quiet,
@@ -37,7 +38,8 @@ TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
 TIME_BETWEEN_LOOKS_FOR_MOVES = timedelta(minutes=5)
 TIME_BETWEEN_LOOKS_FOR_NEW_DOCS = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=1)
-MARK_IS_NEAR_S = 60.0  # a mark so near to Google's time of a change is of that change
+CLOCKS_DIFFER_S = 2.0  # how much earlier than Google's time of a change its mark can be
+MARK_COMES_WITHIN_S = 15.0  # after the change, when nn-gdocs has finished
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
@@ -85,6 +87,7 @@ class UpdateState:
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     user_typing: dict[str, UserTyping] = field(default_factory=dict)  # by doc ID, until the owner has heard of it
+    agents_versions: dict[str, AgentsVersion] = field(default_factory=dict)  # by doc ID: the last one in a page that the user is in
     user_active_at: dict[str, str] = field(default_factory=dict)  # by doc ID: the user's last change, for WATCH_AFTER_TYPING
     may_have_moved: bool = False  # whether Google named a doc without a new text since the last look
     newest_mark: int = 0  # the newest that a look at the whole folder has covered
@@ -110,7 +113,8 @@ def load_update_state(path: Path) -> UpdateState:
         saved = json.loads(path.read_text(encoding="utf-8"))
         pages = {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}
         user_typing = {doc_id: UserTyping(**typing) for doc_id, typing in saved["user_typing"].items()}
-        return UpdateState(**{**saved, "pages": pages, "user_typing": user_typing})
+        agents_versions = {doc_id: AgentsVersion(**version) for doc_id, version in saved["agents_versions"].items()}
+        return UpdateState(**{**saved, "pages": pages, "user_typing": user_typing, "agents_versions": agents_versions})
     except FileNotFoundError:
         return UpdateState()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -252,6 +256,20 @@ class PagesFolderUpdate:
             return {}
         return {mark.name: mark.stat().st_mtime_ns for mark in self._marks_folder.iterdir()}
 
+    def _check_report(self, doc_id: str, page: Page) -> None:
+        """Correct what was taken for whose, now that Google names who made the newest change."""
+        state = self._state
+        changed_at = datetime.fromisoformat(page.changed_at).timestamp()
+        typing, agents = state.user_typing.get(doc_id), state.agents_versions.get(doc_id)
+        if not page.is_changed_by_user:
+            if typing and self._marks.get(doc_id, 0) / 1e9 < changed_at - CLOCKS_DIFFER_S:
+                typing.may_hold_agents_words = True  # the agent wrote without a mark, and its words were taken for the user's
+        elif agents and -CLOCKS_DIFFER_S <= agents.mark / 1e9 - changed_at <= MARK_COMES_WITHIN_S:
+            # The version that was taken for an agent's holds words of the user too.
+            now = format_time(self._now())
+            state.user_typing[doc_id] = UserTyping(agents.text_before, typing.started_at if typing else now, now, may_hold_agents_words=True)
+            del state.agents_versions[doc_id]
+
     def _has_new_doc(self) -> bool:
         """Whether nn-gdocs wrote to a doc that isn't known here. Tests make many docs outside the folder, so this counts at most once a minute."""
         is_look_old = not self._state.full_look_at or self._now() - datetime.fromisoformat(self._state.full_look_at) >= TIME_BETWEEN_LOOKS_FOR_NEW_DOCS
@@ -280,10 +298,7 @@ class PagesFolderUpdate:
             else:
                 page.changed_at = change["modified_time"]
                 page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
-                typing = state.user_typing.get(change["doc_id"])
-                changed_at_s = datetime.fromisoformat(page.changed_at).timestamp()
-                if typing and not page.is_changed_by_user and abs(self._marks.get(change["doc_id"], 0) / 1e9 - changed_at_s) > MARK_IS_NEAR_S:
-                    typing.may_hold_agents_words = True  # an agent wrote from another machine, and its words came with the user's
+                self._check_report(change["doc_id"], page)
         since_look = self._now() - datetime.fromisoformat(state.full_look_at) if state.full_look_at else TIME_BETWEEN_FULL_LOOKS
         needs_full_look |= state.may_have_moved and since_look >= TIME_BETWEEN_LOOKS_FOR_MOVES
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
@@ -332,6 +347,7 @@ class PagesFolderUpdate:
         now = self._now()
         state = self._state
         state.user_active_at = {i: at for i, at in state.user_active_at.items() if now - datetime.fromisoformat(at) < WATCH_AFTER_TYPING}
+        state.agents_versions = {doc_id: version for doc_id, version in state.agents_versions.items() if doc_id in state.user_active_at}
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
         return [
             doc_id
@@ -383,7 +399,10 @@ class PagesFolderUpdate:
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
         is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
-        typing = note_version(state.user_typing.get(doc_id), path.read_text(encoding="utf-8"), text, is_users=is_users, changed_at=now)
+        before, typing = path.read_text(encoding="utf-8"), state.user_typing.get(doc_id)
+        if is_marked and not is_users and doc_id in state.user_active_at:
+            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, self._marks[doc_id])
+        typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
         if typing:
             typing.may_hold_agents_words |= is_users and is_marked
             state.user_typing[doc_id] = typing
