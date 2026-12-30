@@ -56,7 +56,7 @@ ned-box can't read the Mac's files or run commands of its choice there, only the
 - Failure alert for a job on ned-box: let the job exit 2 when it can't do its work, and add this to the \[Unit\] section of its .service file: OnFailure=nn-job-failure-alert@%N.service. maintenance\_manager gets the alert and passes it on to you.
 - A check with many items: section 6.
 - `NN` job on the Mac: if you add, change or remove one, tell maintenance\_manager.
-- Tool that will keep a key, token or sign-in file in \~/.local/state: before the first copy, see that it is left out. In CHANGING\_FOLDERS in ned\_box\_records\_fetch.py, find the entry of the folder that holds it, and add its path, counted from that folder, to the names in brackets there: those are left out. For \~/.local/state/mytool/token.json, that is mytool/token.json, or mytool for the whole folder, in the entry .local/state. A new entry would do the opposite, and copy it. Then tell identity\_and\_security\_manager. The nightly copies on the Mac, called packs, are never deleted.
+- Tool that will keep a key, token or sign-in file in \~/.local/state: before the first copy, see that it is left out. In CHANGING\_FOLDERS in ned\_box\_records\_fetch.py, find the entry of the folder that holds it, and add its path, counted from that folder, to the names in brackets there: those are left out. For \~/.local/state/mytool/token.json, that is mytool/token.json, or mytool for the whole folder, in the entry .local/state. A new entry would do the opposite, and copy it. Then tell identity\_and\_security\_manager. The nightly copies on the Mac, called compressed archives, are never deleted.
 
 ## 6. A Job or Check With Many Items: Review Only What Is Due
 
