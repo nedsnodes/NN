@@ -28,11 +28,11 @@ def add(google):
 
 @pytest.fixture
 def read(google, run_command, run_mcp_tool):
-    """The lines below the header, as the command and the MCP tool give them."""
+    """The lines below the header, with the marks of pending suggestions, as the command and the MCP tool give them."""
 
     def run() -> list[str]:
-        text = run_command("read", google.doc_id).out["text"]
-        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == text
+        text = run_command("read", google.doc_id, "--pending_suggestions", "mark").out["text"]
+        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")["text"] == text
         assert text.startswith(HEADER), text
         return text.removeprefix(HEADER).split("\n")
 

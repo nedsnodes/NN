@@ -292,7 +292,7 @@ def test_a_pending_suggestion_changes_the_reviewed_text_but_not_the_approved_one
     run(LIVE)
     run(["doc_full_review_record"], "--fingerprint", run(["check_cold_read"]).out["fingerprint"])
     run(["suggest-replace", "--find", "beta", "--replace", "NEW"])
-    for options in ([], ["--pending_suggestions", "apply"]):
+    for options in ([], ["--pending_suggestions", "mark"]):
         out = run(["read"], *options).out
         assert (out["last_full_review"]["text_changed"], out["user_approval"]["text_changed"]) == (True, False), options
     doc.someone_inserts("The end", "Now ")

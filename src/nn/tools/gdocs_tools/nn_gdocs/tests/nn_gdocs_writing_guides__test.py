@@ -191,10 +191,12 @@ def test_each_draw_gives_half_of_the_sessions_guides(reads) -> None:
         lambda reads, session: reads.read(CONTRACT, "--link_addresses", session=session),
         lambda reads, session: reads.read(CONTRACT, "--include-closed", session=session),
         lambda reads, session: reads.read(CONTRACT, "--pending_suggestions", "apply", session=session),
+        lambda reads, session: reads.read(CONTRACT, "--pending_suggestions", "mark", session=session),
+        lambda reads, session: reads.read(CONTRACT, "--pending_suggestions", "exclude", session=session),
         lambda reads, session: reads.read("trial__contract_notes", session=session),
         lambda reads, session: reads.read_by_MCP(CONTRACT, session=session),
     ],
-    ids=["fails", "no_session", "coder", "test_manager", "dev_null", "link_addresses", "closed", "pending_suggestions", "other_title", "MCP"],
+    ids=["fails", "no_session", "coder", "test_manager", "dev_null", "link_addresses", "closed", "apply", "mark", "exclude", "other_title", "MCP"],
 )
 def test_a_read_that_does_not_count(reads, session, read, capsys) -> None:
     result = read(reads, session)

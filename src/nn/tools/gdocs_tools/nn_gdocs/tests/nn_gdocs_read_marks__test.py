@@ -6,6 +6,8 @@ suggested link with a web address in nn_gdocs_names_of_docs__test.py: test_a_rea
 from __future__ import annotations
 
 import json
+import re
+import sys
 
 import pytest
 
@@ -13,6 +15,7 @@ HEADER = "Owner: x · #edit\n"
 URL = "https://example.com/"
 PAGE = "PageDoc_0123456789_abcdefghijklmnopqrstuvw"
 PAGE_URL = f"https://docs.google.com/document/d/{PAGE}/edit"
+APPLY, MARK, EXCLUDE = (("--pending_suggestions", how) for how in ("apply", "mark", "exclude"))
 
 
 @pytest.fixture
@@ -26,8 +29,8 @@ def read(google, run_command, run_mcp_tool, monkeypatch):
     def run(*parts) -> str:
         doc = google.add(google.text(HEADER), *(google.text(part) if isinstance(part, str) else part for part in parts))
         doc.add_thread("suggestion", "suggest.a", "The user")
-        text = run_command("read", google.doc_id).out["text"]
-        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == text
+        text = run_command("read", google.doc_id, *MARK).out["text"]
+        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")["text"] == text
         assert text.startswith(HEADER), text
         return text.removeprefix(HEADER)
 
@@ -83,9 +86,9 @@ def test_a_chip_that_is_only_suggested_or_pending_deletion_has_the_marks_of_pend
     doc = google.add(google.text(HEADER + "Due "), added, google.text(", then ask "), gone, google.text(" now.\n"))
     for name in ("suggest.a", "suggest.b"):
         doc.add_thread("suggestion", name, "The user")
-    out = run_command("read", google.doc_id).out
+    out = run_command("read", google.doc_id, *MARK).out
     assert out["text"] == f"{HEADER}Due [+SUGGESTED_INS:<chip: Jan 5>], then ask [-SUGGESTED_DEL:<chip: Ann Lee>] now."
-    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == out["text"]
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")["text"] == out["text"]
     assert all(name in json.dumps(out["suggestions"]) for name in ("suggest.a", "suggest.b")), out
 
 
@@ -108,22 +111,24 @@ def test_the_places_of_code_blocks_count_the_chips_above_them(google, run_comman
         assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\nls\n"], out
 
 
-# read --pending_suggestions apply.
+# read --pending_suggestions apply and exclude, and which of them is the default.
 
-APPLY = ("--pending_suggestions", "apply")
-AS_ACCEPTED = {"text", "text_truncated_from", "header_before_first_hr", "links", "code_blocks", "outline"}
+WITHOUT_SUGGESTIONS = {"text", "text_truncated_from", "header_before_first_hr", "links", "code_blocks", "outline"}
+OPEN_TO_ANYONE = {"permissionIds": ["01234567890123456789", "anyoneWithLink"]}
 
 
-def _add_doc_with_changes(google, *, pending: bool) -> None:
-    """Add a doc with suggested changes in every part that a read gives, or the same doc as it is once they are accepted."""
+def _add_doc_with_changes(google, how: str = "mark", drive: dict | None = None):
+    """Add a doc with suggested changes in every part that a read gives, or the same doc once they are all accepted (apply) or rejected (exclude)."""
 
     def change(old: str, new: str) -> list[dict]:
-        gone = google.text(old, deleted_by="suggest.a") if pending else []
-        return [*gone, *google.text(new, inserted_by="suggest.b" if pending else None)]
+        if how == "mark":
+            return [*google.text(old, deleted_by="suggest.a"), *google.text(new, inserted_by="suggest.b")]
+        return google.text(new if how == "apply" else old)
 
-    site = _restyled(google.text("site"), {"link": {"url": URL}}) if pending else google.text("site", link=URL)
-    new_heading = google.text("New heading\n", style=None if pending else "HEADING_2")
-    if pending:
+    is_pending = how == "mark"
+    site = _restyled(google.text("site"), {"link": {"url": URL}}) if is_pending else google.text("site", link=URL if how == "apply" else None)
+    new_heading = google.text("New heading\n", style="HEADING_2" if how == "apply" else None)
+    if is_pending:
         new_heading[-1]["paragraph_changes"] = {"suggest.c": {"bullet": None, "paragraph_style": {"namedStyleType": "HEADING_2"}}}
     doc = google.add(
         *(google.text("Owner: "), change("x", "new_owner"), google.text(" · "), change("#edit", "#suggest"), google.text("\n"), google.horizontal_line()),
@@ -146,50 +151,149 @@ def _add_doc_with_changes(google, *, pending: bool) -> None:
         ),
         google.text("End.\n"),
     )
-    google.add_tab(doc, google.text("Other"), google.text(" text", inserted_by="suggest.other_tab" if pending else None), google.text(".\n"))
-    if pending:
+    google.add_tab(
+        doc, google.text("Other"), change("", " text") if how != "mark" else google.text(" text", inserted_by="suggest.other_tab"), google.text(".\n")
+    )
+    doc.drive = drive or {}
+    if is_pending:
         for name in ("a", "b", "c", "other_tab"):
             doc.add_thread("suggestion", f"suggest.{name}", "The user")
         doc.comment_on(" today", "comment.a", "The user")
+    return doc
 
 
+@pytest.mark.parametrize("how", ["apply", "exclude"])
 @pytest.mark.parametrize(
     "options",
-    [(), ("--outline-only",), ("--section", "Part two"), ("--tail-chars", "25"), ("--include-links", "--include-comments"), ("--tab", "Second")],
+    [(), ("--outline-only",), ("--section", "PART"), ("--tail-chars", "25"), ("--include-links", "--include-comments"), ("--tab", "Second")],
     ids=lambda options: options[0] if options else "whole",
 )
-def test_a_read_with_the_suggestions_applied_gives_the_text_as_accepted_and_all_else_as_it_is(google, run_command, options) -> None:
-    _add_doc_with_changes(google, pending=True)
-    applied = run_command("read", google.doc_id, *options, *APPLY).out
-    google.docs[google.doc_id].hides_revision = True
-    unsure = run_command("read", google.doc_id, *options, *APPLY).out
-    google.docs[google.doc_id].hides_revision = False
-    unchanged = run_command("read", google.doc_id, *(("--section", "Part") if "--section" in options else options)).out
-    _add_doc_with_changes(google, pending=False)
-    accepted = run_command("read", google.doc_id, *options).out
-    without_any = run_command("read", google.doc_id, *options, *APPLY).out
+def test_a_read_applies_the_suggestions_or_leaves_them_out_and_gives_all_else_as_it_is(google, run_command, options, how) -> None:
+    """Without --pending_suggestions, a read applies them, but it leaves them out in a doc that anyone with its link can open."""
 
+    def read(way: str | None, part: str | None = None) -> dict:
+        part = part or {"apply": "Part two", "exclude": "Part one"}.get(way or how, "Part")
+        words = [part if option == "PART" else option for option in options]
+        out = run_command("read", google.doc_id, *words, *(("--pending_suggestions", way) if way else ())).out
+        return out | ({"applied_suggestion_ids": sorted(out["applied_suggestion_ids"])} if "applied_suggestion_ids" in out else {})
+
+    drive = OPEN_TO_ANYONE if how == "exclude" else None
+    doc = _add_doc_with_changes(google, drive=drive)
+    shown, by_default, marked = read(how), read(None), read("mark")
+    doc.hides_revision = True
+    unsure = [read(how), read(None)]
+    _add_doc_with_changes(google, how, drive)
+    clean, without_any = read("mark", "Part two" if how == "apply" else "Part one"), read(how)
+
+    assert by_default == shown
+    assert shown.pop("pending_suggestions_note") and not any("pending_suggestions_note" in out for out in (marked, clean, without_any))
     ids = ["suggest.other_tab"] if "--tab" in options else ["suggest.a", "suggest.b", "suggest.c"]
-    expected = unchanged | {name: value for name, value in accepted.items() if name in AS_ACCEPTED} | {"applied_suggestion_ids": ids}
-    if "suggestions" in unchanged:
+    expected = marked | {name: value for name, value in clean.items() if name in WITHOUT_SUGGESTIONS}
+    expected["applied_suggestion_ids"] = ids if how == "apply" else []
+    if "suggestions" in marked:
         expected["suggestions"] = []
-    if "counts" in unchanged:
-        expected["counts"] = unchanged["counts"] | {"inline_suggestion_ranges": 0}
-    if "section" in unchanged:
-        expected["section"] = accepted["section"]
-    assert not applied.pop("warnings", []) and not without_any.pop("warnings", [])
-    assert applied | {"applied_suggestion_ids": sorted(applied["applied_suggestion_ids"])} == expected
-    assert without_any == accepted | {"applied_suggestion_ids": []}
+    if "counts" in marked:
+        expected["counts"] = marked["counts"] | {"inline_suggestion_ranges": 0}
+    if "section" in marked:
+        expected["section"] = clean["section"]
+    assert not shown.pop("warnings", []) and not without_any.pop("warnings", []) and "applied_suggestion_ids" not in marked
+    assert shown == expected
+    assert without_any == clean | {"applied_suggestion_ids": []}
     # Without a revision ID, nobody can tell whether all parts are from one version. Only then a warning says so.
-    assert unsure["output_state"] == "ok" and unsure["warnings"] and all(isinstance(warning, str) for warning in unsure["warnings"]), unsure
-    assert {name: unsure.get(name) for name in AS_ACCEPTED} == {name: applied.get(name) for name in AS_ACCEPTED}
-    assert options or applied["text"].endswith("# Part two 😀\nFirst, then.\nRun uv run now\n\nSee the [site](https://example.com/).\n## New heading\nEnd.")
+    for out in unsure:
+        assert out["output_state"] == "ok" and out["warnings"] and all(isinstance(warning, str) for warning in out["warnings"]), out
+        assert {name: out.get(name) for name in WITHOUT_SUGGESTIONS} == {name: shown.get(name) for name in WITHOUT_SUGGESTIONS}
+    texts = {
+        "apply": "# Part two 😀\nFirst, then.\nRun uv run now\n\nSee the [site](https://example.com/).\n## New heading\nEnd.",
+        "exclude": "# Part one\nFirst,\n then.\nRun uv sync now\n\nSee the site today.\nNew heading\nEnd.",
+    }
+    assert options or shown["text"].endswith(texts[how])
+
+
+@pytest.mark.parametrize("how", ["apply", "exclude"])
+def test_the_mcp_tool_applies_the_suggestions_or_leaves_them_out_as_the_command_does(google, run_command, run_mcp_tool, how) -> None:
+    _add_doc_with_changes(google, drive=OPEN_TO_ANYONE if how == "exclude" else None)
+    by_default = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)
+    assert by_default == run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions=how)
+    assert by_default["text"] == run_command("read", google.doc_id, "--pending_suggestions", how).out["text"]
+    assert 'pending_suggestions="mark"' in by_default["pending_suggestions_note"], by_default
+
+
+SHARINGS = {
+    "anyone_with_the_link_can_comment": ("anyoneWithLink", "commenter"),
+    "anyone_with_the_link_can_edit": ("anyoneWithLink", "writer"),
+    "public_on_the_web": ("anyone", "reader"),
+    "drive_does_not_say": None,
+}
+
+
+@pytest.mark.parametrize("sharing", SHARINGS.values(), ids=SHARINGS)
+def test_a_strangers_suggestion_is_no_text_of_a_doc_that_anyone_can_open(google, run_command, run_mcp_tool, sharing) -> None:
+    stranger = {"inserted_by": "suggest.a"}
+    doc = google.add(
+        google.text(HEADER + "Pay"),
+        google.text(" STRANGER", **stranger),
+        google.text(" STRANGER", link="https://example.com/STRANGER", **stranger),
+        google.text(" Ann.\n"),
+        google.text("STRANGER\n", style="HEADING_1", **stranger),
+        google.text("End.\n"),
+    )
+    doc.add_thread("suggestion", "suggest.a", "A stranger")
+    permissions = [{"id": sharing[0], "type": "anyone", "role": sharing[1]}] if sharing else None
+    doc.drive = {"permissionIds": [sharing[0]] if sharing else None, "permissions": permissions}
+    reads = {
+        "default": [run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_links=True)],
+        **{
+            how: [
+                run_command("read", google.doc_id, "--pending_suggestions", how).out,
+                run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions=how),
+            ]
+            for how in ("apply", "mark")
+        },
+    }
+    for out in reads["default"]:
+        assert out["text"] == HEADER + "Pay Ann.\nEnd.", out
+        assert "STRANGER" not in json.dumps([out.get("links"), out.get("outline"), out.get("header_before_first_hr")]), out
+    assert all("\n# STRANGER\n" in out["text"] and "[+SUGGESTED" not in out["text"] for out in reads["apply"]), reads["apply"]
+    assert all("[+SUGGESTED_INS: STRANGER]" in out["text"] for out in reads["mark"]), reads["mark"]
+
+
+def test_the_suggestions_are_applied_when_drive_gives_no_answer(google, run_command) -> None:
+    _add_doc_with_changes(google)
+    google.properties_failure, google.drive_failures = 503, {(google.doc_id, "file"): 503}
+    out = run_command("read", google.doc_id).out
+    assert out["output_state"] == "ok" and "# Part two 😀\n" in out["text"] and "SUGGESTED" not in out["text"], out
+
+
+def test_a_note_says_how_many_suggestions_a_read_applied_or_left_out(google, run_command, capsys) -> None:
+    doc = google.add(
+        google.text(HEADER + "One"), google.text(" two", inserted_by="suggest.a"), google.text(" three", deleted_by="suggest.b"), google.text(".\n")
+    )
+    google.add_tab(doc, google.text("Other"), google.text(" text", inserted_by="suggest.c"), google.text(".\n"))
+    google.add_tab(doc, google.text("Nothing.\n"), tab_id="t.third", title="Third")
+    for name in "abc":
+        doc.add_thread("suggestion", f"suggest.{name}", "The user")
+    applied, left_out = (run_command("read", google.doc_id, *options).out["pending_suggestions_note"] for options in ((), EXCLUDE))
+    assert applied != left_out and all("\n" not in note and "2" in re.findall(r"\d+", note) for note in (applied, left_out)), (applied, left_out)
+    assert "--pending_suggestions mark" in applied and "--pending_suggestions mark" in left_out
+    for options in (MARK, ("--tab", "Third")):
+        assert "pending_suggestions_note" not in run_command("read", google.doc_id, *options).out
+    for options in (("--lines_with", "one"), ("--format", "text")):
+        for way, note in (((), applied), (EXCLUDE, left_out)):
+            capsys.readouterr()
+            assert sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", "claude", "read", google.doc_id, *options, *way]) == 0
+            out, err = capsys.readouterr()
+            assert note in err and "pending_suggestions" not in out, (out, err)
 
 
 @pytest.mark.parametrize("changes", ["once", "each_time"])
-def test_a_read_with_the_suggestions_applied_never_mixes_two_versions_of_the_doc(google, run_command, changes) -> None:
-    _add_doc_with_changes(google, pending=True)
-    doc = google.docs[google.doc_id]
+@pytest.mark.parametrize(
+    ("options", "drive", "how"),
+    [(APPLY, None, "apply"), (EXCLUDE, None, "exclude"), ((), None, "apply"), ((), OPEN_TO_ANYONE, "exclude")],
+    ids=["apply", "exclude", "default", "default_for_a_doc_that_anyone_can_open"],
+)
+def test_a_read_that_applies_the_suggestions_or_leaves_them_out_never_mixes_two_versions(google, run_command, changes, options, drive, how) -> None:
+    doc = _add_doc_with_changes(google, drive=drive)
 
     def someone_changes_the_doc() -> None:
         if changes == "once":
@@ -198,10 +302,25 @@ def test_a_read_with_the_suggestions_applied_never_mixes_two_versions_of_the_doc
         doc.someone_replies("comment.a", "A newer reply.")
 
     google.after_read = someone_changes_the_doc
-    result = run_command("read", google.doc_id, *APPLY)
-    if changes == "each_time":
+    result = run_command("read", google.doc_id, *options)
+    if changes == "each_time" and options:
         assert result.state == "conflict" and "text" not in result.out, result
         return
-    assert result.state == "ok" and result.out["text"].endswith("\nNewer. End."), result
-    assert [reply["content"] for reply in result.out["comments"][0]["replies"]] == ["A newer reply."]
+    text = result.out["text"]
+    assert result.state == "ok" and text.count("Newer. ") == len(result.out["comments"][0]["replies"]), result
+    if changes == "each_time":  # nobody asked for a text without marks, so the marks are better than no text
+        assert all(mark in text for mark in ("[-SUGGESTED_DEL:one]", "[+SUGGESTED_INS:two 😀]")) and result.out["warnings"], result
+        assert "two 😀" not in text.replace("[+SUGGESTED_INS:two 😀]", "")
+        return
+    assert text.endswith("\nNewer. End.") and ("# Part two 😀\n" if how == "apply" else "# Part one\n") in text and "SUGGESTED" not in text, text
     assert result.out["revision_id"] == doc.revision_id
+
+
+def test_asking_for_the_suggestions_gives_the_marks(google, run_command) -> None:
+    _add_doc_with_changes(google)
+    out = run_command("read", google.doc_id, "--include-suggestions").out
+    assert "[+SUGGESTED_INS:two 😀]" in out["text"] and out["suggestions"] and "applied_suggestion_ids" not in out, out
+    for options in (APPLY, EXCLUDE):
+        with pytest.raises(SystemExit) as wrong_usage:
+            run_command("read", google.doc_id, "--include-suggestions", *options)
+        assert wrong_usage.value.code == 2
