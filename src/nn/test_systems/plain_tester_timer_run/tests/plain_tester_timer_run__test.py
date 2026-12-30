@@ -273,7 +273,7 @@ def test_a_pull_request_that_is_not_due_is_left_alone(world, changes):
 
 
 def test_each_pull_request_is_tested_once_and_the_lowest_number_first(world):
-    others = [pull(number, isDraft=True) for number in range(DRAWN[-1] + 1, DRAWN[-1] + 41)]
+    others = [pull(number, files=[{"path": "src/nn/zoo/zoo__AA.md"}]) for number in range(DRAWN[-1] + 1, DRAWN[-1] + 41)]
     world.pulls = [pull(DRAWN[1]), pull(DRAWN[0], files=[{"path": "zoo.sh"}]), *others]
     assert world.states(2) == ["tested", "tested"]
     world.pulls[0]["headRefOid"] = "c" * 40
