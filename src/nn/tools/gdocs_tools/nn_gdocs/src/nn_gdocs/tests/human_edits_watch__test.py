@@ -1003,8 +1003,9 @@ def _suggestions(events: list[dict[str, Any]]) -> list[tuple[str, str, str, bool
 def test_a_suggestion_that_the_watcher_read_just_before_it_stopped_is_reported_once_after_the_restart(tmp_path: Path) -> None:
     state_file, suggested = tmp_path / "state.json", _suggested_replacement("new path")
     steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": suggested}, {"at": 20.0}]  # it stops before the 60 quiet seconds are over
-    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), state_file=state_file)
-    assert _suggestions(events) == []
+    docs_read: list[dict[str, Any]] = []
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), state_file=state_file, on_read=lambda _number, state: docs_read.append(state["doc"]))
+    assert suggested in docs_read and _suggestions(events) == []
     steps = [{"at": 100.0}, {"at": 200.0}, {"at": 300.0}]
     _rc, events, _ = _run_timeline(steps, init_doc=suggested, init_user=_human_user(), init_version="2", state_file=state_file)
     assert _suggestions(events) == [("suggest.human1", "old road", "new path", False)]

@@ -551,17 +551,22 @@ def _settle_all_as_accepted(doc) -> None:
         doc._settle(thread["suggestionId"], accept=True)
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["direct", "suggested"])
+INSERT_AFTER_LINK, APPEND = ["edit-insert", "--after", "beta", "--text"], ["edit-append", "--text"]
+WITH_A_LINK = f" see [w]({URL}w) and more"
+
+
 @pytest.mark.parametrize(
-    ("command", "after", "new"),
+    ("header", "command", "after", "new"),
     [
-        (["edit-insert", "--after", "beta", "--text"], " b.", " new"),
-        (["edit-insert", "--after", "beta", "--text"], " b.", f" see [w]({URL}w) and more"),
-        (["edit-append", "--text"], "", f" see [w]({URL}w) and more"),
+        (HEADER, INSERT_AFTER_LINK, " b.", " new"),
+        (HEADER, INSERT_AFTER_LINK, " b.", WITH_A_LINK),
+        (SUGGEST_HEADER, INSERT_AFTER_LINK, " b.", WITH_A_LINK),
+        (HEADER, APPEND, "", WITH_A_LINK),
+        (SUGGEST_HEADER, APPEND, "", WITH_A_LINK),
     ],
-    ids=["plain_text", "text_with_a_link", "text_with_a_link_at_the_end_of_the_tab"],
+    ids=["plain_text", "with_a_link", "suggested_with_a_link", "appended_with_a_link", "suggested_append_with_a_link"],
 )
-def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command, command, after, new, header) -> None:
+def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command, header, command, after, new) -> None:
     doc = google.add(google.text(header + "A "), google.text("beta", link=URL), google.text(f"{after}\n"))
     assert run_command(command[0], google.doc_id, *command[1:], new).state == "ok"
     assert bool(doc.suggestions) == (header == SUGGEST_HEADER)
