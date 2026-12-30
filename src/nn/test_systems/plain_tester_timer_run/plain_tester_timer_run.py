@@ -26,8 +26,8 @@ from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_conf
 from nn.common.prompt_file__common import read_prompt_file
 
 PLAIN_TESTER_TOOL_NAME = "plain_tester_timer_run"
-SHARE = 0.05
-DAY_LIMIT_USD = 13  # a run costs 2 to 7 dollars, so a day stays under the 20 that the user allows
+SHARE = 0.5
+DAY_LIMIT_USD = 190  # a run costs 2 to 7 dollars, so a day stays under the 200 above which the user must agree
 UNKNOWN_COST_USD = 5
 FINDINGS_MAX = 10
 GITHUB_REPO = "nedsnodes/NN"
