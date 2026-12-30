@@ -767,6 +767,29 @@ def test_a_marked_page_is_written_within_seconds_though_google_reports_nothing(p
     assert "b__AA.md" in pages.files()
 
 
+def test_a_mark_of_an_unknown_doc_brings_no_flood_of_questions_while_google_fails(pages: Pages) -> None:
+    pages.put("A", "a__AA", "A.\n")
+    pages.mark("A")
+    asked = []
+
+    def count_questions() -> None:
+        asked.append(pages.count("list-changes") + pages.count("list-folder"))
+
+    def make_while_google_fails() -> None:
+        count_questions()
+        pages.failing = {"list-changes", "list-folder"}
+        pages.put("B", "b__AA", "B.\n", named=False)
+        pages.mark("B")
+
+    def recover() -> None:
+        count_questions()
+        pages.failing = set()
+
+    # Google is asked every 100 seconds, so between these two events only the mark brings a question.
+    pages.follow({110: make_while_google_fails, 190: recover}, until=500, interval=100)
+    assert 1 <= asked[1] - asked[0] <= 2 and "b__AA.md" in pages.files()
+
+
 PAGE = "# A page\n\n## Rules\n\nWrite short words.\n\nTest each rule.\n\n## Tools\n\nUse a hammer.\n\n## People\n\nAsk Ann.\n"
 
 
@@ -880,10 +903,12 @@ def test_a_change_whose_author_is_not_known_at_first_is_told_once_the_author_is(
         else:
             pages.failing = set()
 
-    pages.follow(
+    _, outputs = pages.follow(
         {90: type_unreported, 200: end_the_wait, 260: lambda: seen.append((pages.folder / file).exists() and "plain words" in pages.read(file))}, until=700
     )
     assert seen == [(True, True, True), reported]
+    waiting = [output["output_state"] for output in outputs if "a__AA" in " ".join(output["reasons"])]
+    assert len(waiting) >= 4 and set(waiting) == {"incomplete"} and outputs[-1]["reasons"] == []  # Google is asked every 20 seconds
     ((recipient, message),) = pages.messages
     assert recipient == "a_manager" and "Write plain words." in message and "plain words" in pages.read(file)
     assert ("a__AA.md" in pages.files()) == (new_title_of != "A")
@@ -999,17 +1024,26 @@ def test_the_owner_is_not_told_while_something_fails_but_afterwards(pages: Pages
     assert code == 0 and sent == [] and "Write plain words." in message and "Test every rule." in message
 
 
-@pytest.mark.parametrize("seconds", [0, 10])
-def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages, seconds: int) -> None:
+@pytest.mark.parametrize(
+    "seconds, user_was_there, reported_late",
+    [(0, True, False), (10, True, False), (10, False, True)],
+    ids=["at the same time", "10 seconds later", "the user's first words, reported late"],
+)
+def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages, seconds: int, user_was_there: bool, reported_late: bool) -> None:
     """The user's words come this many seconds after the agent's mark."""
     page(pages)
 
     def both() -> None:
-        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)  # Google names only the last account
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("short words", "plain words")
+        pages.put("A", text=text, by=USER, named=not reported_late)  # Google names only the last account
         pages.mark("A", seconds_ago=seconds)
-        change(pages, "short words", "plain words")()
 
-    pages.follow({30: change(pages, "each rule", "every rule"), 100: both}, until=400)
+    events: dict[int, Step] = {100: both}
+    if user_was_there:
+        events[30] = change(pages, "each rule", "every rule")
+    if reported_late:
+        events[250] = lambda: pages.name_change("A")
+    pages.follow(events, until=600)
     ((_, message),) = pages.messages
     assert "plain words" in message and "can be an agent's" in message
 
