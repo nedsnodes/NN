@@ -195,10 +195,11 @@ class PagesFolderUpdate:
                 self._state.is_writing = True
                 self.save()
                 self._write_pages(due, done)
-                if all(
-                    self.path_of(page.title).is_file() for page in self._state.pages.values()
-                ):  # else a page whose new title couldn't be exported has no file
-                    for path in old_files:  # Git keeps their text
+                # A page whose new title couldn't be exported yet keeps its old file.
+                pages = self._state.pages.values()
+                kept = {self.path_of(page.written_title) for page in pages if page.written_title and not self.path_of(page.title).is_file()}
+                for path in old_files:  # Git keeps their text
+                    if path not in kept:
                         path.unlink()
                         done.removed.append(path.stem)
                 self._commit()
@@ -284,6 +285,13 @@ class PagesFolderUpdate:
         """Whether the newest change is by an agent and nn-gdocs on this machine left no mark of it, so that its words can have been taken for the user's."""
         changed_at = datetime.fromisoformat(page.changed_at).timestamp()
         return not page.is_changed_by_user and self._marks.get(doc_id, 0) / 1e9 < changed_at - CLOCKS_DIFFER_S
+
+    def _is_left_out(self, page: Page) -> bool:
+        return page.title in LEFT_OUT_TITLES or page.open_to_anyone or not self._user_permission_ids
+
+    def _is_near_mark(self, doc_id: str, page: Page) -> bool:
+        """Whether the newest change can be in the version that the doc's newest mark is of."""
+        return abs(self._marks.get(doc_id, 0) / 1e9 - datetime.fromisoformat(page.changed_at).timestamp()) <= MARK_IS_NEAR_S
 
     def _has_new_doc(self) -> bool:
         """Whether nn-gdocs wrote to a doc that isn't known here. Tests make many docs outside the folder, so this counts at most once a minute."""
@@ -396,6 +404,7 @@ class PagesFolderUpdate:
     def _write_pages(self, due: list[str], done: Round) -> None:
         state = self._state
         titles = {doc_id: page.title for doc_id, page in state.pages.items()}
+        written_paths: set[Path] = set()
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
                 page = state.pages[doc_id]
@@ -410,8 +419,10 @@ class PagesFolderUpdate:
                 path = self.path_of(page.title)
                 is_new_text = not path.is_file() or path.read_text(encoding="utf-8") != text
                 if is_new_text:
-                    self._note_typing(doc_id, page, text)
+                    if self.path_of(page.written_title or page.title) not in written_paths:  # else that file now has another doc's text
+                        self._note_typing(doc_id, page, text)
                     write_file_atomically(path, text, 0o444)
+                    written_paths.add(path)
                     done.written.append(page.title)
                     mark = self._marks.get(doc_id, 0)
                     changed_at = format_time(datetime.fromtimestamp(mark / 1e9, UTC)) if mark > page.written_mark else page.changed_at
@@ -425,21 +436,25 @@ class PagesFolderUpdate:
         has just been in, is theirs too."""
         path = self.path_of(page.written_title or page.title)
         state = self._state
-        if not page.written_version or not path.is_file() or page.title in LEFT_OUT_TITLES or page.open_to_anyone:
+        if not page.written_version or not path.is_file() or self._is_left_out(page):
             return  # it is new here, or nobody is told about it
         is_marked = self._marks.get(doc_id, 0) > page.written_mark
         is_reported = page.changed_at != page.written_version
         is_only_rewritten = page.needs_rewrite and not is_reported and not is_marked
         if not is_marked and not is_only_rewritten and doc_id in state.user_active_at:  # an agent's text can be there a moment before its mark
             self._pause(MARK_IS_LATE_S)
-            is_marked = self._read_marks().get(doc_id, 0) > page.written_mark
+            self._marks[doc_id] = self._read_marks().get(doc_id, 0)
+            is_marked = self._marks[doc_id] > page.written_mark
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
-        is_users = (is_reported and page.is_changed_by_user) or (not is_marked and not is_only_rewritten and doc_id in state.user_active_at)
+        is_active = doc_id in state.user_active_at
+        # A late report on a change of the user's that is long in the file can come together with an agent's new mark.
+        is_users_report = is_reported and page.is_changed_by_user and (not is_marked or not is_active or self._is_near_mark(doc_id, page))
+        is_users = is_users_report or (not is_marked and not is_only_rewritten and is_active)
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
         before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
         typing = state.user_typing.get(doc_id)
         if is_marked and not is_users and doc_id in state.user_active_at:
-            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, before, self._read_marks()[doc_id])
+            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, before, self._marks[doc_id])
         typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
         if typing:
             typing.may_hold_agents_words |= is_users and (is_marked or (is_reported and self._is_unmarked_change_by_agent(doc_id, page)))
@@ -452,7 +467,7 @@ class PagesFolderUpdate:
         now = self._now()
         for doc_id, typing in list(self._state.user_typing.items()):
             page = self._state.pages.get(doc_id)
-            if page and (page.title in LEFT_OUT_TITLES or page.open_to_anyone):
+            if page and self._is_left_out(page):
                 page = None
             is_out_of_date = page and (
                 page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before or not self.path_of(page.title).is_file()

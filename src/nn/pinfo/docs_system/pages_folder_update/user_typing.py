@@ -20,6 +20,8 @@ QUIET_TIME = timedelta(minutes=2)
 MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
 LEFT_OUT_TITLES = ("user_tasks__list",)
+# Git takes changes in neighbouring lines, such as two bullets, for a conflict. With the same line between all lines, it doesn't.
+_BETWEEN_LINES = "\n\x1e\n"
 _HEADING_RE = re.compile(r"#{1,6} ")
 
 
@@ -48,9 +50,9 @@ def merge_change(ours: str, before: str, after: str) -> str | None:
     with tempfile.TemporaryDirectory() as folder:
         paths = [Path(folder) / name for name in ("ours", "before", "after")]
         for path, text in zip(paths, (ours, before, after), strict=True):
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text.replace("\n", _BETWEEN_LINES), encoding="utf-8")
         done = subprocess.run(["git", "merge-file", "--stdout", *map(str, paths)], cwd=folder, capture_output=True, text=True, timeout=60, check=False)
-    return done.stdout if done.returncode == 0 else None
+    return done.stdout.replace(_BETWEEN_LINES, "\n") if done.returncode == 0 else None
 
 
 def note_version(typing: UserTyping | None, before: str, after: str, *, is_users: bool, changed_at: str) -> UserTyping | None:
