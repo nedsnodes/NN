@@ -375,6 +375,7 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     for send in sends:
         assert words[words.index("--state-file") + 1] + ".wake-requests" in send, "the message must go to the test's own daemon"
         assert str(paths.results_folder / "named_agent_lifecycle_messages") in send
+        assert "--never_keep" in send, "a kept trial message would later go to a real agent"
 
 
 @pytest.mark.parametrize(
@@ -754,6 +755,10 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     assert sends and {f"{options.state_file}.wake-requests"} == {_requests_folder(send) for send in sends}
 
 
+# What the send command prints when claude itself failed, as at a usage limit.
+CLAUDE_FAILED = {"output_state": "not_sent", "sent": [], "kept": [], "refused": {NAME: "WHY"}, "unknown": {}, "claude_failed": [NAME], "reasons": ["WHY"]}
+
+
 @pytest.mark.parametrize(
     ("message", "answer", "state"),
     [
@@ -762,9 +767,20 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
         (1, {"output_state": "error", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
         (2, {"output_state": "error", "refused": {NAME: "WHY"}}, "fail"),
         (1, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
-        (2, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+        (2, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}, "claude_failed": []}, "fail"),
+        (1, CLAUDE_FAILED, "step_malfunctioned"),
+        (2, CLAUDE_FAILED, "step_malfunctioned"),
     ],
-    ids=["1, error, unknown", "2, error, unknown", "1, error, nothing unknown", "2, error, no unknown", "1, not_sent", "2, not_sent"],
+    ids=[
+        "1, error, unknown",
+        "2, error, unknown",
+        "1, error, nothing unknown",
+        "2, error, no unknown",
+        "1, not_sent",
+        "2, not_sent",
+        "1, claude failed",
+        "2, claude failed",
+    ],
 )
 def test_a_message_that_isnt_sent_has_the_right_result_and_says_why(paths, capsys, message, answer, state) -> None:
     step = {1: "late_message", 2: "resume"}[message]

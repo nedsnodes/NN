@@ -146,26 +146,12 @@ def test_claude_command_is_isolated_and_preapproves_only_setup_tools(tmp_path: P
     assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(cmd)
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # Keys and credentials stay unreadable even if --restricted's cwd fence changes: a reviewer reads PR text.
+    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**")
+    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**")
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
-    assert {
-        "Read(~/.config/**)",
-        "Grep(~/.config/**)",
-        "Read(//root/**)",
-        "Grep(//etc/**)",
-        "Read(~/.ssh/**)",
-        "Read(//proc/**)",
-        "Grep(//proc/**)",
-        "Read(//mnt/**)",
-        "Grep(//mnt/**)",
-        "Read(//media/**)",
-        "Grep(//media/**)",
-        "Read(//var/tmp/**)",
-        "Grep(//var/tmp/**)",
-        "Read(~/.claude/**)",
-        "Read(~/.claude.json)",
-    } <= set(denied)
+    assert sorted(denied) == sorted(f"{tool}({path})" for tool in ("Read", "Grep") for path in in_home + elsewhere)
     no_tools = build_claude_command(read_mini_agent_setup(_setup(tmp_path, tools=[])), tmp_path / "p.txt")
-    assert no_tools[no_tools.index("--tools") + 1] == "" and "--allowedTools" not in no_tools
+    assert no_tools[no_tools.index("--tools") + 1] == "" and not {"--allowedTools", "--disallowedTools"} & set(no_tools)
     assert no_tools[no_tools.index("--permission-mode") + 1] == "dontAsk" and "--safe-mode" in no_tools
 
 
@@ -217,10 +203,13 @@ def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, cap
     assert out["result"] == reply and saved["result"] == reply
 
 
+FAILED_WITHOUT_RESULT = {"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["Out of turns", "Out of money"]}
+
+
 def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output("Looks fine to me.")), capsys)
     assert (code, out["state"], out["output_state"]) == (2, "step_malfunctioned", "unparsed_answer") and out["result"] == "Looks fine to me."
-    assert "tighten the brief" in out["reasons"][0]
+    assert json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))["result"] == "Looks fine to me."
     assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ")
 
 
@@ -229,19 +218,21 @@ def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> N
     [
         (FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)), "timed_out", "timed out after 60s"),
         (FakeRunner(raises=FileNotFoundError("claude")), "step_malfunctioned", "could not start claude"),
-        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "step_malfunctioned", "without JSON output: last line"),
-        (
-            FakeRunner(stdout=claude_output("API down", is_error=True, subtype="error_during_execution"), returncode=1),
-            "step_malfunctioned",
-            "claude reported an error",
-        ),
-        (FakeRunner(stdout="[1, 2]", stderr="odd"), "step_malfunctioned", "JSON that is not an object (list): odd"),
-        (FakeRunner(stdout='"just a string"'), "step_malfunctioned", "JSON that is not an object (str)"),
+        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "step_malfunctioned", "last line"),
+        (FakeRunner(stdout=claude_output("API down", is_error=True), returncode=1, stderr="A MERE NOTE"), "step_malfunctioned", "API down"),
+        (FakeRunner(stdout=json.dumps(FAILED_WITHOUT_RESULT), returncode=1, stderr="A MERE NOTE"), "step_malfunctioned", "Out of turns; Out of money"),
+        (FakeRunner(stdout=json.dumps(FAILED_WITHOUT_RESULT | {"result": " \n"}), returncode=1), "step_malfunctioned", "Out of turns; Out of money"),
+        (FakeRunner(stdout="Segmentation fault", returncode=1), "step_malfunctioned", "Segmentation fault"),
+        (FakeRunner(returncode=1), "step_malfunctioned", ""),  # claude says nothing at all
+        (FakeRunner(stdout="[1, 2]", stderr="odd"), "step_malfunctioned", "odd"),
+        (FakeRunner(stdout='"just a string"'), "step_malfunctioned", "just a string"),
     ],
 )
 def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, capsys, runner: FakeRunner, state: str, needle: str) -> None:
     code, out = _run(tmp_path, runner, capsys)
-    assert (code, out["state"], out["output_state"]) == (2, state, "error") and needle in out["reasons"][0]
+    assert (code, out["state"], out["output_state"]) == (2, state, "error")
+    [reason] = out["reasons"]
+    assert needle in reason and reason.strip() and "A MERE NOTE" not in reason
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == (state, "error")
     assert out["_stderr"].startswith("mini_agent_start: ")
@@ -388,13 +379,15 @@ def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> 
 
 
 def test_model_override_and_github_tokens_scrubbed(tmp_path: Path, capsys, monkeypatch) -> None:
-    monkeypatch.setenv("GH_TOKEN", "secret")
+    tokens = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+    for name in tokens:
+        monkeypatch.setenv(name, "secret")
     monkeypatch.setenv("KEEP_ME", "1")
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys, "--model", "claude-haiku-5-5")
     cmd, kwargs = runner.calls[0]
     assert code == 0 and cmd[cmd.index("--model") + 1] == "claude-haiku-5-5" and out["model"] == "claude-haiku-5-5"
-    assert "GH_TOKEN" not in kwargs["env"] and kwargs["env"]["KEEP_ME"] == "1"
+    assert not tokens & set(kwargs["env"]) and kwargs["env"]["KEEP_ME"] == "1"
 
 
 def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, monkeypatch) -> None:

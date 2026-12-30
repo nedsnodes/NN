@@ -55,6 +55,7 @@ from typing import Literal, get_args
 
 from nn.agent_systems.mini_agents.mini_agent_run_log__common import log_mini_agent_run
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.external_tool_wrapper__common import (
     EXTERNAL_TOOL_EXIT_CODES,
@@ -303,7 +304,7 @@ def run_mini_agent_job(
     except OSError as exc:
         return {**record, "output_state": "error", "state": "step_malfunctioned", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
     record["wall_s"] = round(clock() - t0, 1)
-    stderr_tail = proc.stderr.strip().splitlines()[-1:] or ["(no stderr)"]
+    cause = describe_claude_failure(proc.stdout, proc.stderr)
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -311,14 +312,14 @@ def run_mini_agent_job(
             **record,
             "output_state": "error",
             "state": "step_malfunctioned",
-            "reasons": [f"claude exited {proc.returncode} without JSON output: {stderr_tail[0]}"],
+            "reasons": [f"claude exited {proc.returncode} without JSON output: {cause}"],
         }
     if not isinstance(out, dict):
         return {
             **record,
             "output_state": "error",
             "state": "step_malfunctioned",
-            "reasons": [f"claude exited {proc.returncode} with JSON that is not an object ({type(out).__name__}): {stderr_tail[0]}"],
+            "reasons": [f"claude exited {proc.returncode} with JSON that is not an object ({type(out).__name__}): {cause}"],
         }
     claude = read_external_tool_output(ClaudeOutput, out)
     record.update(
@@ -339,7 +340,7 @@ def run_mini_agent_job(
             **record,
             "output_state": "error",
             "state": "step_malfunctioned",
-            "reasons": [f"claude reported an error (exit {proc.returncode}, subtype {claude.subtype!r}): {claude.result[:300] or stderr_tail[0]}"],
+            "reasons": [f"claude reported an error (exit {proc.returncode}, subtype {claude.subtype!r}): {cause}"],
         }
     answer = parse_mini_agent_answer(claude.result)
     if answer is None:
@@ -348,7 +349,12 @@ def run_mini_agent_job(
             "output_state": "unparsed_answer",
             "state": "step_malfunctioned",
             "result": claude.result,
-            "reasons": ["the mini-agent's answer is not a JSON object with a non-blank output_state; read result, and tighten the brief's answer format"],
+            "reasons": [
+                (
+                    "the mini-agent's reply holds no JSON object with an output_state that isn't blank. Read result first: if it holds what you need, use it, "
+                    "and don't run the job again. Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again"
+                )
+            ],
         }
     return {**record, "output_state": "answered", "state": "pass", "answer": answer, "result": claude.result}
 

@@ -161,6 +161,7 @@ def run_pages_folder_update_cli(
                 marks_folder=args.marks_folder,
                 user_permission_ids=read_user_permission_ids(args.people_config),
                 find_recipient=find_owner_recipient,
+                pause=sleep,
             )
             seconds_to_question = 0.0
             while True:

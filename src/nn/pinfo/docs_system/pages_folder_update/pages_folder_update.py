@@ -39,12 +39,14 @@ TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
 TIME_BETWEEN_LOOKS_FOR_MOVES = timedelta(minutes=5)
 TIME_BETWEEN_LOOKS_FOR_NEW_DOCS = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=1)
+TIME_BETWEEN_WATCHES = timedelta(seconds=10)  # each read counts for the quota of 60 a minute that all agents of the account share
+MARK_IS_LATE_S = 2.0
 CLOCKS_DIFFER_S = 2.0  # how much earlier than Google's time of a change its mark can be
 MARK_COMES_WITHIN_S = 15.0  # after the change, when nn-gdocs has finished
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
-WATCH_AFTER_TYPING = timedelta(minutes=30)  # so long after the user's last change, their page is read each round, because Google reports late
+WATCH_AFTER_TYPING = timedelta(minutes=30)  # so long after the user's last change, their page is read every 10 seconds, because Google reports late
 EXPORTS_AT_ONCE = 2  # more would use up the quota that all agents of the account share
 _GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 _TEST_DOC_PREFIXES = ("NN Test —", "trial_")
@@ -149,6 +151,7 @@ class PagesFolderUpdate:
         marks_folder: Path | None = None,
         user_permission_ids: frozenset[str] = frozenset(),
         find_recipient: Callable[[str], str] = lambda owner: owner,
+        pause: Callable[[float], None] = lambda seconds: None,
     ) -> None:
         self._pages_folder = pages_folder
         self._closed_folder = closed_folder
@@ -159,6 +162,8 @@ class PagesFolderUpdate:
         self._now = now
         self._send_message = send_message
         self._marks_folder = marks_folder
+        self._pause = pause
+        self._read_at: dict[str, datetime] = {}  # by doc ID: the last export
         self._marks: dict[str, int] = {}  # by doc ID: when nn-gdocs last wrote to it on this machine
         self._user_permission_ids = user_permission_ids
         self._find_recipient = find_recipient
@@ -268,7 +273,8 @@ class PagesFolderUpdate:
         elif agents and -CLOCKS_DIFFER_S <= agents.mark / 1e9 - changed_at <= MARK_COMES_WITHIN_S:
             # The version that was taken for an agent's holds words of the user too.
             now = format_time(self._now())
-            state.user_typing[doc_id] = UserTyping(agents.text_before, typing.started_at if typing else now, now, may_hold_agents_words=True)
+            started_at, not_before = (typing.started_at, typing.not_before) if typing else (now, "")
+            state.user_typing[doc_id] = UserTyping(agents.text_before, started_at, now, may_hold_agents_words=True, not_before=not_before)
             del state.agents_versions[doc_id]
 
     def _is_unmarked_change_by_agent(self, doc_id: str, page: Page) -> bool:
@@ -373,7 +379,7 @@ class PagesFolderUpdate:
             and (
                 page.changed_at != page.written_version
                 or self._marks.get(doc_id, 0) > page.written_mark
-                or doc_id in state.user_active_at
+                or (doc_id in state.user_active_at and now - self._read_at.get(doc_id, now - TIME_BETWEEN_WATCHES) >= TIME_BETWEEN_WATCHES)
                 or not self.path_of(page.title).is_file()
             )
         ]
@@ -384,6 +390,7 @@ class PagesFolderUpdate:
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
                 page = state.pages[doc_id]
+                self._read_at[doc_id] = self._now()
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
                     state.export_errors[doc_id] = exported
@@ -408,10 +415,19 @@ class PagesFolderUpdate:
         """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
         has just been in, is theirs too."""
         path = self.path_of(page.title)
-        if not page.written_version or page.title in LEFT_OUT_TITLES or page.open_to_anyone or not path.is_file():
-            return  # it is new here, or written again because of a link or a new title
         state = self._state
+        if page.title in LEFT_OUT_TITLES or page.open_to_anyone or not path.is_file():
+            state.user_typing.pop(doc_id, None)
+            return
+        if not page.written_version:  # it is new here, or written again because of a link or an owner, which nobody typed
+            if doc_id in state.user_typing:
+                before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
+                note_version(state.user_typing[doc_id], before, text, is_users=False, changed_at="")
+            return
         is_marked = self._marks.get(doc_id, 0) > page.written_mark
+        if not is_marked and doc_id in state.user_active_at:  # an agent's text can be there a moment before its mark
+            self._pause(MARK_IS_LATE_S)
+            is_marked = self._read_marks().get(doc_id, 0) > page.written_mark
         is_reported = page.changed_at != page.written_version
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
         is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
@@ -419,7 +435,7 @@ class PagesFolderUpdate:
         before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
         typing = state.user_typing.get(doc_id)
         if is_marked and not is_users and doc_id in state.user_active_at:
-            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, self._marks[doc_id])
+            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, before, self._read_marks()[doc_id])
         typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
         if typing:
             typing.may_hold_agents_words |= is_users and (is_marked or (is_reported and self._is_unmarked_change_by_agent(doc_id, page)))
@@ -444,6 +460,8 @@ class PagesFolderUpdate:
                 told = {"at": format_time(self._now()), "title": page.title, "doc_id": doc_id, "typed_from": typing.started_at, "typed_until": typing.last_at}
                 append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
             del self._state.user_typing[doc_id]
+            if agents := self._state.agents_versions.get(doc_id):
+                agents.text_before = agents.file_before  # what came before it is told
 
     def _export(self, doc_id: str) -> dict[str, Any] | str:
         """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
