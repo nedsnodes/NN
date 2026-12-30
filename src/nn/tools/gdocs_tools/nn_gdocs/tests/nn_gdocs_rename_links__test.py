@@ -163,8 +163,13 @@ def test_a_run_again_with_the_old_title_finishes_the_links(target, page, run_com
     assert len(result.out["links_changed"]) == 1 and f"See [{NEW}]({URL})." in page.view()
 
 
-@pytest.mark.parametrize("how", ["one", "changes"])
-@pytest.mark.parametrize("failure", ["changed_meanwhile", "unreadable", "not_listed"])
+NOT_LISTED = {"list_refused": 403, "list_unanswered": httpx.ReadError}  # how Google answers when the docs that may show the old title are listed
+
+
+@pytest.mark.parametrize(
+    ("failure", "how"),
+    [*((failure, how) for failure in ("changed_meanwhile", "unreadable", "list_refused") for how in ("one", "changes")), ("list_unanswered", "one")],
+)
 def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, target, page, link, run_command, tmp_path, failure, how) -> None:
     if how == "one":
         first = [TARGET, "--title", NEW]
@@ -184,17 +189,17 @@ def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, 
     elif failure == "unreadable":
         google.doc_failures[PAGE] = 403
     else:
-        google.list_failure = 403
+        google.list_failure = NOT_LISTED[failure]
     result = run_command("rename", *first)
-    expected = ("error", 2) if failure == "not_listed" else ("unfinished", 1)
+    expected = ("error", 2) if failure in NOT_LISTED else ("unfinished", 1)
     assert ((result.state, result.exit_code), target.title, result.out["changed"]) == (expected, NEW, True) and result.reasons, result
     assert f"See [{OLD}]({URL})." in page.view()
     if how == "changes":
         assert "expect_title" in result.reasons, result  # what to add to the list to run it again
-    elif failure == "not_listed":
-        assert OLD in result.reasons  # the title to run it again with
+    elif failure in NOT_LISTED:
+        assert OLD in result.reasons and TARGET in result.reasons, result  # what to run it again with
     failed = result.out["docs_failed"]
-    if failure == "not_listed":
+    if failure in NOT_LISTED:
         assert failed == result.out["links_changed"] == result.out["links_left"] == [] and OLD in other.view()
     else:
         assert [(d["document_id"], d["doc_title"], d["url"]) for d in failed] == [(PAGE, "a page", address(PAGE))] and failed[0]["why"]

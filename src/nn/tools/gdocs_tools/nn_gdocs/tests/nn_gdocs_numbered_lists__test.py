@@ -1072,12 +1072,13 @@ def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, 
     assert {doc.lists()[words] for kind, words in lines if kind == "number"} == {"kix.numbers"}
 
 
-@pytest.mark.parametrize("old", ["text", "bullet"])
-def test_a_numbered_line_in_place_of_a_whole_paragraph_is_an_item_of_a_new_list(make, change, old) -> None:
-    doc = make((old, "top"), (old, "old words"), ("text", "Below."))
-    assert change("replace", "old words", "1. new") == ""
-    _assert_lines(doc, [(old, "top"), ("number", "new"), ("text", "Below.")])
-    assert doc.lists()["new"] != doc.lists().get("top")
+@pytest.mark.parametrize(("old", "words"), [("text", ["one"]), ("bullet", ["one"]), ("text", ["one", "two"])], ids=["text", "bullet", "two_of_text"])
+def test_numbered_lines_in_place_of_as_many_whole_paragraphs_are_a_new_list(make, change, old, words) -> None:
+    doc = make((old, "top"), *((old, f"old {word}") for word in words), ("text", "Below."))
+    assert change("replace", "\n".join(f"old {word}" for word in words), "\n".join(f"{i}. {word}" for i, word in enumerate(words, 1))) == ""
+    _assert_lines(doc, [(old, "top"), *(("number", word) for word in words), ("text", "Below.")])
+    lists = doc.lists()
+    assert len({lists[word] for word in words}) == 1 and lists["one"] != lists.get("top"), lists
 
 
 @pytest.mark.parametrize(
