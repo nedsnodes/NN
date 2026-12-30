@@ -253,6 +253,8 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
         ("demo_manager", NOTES, "someone_else", "change"),
         ("demo_manager", NOTES, "demo_test_manager", "change"),
         ("demo_test_coder", NOTES, "demo_manager", "change"),
+        ("demo_test_coder_2", NOTES, "demo_manager", "change"),
+        ("demo_test_coder_2", "demo__test_plan", "test_systems_manager", "change"),
         ("test_systems_manager", NOTES, "demo_manager", "change"),
     ],
 )
@@ -263,6 +265,18 @@ def test_kept_for_the_owner(world: World, agent: str, title: str, owner: str | N
     world.propose(proposal(title, op=op), agent=agent)
 
     assert (world.outcomes(), world.writes) == (["for_owner"], [])
+
+
+@pytest.mark.parametrize("agent", ["demo_test_manager", "test_systems_manager"])
+@pytest.mark.parametrize("owner", ["demo_manager", "pinfo_manager", "someone_else", None])
+def test_a_test_plan_is_told_to_no_owner_who_may_not_read_it(world: World, agent: str, owner: str | None) -> None:
+    world.add_page("demo__test_plan", owner=owner)
+
+    _, proposed = world.propose(proposal("demo__test_plan"), agent=agent)
+    _, output = world.daily()
+
+    assert (proposed["outcomes"], world.writes, world.briefs) == ({"not_for_owner": 1}, [], [])
+    assert (output["output_state"], world.messages) == ("nothing_to_send", [])
 
 
 @pytest.mark.parametrize(("held_pages", "outcome"), [([], "suggested"), ([NOTES], "for_owner")])
@@ -508,17 +522,18 @@ def test_stopped_halfway(world: World) -> None:
     assert NEW_TEXT in pages[0].text and "Close the gate." in pages[1].text
 
 
-def test_the_other_side_is_not_told_the_evidence(world: World) -> None:
+@pytest.mark.parametrize("agent", ["demo_test_coder", "demo_test_coder_2"])
+def test_the_other_side_is_not_told_the_evidence(world: World, agent: str) -> None:
     world.add_page("demo__contract")
     world.reader_answer = verdict("right", why="It is so, says reasonword.")
-    world.propose(proposal("demo__contract", problem="The place is wrong.", evidence="It is so, says evidenceword."), agent="demo_test_coder")
+    world.propose(proposal("demo__contract", problem="The place is wrong.", evidence="It is so, says evidenceword."), agent=agent)
 
     _, dry_output = world.daily("--dry_run")
     _, output = world.daily()
 
     [(owner, text)] = world.messages
     assert owner == "demo_manager"
-    assert "The place is wrong." in text and "The evidence is left out; ask demo_test_coder" in text
+    assert "The place is wrong." in text and f"The evidence is left out; ask {agent}" in text
     everything_told = text + json.dumps([dry_output, output])
     assert "evidenceword" not in everything_told and "reasonword" not in everything_told
 

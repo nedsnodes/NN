@@ -13,7 +13,7 @@ from typing import Any, Literal
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.session_end_page_corrections.session_end_page_corrections import main
 
-AGENTS = ["demo_manager", "demo_coder", "other_manager", "demo_test_manager", "demo_test_coder", "test_systems_manager", "pinfo_manager"]
+AGENTS = ["demo_manager", "demo_coder", "other_manager", "demo_test_manager", "demo_test_coder", "demo_test_coder_2", "test_systems_manager", "pinfo_manager"]
 CONFIG: dict[str, Any] = {
     "agents": {name: {} for name in AGENTS},
     "session_end_page_corrections_on": True,
