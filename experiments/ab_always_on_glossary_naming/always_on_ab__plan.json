@@ -4,7 +4,7 @@
   "seed": 0,
   "order": "interleaved",
   "scorer_file": "always_on_ab_score.py",
-  "scorer_sha256": "0a5143a1ce3f7676a055a014c590c66b723581a8161a3a79658a41438cf10317",
+  "scorer_sha256": "429565b0f27f5718b013aae89998a469d855578454103b5d2b24aa83f1c1ad09",
   "tasks": [
     {
       "task_id": "naming_conventions",
@@ -50,5 +50,6 @@
       ],
       "timeout_s": 120
     }
-  ]
+  ],
+  "notes": "2026-12-30: the two variants on agy (gemini-4-neon-high) were removed, because ab_benchmark_run no longer runs agy. scorer_sha256 was set to the scorer of today, which differs from the first one only in its imports and formatting."
 }
