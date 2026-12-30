@@ -74,7 +74,7 @@ class Home:
 
     def fill_context(self) -> None:
         """From now on, the context of each session is above its limit, so its first prompt also brings the reminder to hand off."""
-        usage = {"input_tokens": 400_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5}
+        usage = {"input_tokens": 500_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5}
         (self.folder / "session.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": usage}}) + "\n")
 
     def errors(self) -> str:
