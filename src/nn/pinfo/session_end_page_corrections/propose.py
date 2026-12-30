@@ -1,0 +1,251 @@
+"""The command propose: ask two copies of an ended session, check what they propose, and change the pages, suggest it, or keep it for the owner."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
+from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
+from nn.common.prompt_file__common import read_prompt_file
+from nn.common.transcript_read__common import hide_secrets
+from nn.pinfo.session_end_page_corrections.corrections__common import (
+    NN_GDOCS,
+    TEST_SYSTEMS_MANAGER,
+    UNKNOWN_PRICE_COUNTS_AS_USD,
+    CorrectionsLog,
+    Page,
+    Settings,
+    crosses_sides,
+    find_owner,
+    find_sentence,
+    has_known_owner,
+    is_change_in_page,
+    is_test_side,
+    read_page,
+    refuse_direct_run,
+)
+from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
+
+READER_SETUP_FILE = Path(__file__).with_name("page_corrections_second_reader__mini_agent_setup.json")
+READER_PROMPT_FILE = Path(__file__).with_name("page_corrections_second_reader__prompt.md")
+OTHER_SIDE_PROMPT_FILE = Path(__file__).with_name("page_corrections_other_side__prompt.md")
+PACIFIC_TIME = ZoneInfo("America/Los_Angeles")
+COPIES = (1, 2)
+OPS = ("change", "delete", "add")
+FIELDS = ("op", "page", "sentence", "new_text", "problem", "evidence")
+REACHED_THE_PAGE = ("changed", "suggested", "for_owner")
+TURNED_DOWN = ("needless", "wrong")
+TELLS_OTHER_SIDE = "tells_other_side"
+# A wrong change in one of these changes at once what agents or tests do, and many lists hold live entries of others.
+ONLY_FOR_OWNER_ENDINGS = ("__prompt", "__instructions", "__contract", "__test_plan", "__list")
+
+
+@dataclass(frozen=True)
+class Verdict:
+    word: str
+    why: str | None = None
+    cost_usd: float | None = 0.0  # None if it isn't known
+
+
+@dataclass(frozen=True)
+class Outcome:
+    word: str
+    page: Page | None = None
+    verdict: Verdict = field(default_factory=lambda: Verdict(""))
+    write_problem: str | None = None
+
+
+@dataclass(frozen=True)
+class Proposing:
+    """One run of propose."""
+
+    agent: str
+    transcript: Path
+    home: Path
+    run: Runner
+    settings: Settings
+    log: CorrectionsLog
+
+    @property
+    def session_id(self) -> str:
+        return self.transcript.stem
+
+    def go(self) -> dict[str, Any]:
+        lines = self.log.read()
+        if any(line["kind"] == "session_done" and line["session_id"] == self.session_id for line in lines):
+            return {"output_state": "already_handled"}
+        if add_prices_of_day(lines, self.log.now()) >= (self.settings.max_usd_a_day or 0):
+            return {
+                "output_state": "over_daily_limit",
+                "reasons": [f"the prices of today have reached {self.settings.max_usd_a_day} dollars, so no copy was made"],
+            }
+        # Both copies before any second reader, because the session's prompt cache soon gets cold.
+        answers = [self._ask_copy(number) for number in COPIES]
+        problems = [f"copy {number}: {answer.problem}" for number, answer in zip(COPIES, answers, strict=True) if answer.problem]
+        if len(problems) == len(COPIES):
+            return {"output_state": "error", "reasons": problems}
+        outcomes: Counter[str] = Counter()
+        spent = sum(count_price(answer.cost_usd) for answer in answers)
+        for number, answer in zip(COPIES, answers, strict=True):
+            for position, proposal in enumerate(answer.proposals, start=1):
+                outcome = self._handle(proposal)
+                self._log_proposal(f"{self.session_id}/{number}/{position}", number, proposal, outcome)
+                outcomes[outcome.word] += 1
+                spent += count_price(outcome.verdict.cost_usd)
+        self.log.add("session_done", agent=self.agent, session_id=self.session_id, outcomes=dict(outcomes))
+        return {"output_state": "done", "outcomes": dict(outcomes), "failed_copies": len(problems), "cost_usd": round(spent, 4), "warnings": problems}
+
+    def _ask_copy(self, number: int) -> CopyAnswer:
+        answer = ask_session_copy(self.transcript, self.home, self.run)
+        self.log.add(
+            "copy",
+            agent=self.agent,
+            session_id=self.session_id,
+            number=number,
+            cost_usd=answer.cost_usd,
+            cache_was_warm=answer.cache_was_warm,
+            stumbles=answer.stumbles,
+            not_followed=answer.not_followed,
+            **({"problem": answer.problem} if answer.problem else {}),
+        )
+        return answer
+
+    def _log_proposal(self, proposal_id: str, number: int, proposal: Any, outcome: Outcome) -> None:
+        fields = proposal if isinstance(proposal, dict) else {}
+        owner = find_owner(outcome.page, self.settings.agents) if outcome.page else None
+        self.log.add(
+            "proposal",
+            agent=self.agent,
+            session_id=self.session_id,
+            id=proposal_id,
+            copy=number,
+            **{name: fields.get(name) for name in FIELDS},
+            owner=owner,
+            crosses_sides=crosses_sides(self.agent, owner) if owner else None,
+            outcome=outcome.word,
+            verdict_reason=outcome.verdict.why,
+            cost_usd=outcome.verdict.cost_usd,
+            **({"write_problem": outcome.write_problem} if outcome.write_problem else {}),
+        )
+
+    def _handle(self, proposal: Any) -> Outcome:
+        if not is_usable(proposal):
+            return Outcome("unusable")
+        if any(hide_secrets(proposal[name]) != proposal[name] for name in ("sentence", "new_text", "problem")):
+            return Outcome("secret")
+        title = proposal["page"]
+        if title.endswith("__test_plan") and not is_test_side(self.agent) and self.agent != TEST_SYSTEMS_MANAGER:
+            return Outcome("not_for_this_agent")
+        if self._is_repeated(proposal):
+            return Outcome("repeated")
+        try:
+            page = read_page(title, self.home, self.run)
+        except NnGdocsError:
+            return Outcome("read_failed")
+        if page is None or page.title != title:
+            return Outcome("page_not_found")
+        places = find_sentence(proposal["sentence"], page.text)
+        if len(places) != 1:
+            return Outcome("sentence_not_found", page)
+        verdict = self._judge(proposal, page)
+        if verdict.word != "right":
+            return Outcome(verdict.word, page, verdict)
+        word, write_problem = self._apply(proposal, page, places[0])
+        return Outcome(word, page, verdict, write_problem)
+
+    def _is_repeated(self, proposal: dict[str, str]) -> bool:
+        is_add = proposal["op"] == "add"
+        for line in self.log.read():
+            if line["kind"] != "proposal" or (line["page"], line["sentence"]) != (proposal["page"], proposal["sentence"]) or (line["op"] == "add") != is_add:
+                continue
+            is_same_text = line["new_text"] == proposal["new_text"]
+            if (line["outcome"] in REACHED_THE_PAGE and (is_same_text or not is_add)) or (line["outcome"] in TURNED_DOWN and is_same_text):
+                return True
+        return False
+
+    def _judge(self, proposal: dict[str, str], page: Page) -> Verdict:
+        setup = read_mini_agent_setup(READER_SETUP_FILE)
+        crosses = crosses_sides(self.agent, find_owner(page, self.settings.agents))
+        brief = read_prompt_file(
+            READER_PROMPT_FILE,
+            **{**proposal, "new_text": proposal["new_text"] or "(delete the old sentence)"},
+            after=", after which the new text goes" if proposal["op"] == "add" else "",
+            agent=self.agent,
+            page_text=page.text,
+            other_side=read_prompt_file(OTHER_SIDE_PROMPT_FILE) if crosses else "",
+            other_side_word=f' or "{TELLS_OTHER_SIDE}"' if crosses else "",
+        )
+        checkout = self.home / "NN"
+        record = run_mini_agent_job(
+            setup,
+            build_mini_agent_context_pack(setup, checkout),
+            brief,
+            cwd=checkout,
+            pack_dir=self.home / ".local/state/nn-agents/mini-agent-packs",
+            runner=self.run,
+        )
+        answer = record.get("answer") or {}
+        word = answer.get("verdict")
+        is_known = answer.get("output_state") == "judged" and word in ("right", *TURNED_DOWN, "unknown", *([TELLS_OTHER_SIDE] if crosses else []))
+        why = str(answer.get("why") or "") if is_known else "; ".join(record.get("reasons") or ["its answer has no verdict"])
+        return Verdict(word if is_known else "unknown", why, record.get("cost_usd"))
+
+    def _apply(self, proposal: dict[str, str], page: Page, old_text: str) -> tuple[str, str | None]:
+        """(the outcome, what the owner must know about a write that may have landed)."""
+        title, op = proposal["page"], proposal["op"]
+        is_owners = title in self.settings.held_pages or op == "add" or title == "AGENTS" or title.endswith(ONLY_FOR_OWNER_ENDINGS)
+        if is_owners or not has_known_owner(page, self.settings.agents) or crosses_sides(self.agent, find_owner(page, self.settings.agents)):
+            return "for_owner", None
+        done = "suggested" if page.is_suggest else "changed"
+        changes = json.dumps([{"op": "replace", "find": old_text, "text": proposal["new_text"]}])
+        try:
+            run_nn_gdocs(
+                ["doc_change_list_apply", title, "--changes", "-"],
+                account="claude",
+                nn_gdocs=self.home / NN_GDOCS,
+                run=lambda command, **options: self.run(command, input=changes, **options),
+            )
+        except NnGdocsError as write_error:
+            try:
+                now = read_page(title, self.home, self.run)
+            except NnGdocsError as read_error:
+                return (
+                    "for_owner",
+                    f"The change may be in the page already: writing it failed ({write_error}), and so did reading the page again ({read_error}).",
+                )
+            is_done = now is not None and is_change_in_page(op, proposal["sentence"], proposal["new_text"], now.text)
+            return done if is_done else "for_owner", None
+        return done, None
+
+
+def is_usable(proposal: Any) -> bool:
+    if not isinstance(proposal, dict) or not all(isinstance(proposal.get(name), str) for name in FIELDS):
+        return False
+    has_new_text = bool(proposal["new_text"].strip())
+    return (
+        proposal["op"] in OPS
+        and all(proposal[name].strip() for name in ("page", "sentence", "problem"))
+        and (not proposal["new_text"] if proposal["op"] == "delete" else has_new_text)
+        and proposal["new_text"] != proposal["sentence"]
+    )
+
+
+def count_price(cost_usd: float | None) -> float:
+    return UNKNOWN_PRICE_COUNTS_AS_USD if cost_usd is None else cost_usd
+
+
+def add_prices_of_day(lines: list[dict[str, Any]], now: datetime) -> float:
+    today = now.astimezone(PACIFIC_TIME).date()
+    return sum(
+        count_price(line["cost_usd"]) for line in lines if "cost_usd" in line and datetime.fromisoformat(line["at"]).astimezone(PACIFIC_TIME).date() == today
+    )
+
+
+if __name__ == "__main__":
+    refuse_direct_run()

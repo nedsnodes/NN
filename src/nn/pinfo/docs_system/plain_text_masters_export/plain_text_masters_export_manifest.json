@@ -79,5 +79,9 @@
   "runbook_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/runbook_writing_rules__prompt.md",
   "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
   "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md",
-  "due_agent_messages_send_date_question__prompt": "src/nn/agent_systems/agent_tasks/due_agent_messages_send/due_agent_messages_send_date_question__prompt.md"
+  "due_agent_messages_send_date_question__prompt": "src/nn/agent_systems/agent_tasks/due_agent_messages_send/due_agent_messages_send_date_question__prompt.md",
+  "page_corrections_owner_message__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_owner_message__prompt.md",
+  "page_corrections_second_reader__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_second_reader__prompt.md",
+  "page_corrections_other_side__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_other_side__prompt.md",
+  "page_corrections_question__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_question__prompt.md"
 }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Once a day, tell the owners of NN's pages which corrections the ended sessions brought
+
+[Timer]
+OnCalendar=*-*-* 07:20:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
