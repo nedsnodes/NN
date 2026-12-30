@@ -587,9 +587,7 @@ def test_a_run_without_a_usable_answer_is_saved_too(tmp_path: Path, run_log_home
 def test_a_secret_is_hidden_in_what_is_saved_and_nowhere_else(tmp_path: Path, run_log_home: Path, place: str) -> None:
     token = "ghp_" + "a1B2c3D4e5F6" * 3  # put together here, so that no Git hook takes it for a real one
     text = f"é, then {token} and more."
-    claude = FakeClaude(f'{text}\n{{"output_state": "approve"}}')
-    if place == "reasons":
-        claude = FakeClaude(stdout="not json", returncode=1, stderr=text)
+    claude = FakeClaude(stdout="not json", returncode=1, stderr=text) if place == "reasons" else FakeClaude(text if place == "answer" else "No secret.")
     texts = {"shared_text": text} if place == "pack" else {"brief": text} if place == "brief" else {}
     result = _run_job(tmp_path, claude, **texts)
     [(line, folder)] = _saved(run_log_home)
