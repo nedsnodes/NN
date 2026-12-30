@@ -17,12 +17,13 @@ IS_DEMO=1, NN_GDOCS_ACCOUNT=claude, AGENT_STATE (NAME's folder in ~/.local/state
 of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
-           --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
+           --append-system-prompt-file STANDING-TEXT --autocompact=832500 --session-id ID "FIRST PROMPT"
 
 and --effort=high for a coder, a test_coder or nn-leader. --settings turns off what the agent doesn't use, because the lists of tools and skills fill about 23,000 tokens at
 every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless claude_ai_plugins_agents in nn-agents.json names
 the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's bundled skills, the tools ReportFindings and
 ScheduleWakeup, the subagents Plan and statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
+For every agent it also turns off idle compaction, in which Claude Code compacts a large session that has been idle for a while.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
