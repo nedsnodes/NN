@@ -403,7 +403,7 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
         if file_contains_quote(quote, doc, text):
             return []
-        return [f"{doc} does not contain the quote {quote[:80]!r}. The rest of the answer stands, but look in that doc before you rely on this citation"]
+        return [f"{doc} does not contain the quote {quote[:80]!r}. Look in that doc before you rely on what this citation supports"]
     if path.suffix != ".md":
         return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))
