@@ -27,7 +27,11 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_agent_tasks_table,
 )
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOMATIC_PARK_SESSION_SUFFIX
-from nn.agent_systems.named_agents.named_agent_last_agent_messages import build_last_agent_messages, write_last_agent_messages
+from nn.agent_systems.named_agents.named_agent_last_agent_messages import (
+    build_last_agent_messages,
+    read_messages_that_could_wait,
+    write_last_agent_messages,
+)
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, format_previous_dialog, read_session_dialog, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
@@ -106,7 +110,7 @@ def build_session_handoff_note_first_prompt(
 
     token_file = paths.github_token(account) if open_session_environment is not None else None
     note, note_remark = read_session_handoff_note(note_file)
-    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, paths.previous_dialog(name), has_note=bool(note))
+    last_message, dialog_prompt = write_dialog_and_read_last_message(name, session.previous_transcript, paths, has_note=bool(note))
     agent_messages_step = write_last_agent_messages(name, session.previous_transcript, paths, has_note=bool(note))
     crashed = session.crashed_transcript
     parts = [
@@ -236,12 +240,14 @@ def would_write_last_agent_messages(name: str, transcript: Path, paths: NamedAge
         return False
 
 
-def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Path, *, has_note: bool) -> tuple[str, str]:
+def write_dialog_and_read_last_message(name: str, transcript: Path | None, paths: NamedAgentStartPaths, *, has_note: bool) -> tuple[str, str]:
     """(the session's last message, the prompt text that tells the new session to read the dialog, that there is none, or why it can't)."""
     if transcript is None:
         return "None: no earlier session is recorded.", ""
+    dialog_file = paths.previous_dialog(name)
     try:
-        dialog, characters = write_previous_dialog(transcript, dialog_file, has_note=has_note)
+        could_wait = [] if has_note else read_messages_that_could_wait(name, transcript, paths.state_folder)
+        dialog, characters = write_previous_dialog(transcript, dialog_file, has_note=has_note, messages_that_could_wait=could_wait)
         dialog_step = READ_DIALOG_STEP.format(dialog=dialog_file, characters=f"{characters:,}") if characters else NO_DIALOG_STEP
         last_message = next((turn.text for turn in reversed(dialog.turns) if turn.speaker == "AGENT"), "None: that session wrote no message.")
         return last_message, read_prompt_file(SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog_step=dialog_step, transcript=transcript)
