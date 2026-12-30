@@ -30,6 +30,7 @@ SHARE = 0.5
 DAY_LIMIT_USD = 190  # a run costs 2 to 7 dollars, so a day stays under the 200 above which the user must agree
 UNKNOWN_COST_USD = 5
 FINDINGS_MAX = 10
+NAMES_WITHOUT_CONTRACT = ("", "src", "nn", "tests", "docs")
 GITHUB_REPO = "nedsnodes/NN"
 OWNER = "test_systems_manager"
 LEADER_CONTACT = "coordination_manager"  # a program can't message nn-leader, which runs on the Mac
@@ -112,26 +113,23 @@ def make_checkout(run: Runner, repo: Path, commit: str, checkout: Path, changed_
             run_program(run, [*JAILED_RUN, "--sync", str(checkout / folder), "--checkout", str(checkout)])
 
 
-def find_contract_titles(checkout: Path, changed_files: list[str]) -> list[str]:
-    """The contracts in docs/ of the nearest folder above each changed file that has one there."""
-    titles = set()
-    for file in changed_files:
-        found = (sorted((checkout / folder / "docs").glob("*__contract.md")) for folder in PurePosixPath(file).parents)
-        titles |= {page.stem for page in next(filter(None, found), [])}
-    return sorted(titles)
-
-
-def write_contracts(run: Runner, home: Path, titles: list[str], folder: Path) -> None:
+def write_contracts(run: Runner, home: Path, changed_files: list[str], folder: Path) -> None:
+    """For each changed file, the contract of the nearest folder above it that has one: the page FOLDER__contract, most often only in Drive."""
     config = read_nn_agents_config(nn_agents_config_path(home))
     environment = {**os.environ, "NN_GDOCS_DEFAULT_FOLDER": str(config.get("folder_id", ""))}
     nn_gdocs = str(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs")
-    for title in titles:
-        try:
-            text = run_program(run, [nn_gdocs, "--account", "claude", "read", title, "--format", "text"], env=environment)
-        except (PlainTesterError, OSError, subprocess.TimeoutExpired) as error:
-            print(f"{PLAIN_TESTER_TOOL_NAME}: {title} is left out: {error}", file=sys.stderr)
-            continue
-        (folder / f"{title}.md").write_text(text, encoding="utf-8")
+    texts: dict[str, str | None] = {}
+    for file in changed_files:
+        for name in (parent.name for parent in PurePosixPath(file).parents if parent.name not in NAMES_WITHOUT_CONTRACT):
+            title = f"{name}__contract"
+            if title not in texts:
+                try:
+                    texts[title] = run_program(run, [nn_gdocs, "--account", "claude", "read", title, "--format", "text"], env=environment)
+                except (PlainTesterError, OSError, subprocess.TimeoutExpired):
+                    texts[title] = None  # most folders have no contract, and one that can't be read is left out
+            if text := texts[title]:
+                (folder / f"{title}.md").write_text(text, encoding="utf-8")
+                break
 
 
 def prepare_case(run: Runner, home: Path, pull_request: dict, case: Path) -> str:
@@ -147,7 +145,7 @@ def prepare_case(run: Runner, home: Path, pull_request: dict, case: Path) -> str
     make_checkout(run, repo, head, case / "after", changed_files)
     (case / "in/description.md").write_text(f"# {pull_request['title']}\n\n{pull_request['body']}\n", encoding="utf-8")
     (case / "in/change.diff").write_text(run_program(run, ["git", "-C", str(repo), "diff", base, head]), encoding="utf-8")
-    write_contracts(run, home, find_contract_titles(case / "after", changed_files), case / "in")
+    write_contracts(run, home, changed_files, case / "in")
     return read_prompt_file(PROMPT_FILE, case=case, findings_max=FINDINGS_MAX)
 
 
