@@ -76,7 +76,7 @@ def list_passages(before: str, after: str) -> list[str]:
     return passages
 
 
-def build_typing_message(title: str, doc_id: str, passages: list[str], typing: UserTyping) -> str:
+def build_typing_message(title: str, doc_id: str, passages: list[str], typing: UserTyping, *, owner: str, recipient: str) -> str:
     shown, length = [], 0
     for passage in passages:
         length += len(passage)
@@ -85,7 +85,8 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
         shown.append(passage)
     left_out = len(passages) - len(shown)
     parts = [
-        f"The user typed in [{title}](https://docs.google.com/document/d/{doc_id}/edit), which you own. What changed:",
+        f"The user typed in [{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}). What changed:",
+        *([f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []),
         *shown,
         *([f"{left_out} more changed passages aren't shown: read the page."] if left_out else []),
         *(["Some of these words can be an agent's, because it changed the same lines meanwhile."] if typing.may_hold_agents_words else []),

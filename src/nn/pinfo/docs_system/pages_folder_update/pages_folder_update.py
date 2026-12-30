@@ -36,6 +36,7 @@ MESSAGES_RECIPIENT = "docs_manager"
 TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
 TIME_BETWEEN_LOOKS_FOR_MOVES = timedelta(minutes=5)
 RETRY_AFTER = timedelta(minutes=1)
+MARK_IS_NEAR_S = 60.0  # a mark so near to Google's time of a change is of that change
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
@@ -274,7 +275,8 @@ class PagesFolderUpdate:
                 page.changed_at = change["modified_time"]
                 page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
                 typing = state.user_typing.get(change["doc_id"])
-                if typing and not page.is_changed_by_user and change["doc_id"] not in self._marks:
+                changed_at_s = datetime.fromisoformat(page.changed_at).timestamp()
+                if typing and not page.is_changed_by_user and abs(self._marks.get(change["doc_id"], 0) / 1e9 - changed_at_s) > MARK_IS_NEAR_S:
                     typing.may_hold_agents_words = True  # an agent wrote from another machine, and its words came with the user's
         since_look = self._now() - datetime.fromisoformat(state.full_look_at) if state.full_look_at else TIME_BETWEEN_FULL_LOOKS
         needs_full_look |= state.may_have_moved and since_look >= TIME_BETWEEN_LOOKS_FOR_MOVES
@@ -365,20 +367,20 @@ class PagesFolderUpdate:
         """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
         has just been in, is theirs too."""
         path = self.path_of(page.title)
-        if not page.written_version or page.title in LEFT_OUT_TITLES or not path.is_file():
+        if not page.written_version or page.title in LEFT_OUT_TITLES or page.open_to_anyone or not path.is_file():
             return  # it is new here, or written again because of a link or a new title
         state = self._state
         is_marked = self._marks.get(doc_id, 0) > page.written_mark
         is_reported = page.changed_at != page.written_version
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
         is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
-        changed_at = page.changed_at if is_reported and page.is_changed_by_user else format_time(self._now())
-        typing = note_version(state.user_typing.get(doc_id), path.read_text(encoding="utf-8"), text, is_users=is_users, changed_at=changed_at)
+        now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
+        typing = note_version(state.user_typing.get(doc_id), path.read_text(encoding="utf-8"), text, is_users=is_users, changed_at=now)
         if typing:
             typing.may_hold_agents_words |= is_users and is_marked
             state.user_typing[doc_id] = typing
         if is_users:
-            state.user_active_at[doc_id] = changed_at
+            state.user_active_at[doc_id] = now
 
     def _tell_typing(self) -> None:
         """Tell the owner of each page in which the user has been quiet for a while. If the message fails, the next round tries again after an hour."""
@@ -390,7 +392,7 @@ class PagesFolderUpdate:
             passages = list_passages(typing.text_without_it, self.path_of(page.title).read_text(encoding="utf-8")) if page else []
             if page and passages:
                 recipient = self._find_recipient(page.owner or "")
-                if not self._send(build_typing_message(page.title, doc_id, passages, typing), recipient=recipient):
+                if not self._send(build_typing_message(page.title, doc_id, passages, typing, owner=page.owner or "", recipient=recipient), recipient=recipient):
                     typing.not_before = format_time(now + RETRY_MESSAGE_AFTER)
                     continue
                 told = {"at": format_time(self._now()), "title": page.title, "doc_id": doc_id, "typed_from": typing.started_at, "typed_until": typing.last_at}
