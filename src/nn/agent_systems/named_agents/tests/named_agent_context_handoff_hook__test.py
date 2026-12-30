@@ -13,8 +13,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 
 LIMITS = {
-    **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2"), 36),
-    "nn-leader": 33,
+    **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2", "nn-leader"), 45),
     **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 50),
 }
 
@@ -84,7 +83,7 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
 
 
 def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home):
-    reminder = json.loads(run(home, write_transcript(home, assistant(400_000)), project="nn-leader", session="s7"))["hookSpecificOutput"]["additionalContext"]
+    reminder = json.loads(run(home, write_transcript(home, assistant(500_000)), project="nn-leader", session="s7"))["hookSpecificOutput"]["additionalContext"]
     note = str(home / ".local" / "state" / "nn-agents" / "nn-leader" / "session_handoff_notes" / "s7.md")
     assert note in reminder
     text = reminder.replace(note, "THE-NOTE")
@@ -100,15 +99,15 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
 
 
 def test_an_entry_with_several_requests_counts_only_the_last_one(home):
-    assert run(home, write_transcript(home, assistant_after_advice(183_355, 184_175))) == ""
-    assert run(home, write_transcript(home, assistant_after_advice(359_999, 360_001))) != ""
+    assert run(home, write_transcript(home, assistant_after_advice(283_355, 284_175))) == ""
+    assert run(home, write_transcript(home, assistant_after_advice(449_999, 450_001))) != ""
 
 
 def test_past_threshold_reminds_once_per_session(home):
-    transcript = write_transcript(home, assistant(100_000), assistant(383_572))
+    transcript = write_transcript(home, assistant(100_000), assistant(473_572))
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
     assert reminder["hookEventName"] == "UserPromptSubmit"
-    assert "38% of the 1M window, past the 36%" in reminder["additionalContext"]
+    assert "47% of the 1M window, past the 45%" in reminder["additionalContext"]
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
@@ -136,11 +135,11 @@ def test_outside_named_agent_worktrees_is_silent(home, project_dir):
 
 
 def test_falls_back_to_cwd_without_project_dir_variable(home):
-    transcript = write_transcript(home, assistant(400_000))
+    transcript = write_transcript(home, assistant(500_000))
     stdin = io.StringIO(json.dumps({"session_id": "s1", "transcript_path": str(transcript), "cwd": str(home / "NN-worktrees" / "trial-manager")}))
     stdout = io.StringIO()
     hook.main(stdin, stdout, {}, home)
-    assert "past the 36%" in stdout.getvalue()
+    assert "past the 45%" in stdout.getvalue()
 
 
 def test_cut_first_line_of_the_tail_is_skipped(home, monkeypatch):
@@ -201,13 +200,13 @@ def test_settings_command_never_exits_2_when_the_script_is_missing(tmp_path):
 
 
 def test_a_broken_reminder_file_fails_open_and_keeps_the_sessions_reminder(home, monkeypatch):
-    transcript = write_transcript(home, assistant(400_000))
+    transcript = write_transcript(home, assistant(500_000))
     monkeypatch.setattr(hook, "REMINDER_FILE", home / "missing__prompt.md")
     assert run(home, transcript) == ""
     state = home / ".local" / "state" / "nn-agents" / "context-handoff-hook"
     assert "missing__prompt.md" in (state / "errors.log").read_text()
     monkeypatch.undo()
-    assert "40% of the 1M window" in run(home, transcript)
+    assert "50% of the 1M window" in run(home, transcript)
 
 
 # --- While a park waits: the second promise in section 11 of agent_systems__contract
@@ -349,12 +348,12 @@ def test_claude_code_prints_both_texts_and_later_only_the_one_about_the_park(hom
     groups = json.loads((REPOSITORY / ".claude" / "settings.json").read_text())["hooks"]["UserPromptSubmit"]
     [command] = [each["command"] for group in groups for each in group["hooks"] if "named_agent_context_handoff_hook" in each["command"]]
     environment = {"HOME": str(home), "PATH": f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(project), "NN_AGENT_NAME": agent}
-    hook_input = json.dumps({"session_id": SESSION_ID, "transcript_path": str(write_transcript(home, assistant(420_000))), "cwd": str(project)})
+    hook_input = json.dumps({"session_id": SESSION_ID, "transcript_path": str(write_transcript(home, assistant(470_000))), "cwd": str(project)})
 
     def prompt():
         result = subprocess.run(["sh", "-c", command], env=environment, input=hook_input, capture_output=True, text=True, check=False)
         assert result.returncode == 0
         text = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
-        return "42%" in text, f"{agent}-quiet-park" in text
+        return "47%" in text, f"{agent}-quiet-park" in text
 
     assert [prompt(), prompt()] == ([(True, True), (False, True)] if tmux_works else [(True, False), (False, False)])

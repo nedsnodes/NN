@@ -1269,7 +1269,7 @@ def said_after_advice(first, last):
 
 
 USER = {"type": "user", "message": {"role": "user", "content": "Go on."}}
-WITH_ROOM, FULL = said(359_999), said(360_000)
+WITH_ROOM, FULL = said(449_999), said(450_000)
 API_ERROR = {  # Claude Code writes this entry itself when a request fails
     "type": "assistant",
     "message": {
@@ -1306,7 +1306,7 @@ def record_after(box):
 
 @CODERS
 @pytest.mark.parametrize("quiet_wait_s", [0, 60])
-@pytest.mark.parametrize(("entries", "stays"), [([FULL, WITH_ROOM], True), ([WITH_ROOM, FULL], False)], ids=["359,999 tokens", "360,000 tokens"])
+@pytest.mark.parametrize(("entries", "stays"), [([FULL, WITH_ROOM], True), ([WITH_ROOM, FULL], False)], ids=["449,999 tokens", "450,000 tokens"])
 def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session, quiet_wait_s, entries, stays):
     write_entries(ready, *entries)
     busy(ready, 0, 5)
@@ -1323,8 +1323,8 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
         ([WITH_ROOM, API_ERROR], True),
         ([FULL, API_ERROR], False),
         ([API_ERROR], False),
-        ([FULL, said_after_advice(183_355, 184_175)], True),
-        ([WITH_ROOM, said_after_advice(359_999, 360_000)], False),
+        ([FULL, said_after_advice(283_355, 284_175)], True),
+        ([WITH_ROOM, said_after_advice(449_999, 450_000)], False),
         ([said(54_808), COPIED_BEFORE_COMPACTION], True),
         ([said(20_000, isSidechain=True)], False),
         ([USER], False),
@@ -1422,7 +1422,7 @@ def is_pull_request_list(command):
 @pytest.mark.parametrize(
     "entries",
     [[FULL], [said(900_000)], None, [USER]],
-    ids=["360,000 tokens", "900,000 tokens", "no transcript", "no assistant entry"],
+    ids=["450,000 tokens", "900,000 tokens", "no transcript", "no assistant entry"],
 )
 def test_the_record_of_a_coder_in_the_middle_of_a_job_stays_however_full_its_context_is(ready, close_session, entries):
     ready.write_record("00000000-0000-4000-8000-000000000000", resumed_at=10_000)  # not the session that ran last
@@ -1579,7 +1579,7 @@ def test_the_wait_of_an_automatic_park_begins_only_when_the_session_is_live(read
 @pytest.mark.parametrize(
     ("left_behind", "entry"),
     [("an uncommitted change", WITH_ROOM), ("a commit that isn't on origin", WITH_ROOM), ("an uncommitted change", FULL)],
-    ids=["an uncommitted change", "an unpushed commit", "an uncommitted change and 360,000 tokens"],
+    ids=["an uncommitted change", "an unpushed commit", "an uncommitted change and 450,000 tokens"],
 )
 def test_an_automatic_park_checks_the_worktree_even_after_the_first_turn_alone(ready, automatic, park, left_behind, entry):
     write_entries(ready, entry)
@@ -1628,8 +1628,8 @@ def merge_at(moment):
 
 
 NEEDS_A_NOTE = {  # why Close would delete the session record
-    "360,000 tokens": lambda box: write_entries(box, FULL),
-    "360,000 tokens only since the reopening": lambda box: box.at(3, lambda: write_entries(box, WITH_ROOM, FULL)),
+    "450,000 tokens": lambda box: write_entries(box, FULL),
+    "450,000 tokens only since the reopening": lambda box: box.at(3, lambda: write_entries(box, WITH_ROOM, FULL)),
     "no transcript": lambda box: box.transcript.unlink(),
     "no assistant entry": lambda box: write_entries(box, USER),
     "merged during the wait": merge_at(30),
