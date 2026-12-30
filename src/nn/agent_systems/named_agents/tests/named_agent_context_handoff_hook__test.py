@@ -11,7 +11,6 @@ import pytest
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build_park_waits_reminder
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
-from nn.agent_systems.named_agents.tests.park_and_hand_off_texts__common import advice_by_kind
 
 LIMITS = {
     **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2"), 36),
@@ -243,24 +242,40 @@ def cancels(text, helper):
     return re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
 
 
+DO_CANCEL = r"(?<!don't )(?<!not )(?<!never )\bcancel\b"
+RAN_BEFORE = r"\balready\b|\bran when\b|\b(was|were) (still )?running\b"
+STOP_WHAT_NEVER_ENDS = [r"\bstop\b", r"\bnever ends?\b|\b(doesn't|won't|does not) end\b|\bwatchers?\b"]
+A_WAITING_PARK = {  # what one sentence of the text must hold, each as patterns that all fit it
+    "don't cancel a park for what starts in this turn": [NOT + r"\bcancel\b", r"\bbackground commands?\b", r"\bsubagents?\b"],
+    "stop a command that never ends": STOP_WHAT_NEVER_ENDS,
+    "cancel a park for a timer": [DO_CANCEL, r"\btimers?\b", r"\bwake-?ups?\b"],
+    "cancel it for a command if one already ran": [DO_CANCEL, r"\bbackground commands?\b", RAN_BEFORE, r"\bneed\b"],
+    "don't cancel a hand-off for work": [NOT + r"\bcancel\b", r"\bhand-off\b", r"\bwork\b"],
+    "write the work in the note": [r"(?<!don't )(?<!not )\bwrite\b", r"\bnote\b", r"\bnext session\b"],
+    "commit and push": [r"\bcommit\b", r"\bpush\b"],
+    "correct the note": [r"\b(correct|update|change|fix)\b", r"\bnote\b"],
+    "what waits is enough": [r"\bno work\b", r"\benough\b"],
+}
+REASONS_TO_CANCEL = rf"\btimers?\b|\bwake-?ups?\b|{RAN_BEFORE}|\bstay\b"  # the last one if the user or nn-leader asks for it
+
+
+def missing_rules(rules, sentences):
+    return [rule for rule, patterns in rules.items() if not any(all(re.search(each, part, re.IGNORECASE) for each in patterns) for part in sentences)]
+
+
 @pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-park"])
 def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, remind, helper):
     box_without_git.tmux.add(helper)
     text = remind()
     assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
-    assert re.search(r"\bcancel\b", text) and cancels(text, helper)
-    assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
+    assert cancels(text, helper) and str(box_without_git.note_file(SESSION_ID)) in text
     sentences = re.split(r"(?<=[.;])\s+", text)
-    advice = advice_by_kind(text)  # about work that goes on after this turn
-    assert re.search(r"\bwork\b[^.;]*\bafter (this|the) turn\b", text), text
-    assert re.search(r"\bcancel\b", advice["park"]) and not re.search(NOT + r"\bcancel\b", advice["park"]) and cancels(advice["park"], helper), text
-    assert re.search(NOT + r"\bcancel\b", advice["hand-off"]) and re.search(r"(?<!don't )(?<!not )\bwrite\b[^.;]*\bnote\b", advice["hand-off"]), text
-    assert not cancels(advice["hand-off"], helper), text
+    assert missing_rules(A_WAITING_PARK, sentences) == [], text
+    to_cancel = [part for part in sentences if re.search(DO_CANCEL, part, re.IGNORECASE)]
+    assert [part for part in to_cancel if not re.search(REASONS_TO_CANCEL, part)] == [], text  # so for nothing that starts in this turn
     after_the_cancel = text.split(f"={helper}", 1)[1]
     # It names the park and not only the tmux command, and a hand-off stays one.
     assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b[^.]*\b(same|--hand-off)\b", after_the_cancel)
-    assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
-    assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
     assert remind() == text
 
 
@@ -271,7 +286,7 @@ AN_AUTOMATIC_PARK = {  # what one sentence of the text must hold, each as patter
     "write no note": [NOT + r"\bnote\b|\bno note\b"],
     "what the park waits for": [r"\bwaits?\b", r"\bbackground commands?\b", r"\bsubagents?\b"],
     "don't cancel it for that": [NOT + r"\bcancel\b"],
-    "stop a command that never ends": [r"\bstop\b", r"\bnever ends?\b|\b(doesn't|won't|does not) end\b|\bwatchers?\b"],
+    "stop a command that never ends": STOP_WHAT_NEVER_ENDS,
     "cancel it for a timer": [r"\bcancel\b", r"\b(only|if|when)\b", r"\btimers?\b", r"\bwake-?ups?\b"],
     "a reminder to hand off goes first": [r"\bhand(ing)?[ -]off\b", r"\bdo what\b|\bfollow\b|\bdo that\b|\bfirst\b"],
 }
@@ -282,8 +297,7 @@ def test_while_an_automatic_park_waits_the_agent_just_ends_its_turn_and_cancels_
     box_without_git.tmux.add(helper)
     text = remind()
     sentences = re.split(r"(?<=\.)\s+", text)
-    missing = [rule for rule, patterns in AN_AUTOMATIC_PARK.items() if not any(all(re.search(each, part) for each in patterns) for part in sentences)]
-    assert missing == [], text
+    assert missing_rules(AN_AUTOMATIC_PARK, sentences) == [], text
     assert cancels(text, helper) and re.search(r"\bnamed_agent_park\b[^.]*\bwork\b", text.split(f"={helper}", 1)[1]), text  # after a cancel
     assert "session_handoff_notes" not in text and remind() == text
 
