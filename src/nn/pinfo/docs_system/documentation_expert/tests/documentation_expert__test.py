@@ -685,6 +685,8 @@ def test_each_kind_of_answer(expert: World, kind: str, code: int, state: str) ->
     result, output = expert.ask("Which codes?")
     assert (result, output["output_state"], output["answer"], output["question"]) == (code, state, "Only 0, 1 and 2.", "Which codes?")
     assert output.get("conflict") == ("One says 2, one says 3." if kind == "docs-conflict" else None)
+    why = {"not-in-docs": "the docs don't answer this", "docs-conflict": "the docs disagree with themselves"}
+    assert output["reasons"] == [] if kind == "answered" else why[kind] in output["reasons"][0]
     assert (output["corpus_commit"], output["model"], output["duration_ms"]) == (expert.git("rev-parse", "HEAD"), "claude-opus-5-6", 1200)
     assert (output["fork_session_id"], output["refresh_action"], output["stale_files"]) == ("session-2", None, [])
     assert expert.resumed() == "session-1"
