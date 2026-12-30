@@ -3511,7 +3511,8 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     keep(box, "other_manager", NAME, waited_a_day, at(4 - 25 * 60))
     keep(box, "user_decision_check", NAME, "GONE", at(4 - 90))
     keep(box, "third_manager", NAME, "WAITED AN HOUR", at(4 - 60))
-    request_after_a_day, _ = ask_to_read_what_is_due(box, at(4))
+    request_after_a_day, file = ask_to_read_what_is_due(box, at(4))
+    assert "user_decision_check" in file.read_text()
     keep(box, "other_manager", NAME, "WAITED ONE", at(2))
     keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
     keep(box, "due_agent_messages_send", NAME, about_rows, at(4))
@@ -3541,7 +3542,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             *of_time(at(7), *sends("TO AN ADDRESS", "uds:/tmp/3.sock")),
             *of_time(at(8), {**hears("STARTED A TURN", "other_manager"), "sentAtMs": int(at(1).timestamp() * 1000)}),
             *of_time(at(9), hears("FROM AN ADDRESS", None, "uds:/tmp/2.sock")),
-            *of_time(at(9), hears("FROM A SESSION WITH A TITLE", "Compare the two drafts", "uds:/tmp/4.sock")),
+            *of_time(at(9), hears("FROM A SESSION WITH A TITLE", "Compare the two drafts", "bridge:session_01AbCdEfGhJkLmNpQrStUvWx")),
             *of_time(at(10), hears(request, "message_from_other_manager")),
             *of_time(at(11), hears(request_without_file, "message_from_third_manager")),
             *of_time(at(12), hears(request_of_program, "message_from_due_agent_messages_send")),
@@ -3635,7 +3636,7 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     assert list_after({A: older, B: missing, C: last}) == ["23 HOURS", "NEWEST"]
     assert list_after({C: {before(30): "FIRST", **last}}) == ["FIRST", "NEWEST"]
     received = "R ".ljust(9500, "é")  # too long for the hook, which gives only its first line and its path
-    keep(box, "other_manager", NAME, "LONG ".ljust(8350, "é"), before(2.1))
+    keep(box, "other_manager", NAME, "LONG ".ljust(8500, "é"), before(2.1))
     keep(box, "other_manager", NAME, "KEPT EARLY", before(2))
     keep(box, "other_manager", NAME, received, before(1.9))  # still waits after the next prompt, which has no room left even for its path
     sessions = {A: {before(3): "OF A", before(1): "LAST OF A"}, C: {before(0.5): hears_what_waited(box), **last}}
