@@ -787,12 +787,21 @@ def change(pages: Pages, old: str, new: str, by: str | None = USER, *, marked: b
     return step
 
 
-OWNERS = [("a_manager", "a_manager"), ("gone_manager", "pinfo_manager"), ("nn-leader", "agent_systems_manager"), (None, "pinfo_manager")]
+OWNERS = [
+    ("a_manager", None, "a_manager"),
+    ("gone_manager", None, "pinfo_manager"),
+    ("nn-leader", None, "agent_systems_manager"),
+    (None, None, "pinfo_manager"),
+    (None, "a_manager", "a_manager"),
+]
 
 
-@pytest.mark.parametrize("owner, told", OWNERS)
-def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(pages: Pages, owner: str | None, told: str) -> None:
-    page(pages, owner=owner)
+@pytest.mark.parametrize("in_drive, in_header, told", OWNERS)
+def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(pages: Pages, in_drive: str | None, in_header: str | None, told: str) -> None:
+    page(pages, owner=in_drive)
+    if in_header:
+        pages.put("A", text=f"Owner: {in_header}\n\n#live\n\n---\n\n{PAGE}")
+    owner = in_drive or in_header
     sent_before_the_end = []
     events = {
         30: change(pages, "short words", "plain words"),
@@ -843,14 +852,24 @@ def test_a_change_that_a_look_at_the_whole_folder_finds_first_counts_as_its_auth
     assert all("Write plain words." in message for _, message in pages.messages)
 
 
-@pytest.mark.parametrize("reported", [True, False], ids=["Google reports it", "the next look finds it"])
-def test_a_change_whose_author_is_not_known_at_first_is_told_once_the_author_is(pages: Pages, reported: bool) -> None:
+@pytest.mark.parametrize(
+    "reported, new_title_of",
+    [(True, None), (False, None), (True, "A"), (True, "LINKED")],
+    ids=["Google reports it", "the next look finds it", "with a new title", "with a new title of a linked page"],
+)
+def test_a_change_whose_author_is_not_known_at_first_is_told_once_the_author_is(pages: Pages, reported: bool, new_title_of: str | None) -> None:
+    pages.put("LINKED", "linked__AA", "Linked.\n")
     page(pages)
+    pages.put("A", text=f"{PAGE}\nSee {link('LINKED', 'the page')}.\n")
+    file = "new__AA.md" if new_title_of == "A" else "a__AA.md"
     pages.failing = {"probe-doc"}
     seen = []
 
     def type_unreported() -> None:
-        pages.put("A", text=PAGE.replace("short words", "plain words"), by=USER, named=False)
+        text = pages.docs["A"]["text"].replace("short words", "plain words")
+        pages.put("A", "new__AA" if new_title_of == "A" else None, text, by=USER, named=False)
+        if new_title_of == "LINKED":
+            pages.put("LINKED", "new__AA")
         pages.put("B", "b__AA", "B.\n", named=False)
         pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
 
@@ -861,10 +880,14 @@ def test_a_change_whose_author_is_not_known_at_first_is_told_once_the_author_is(
         else:
             pages.failing = set()
 
-    pages.follow({90: type_unreported, 200: end_the_wait, 260: lambda: seen.append("plain words" in pages.read("a__AA.md"))}, until=700)
+    pages.follow(
+        {90: type_unreported, 200: end_the_wait, 260: lambda: seen.append((pages.folder / file).exists() and "plain words" in pages.read(file))}, until=700
+    )
     assert seen == [(True, True, True), reported]
     ((recipient, message),) = pages.messages
-    assert recipient == "a_manager" and "Write plain words." in message and "plain words" in pages.read("a__AA.md")
+    assert recipient == "a_manager" and "Write plain words." in message and "plain words" in pages.read(file)
+    assert ("a__AA.md" in pages.files()) == (new_title_of != "A")
+    assert ("[[new__AA]]" in pages.read(file)) == (new_title_of == "LINKED")
 
 
 def test_words_that_come_with_a_new_title_are_told_without_the_files_first_line(pages: Pages) -> None:
@@ -1060,6 +1083,24 @@ def test_a_late_report_on_known_words_of_the_users_does_not_make_an_agents_chang
     assert "Ask Bob" in message and "a saw" in pages.read("a__AA.md")
 
 
+def test_the_users_words_just_after_an_agents_are_told_once_though_google_reports_them_late(pages: Pages) -> None:
+    page(pages)
+
+    def type_unreported() -> None:
+        assert "a saw" in pages.read("a__AA.md")  # the program has read the agent's version by itself
+        pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
+
+    def report_late() -> None:
+        assert len(pages.messages) == 1
+        pages.name_change("A")
+
+    events = {30: change(pages, "short words", "plain words"), 100: change(pages, "a hammer", "a saw", AGENT, marked=True), 110: type_unreported}
+    pages.follow(events | {280: report_late}, until=600)
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "Test every rule." in message
+    assert "a saw" not in message and "can be an agent's" not in message
+
+
 def test_words_that_the_owner_was_told_of_are_not_told_again_when_google_reports_a_later_version(pages: Pages) -> None:
     page(pages)
 
@@ -1099,9 +1140,15 @@ def test_the_next_message_has_only_what_is_new_and_a_new_title_of_a_linked_page_
     assert not any(words in second for words in ("plain words", "short words", "new__AA"))
 
 
-def test_what_the_user_typed_is_told_after_a_restart(pages: Pages) -> None:
+@pytest.mark.parametrize("accounts_missing", [False, True])
+def test_what_the_user_typed_is_told_after_a_restart(pages: Pages, accounts_missing: bool) -> None:
     page(pages)
     pages.follow({30: change(pages, "short words", "plain words")}, until=80)
+    if accounts_missing:
+        accounts = pages.people.read_text()
+        pages.people.unlink()
+        pages.follow({}, until=400)
+        pages.people.write_text(accounts)
     assert pages.messages == []
     pages.follow({}, until=400)
     ((recipient, message),) = pages.messages
