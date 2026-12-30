@@ -728,7 +728,8 @@ def build_already_runs_reason(name: str, paths: NamedAgentParkPaths) -> str:
     return (
         f"a park or hand-off of {name} already runs (tmux session {helper}, log {paths.log(name)}) and goes on by itself once this turn has ended, "
         "so don't start another one: bring your note up to date and end your turn. "
-        f"If you have more work, cancel it first (tmux kill-session -t '={helper}'), and run the command again when the work is done"
+        f"If it is a park and you still have work, cancel it (tmux kill-session -t '={helper}'), and run the command again when the work is done. "
+        "If it is a hand-off, don't cancel it: write the unfinished work in your note, and your next session, which starts at once, does it"
     )
 
 
