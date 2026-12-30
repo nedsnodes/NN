@@ -62,53 +62,48 @@ def words_changed_between(old: Sequence[str], new: Sequence[str]) -> WordChange:
     return total
 
 
-def _without_suggestions(run: dict[str, Any]) -> dict[str, Any]:
-    """A run of a paragraph without what says that it is only suggested, because a read would put a mark around it."""
-    return {key: {k: v for k, v in value.items() if not k.startswith("suggested")} if isinstance(value, dict) else value for key, value in run.items()}
+def _is_going(node: Any) -> bool:
+    """Whether a suggestion deletes this part of a doc. The mark of that stands in the part itself, or one level down, as in {"textRun": {...}}."""
+    return isinstance(node, dict) and any(_has_deletion_marker(part) for part in (node, *node.values()) if isinstance(part, dict))
 
 
-def _with_suggestions_accepted(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Body content as it reads once its pending suggestions are accepted, in all that adds a word or a mark to the text of a read."""
-    accepted: list[dict[str, Any]] = []
-    unended: list[dict[str, Any]] = []  # what stands before a line break that a suggestion deletes, which goes on in the next paragraph
-    for element in content:
-        if table := element.get("table"):
-            if not _has_deletion_marker(table):
-                rows = [
-                    {
-                        **row,
-                        "tableCells": [
-                            {**cell, "content": _with_suggestions_accepted(cell.get("content") or [])}
-                            for cell in row.get("tableCells") or []
-                            if not _has_deletion_marker(cell)
-                        ],
-                    }
-                    for row in table.get("tableRows") or []
-                    if not _has_deletion_marker(row)
-                ]
-                accepted.append({**element, "table": {**table, "tableRows": rows}})
-            continue
-        paragraph = element.get("paragraph")
-        if paragraph is None:
-            accepted.append(element)
-            continue
-        runs = paragraph.get("elements") or []
-        kept = [_without_suggestions(run) for run in runs if not any(isinstance(value, dict) and _has_deletion_marker(value) for value in run.values())]
-        if runs and any(isinstance(value, dict) and _has_deletion_marker(value) for value in runs[-1].values()):
-            unended += kept
-            continue
-        style = paragraph.get("paragraphStyle") or {}
-        for change in (paragraph.get("suggestedParagraphStyleChanges") or {}).values():
-            if (change.get("paragraphStyleSuggestionState") or {}).get("namedStyleTypeSuggested"):
-                style = {**style, "namedStyleType": (change.get("paragraphStyle") or {}).get("namedStyleType")}
-        bullet = paragraph.get("bullet")
-        for change in (paragraph.get("suggestedBulletChanges") or {}).values():
-            if (change.get("bulletSuggestionState") or {}).get("listIdSuggested"):
-                bullet = change.get("bullet") or None
-        others = {key: value for key, value in paragraph.items() if key != "bullet"}
-        accepted.append({**element, "paragraph": {**others, "elements": unended + kept, "paragraphStyle": style, **({"bullet": bullet} if bullet else {})}})
-        unended = []
-    return [*accepted, {"paragraph": {"elements": unended}}] if unended else accepted
+def _accepted(node: Any) -> Any:
+    """A part of a doc, of whatever kind, as it is once its pending suggestions are accepted: without what they delete, and without their marks."""
+    if isinstance(node, list):
+        return [_accepted(part) for part in _join_lines(node) if not _is_going(part)]
+    if not isinstance(node, dict):
+        return node
+    changed = {**node, **_new_kind(node)}
+    return {key: _accepted(value) for key, value in changed.items() if not key.startswith("suggested")}
+
+
+def _new_kind(paragraph: dict[str, Any]) -> dict[str, Any]:
+    """The style and the bullet that suggestions give a paragraph, because a read shows a heading and a list item with a mark."""
+    new: dict[str, Any] = {}
+    for change in (paragraph.get("suggestedParagraphStyleChanges") or {}).values():
+        if (change.get("paragraphStyleSuggestionState") or {}).get("namedStyleTypeSuggested"):
+            new["paragraphStyle"] = change.get("paragraphStyle") or {}
+    for change in (paragraph.get("suggestedBulletChanges") or {}).values():
+        if (change.get("bulletSuggestionState") or {}).get("listIdSuggested"):
+            new["bullet"] = change.get("bullet") or None
+    return new
+
+
+def _join_lines(parts: list[Any]) -> list[Any]:
+    """The parts, where a paragraph whose line break a suggestion deletes goes on in the next paragraph."""
+    joined: list[Any] = []
+    unended: list[Any] = []
+    for part in parts:
+        paragraph = part.get("paragraph") if isinstance(part, dict) else None
+        runs = [*unended, *(paragraph.get("elements") or [])] if paragraph else []
+        if runs and _is_going(runs[-1]):
+            unended = runs
+        elif paragraph:
+            joined.append({**part, "paragraph": {**paragraph, "elements": runs}})
+            unended = []
+        else:
+            joined.append(part)
+    return [*joined, {"paragraph": {"elements": unended}}] if unended else joined
 
 
 class TextEdit(NamedTuple):
@@ -133,7 +128,7 @@ class PageBeforeChange:
         body = doc_tab.get("body") or {}
         content = body.get("content") or []
         rule = _first_horizontal_rule_index(content) if below_rule else None
-        accepted = _with_suggestions_accepted(content if rule is None else content[rule + 1 :])
+        accepted = _accepted(content if rule is None else content[rule + 1 :])
         shown = render_document_markdown({"tabs": [{"tabProperties": {}, "documentTab": {**doc_tab, "body": {**body, "content": accepted}}}]})
         return str(shown["text"])
 
