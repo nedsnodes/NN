@@ -34,6 +34,10 @@ class NotNewCode:
         return False
 
 
+class Killed(BaseException):
+    """The program is killed at this point."""
+
+
 class Pages:
     """A fake Google Drive, the two folders of pages, and the program, which runs on a clock that only sleep moves."""
 
@@ -50,6 +54,7 @@ class Pages:
         self.can_wait: list[bool] = []  # one for each of messages
         self.fake_git = False  # whether run_git below stands in for the program's own
         self.git_calls, self.failing_git_call, self.git_failed = 0, 0, False
+        self.killed_by_git_call = False  # whether the failing Git command kills the program instead
         self.undelivered = 0  # how many of the next messages don't arrive
         self.lock = threading.RLock()
 
@@ -130,6 +135,8 @@ class Pages:
         self.git_calls += 1
         if self.git_calls == self.failing_git_call:
             self.git_failed = True
+            if self.killed_by_git_call:
+                raise Killed
             raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
         return subprocess.run(
             ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
@@ -232,7 +239,8 @@ def test_one_run_writes_every_page_and_shows_closed_pages_only_in_the_closed_fol
     assert first.startswith("(") and first.endswith(")")
     assert shlex.split(first.split("nn-gdocs doc_change_list_apply ")[1].split(" --changes ")[0]) == ["Ned's a/b page"]
     assert text.strip() == "The tools."
-    assert not any("Secret" in path.read_text(errors="replace") for path in pages.folder.rglob("*") if path.is_file())
+    history = git(pages.folder, "log", "--all", "--patch", "--format=%B")
+    assert "Deep down." in history and "Secret" not in history
     assert "Secret plan." in (pages.closed / "test_plans/tools__test_plan.md").read_text()
     assert stat.S_IMODE((pages.folder / "tools__AA.md").stat().st_mode) == 0o444
     assert "Deep down." in pages.versions("Ned's a_b page.md")[0]
@@ -529,6 +537,36 @@ def test_when_a_git_command_fails_an_edit_is_still_kept_and_the_programs_own_pag
     assert failing_call > 1
 
 
+def kill_while_a_page_is_written(pages: Pages, failing_call: int) -> tuple[bool, bool]:
+    """Kills the program at one Git command of a round that writes a page, and starts it again. Returns whether it was killed, and whether the page was then written but in no commit."""
+    pages.fake_git = pages.killed_by_git_call = True
+    pages.put("B", "b__AA", "Old b.\n")
+
+    def change() -> None:
+        pages.put("B", text="New b.\n")
+        pages.git_calls, pages.failing_git_call = 0, failing_call
+
+    try:
+        pages.run(change)
+    except Killed:
+        pass
+    pages.failing_git_call = 0
+    uncommitted = "New b." in pages.read("b__AA.md") and "New b." not in pages.versions("b__AA.md")[0]
+    code, _ = pages.run(nothing)
+    assert code == 0 and "New b." in pages.read("b__AA.md") and "New b." in pages.versions("b__AA.md")[0]
+    assert pages.messages == [] and undone(pages, "b__AA.md") == {}
+    assert git(pages.folder, "status", "--porcelain") == ""
+    return pages.git_failed, uncommitted
+
+
+def test_a_page_written_just_before_the_program_was_killed_stays_and_is_no_edit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    results = []
+    while not results or results[-1][0]:
+        results.append(kill_while_a_page_is_written(Pages(tmp_path / str(len(results)), capsys), len(results) + 1))
+        assert len(results) < 60, "the program calls Git without end"
+    assert any(uncommitted for _, uncommitted in results)
+
+
 @pytest.mark.parametrize("undelivered, expected", [(0, [0, 0, 1, 1, 1]), (1, [0, 0, 0, 0, 1])])
 def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: Pages, undelivered: int, expected: list[int]) -> None:
     """A message that isn't delivered is sent again after an hour, and not by the round half an hour later."""
@@ -552,13 +590,35 @@ def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: 
     assert recipient == "docs_manager" and "no answer to list-" in message and pages.can_wait == [False]
 
 
+def test_the_message_has_the_error_of_a_page_that_its_round_did_not_try(pages: Pages) -> None:
+    pages.put("A", "a__AA", "Old.\n")
+    seen = []
+
+    def fail() -> None:
+        pages.failing = {"A"}
+        pages.put("A", text="New.\n")
+
+    def note() -> None:
+        seen.append((pages.count("export"), len(pages.messages)))
+
+    def wait() -> None:
+        pages.later(minutes=14)
+
+    # The third round tries the page after 14 minutes and 20 seconds. The next two, 20 seconds apart, don't, and the second of them is past the 15 minutes.
+    _, outputs = pages.run(fail, wait, note, note, note)
+    assert seen == [(3, 0), (3, 0), (3, 1)]
+    assert "HTTP 429" in pages.messages[0][1]
+    assert len(outputs) == 6 and all("HTTP 429" in " ".join(output["reasons"]) for output in outputs[1:])
+
+
 @pytest.mark.parametrize("title, other, file", [("Page", "page", "Page.md"), ("a/b", "a_b", "a_b.md")])
 def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(pages: Pages, title: str, other: str, file: str) -> None:
     pages.put("Z", title, "The first.\n")
-    _, outputs = pages.run(lambda: pages.put("OTHER_ID", other, "The second.\n"), nothing)
+    _, outputs = pages.run(lambda: pages.put("OTHER_ID", other, "The second.\n"), lambda: pages.later(minutes=16))
     assert pages.files() == {file} and "The first." in pages.read(file)
     assert len(outputs) == 3 and all("OTHER_ID" in " ".join(output["reasons"]) and other in " ".join(output["reasons"]) for output in outputs[1:])
     assert pages.run(once=True)[0] == 1
+    assert pages.messages == []  # a title that is taken is no failure to report after 15 minutes
 
 
 def test_a_second_program_does_nothing(pages: Pages) -> None:
