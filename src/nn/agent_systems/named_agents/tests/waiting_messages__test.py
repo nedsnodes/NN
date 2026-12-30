@@ -476,7 +476,7 @@ from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_sen
 def run(command, **options):
     if "read" in command:
         return subprocess.CompletedProcess(command, 0, json.dumps({"text": sys.argv[1]}), "")
-    print(json.dumps([command[-1], options["input"]]), file=sys.stderr)
+    print(json.dumps([command[command.index("--to") + 1], options["input"]]), file=sys.stderr)
     return subprocess.CompletedProcess(command, 0, "{}", "")
 sys.exit(main([], run=run))
 """

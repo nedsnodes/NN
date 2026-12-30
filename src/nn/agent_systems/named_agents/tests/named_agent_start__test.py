@@ -3474,7 +3474,7 @@ def ask_to_read_what_is_due(box, moment, *rows):
         if "read" in command:
             answer = json.dumps({"text": head + "".join(f"{row}\n" for row in rows)})
         elif "doc_change_list_apply" not in command:
-            assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[-1] == box.name
+            assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[command.index("--to") + 1] == box.name
             requests.append(ask_to_read(box, "due_agent_messages_send", options["input"], moment))
         return subprocess.CompletedProcess(command, 0, answer, "")
 
