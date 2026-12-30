@@ -1,5 +1,6 @@
 """Runs least_useful_lines_cut with fakes, as prose_review__contract, section 9, says. The fake nn-gdocs really changes the text of its pages."""
 
+import html
 import json
 import re
 import subprocess
@@ -55,7 +56,10 @@ class Page:
     is_suggest: bool = False
     revision: int = 1
     pending: list[tuple[str, str]] = field(default_factory=list)  # old and new words of each suggestion
+    comments: list[str] = field(default_factory=list)  # the words that each open comment stands on
+    gives_time: bool = True  # check_cold_read says when the page was last changed
     refuses: str | None = None  # nn-gdocs refuses a change of these words
+    unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
 
     @property
     def doc_id(self):
@@ -64,7 +68,8 @@ class Page:
     def shown(self, marks=False):
         text = self.text
         for old, new in self.pending:
-            text = text.replace(old, f"[-SUGGESTED_DEL:{old}][+SUGGESTED_INS:{new}]" if marks else new, 1)
+            marked = f"[-SUGGESTED_DEL:{old}]" + (f"[+SUGGESTED_INS:{new}]" if new else "")
+            text = text.replace(old, marked if marks else new, 1)
         return text
 
     def change(self, now, text):
@@ -78,9 +83,14 @@ class Page:
         self.revision, self.changed_at = self.revision + 1, now
 
 
-def cut(*old, new=None, reason="anyway", quote=None):
-    """What the first reader answers: old holds the units."""
-    return {"old": old, "joined": new, "reason": reason, "quote": quote}
+def cut(*old, new=None, reason="anyway", quote=None, copy=1):
+    """What the first reader answers: old holds the units. copy says which one it means if they stand on the page more than once."""
+    return {"old": old, "joined": new, "reason": reason, "quote": quote, "copy": copy}
+
+
+def with_nth_replaced(text, old, new, nth):
+    parts = text.split(old)
+    return old.join(parts[:nth]) + new + old.join(parts[nth:])
 
 
 class World:
@@ -112,14 +122,16 @@ class World:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(titles))
 
-    def add_page(self, title, *lines, sentences=112, owner="red_manager", is_suggest=False, folder="herd/docs", has_header=True, minutes_ago=120):
+    def add_page(
+        self, title, *lines, sentences=112, owner="red_manager", is_suggest=False, folder="herd/docs", has_header=True, minutes_ago=120, tag="#live", **more
+    ):
         """A page of more than 1,000 words, unless sentences says fewer. The lines stand in its middle."""
-        header = f"Parent: [[herd__AA]] · #live{' · #suggest' if is_suggest else ''}\nRead to change: [[herd__HLD]]" if has_header else None
+        header = f"Parent: [[herd__AA]] · {tag}{' · #suggest' if is_suggest else ''}\nRead to change: [[herd__HLD]]" if has_header else None
         filler = paragraphs(fillers(title.replace("_", ""), sentences))
         half = len(filler) // 2
         body = ["## The first part", *filler[:half], "## The middle part", *lines, "## The last part", *filler[half:]]
         text = "\n".join([*([header, "", ""] if header else []), *body]) + "\n"
-        self.pages[title] = Page(title, text, owner, folder, header, self.now - timedelta(minutes=minutes_ago), is_suggest)
+        self.pages[title] = Page(title, text, owner, folder, header, self.now - timedelta(minutes=minutes_ago), is_suggest, **more)
         return self.pages[title]
 
     def add_words(self, title, words, *sentences):
@@ -178,10 +190,15 @@ class World:
         answer |= {"header_before_first_hr": page.header, "text": page.shown(marks), "owner": page.owner, "owner_from": "drive", "code_blocks": []}
         answer["how_to_change"] = f"#{'suggest' if page.is_suggest else 'edit'} doc: only the user changes the #edit or #suggest tag."
         pending = [{"type": kind, "text": text} for one in page.pending for kind, text in zip(("deletion", "insertion"), one, strict=True) if text]
-        return nn_gdocs_result(cmd, answer | {"suggestions": pending if marks else []})
+        comments = [
+            {"commentId": f"doco.{number}", "anchorId": f"kix.{number}", "headPost": {"content": "Is this right?"}, "replies": [], "status": "OPEN"}
+            | {"plainTextQuote": html.escape(words), "text_gone": False}
+            for number, words in enumerate(page.comments)
+        ]
+        return nn_gdocs_result(cmd, answer | {"suggestions": pending if marks else [], "comments": comments})
 
     def check(self, cmd, page, options):
-        activity = {"text_changed_at": page.changed_at.isoformat(), "user_changed_at": None, "user_commented_at": None}
+        activity = {"text_changed_at": page.changed_at.isoformat() if page.gives_time else None, "user_changed_at": None, "user_commented_at": None}
         answer = {"output_state": "changed", "doc_id": page.doc_id, "title": page.title, "revision_id": f"R{page.revision}", "reasons": []}
         return nn_gdocs_result(cmd, answer | ({"activity": activity} if "--with_activity" in options else {}), 1)
 
@@ -202,20 +219,22 @@ class World:
             places, wanted = before.count(change["find"]), change.get("occurrence", 1)
             row = {"index": index, "op": "replace"}
             if page.refuses and page.refuses in change["find"]:
-                rows.append(row | {"status": "refused", "reason": "a person's comment stands on these words"})
+                rows.append(row | {"status": "overlaps_pending_suggestion", "reason": "the find text touches a pending suggestion"})
             elif places < wanted or (places > 1 and "occurrence" not in change):
                 rows.append(row | {"status": "ambiguous" if places else "not_found", "reason": f"the find text is there {places} times"})
             else:
-                assert places == 1, "no unit of these tests stands twice"
-                given.append((change["find"], change["text"]))
+                given.append((change["find"], change["text"], wanted))
                 rows.append(row | {"status": "would_apply" if dry_run else "applied"} | ({"suggestion_ids": [f"suggest.{index}"]} if suggests else {}))
-        if given and not dry_run:
-            for old, new in given:
+        if given and not dry_run and page.unclear_write != "not written":
+            for old, new, nth in given:
                 if suggests:
+                    assert before.count(old) == 1, "no unit of a #suggest page in these tests stands twice"
                     page.pending.append((old, new))
                 else:
-                    page.text = page.text.replace(old, new, 1)
+                    page.text = with_nth_replaced(page.text, old, new, nth)
             page.revision, page.changed_at = page.revision + 1, self.now
+        if page.unclear_write and not dry_run:
+            return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Google gave no clear answer, so the changes may have landed."]}, 2)
         state = "applied" if len(given) == len(changes) else "partly_applied" if given else "refused"
         reasons = [f"change {row['index']} (replace): {row['status']}: {row['reason']}" for row in rows if "reason" in row]
         answer |= {"output_state": state, "changed": bool(given), "write_mode": "SUGGEST" if suggests else "EDIT", "revision_id": f"R{page.revision}"}
@@ -240,9 +259,9 @@ class World:
     def cut_answer(self, title, brief):
         answer = []
         for one in self.cuts.get(title, []):
-            found = [re.search(rf"\[(s\d+)\] (?:[-*] |\d+\. )?{re.escape(unit)}", brief) for unit in one["old"]]
+            found = [re.findall(rf"\[(s\d+)\] (?:[-*] |\d+\. )?{re.escape(unit)}", brief)[one["copy"] - 1 :] for unit in one["old"]]
             if all(found):
-                answer.append({"ids": [match[1] for match in found], **{name: one[name] for name in ("joined", "reason", "quote")}})
+                answer.append({"ids": [ids[0] for ids in found], **{name: one[name] for name in ("joined", "reason", "quote")}})
             else:
                 self.not_offered += one["old"]
         return answer
@@ -268,10 +287,10 @@ class World:
         assert result["output_state"] in STATES[code] and (code != 2 or result["reasons"]), result
         return code, result
 
-    def run_later(self, *argv):
-        """A run two hours after everything that happened before."""
-        self.now += timedelta(hours=2)
-        return self.command("run", *argv)
+    def run_later(self, hours=2):
+        """A run so many hours after everything that happened before."""
+        self.now += timedelta(hours=hours)
+        return self.command("run")
 
     def lines(self, file):
         return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()] if file.exists() else []
