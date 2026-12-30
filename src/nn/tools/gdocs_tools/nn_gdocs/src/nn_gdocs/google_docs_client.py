@@ -51,7 +51,7 @@ from nn_gdocs.doc_header_edit import (
     suggestion_is_header_only,
 )
 from nn_gdocs.doc_header_lines__common import _first_horizontal_rule_index, loses_header_lines, resolve_write_mode
-from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, delete_kept_titles, load_doc_titles, load_glossary_terms
+from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, delete_kept_titles, guess_doc_id_of_title, load_doc_titles, load_folder_ids, load_glossary_terms
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
@@ -196,12 +196,38 @@ FOUND_BESIDE_FIELDS = ("beside_resolved_from_title", "beside_document_id")
 found_by_title: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("found_by_title")
 
 
+def note_found_by_title(title: str, doc_id: str) -> None:
+    found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (title, doc_id), strict=True)))
+
+
 def find_doc_id_of_title(doc_ref: str, open_client: Callable[[], GoogleDocsClient]) -> tuple[str, str | None]:
     """``(doc ID or URL, title it was found by)``; a client is opened only for a title."""
     if not is_doc_title(doc_ref, nn_folder()):
         return doc_ref, None
     with open_client() as client:
         return client.resolve_doc_title(doc_ref, nn_folder())
+
+
+def read_doc_by_ID_or_title(
+    client: GoogleDocsClient, doc_ref: str, *, note_found: Callable[[str, str], None] = note_found_by_title, **options: Any
+) -> dict[str, Any]:
+    """``client.read_doc`` with these options, for a doc's ID, URL or exact title. ``note_found`` gets the title and the ID before the read can fail.
+
+    While Drive looks up the title, the doc that the kept list of titles names is read already. That read counts only if Drive finds the same doc.
+    """
+    folder = nn_folder()
+    if not is_doc_title(doc_ref, folder):
+        return client.read_doc(doc_ref, **options)
+    assert folder is not None
+    guessed_id = guess_doc_id_of_title(extract_folder_id(folder), doc_ref.strip())
+    client._headers()  # renews an old sign-in once, before two threads need it
+    with ThreadPoolExecutor(1) as pool:
+        early_read = pool.submit(client.read_doc, guessed_id, **options) if guessed_id else None
+        doc_id, _ = client.resolve_doc_title(doc_ref, folder)
+        note_found(doc_ref.strip(), doc_id)
+        if early_read and doc_id == guessed_id:
+            return early_read.result()
+    return client.read_doc(doc_id, **options)
 
 
 @functools.cache
@@ -627,12 +653,12 @@ class GoogleDocsClient:
         return self.list_folder_tree(folder_id_or_url, page_size=page_size)[0]
 
     def list_folder_tree(
-        self, folder_id_or_url: str, *, page_size: int = 100, drive_values: bool = False, open_to_anyone: bool = False
+        self, folder_id_or_url: str, *, page_size: int = 100, drive_values: bool = False, open_to_anyone: bool = False, only_folders: bool = False
     ) -> tuple[list[dict[str, Any]], dict[str, str]]:
         """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID.
 
         With ``drive_values``, each Google Doc has what its Drive properties hold (see doc_drive_values). With ``open_to_anyone``,
-        each file says whether anyone with its link can open it: None if Drive doesn't tell this account who can.
+        each file says whether anyone with its link can open it: None if Drive doesn't tell this account who can. ``only_folders`` leaves out the files.
         """
         more_fields = (",properties" if drive_values else "") + (",permissionIds" if open_to_anyone else "")
         paths = {extract_folder_id(folder_id_or_url): ""}
@@ -642,7 +668,7 @@ class GoogleDocsClient:
             next_level: list[str] = []
             for start in range(0, len(level), FOLDERS_PER_LIST_QUERY):
                 batch = level[start : start + FOLDERS_PER_LIST_QUERY]
-                for item in self._list_folder_children(batch, page_size, more_fields):
+                for item in self._list_folder_children(batch, page_size, more_fields, only_folders=only_folders):
                     parent = next((p for p in item.pop("parents", []) if p in batch), batch[0])
                     if item.get("mimeType") != GOOGLE_FOLDER_MIME_TYPE:
                         values: dict[str, Any] = (
@@ -659,38 +685,49 @@ class GoogleDocsClient:
             level = next_level
         return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True), {folder: path for folder, path in paths.items() if path}
 
-    def _list_folder_children(self, folder_ids: list[str], page_size: int, more_fields: str) -> list[dict[str, Any]]:
-        """Every non-trashed file and folder directly inside any of ``folder_ids`` (paginated)."""
+    def _list_folder_children(self, folder_ids: list[str], page_size: int, more_fields: str, *, only_folders: bool) -> list[dict[str, Any]]:
+        """Every non-trashed file and folder directly inside any of ``folder_ids``."""
         parents = " or ".join(f"'{folder_id}' in parents" for folder_id in folder_ids)
+        kind = f" and mimeType = '{GOOGLE_FOLDER_MIME_TYPE}'" if only_folders else ""
+        return self._list_files(f"({parents}) and trashed = false{kind}", f"id,name,mimeType,modifiedTime,webViewLink,parents{more_fields}", page_size)
+
+    def _list_files(self, query: str, fields: str, page_size: int = 100) -> list[dict[str, Any]]:
+        """Every file that matches a query of Drive, from all pages of the answer."""
         params: dict[str, Any] = {
-            "q": f"({parents}) and trashed = false",
-            "fields": f"nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,parents{more_fields})",
+            "q": query,
+            "fields": f"nextPageToken,files({fields})",
             "orderBy": "createdTime",  # an order that edits don't change, so no file moves between pages during the listing
             "pageSize": page_size,
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
         }
-        children: list[dict[str, Any]] = []
+        files: list[dict[str, Any]] = []
         while True:
             data = self._request("GET", DRIVE_API, operation="drive.files.list", params=params)
-            children.extend(data.get("files", []))
+            files.extend(data.get("files", []))
             if not data.get("nextPageToken"):
-                return children
+                return files
             params = {**params, "pageToken": data["nextPageToken"]}
 
-    def resolve_doc_title(self, doc_id_or_url: str, folder_id_or_url: str | None, *, files: list[dict[str, Any]] | None = None) -> tuple[str, str | None]:
+    def resolve_doc_title(self, doc_id_or_url: str, folder_id_or_url: str | None) -> tuple[str, str | None]:
         """Return ``(doc ID or URL, title it was resolved from)``.
 
-        A doc ID or URL passes through untouched, with no Drive call. Anything else (is_doc_title) is looked up among the titles of
-        the Google Docs in ``folder_id_or_url`` (the NN folder) and the folders below it; no match or more than one is refused, so a
-        read or a write never lands on a guess. ``files`` is what list_folder gave for that folder, if the caller has it.
+        A doc ID or URL passes through untouched, with no Drive call. For anything else (is_doc_title), Drive is asked for the Google Docs
+        with exactly that title, and those in ``folder_id_or_url`` (the NN folder) or a folder below it count; no match or more than one
+        is refused, so a read or a write never lands on a guess.
         """
         if not is_doc_title(doc_id_or_url, folder_id_or_url):
             return doc_id_or_url, None
         title = doc_id_or_url.strip()
-        docs = [
-            f for f in (self.list_folder(folder_id_or_url) if files is None else files) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE and f.get("name") == title
-        ]
+        assert folder_id_or_url is not None  # without a folder nothing is a title
+        folder_id = extract_folder_id(folder_id_or_url)
+        name = title.replace("\\", r"\\").replace("'", r"\'")
+        found = self._list_files(f"name = '{name}' and mimeType = '{GOOGLE_DOC_MIME_TYPE}' and trashed = false", "id,name,parents")
+        docs = [f for f in found if f.get("name") == title]  # Drive ignores letter case
+        if docs:
+            parents = {parent for f in docs for parent in f.get("parents") or []}
+            folder_ids = load_folder_ids(folder_id, parents, lambda: {folder_id, *self.list_folder_tree(folder_id, only_folders=True)[1]})
+            docs = [f for f in docs if not folder_ids.isdisjoint(f.get("parents") or [])]
         if not docs:
             raise TargetNotFoundError(
                 f"{title!r} is not a doc ID or URL, and no Google Doc in the NN folder has exactly that title. "

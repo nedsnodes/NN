@@ -1,6 +1,7 @@
 """Find the names of NN docs and NN's glossary terms in new text, so that a write can link the names and show the terms in green.
 
 A name is the exact title of a Google Doc in the NN folder. The titles come from one Drive listing, kept on disk for an hour.
+The IDs of the folders below the NN folder are kept in the same way, in a file of their own, for the lookup of a doc by its title.
 Names in code, paths and links stay plain text; tools__contract, section 2, has the rules.
 [[TITLE]] is the short form of the same link: a read shows it, and in new text it is a link that was typed on purpose.
 """
@@ -162,22 +163,55 @@ def _kept_titles_path(folder_id: str) -> Path:
     return state_folder() / "doc-titles" / f"{folder_id}.json"
 
 
-def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Callable[[], Any]) -> Any:
-    """The value kept at ``path``, or else a newly loaded one, which is then kept for an hour."""
+def _read_kept(path: Path, key: str, is_usable: Callable[[Any], bool], *, any_age: bool = False) -> Any:
+    """The value kept at ``path``, or None if there is none that can be used or, without ``any_age``, if it is older than an hour."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
         kept = json.loads(path.read_text(encoding="utf-8"))
         is_fresh = timedelta(0) <= datetime.now(UTC) - datetime.fromisoformat(kept["saved_at"]) <= KEPT_MAX_AGE
-        if is_fresh and is_usable(kept[key]):
+        if (is_fresh or any_age) and is_usable(kept[key]):
             return kept[key]
-    value = load()
+    return None
+
+
+def _keep(path: Path, key: str, value: Any) -> None:
     write_state_json(path, {"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value})
+
+
+def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Callable[[], Any]) -> Any:
+    """The value kept at ``path``, or else a newly loaded one, which is then kept for an hour."""
+    value = _read_kept(path, key, is_usable)
+    if value is None:
+        value = load()
+        _keep(path, key, value)
     return value
+
+
+def _are_titles(docs: Any) -> bool:
+    return all(isinstance(title, str) for title in docs.values())
 
 
 def load_doc_titles(folder_id: str, list_doc_titles: Callable[[], dict[str, str]]) -> dict[str, str]:
     """The title of each Google Doc in the folder, by doc ID."""
-    titles: dict[str, str] = _load_kept(_kept_titles_path(folder_id), "docs", lambda docs: all(isinstance(t, str) for t in docs.values()), list_doc_titles)
+    titles: dict[str, str] = _load_kept(_kept_titles_path(folder_id), "docs", _are_titles, list_doc_titles)
     return titles
+
+
+def guess_doc_id_of_title(folder_id: str, title: str) -> str | None:
+    """The ID of the only doc with this title in the kept list, however old that is. It may be wrong by now."""
+    docs: dict[str, str] = _read_kept(_kept_titles_path(folder_id), "docs", _are_titles, any_age=True) or {}
+    ids = [doc_id for doc_id, kept_title in docs.items() if kept_title == title]
+    return ids[0] if len(ids) == 1 else None
+
+
+def load_folder_ids(folder_id: str, wanted: set[str], list_folder_ids: Callable[[], set[str]]) -> set[str]:
+    """The IDs of the folder and of all folders below it: those kept for an hour, or newly listed ones if none are kept or one of ``wanted`` isn't among them."""
+    path = state_folder() / "folder-ids" / f"{folder_id}.json"
+    kept = _read_kept(path, "folders", lambda ids: isinstance(ids, list) and all(isinstance(i, str) for i in ids))
+    if kept is not None and wanted <= set(kept):
+        return set(kept)
+    folder_ids = list_folder_ids()
+    _keep(path, "folders", sorted(folder_ids))
+    return folder_ids
 
 
 def load_glossary_terms(glossary_id: str, read_glossary: Callable[[], dict[str, Any]]) -> list[str]:
