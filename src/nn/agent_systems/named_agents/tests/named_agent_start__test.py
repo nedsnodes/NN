@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, run_due_agent_messages_send
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_park, named_agent_start, send_named_agent_message
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
@@ -3433,6 +3434,27 @@ def ask_to_read(box, sender, text, moment):
     return request, Path(output["message_file"])
 
 
+def ask_to_read_what_is_due(box, moment, *rows):
+    """The request and the file of the one message that due_agent_messages_send sends the agent, with these rows in the task table."""
+    head = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
+    requests = []
+
+    def run(command, **options):
+        answer = "{}"
+        if "read" in command:
+            answer = json.dumps({"text": head + "".join(f"{row}\n" for row in rows)})
+        elif "doc_change_list_apply" not in command:
+            assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[-1] == box.name
+            requests.append(ask_to_read(box, "due_agent_messages_send", options["input"], moment))
+        return subprocess.CompletedProcess(command, 0, answer, "")
+
+    state_folder = box.start_paths.state_folder
+    due_paths = DueAgentMessagesSendPaths(config=box.config, state_folder=box.folder / "due_agent_messages_send", agents_state_folder=state_folder)
+    assert run_due_agent_messages_send(due_paths, moment, run=run)["output_state"] == "told"
+    [request] = requests
+    return request
+
+
 def deliver_at_a_prompt(box, name):
     """What named_agent_context_handoff_hook adds to the next prompt of this agent: the messages that waited for it."""
     home, record = box.folder / "home", box.start_paths.state_folder / name / "session_record.json"
@@ -3476,9 +3498,16 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     """Whatever begins with GONE may not be there."""
     at = lambda minutes: NOON + minutes * MINUTE
     box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager", "third_manager")})
+    request_of_program, file = ask_to_read_what_is_due(box, at(0), f"| a-row | GONE | {NAME} | $agent_task_proposed | 2026-12-28 | | | GONE |")
+    about_rows = file.read_text()
+    assert "a-row" in about_rows
+    waited_a_day = "WAITED A DAY\n\nwith a second paragraph\n".ljust(900, "é")
+    keep(box, "other_manager", NAME, waited_a_day, at(4 - 25 * 60))
+    keep(box, "third_manager", NAME, "WAITED AN HOUR", at(4 - 60))
+    request_after_a_day, _ = ask_to_read_what_is_due(box, at(4))
     keep(box, "other_manager", NAME, "WAITED ONE", at(2))
     keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
-    keep(box, "due_agent_messages_send", NAME, "GONE", at(4))
+    keep(box, "due_agent_messages_send", NAME, about_rows, at(4))
     waited = hears_what_waited(box)
     keep(box, "other_manager", NAME, "GONE, it still waits", at(16))
     keep(box, NAME, "other_manager", "KEPT AND DELIVERED", at(14))
@@ -3490,7 +3519,6 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     request, _ = ask_to_read(box, "other_manager", "THE TEXT OF THE FILE", at(10))
     request_without_file, file = ask_to_read(box, "third_manager", "GONE", at(11))
     file.unlink()
-    request_of_program, _ = ask_to_read(box, "due_agent_messages_send", "GONE", at(12))
 
     a_subagent = "a8b4186155596a805"
     transcript = write_session(
@@ -3498,6 +3526,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
         OLD_ID,
         [
             *of_time(at(0), types("GONE, the user typed it")),
+            *of_time(at(4), hears(request_after_a_day, "message_from_due_agent_messages_send")),
             *of_time(at(5), *is_heard_at_work("CAME AT WORK", "third_manager")),
             *of_time(at(6), *sends("SENT", "other_manager")),
             *of_time(at(7), *sends("FAILED", "third_manager", is_sent=False)),
@@ -3518,8 +3547,13 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     start_and_read_prompt("--previous_transcript", str(transcript))
     listed = read_last_messages(box)
     assert [message[0] for message in listed] == sorted(message[0] for message in listed)
-    assert sorted(listed) == sorted(
+    (*head, text), *others = listed
+    assert head == [shows(at(4 - 25 * 60)), "FROM", "other_manager", False]
+    assert text.startswith(waited_a_day[:800]) and text.count("é") == waited_a_day[:800].count("é")
+    assert waited_a_day in Path(re.search(r"CUT\b.*?(/\S+\.\w+)", text, re.DOTALL)[1]).read_text()
+    assert sorted(others) == sorted(
         [
+            (shows(at(4 - 60)), "FROM", "third_manager", False, "WAITED AN HOUR"),
             (shows(at(1)), "FROM", "other_manager", False, "STARTED A TURN"),
             (shows(at(2)), "FROM", "other_manager", False, "WAITED ONE"),
             (shows(at(3)), "FROM", "third_manager", False, "WAITED TWO\n\nwith a second paragraph"),
@@ -3534,7 +3568,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             (shows(at(15)), "TO", "third_manager", False, "STILL WAITS"),
         ]
     )
-    assert "GONE" not in (box.record.parent / LAST_MESSAGES).read_text()
+    assert not re.search("GONE|a-row", (box.record.parent / LAST_MESSAGES).read_text())
 
 
 def write_message_sessions(box, sessions, unlisted=()):
