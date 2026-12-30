@@ -17,8 +17,8 @@ from nn.pinfo.prose_review.least_useful_lines_cut.tests.least_useful_lines_cut_f
 )
 from nn.pinfo.prose_review.tests.kept_cases__common import keep_cases
 
-SAID_TWICE = "Feed the herd two times a day."
-SAID = "They get two meals daily from the keeper"  # the quote for it
+SAID_TWICE = "Feed the herd early and late."
+SAID = "They get their meals at dawn and at dusk"  # the quote for it
 GOOD = "Check your work before you report it."
 HISTORY = "This rule came about after the spring flood."
 HISTORY_TOO = "In those days the pool had no fence."
@@ -148,7 +148,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(cut("The day ends early.", "The day starts late.", new="The day is short."), {}, False, id="joined over two paragraphs"),
         pytest.param(cut(BOOTS, reason="never"), {}, False, id="the reason never"),
         pytest.param(elsewhere(SAID_TWICE, quote=None), {}, False, id="elsewhere without a quote"),
-        pytest.param(elsewhere(SAID_TWICE, quote="two meals daily"), {}, False, id="elsewhere with a quote of 3 words"),
+        pytest.param(elsewhere(SAID_TWICE, quote="meals at dawn"), {}, False, id="elsewhere with a quote of 3 words"),
         pytest.param(elsewhere(SAID_TWICE, quote=MADE_UP), {}, False, id="elsewhere with a quote that stands nowhere"),
         pytest.param(elsewhere(SAID_TWICE, quote="your work before you report it"), {}, False, id="elsewhere with a quote from another cut"),
         pytest.param(cut("Start the wash with walrus_wash_start each morning."), {}, False, id="anyway, with a name"),
@@ -160,7 +160,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(cut(FIRST_OF_ITEM), {}, True, id="the first of the two sentences of a numbered item"),
         pytest.param(cut(BOOTS), {"verdict": "lost", "quote": None}, False, id="lost"),
         pytest.param(cut(BOOTS), {"verdict": "said", "quote": None}, False, id="said without a quote"),
-        pytest.param(cut(BOOTS), {"verdict": "said", "quote": "two meals daily"}, False, id="said with a quote of 3 words"),
+        pytest.param(cut(BOOTS), {"verdict": "said", "quote": "meals at dawn"}, False, id="said with a quote of 3 words"),
         pytest.param(cut(BOOTS), {"verdict": "said", "quote": MADE_UP}, False, id="said with a quote that stands nowhere"),
         pytest.param(cut(BOOTS), {"verdict": "said", "quote": "your work before you report it"}, False, id="said with a quote from another cut"),
         pytest.param(cut(BOOTS), None, False, id="no verdict"),
@@ -300,8 +300,8 @@ ENDINGS = ["contract", "test_plan", "list", "glossary", "messages", "prompt", "i
 LEFT_ALONE = {
     **{f"walrus__{ending}": {} for ending in ENDINGS},
     **{title: {} for title in ("NN_glossary", "NN__AA", "agents_roster", "trial_walrus", "left_out_walrus__runbook", "kept_walrus__runbook")},
-    "temp_walrus__notes": {"folder": "temp"},
-    "archived_walrus__notes": {"folder": "herd/archived"},
+    "temp_walrus__notes": {"folder": "temp/pinfo"},
+    "archived_walrus__notes": {"folder": "archived"},
     "walrus_without_header": {"has_header": False},
 }
 

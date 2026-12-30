@@ -176,6 +176,7 @@ class World:
             return subprocess.CompletedProcess(cmd, 0, page.shown(marks), f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
         answer = {"output_state": "ok", "document_id": page.doc_id, "title": page.title, "tab_id": "t.0", "revision_id": f"R{page.revision}"}
         answer |= {"header_before_first_hr": page.header, "text": page.shown(marks), "owner": page.owner, "owner_from": "drive", "code_blocks": []}
+        answer["how_to_change"] = f"#{'suggest' if page.is_suggest else 'edit'} doc: only the user changes the #edit or #suggest tag."
         pending = [{"type": kind, "text": text} for one in page.pending for kind, text in zip(("deletion", "insertion"), one, strict=True) if text]
         return nn_gdocs_result(cmd, answer | {"suggestions": pending if marks else []})
 
