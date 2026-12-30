@@ -11,7 +11,7 @@ from nn.pinfo.docs_system.docs_export.docs_export import DOC_URL_RE, INLINE_LINK
 
 COPY_NOTICE = (
     "(A copy of the Google Doc {title}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {quoted_title} --changes FILE. "
-    "Changes show here within about a minute.{readers})"
+    "Changes usually show here within a minute.{readers})"
 )
 _CODE_RE = re.compile(r"(^```.*?^```[^\n]*$|(?<![`\\])`[^`\n]+`(?!`))", re.DOTALL | re.MULTILINE)
 _NEEDLESS_ESCAPE_RE = re.compile(r"\\([_~`])")

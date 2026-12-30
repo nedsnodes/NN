@@ -30,9 +30,9 @@ def run_git(arguments: list[str], folder: Path) -> str:
     return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
-def send_to_named_agent(recipient: str, text: str) -> None:
+def send_to_named_agent(recipient: str, text: str, can_wait: bool) -> None:
     """Raises RuntimeError if the message isn't delivered."""
-    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, subprocess.run)
+    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, subprocess.run, can_wait=can_wait)
     if not outcome.reached:
         raise RuntimeError(outcome.problem)
 
@@ -94,7 +94,7 @@ def run_pages_folder_update_cli(
     run_git: RunGit = run_git,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
-    send_message: Callable[[str, str], None] = send_to_named_agent,
+    send_message: Callable[[str, str, bool], None] = send_to_named_agent,
     tell_alive: Callable[[], None] = tell_systemd_alive,
     loaded_code: LoadedCode | None = None,
     replace: Callable[[str], NoReturn] = replace_this_program,
@@ -118,7 +118,7 @@ def run_pages_folder_update_cli(
                 args.state,
                 args.log,
                 run_gdocs=with_sign_of_life(run_gdocs, tell_alive),
-                run_git=run_git,
+                run_git=with_sign_of_life(run_git, tell_alive),
                 now=now,
                 send_message=with_sign_of_life(send_message, tell_alive),
             )
@@ -126,10 +126,18 @@ def run_pages_folder_update_cli(
                 tell_alive()
                 done = update.run_round()
                 state = "incomplete" if done.reasons else "up_to_date"
-                output = {"output_state": state, "written": done.written, "removed": done.removed, "restored": done.restored, "reasons": done.reasons}
+                changed = bool(done.written or done.removed or done.restored)
+                output = {
+                    "output_state": state,
+                    "changed": changed,
+                    "written": done.written,
+                    "removed": done.removed,
+                    "restored": done.restored,
+                    "reasons": done.reasons,
+                }
                 if args.once:
                     return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
-                if done.written or done.removed or done.restored or done.reasons:
+                if changed or done.reasons:
                     print_json(output)
                 if loaded_code.is_new_code_ready():
                     replace(TOOL_NAME)

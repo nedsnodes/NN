@@ -29,7 +29,7 @@ RETRY_AFTER = timedelta(minutes=1)
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
-EXPORTS_AT_ONCE = 4
+EXPORTS_AT_ONCE = 2  # more would use up the quota that all agents of the account share
 _GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 _TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 _LEFT_OUT_FOLDERS = ("archived", "temp")
@@ -117,7 +117,7 @@ class PagesFolderUpdate:
         run_gdocs: RunGdocs,
         run_git: RunGit,
         now: Callable[[], datetime],
-        send_message: Callable[[str, str], None],
+        send_message: Callable[[str, str, bool], None],
     ) -> None:
         self._pages_folder = pages_folder
         self._closed_folder = closed_folder
@@ -129,6 +129,7 @@ class PagesFolderUpdate:
         self._send_message = send_message
         self._state = load_update_state(state_path)
         self._saved_text = ""
+        self._has_looked_at_whole_folder = False
 
     def save(self) -> None:
         text = json.dumps(asdict(self._state), indent=1, ensure_ascii=False) + "\n"
@@ -142,14 +143,25 @@ class PagesFolderUpdate:
         try:
             for folder in (self._pages_folder, self._closed_folder):
                 self._prepare_folder(folder, done)
+            self._state.is_writing = False  # what an unfinished round left is committed
             self._note_changes()
             done.knows_changes = True
-            self._state.is_writing = True
-            self.save()
-            self._write_pages(done)
-            self._remove_old_files(done)
-            self._commit()
-            self._state.is_writing = False
+            due, old_files = self._find_due_pages(), self._find_old_files()
+            if due or old_files:
+                self._state.is_writing = True
+                self.save()
+                self._write_pages(due, done)
+                for path in old_files:  # Git keeps their text
+                    path.unlink()
+                    done.removed.append(path.stem)
+                self._commit()
+                self._state.is_writing = False
+            done.reasons += self._state.left_out
+            done.reasons += [
+                f"{self._state.pages[doc_id].title}: its last export failed, and the next try is after {time}"
+                for doc_id, time in self._state.not_before.items()
+                if doc_id not in due
+            ]
         except NnGdocsError as error:
             self._state.page_token = self._state.full_look_at = ""  # the token may be what is wrong, and a full look needs none
             done.reasons.append(str(error))
@@ -192,7 +204,8 @@ class PagesFolderUpdate:
                 path.chmod(0o444)  # Git keeps no such right
         done.restored += paths
         self._send(
-            f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
+            can_wait=True,
+            text=f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
             f"git -C {folder} show {commit}. Files: {', '.join(paths[:10])}. If the change is wanted, make it in the Google Doc, or ask the agent that made it to.",
         )
 
@@ -200,7 +213,11 @@ class PagesFolderUpdate:
         """Ask Google what changed, and note it in the state."""
         state = self._state
         changes = self._run_gdocs(["list-changes", *(["--since", state.page_token] if state.page_token else [])])
-        needs_full_look = not state.full_look_at or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
+        needs_full_look = (
+            not self._has_looked_at_whole_folder
+            or not state.full_look_at
+            or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
+        )
         for change in changes["changes"]:
             page = state.pages.get(change["doc_id"])
             if page is None:
@@ -215,6 +232,7 @@ class PagesFolderUpdate:
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
             self._look_at_whole_folder()
             state.full_look_at = format_time(self._now())
+            self._has_looked_at_whole_folder = True
         state.page_token = changes["next_token"]
 
     def _look_at_whole_folder(self) -> None:
@@ -247,17 +265,19 @@ class PagesFolderUpdate:
                 page.written_version = ""  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
 
-    def _write_pages(self, done: Round) -> None:
+    def _find_due_pages(self) -> list[str]:
+        """The IDs of the docs whose file is missing or old."""
         now = self._now()
         state = self._state
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
-        due = [
+        return [
             doc_id
             for doc_id, page in state.pages.items()
             if doc_id not in state.not_before and (page.changed_at != page.written_version or not self.path_of(page.title).is_file())
         ]
-        done.reasons += state.left_out
-        done.reasons += [f"{state.pages[doc_id].title}: its last export failed, and the next try is after {time}" for doc_id, time in state.not_before.items()]
+
+    def _write_pages(self, due: list[str], done: Round) -> None:
+        state = self._state
         titles = {doc_id: page.title for doc_id, page in state.pages.items()}
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
@@ -284,13 +304,11 @@ class PagesFolderUpdate:
         except NnGdocsError as error:
             return str(error)
 
-    def _remove_old_files(self, done: Round) -> None:
-        """Git keeps their text."""
+    def _find_old_files(self) -> list[Path]:
+        """The files whose doc is gone or has another title."""
         current = {self.path_of(page.title) for page in self._state.pages.values()}
         subfolders = [self._pages_folder, *(self._closed_folder / kind.subfolder for kind in CLOSED_KINDS)]
-        for path in sorted(path for folder in subfolders for path in folder.glob("*.md") if path not in current):
-            path.unlink()
-            done.removed.append(path.stem)
+        return sorted(path for folder in subfolders for path in folder.glob("*.md") if path not in current)
 
     def _commit(self) -> None:
         for folder in (self._pages_folder, self._closed_folder):
@@ -315,9 +333,9 @@ class PagesFolderUpdate:
             # A message that failed is tried again after an hour, not each round, because each try can start a program and cost money.
             self._state.told_behind_at = format_time(self._now() - (timedelta(0) if was_sent else TIME_BETWEEN_MESSAGES - RETRY_MESSAGE_AFTER))
 
-    def _send(self, text: str) -> bool:
+    def _send(self, text: str, *, can_wait: bool = False) -> bool:
         try:
-            self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}")
+            self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}", can_wait)
         except RuntimeError as error:
             print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
             return False
