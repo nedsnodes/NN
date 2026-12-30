@@ -24,6 +24,7 @@ change and returns each edited paragraph, so the caller needs no separate verify
 
 from __future__ import annotations
 
+import functools
 import sys
 from collections.abc import Collection
 from typing import Any, NamedTuple
@@ -32,7 +33,7 @@ from nn_gdocs.build_thread_requests__common import what_reply_lacks
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, is_doc_title
 from nn_gdocs.doc_body_elements__common import select_tab
-from nn_gdocs.doc_change_parts__common import _Located, _overlaps
+from nn_gdocs.doc_change_parts__common import _overlaps
 from nn_gdocs.doc_header_edit import is_calling_agent_settled, is_header_only
 from nn_gdocs.doc_header_lines__common import CHECK_FOR_PAC, ChangeMode, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
@@ -45,7 +46,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
-from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, words_replaced
+from nn_gdocs.page_words import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -149,16 +150,16 @@ _WORDS = "words"  # in a result until apply_doc_changes makes page_words and pag
 class _WordsOfWrite(NamedTuple):
     page: PageBeforeChange
     change: WordChange
-    text_after: str
+    edits: list[TextEdit]
 
 
-def _word_change(change: dict[str, Any], loc: _Located, old_text: str) -> WordChange:
+def _word_change(change: dict[str, Any], *, row: list[str] | None = None, old_text: str = "") -> WordChange:
     """The words that one change adds and removes: those of its texts as they were given, and of the row or cell that it takes them from."""
     match change["op"]:
         case "table_row_insert":
             return WordChange(added=sum(map(count_words, change["cells"])))
         case "table_row_delete":
-            return WordChange(removed=sum(map(count_words, loc.cells or [])))
+            return WordChange(removed=sum(map(count_words, row or [])))
         case "table_cell_set":
             return words_replaced(old_text, change["text"])
         case "replace":
@@ -170,13 +171,11 @@ def _word_change(change: dict[str, Any], loc: _Located, old_text: str) -> WordCh
 
 def _with_page_words(result: dict[str, Any], *others: dict[str, Any], given: WordChange | None) -> dict[str, Any]:
     """The result with page_words and page_growth, if they apply, for the words of its write and of the ``others``. ``given`` counts in place of theirs."""
-    words: _WordsOfWrite = result[_WORDS]
-    change = words.change
+    page, change, edits = result[_WORDS]
     for other in others:
-        if _WORDS in other:
-            change = change.plus(other[_WORDS].change)
+        change, edits = change.plus(other[_WORDS].change), [*edits, *other[_WORDS].edits]
     kept = {key: value for key, value in result.items() if key != _WORDS}
-    return {**kept, **words.page.fields(given or change, words.text_after)} if result["changed"] else kept
+    return {**kept, **page.fields(given or change, edits)} if result["changed"] else kept
 
 
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
@@ -223,7 +222,6 @@ def _apply_in_one_mode(
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
         _check_revision(doc_id, raw, expected_revision_id)
-        page = PageBeforeChange.of(raw, tab_id, tab_id_only)
         plan = plan_doc_changes(
             raw,
             changes,
@@ -296,7 +294,7 @@ def _apply_in_one_mode(
     has_asked = any(
         r["status"] == "would_apply" and r["op"] in ("comment", "reply") and asks_something(str(changes[r["index"]].get("text") or "")) for r in plan.results
     )
-    word_change = WordChange()
+    words = _WordsOfWrite(PageBeforeChange(raw, tab_id, tab_id_only), WordChange(), [])
     for res in plan.results:
         local = res["index"]
         res["index"] = index_map[local]
@@ -305,7 +303,9 @@ def _apply_in_one_mode(
         res["status"] = "would_apply" if dry_run else "applied"
         loc = edits_by_index.get(local)
         if loc is not None and loc.text_pos is not None and loc.requests:
-            word_change = word_change.plus(_word_change(changes[local], loc, plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len]))
+            old_text = plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len]
+            word_change = _word_change(changes[local], row=loc.cells, old_text=old_text)
+            words = _WordsOfWrite(words.page, words.change.plus(word_change), [*words.edits, TextEdit(loc.start, loc.end, loc.new_text)])
         if loc is None or loc.text_pos is None:
             continue
         if reread_failed:
@@ -381,7 +381,7 @@ def _apply_in_one_mode(
         "reasons": reasons,
         "warnings": warnings,
         "cold_read": cold_read_line(latest),
-        _WORDS: _WordsOfWrite(page, word_change, expected),
+        _WORDS: words,
         WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
@@ -504,7 +504,9 @@ def apply_doc_changes(
         conflict = isinstance(exc, RevisionConflictError)
         why = "the doc kept changing under the write" if conflict else f"{type(exc).__name__}: {' '.join(str(exc).split())}"
         failed = [{"index": index_map[i], "op": changes[i]["op"], "status": status, "reason": why} for i in direct]
-        edited = {"changed": False, "changes": failed, "warnings": []}
+        may_have_landed = [_word_change(changes[i]) for i in direct] if status == "unverified" else []
+        words = _WordsOfWrite(suggested[_WORDS].page, functools.reduce(WordChange.plus, may_have_landed, WordChange()), [])
+        edited = {"changed": False, "changes": failed, "warnings": [], _WORDS: words}
         failure = f"The header edits failed after the rest of the list was written ({why}). Never send the whole list again: send only the header edits"
         failure += ", after reading the doc to see whether they landed." if status == "unverified" else "."
         failure += " Read or search the doc again first, because their occurrence numbers may have changed." if expected_revision_id is not None else ""

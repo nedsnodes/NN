@@ -88,7 +88,7 @@ from nn_gdocs.nn_gdocs_errors import (
     WriteUnconfirmedError,
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
-from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, text_after_change, words_replaced
+from nn_gdocs.page_words import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
@@ -1165,10 +1165,8 @@ class GoogleDocsClient:
                 warnings=replacement.number_warnings(write_mode),
                 how_to_change=how,
             )
-        text_after = text_after_change(
-            raw, target.start_index, target.end_index, replace, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=write_mode == "EDIT"
-        )
-        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(words_replaced(find, replace), text_after)
+        edit = TextEdit(target.start_index, target.end_index, replace)
+        words = PageBeforeChange(raw, effective_tab, tab_id_only).fields(words_replaced(find, replace), [edit])
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -1236,10 +1234,8 @@ class GoogleDocsClient:
             "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")},
         }
         warnings = [*names.warnings, *settled.warnings()]
-        text_after = text_after_change(
-            raw, anchor.end_index, anchor.end_index, given_text, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=write_mode == "EDIT"
-        )
-        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(given_text)), text_after)
+        edit = TextEdit(anchor.end_index, anchor.end_index, given_text)
+        words = PageBeforeChange(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(given_text)), [edit])
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -1350,8 +1346,7 @@ class GoogleDocsClient:
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
             end, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-            text_after = text_after_change(raw, end, end, f"\n{text}", tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=mode == "EDIT")
-            words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(text)), text_after)
+            words = PageBeforeChange(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(text)), [TextEdit(end, end, f"\n{text}")])
             return raw, mode, reason, payload
 
         raw, write_mode, mode_reason, payload = read_and_plan()
@@ -1798,9 +1793,8 @@ class GoogleDocsClient:
                 "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
                 "page's header lines, with any #tags in them, as a read shows them."
             )
-        page = PageBeforeChange.of(raw, effective_tab, tab_id_only)
-        text_after = text_after_change(raw, start_idx, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=True)
-        words = page.fields(WordChange(count_words(text), page.words_below_rule), text_after)
+        page = PageBeforeChange(raw, effective_tab, tab_id_only)
+        words = page.fields(words_replaced(page.text(below_rule=True), text), [TextEdit(start_idx, end_idx, text)])
         if dry_run:
             return WriteResult(
                 changed=True,
