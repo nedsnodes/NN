@@ -45,6 +45,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -103,6 +104,7 @@ MINI_AGENT_DENIED_PATHS = (
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
+JobRunner = Callable[..., dict]  # takes what run_mini_agent_job takes, up to pack_dir
 
 
 class MiniAgentStartError(ValueError):
@@ -349,6 +351,20 @@ def run_mini_agent_job(
             "reasons": ["the mini-agent's answer is not a JSON object with a non-blank output_state; read result, and tighten the brief's answer format"],
         }
     return {**record, "output_state": "answered", "state": "pass", "answer": answer, "result": claude.result}
+
+
+def run_job_in_empty_folder(
+    job_runner: JobRunner, setup: MiniAgentSetup, pack: MiniAgentContextPack, brief: str, *, pack_dir: Path, folder_prefix: str
+) -> dict:
+    """Run one job in a new, empty temporary folder, and return its answer record.
+
+    An OSError, such as a full /tmp, gives an error record: raised, it would cost a program that runs several jobs at once the answers of the others.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix=folder_prefix, ignore_cleanup_errors=True) as empty:
+            return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=pack_dir)
+    except OSError as error:
+        return {"output_state": "error", "state": "step_malfunctioned", "reasons": [f"it couldn't run: {error}"]}
 
 
 def build_mini_agent_inner_argv(args: argparse.Namespace) -> list[str]:

@@ -1,6 +1,6 @@
 """Read the uses of mini-agents from the logs that have them, because a mini-agent keeps no transcript.
 
-- mini_agent_run_log__common's log has the mini-agents that run_mini_agent_job and run_codex_reader ran.
+- mini_agent_run_log__common's log has the mini-agents that run_mini_agent_job, run_codex_reader and run_agy_reader ran.
 - The merge gate's review logs have the code reviewers of all three companies.
 - documentation_expert's asks.jsonl has the questions to it.
 """

@@ -96,8 +96,7 @@ import os
 import shlex
 import subprocess
 import sys
-import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -106,16 +105,16 @@ from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     NN_GDOCS_DEFAULT_BIN,
-    MiniAgentContextPack,
-    MiniAgentSetup,
+    JobRunner,
     MiniAgentStartError,
     check_mini_agent_model,
     read_mini_agent_setup,
-    run_mini_agent_job,
+    run_job_in_empty_folder,
 )
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
+from nn.pinfo.prose_review.cold_read.any_reader_run import run_any_reader
+from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_target_read import (
     RunColdReadError,
@@ -180,15 +179,6 @@ TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails wo
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
 FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id", "full_read_check_version")
 FULL_READ_CHECK_VERSION = 1  # raise it when a full read's readers or prompts change so that they could find more: then changed_docs_cold_read makes all again
-
-JobRunner = Callable[..., dict]
-
-
-def run_reader_job(setup: MiniAgentSetup, pack: MiniAgentContextPack, brief: str, *, cwd: Path, pack_dir: Path) -> dict:
-    """Run one reader with the program of its model's company."""
-    if setup.model.startswith(CODEX_MODEL_START):
-        return run_codex_reader(setup, pack, brief, cwd=cwd)
-    return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
 
 
 def find_last_full_read(cold_read_snapshot: dict) -> dict:
@@ -348,8 +338,7 @@ def _run(
     def run_reader(job: ReaderJob) -> dict:
         tries: list[dict] = []
         while not tries or (why_reader_failed(tries[-1]) and job.section and len(tries) < TRIES_PER_MESSAGE_READER):
-            with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
-                tries.append(job_runner(job.setup, job.pack, job.brief, cwd=Path(empty), pack_dir=pack_dir))
+            tries.append(run_job_in_empty_folder(job_runner, job.setup, job.pack, job.brief, pack_dir=pack_dir, folder_prefix="nn_cold_read_"))
         return {**tries[-1], "cost_usd": add_up([record.get("cost_usd") for record in tries]), "wall_s": add_up([record.get("wall_s") for record in tries])}
 
     # The readers that failed, but without which the read counts, by why it does.
@@ -519,7 +508,7 @@ def run_cold_read_cli(
     argv: Sequence[str] | None = None,
     *,
     runner: Runner = subprocess.run,
-    job_runner: JobRunner = run_reader_job,
+    job_runner: JobRunner = run_any_reader,
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     home: Path | None = None,
     pack_dir: Path = MINI_AGENT_PACK_DIR,

@@ -35,7 +35,6 @@ import random
 import re
 import subprocess
 import sys
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -43,13 +42,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TextIO
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_job_in_empty_folder
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import ExternalToolTypeError, read_external_tool_input
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
-from nn.pinfo.prose_review.glossary_definition_check.agy_reader_run import AGY_MODEL_START, run_agy_reader
+from nn.pinfo.prose_review.cold_read.any_reader_run import run_any_reader
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, list_lines_with_rows, parse_glossary_rows
 from nn.pinfo.prose_review.glossary_read__common import (
     GLOSSARY_DOC_ID,
@@ -412,23 +410,13 @@ def read_system_prompt() -> MiniAgentContextPack:
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
-def run_reader(setup: MiniAgentSetup, pack: MiniAgentContextPack, brief: str, *, cwd: Path, pack_dir: Path) -> dict[str, Any]:
-    """Run one reader with the program of its model's company. Its whole reply is in the record's result."""
-    if setup.model.startswith(CODEX_MODEL_START):
-        return run_codex_reader(setup, pack, brief, cwd=cwd)
-    if setup.model.startswith(AGY_MODEL_START):
-        return run_agy_reader(setup, pack, brief, cwd=cwd)
-    return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
-
-
 def ask_readers(
     batches: Sequence[Batch], setups: Mapping[str, MiniAgentSetup], pack: MiniAgentContextPack, home: Path, job_runner: JobRunner
 ) -> list[dict[str, dict[str, Any]]]:
     """For each batch, the record of each reader."""
 
     def ask(brief: str, setup: MiniAgentSetup) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory(prefix="nn_glossary_definition_check_") as empty:
-            return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
+        return run_job_in_empty_folder(job_runner, setup, pack, brief, pack_dir=home / PACK_FOLDER, folder_prefix="nn_glossary_definition_check_")
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
         asked = [{reader: pool.submit(ask, batch.brief, setup) for reader, setup in setups.items()} for batch in batches]
@@ -596,7 +584,7 @@ def main(
     stdin: TextIO | None = None,
     home: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    job_runner: JobRunner = run_reader,
+    job_runner: JobRunner = run_any_reader,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:
