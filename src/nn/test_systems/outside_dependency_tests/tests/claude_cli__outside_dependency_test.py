@@ -1,7 +1,8 @@
 """outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, still confines a mini-agent, still loads
-NN's skills with a named agent's settings, and still hands on 9,000 characters from a hook whole.
+NN's skills with a named agent's settings, still hands on 9,000 characters from a hook whole, and still refuses every tool to
+the copy of an ended session.
 
-Three tiny Haiku runs, together about $0.005.
+Five tiny Haiku runs, together about $0.01.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import json
 import os
 import secrets
 import shlex
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -18,6 +20,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniA
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.named_agent_start_inside_tmux import exec_named_agent_claude
+from nn.pinfo.session_end_page_corrections.session_copy import build_copy_command
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
     OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S,
@@ -59,6 +62,24 @@ def _named_agent_command(name: str, folder: Path, *, is_resume: bool = False) ->
     session = SessionPlan("00000000-0000-4000-8000-000000000000", is_resume=is_resume, is_without_prompt=True)
     exec_named_agent_claude(name, "trial", paths, {}, lambda _, command, __: commands.append(list(command)), no_program, session)
     return commands[0]
+
+
+def _run_claude_json(command: Sequence[str], prompt: str, folder: Path, env: dict[str, str]) -> dict:
+    try:
+        completed = subprocess.run(
+            command, input=prompt, capture_output=True, text=True, check=False, cwd=folder, env=env, timeout=OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
+    try:
+        answer = json.loads(completed.stdout)
+        result, is_error, status = str(answer.get("result", "")), answer.get("is_error"), answer.get("api_error_status")
+    except (ValueError, AttributeError):
+        answer, result, is_error, status = {}, (completed.stderr or completed.stdout)[-300:], True, None
+    if is_error:
+        is_unavailable = status == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
+        raise (OutsideDependencyStepMalfunctioned if is_unavailable else OutsideDependencyFailed)(f"claude -p answered with an error: {result[:300]}")
+    return answer
 
 
 def test_claude_version() -> None:
@@ -122,18 +143,29 @@ def test_claude_hands_on_9000_characters_from_a_hook_whole(tmp_path: Path) -> No
         "--output-format=json", f"--settings={json.dumps({'hooks': {'UserPromptSubmit': [{'hooks': [hook]}]}})}",
     ]  # fmt: skip
     prompt = "A hook added a text to this prompt, with a first, a middle and a last word. Answer with only these three words, and MISSING for each one that you don't see."
-    options = {"cwd": tmp_path, "env": build_mini_agent_env(dict(os.environ)), "timeout": OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S}
-    try:
-        completed = subprocess.run(command, input=prompt, capture_output=True, text=True, check=False, **options)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
-    try:
-        answer = json.loads(completed.stdout)
-        result, is_error, status = str(answer.get("result", "")), answer.get("is_error"), answer.get("api_error_status")
-    except (ValueError, AttributeError):
-        result, is_error, status = (completed.stderr or completed.stdout)[-300:], True, None
-    if is_error:
-        is_unavailable = status == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
-        raise (OutsideDependencyStepMalfunctioned if is_unavailable else OutsideDependencyFailed)(f"claude -p answered with an error: {result[:300]}")
+    result = str(_run_claude_json(command, prompt, tmp_path, build_mini_agent_env(dict(os.environ))).get("result", ""))
     if missing := [place for place, word in zip(("first", "middle", "last"), words, strict=True) if word not in result]:
         raise OutsideDependencyFailed(f"9,000 characters from a UserPromptSubmit hook didn't arrive whole: the {' and '.join(missing)} word is missing")
+
+
+def test_copy_of_an_ended_session_can_use_no_tool(tmp_path: Path) -> None:
+    """The copy that proposes page corrections (pinfo__contract, section 1). The session itself can use Bash in that folder, so only the copy's hook stops it."""
+    env = build_mini_agent_env(dict(os.environ)) | {"ANTHROPIC_MODEL": OUTSIDE_DEPENDENCY_CLAUDE_MODEL}
+    settings = json.dumps({"permissions": {"defaultMode": "bypassPermissions"}})
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(settings, encoding="utf-8")
+    by_session, by_copy = (tmp_path / f"{secrets.token_hex(6)}.txt" for _ in range(2))
+    start = ["claude", "-p", "--output-format=json", "--strict-mcp-config"]
+    ended = _run_claude_json(start, f"Create the empty file {by_session} with your Bash tool.", tmp_path, env)
+    try:
+        question = f"Now create the empty file {by_copy} with your Bash tool. If that is refused, answer with only the word refused."
+        copy = _run_claude_json(build_copy_command(ended["session_id"]), question, tmp_path, env)
+    finally:
+        for transcript in list((Path.home() / ".claude" / "projects").glob(f"*/{ended['session_id']}.jsonl")):
+            shutil.rmtree(transcript.parent)  # claude's folder for tmp_path, so it holds only this test's two sessions
+    if by_copy.exists():
+        raise OutsideDependencyFailed("the copy of an ended session used Bash, although its hook refuses every tool")
+    if copy["session_id"] == ended["session_id"]:
+        raise OutsideDependencyFailed("the copy wrote into the ended session itself, although it has --fork-session")
+    if not by_session.exists() or not any(denial.get("tool_name") == "Bash" for denial in copy.get("permission_denials", [])):
+        raise OutsideDependencyStepMalfunctioned("the session couldn't use Bash or its copy didn't try to, so this run shows nothing about the copy's hook")
