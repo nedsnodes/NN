@@ -36,7 +36,8 @@ CODEX_LIMIT_S = 40 * 60
 PROOF_LIMIT_S = 120
 SYNC_LIMIT_S = 540
 LAUNCH_ENVIRONMENT = {"PATH": "/usr/local/bin:/usr/bin:/bin"}  # a jail can read the environment of the bwrap that made it
-COULD_NOT_RUN = 3
+COULD_NOT_RUN = 2
+MERGE_GATE_LOGS = "/var/lib/nn-merge-gate"  # everybody can read them, and a program under test would take them for its own
 TESTING_PAGES = "src/nn/test_systems/docs"  # a plain tester gets none of our pages on testing
 JAIL_VARIABLES = {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
 JAIL_PATH = "/tmp/bin:/usr/local/bin:/usr/bin:/bin"  # /tmp/bin holds uv
@@ -51,21 +52,28 @@ def mount_checkout(checkout: Path) -> list[str]:
     return ["--overlay-src", str(checkout), "--tmp-overlay", str(checkout)]
 
 
-def mount_python() -> list[str]:
-    """uv, and the Python versions that it installed, which the checkouts' environments link to."""
-    return [*mount_read_only(Path.home() / ".local/share/uv/python"), "--ro-bind", str(Path.home() / ".local/bin/uv"), "/tmp/bin/uv"]
+def mount_for_every_jail() -> list[str]:
+    """uv, and the Python versions that it installed, which the checkouts' environments link to; the merge gate's logs are hidden."""
+    return [
+        *mount_read_only(Path.home() / ".local/share/uv/python"),
+        "--ro-bind",
+        str(Path.home() / ".local/bin/uv"),
+        "/tmp/bin/uv",
+        "--tmpfs",
+        MERGE_GATE_LOGS,
+    ]
 
 
 def sync_project(project: Path, checkout: Path) -> int:
     """Make the project's environment in a jail with network but without logins, because a build runs code of the pull request."""
     variables = {"PATH": JAIL_PATH, "UV_CACHE_DIR": "/tmp/uv_cache", "UV_LINK_MODE": "copy", "LANG": "C.UTF-8"}
-    mounts = [*mount_python(), "--bind", str(checkout), str(checkout)]
+    mounts = [*mount_for_every_jail(), "--bind", str(checkout), str(checkout)]
     command = [*build_reviewer_jail(checkout, project, mounts, variables), "uv", "sync", "--frozen", "--project", str(project)]
     return subprocess.run(command, check=False, timeout=SYNC_LIMIT_S, env=LAUNCH_ENVIRONMENT).returncode
 
 
 def build_codex_command(case: Path, handin: Path, codex_home: Path, socket: Path) -> list[str]:
-    mounts = [*mount_python(), "--unshare-net"]
+    mounts = [*mount_for_every_jail(), "--unshare-net"]
     for checkout in (case / "before", case / "after"):
         mounts += mount_checkout(checkout)
         if (checkout / TESTING_PAGES).is_dir():
@@ -124,13 +132,21 @@ def find_proof_folder(proof: Path, checkout: Path) -> Path:
     return next((folder for folder in named if folder.is_dir()), checkout)
 
 
+def judge_proof_run(exit_code: int, output: str) -> int:
+    """1 for a failed test, 0 for a passed one, else COULD_NOT_RUN: pytest exits 1 for a test that failed and also for a fixture that broke."""
+    counts = output.strip().rpartition("\n")[2]
+    if exit_code == 1 and " failed" in counts and " error" not in counts:
+        return 1
+    return 0 if exit_code == 0 and " passed" in counts else COULD_NOT_RUN
+
+
 def run_proof(proof: Path, checkout: Path) -> int:
     folder = find_proof_folder(proof, checkout)
     project = next((parent for parent in (folder, *folder.parents) if (parent / ".venv").is_dir()), None)
     if project is None or not project.is_relative_to(checkout):
         return COULD_NOT_RUN
     place = str(folder / proof.name)
-    mounts = [*mount_python(), *mount_checkout(checkout), "--ro-bind", str(proof), place, "--unshare-net"]
+    mounts = [*mount_for_every_jail(), *mount_checkout(checkout), "--ro-bind", str(proof), place, "--unshare-net"]
     command = [str(project / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "0", "-p", "no:cacheprovider", "--tb=no", place]
     try:
         done = subprocess.run(
@@ -144,10 +160,7 @@ def run_proof(proof: Path, checkout: Path) -> int:
     except subprocess.TimeoutExpired:
         return COULD_NOT_RUN
     print(done.stdout[-2000:], done.stderr[-2000:], file=sys.stderr)
-    counts = done.stdout.strip().rpartition("\n")[2]  # pytest exits 1 for a test that failed and also for a fixture that broke
-    if done.returncode == 1 and " failed" in counts and " error" not in counts:
-        return 1
-    return 0 if done.returncode == 0 and " passed" in counts else COULD_NOT_RUN
+    return judge_proof_run(done.returncode, done.stdout)
 
 
 def main(arguments: list[str]) -> int:
@@ -168,7 +181,9 @@ def main(arguments: list[str]) -> int:
         if options.sync and options.checkout:
             return sync_project(options.sync.resolve(), options.checkout.resolve())
     except Exception as error:  # noqa: BLE001 - Python's own exit code for it is 1, which would count as a failed test
-        print(f"jailed_run: {type(error).__name__}: {error}", file=sys.stderr)
+        reason = f"{type(error).__name__}: {error}"
+        print(f"jailed_run: {reason}", file=sys.stderr)
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return COULD_NOT_RUN
     parser.error("--codex needs --handin, and --proof and --sync need --checkout")
 
