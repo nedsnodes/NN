@@ -115,6 +115,7 @@ MADE_UP = "The moon is made of old green cheese"
 BOOTS = "Keepers wear boots in the rain."
 HAT, UNDER_COMMENT = "The keeper's hat hangs by the door.", "keeper's hat hangs"
 PATH, PATH_TOO = "The list lies in /srv/herd/list.txt these days.", "Put the new names into /srv/herd/list.txt too."
+FISH_LIST = "The fish list lies in /srv/herd/fish.txt today."
 SPECIAL = [
     f"Write a report each evening. {GOOD} Give it to the head keeper.",
     f"{SAID}. They like it.",
@@ -142,6 +143,7 @@ SPECIAL = [
     f"Come in. {HAT} Shut the door.",
     f"Get some paper. {PATH} Sharpen a pencil.",
     f"Close the book. {PATH_TOO} Go home.",
+    f"Dry your hands. {FISH_LIST} Hang up the towel.",
 ]
 
 
@@ -179,6 +181,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(cut(HAT), {}, False, id="words of an open comment"),
         pytest.param([elsewhere(f"{SAID}.", quote=SAID_TWICE), elsewhere(SAID_TWICE)], {}, False, id="two that quote each other"),
         pytest.param([cut(PATH_TOO), cut(PATH)], {}, False, id="two with the same path"),
+        pytest.param([cut(*PAIR, new="Read /srv/herd/fish.txt."), cut(FISH_LIST)], {}, False, id="anyway, with a path that another cut joins in"),
         pytest.param(cut(ELSEWHERE_FACT), {}, True, id="anyway, with a name that stands elsewhere too"),
         pytest.param(cut(AMOUNT, reason="history"), {}, True, id="history, with an amount"),
         pytest.param(cut(FIRST_OF_ITEM), {}, True, id="the first of the two sentences of a numbered item"),
@@ -191,7 +194,8 @@ def elsewhere(*old, quote=SAID):
     ],
 )
 def test_which_cuts_are_refused(world, wanted, verdict, goes):
-    """Beside a good cut, which always goes. If two are wanted, they depend on each other: the first in the answer, which is lower on the page, goes too.
+    """Beside a good cut, which always goes. If two are wanted, the second depends on the first, which goes too. Where they depend on each other, the first
+    in the answer is the lower one on the page.
     The second reader calls every cut needless that has no other verdict here."""
     page = world.add_page("red_walrus__runbook", *SPECIAL, comments=[UNDER_COMMENT])
     before = page.shown()
@@ -202,8 +206,8 @@ def test_which_cuts_are_refused(world, wanted, verdict, goes):
     code, result = world.command("run")
     [shown] = result["pages"]
     assert world.not_offered == [] and (code, result["output_state"], shown["refused"]) == (0, "cut", 0 if goes else 1)
-    gone = [GOOD, *(other["old"][0] for other in others), *(wanted["old"] if goes else [])]
-    assert shape(page.shown()) == shape(without(before, *gone)) and sorted(world.cut_words(page.title)) == sorted(gone)
+    gone = {GOOD: ""} | {" ".join(one["old"]): one["joined"] or "" for one in [*others, *([wanted] if goes else [])]}
+    assert shape(page.shown()) == shape(without(before, *gone.items())) and sorted(world.cut_words(page.title)) == sorted(gone)
 
 
 def test_of_two_copies_of_a_sentence_only_the_one_that_was_cut_goes(world):
