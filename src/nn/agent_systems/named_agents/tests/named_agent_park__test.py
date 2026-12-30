@@ -67,6 +67,9 @@ def assert_says_how_to_end_the_turn(said, helper):
     assert says_that_no_turn_cancels == (helper == QUIET), said
 
 
+WORK_TO_CANCEL_FOR = r"\bhave work\b|\bwork that you can do\b|\bstarted yourself\b"
+
+
 def asks_for_a_note(said):
     return re.search(r"\bwrite (your|the|a)\b[^.;:]*\bnote\b", said)
 
@@ -76,7 +79,8 @@ def assert_says_to_leave_it_to_the_running_helper(output, helper):
     [reason] = [reason.lower() for reason in output["reasons"] if ends_session(reason, helper)]
     assert re.search(r"\b(by itself|on its own)\b[^.]*\bturn\b", reason) and re.search(r"(\bnot|n't|\bnever)\b[^.]*\banother\b", reason), reason
     advice = advice_by_kind(reason)
-    assert re.search(r"\bcancel\b", advice["park"]) and re.search(r"\bwork\b", advice["park"]), reason
+    assert re.search(r"\bcancel\b", advice["park"]) and re.search(r"\bwork that you can do\b", advice["park"]), reason
+    assert re.search(r"\bstarted yourself\b", advice["park"]) and not re.search(WORK_TO_CANCEL_FOR, advice["hand-off"] + advice["both"]), reason
     assert re.search(r"\bwork\b", advice["hand-off"]) and re.search(r"\bnote\b", advice["hand-off"]), reason
     assert not ends_session(advice["hand-off"], helper) and not re.search(r"(?<!don't )(?<!not )\bcancel\b", advice["hand-off"]), reason
     said = output["next"].lower()
@@ -161,7 +165,6 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     assert_says_how_to_end_the_turn(output["next"], helper)
 
 
-WORK_TO_CANCEL_FOR = r"\bhave work\b|\bwork that you can do\b|\bstarted yourself\b"
 LEAVE_WORK = r"\bleave\b[^.;]*\bwork\b"
 
 
