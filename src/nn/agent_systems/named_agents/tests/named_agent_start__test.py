@@ -1813,14 +1813,14 @@ def test_what_comes_after_the_last_text_of_the_agent_itself_does_not_stand_in_fo
     assert LAST_TEXT in text and "NOT THE NOTE" not in text and "AN EARLIER MESSAGE" not in text
 
 
-def hears(text, sender="agy_manager"):
+def hears(text, sender="agy_manager", address="uds:/tmp/1.sock"):
     """A message from another agent, as Claude Code records it. Without a sender's name it has only an address."""
     from_name = f' from-name="{sender}"' if sender else ""
-    message = f'<cross-session-message from="uds:/tmp/1.sock"{from_name} from-mode="bypass">\n{text}\n</cross-session-message>'
+    message = f'<cross-session-message from="{address}"{from_name} from-mode="bypass">\n{text}\n</cross-session-message>'
     return {
         "type": "user",
         "message": {"role": "user", "content": f"Another Claude session sent a message:\n{message}"},
-        "origin": {"kind": "peer", "from": "uds:/tmp/1.sock", "body": text, **({"name": sender} if sender else {})},
+        "origin": {"kind": "peer", "from": address, "body": text, **({"name": sender} if sender else {})},
         "isMeta": True,
     }
 
@@ -3387,6 +3387,17 @@ def sends(text, to, *, is_sent=True, **result):
     return [says([call]), {"type": "user", "message": {"role": "user", "content": [block]}, "toolUseResult": result}]
 
 
+def starts_a_subagent(agent_id):
+    call = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "Agent", "input": {"description": "Check links", "prompt": "GONE"}}
+    block = {
+        "type": "tool_result",
+        "tool_use_id": call["id"],
+        "content": [{"type": "text", "text": f"Async agent launched successfully.\nagentId: {agent_id}"}],
+    }
+    result = {"isAsync": True, "status": "async_launched", "agentId": agent_id, "description": "Check links", "prompt": "GONE"}
+    return [says([call]), {"type": "user", "message": {"role": "user", "content": [block]}, "toolUseResult": result}]
+
+
 def write_session(box, session_id, records, note=NOTE):
     """The transcript of a session that ended with a note."""
     if note:
@@ -3491,11 +3502,12 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             *of_time(at(6), *sends("SENT", "other_manager")),
             *of_time(at(7), *sends("FAILED", "third_manager", is_sent=False)),
             *of_time(at(8), {**hears("STARTED A TURN", "other_manager"), "sentAtMs": int(at(1).timestamp() * 1000)}),
-            *of_time(at(9), hears("FROM AN ADDRESS", None)),
+            *of_time(at(9), hears("FROM AN ADDRESS", None, "uds:/tmp/2.sock")),
             *of_time(at(10), hears(request, "message_from_other_manager")),
             *of_time(at(11), hears(request_without_file, "message_from_third_manager")),
             *of_time(at(12), hears(request_of_program, "message_from_due_agent_messages_send")),
             *of_time(at(13), waited),
+            *of_time(at(16), *starts_a_subagent(a_subagent)),
             *of_time(at(17), *sends("GONE", a_subagent, resumedAgentId=a_subagent, pin={"id": a_subagent, "name": a_subagent, "ref": "d8e8e3"})),
             *of_time(at(18), A_REPORT),
             *of_time(at(19), *({**record, "isSidechain": True} for record in sends("GONE", "other_manager"))),
@@ -3514,7 +3526,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             (shows(at(5)), "FROM", "third_manager", False, "CAME AT WORK"),
             (shows(at(6)), "TO", "other_manager", False, "SENT"),
             (shows(at(7)), "TO", "third_manager", True, "FAILED"),
-            (shows(at(9)), "FROM", "uds:/tmp/1.sock", False, "FROM AN ADDRESS"),
+            (shows(at(9)), "FROM", "uds:/tmp/2.sock", False, "FROM AN ADDRESS"),
             (shows(at(10)), "FROM", "other_manager", False, "THE TEXT OF THE FILE"),
             (shows(at(11)), "FROM", "third_manager", False, request_without_file),
             (shows(at(14)), "TO", "other_manager", False, "KEPT AND DELIVERED"),
