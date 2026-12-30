@@ -18,6 +18,8 @@ STATES = {0: ["cut", "nothing_cut", "planned", "reported"], 1: ["refused"], 2: [
 CUTTER, CHECKER = "least-useful-lines-cut", "least-useful-lines-check"  # the kinds of the two readers' setups
 LOOKS = ["old", "wet", "calm", "loud", "slow", "shy", "bold", "pale", "round", "tired", "happy", "grey"]
 ANIMALS = ["seal", "otter", "gull", "crab", "whale", "heron", "newt", "swan", "toad", "goose", "stork", "mole"]
+HISTORY_UNREAD = "the doc's history couldn't be read"  # then nn-gdocs gives no time of the last change either
+ACCOUNTS_UNREAD = "the list of our agent accounts couldn't be read"
 READER_FAILS = {"output_state": "error", "reasons": ["the program did not answer"]}
 NO_CUTS_FIELD = {"output_state": "answered", "answer": {"output_state": "answered"}, "result": "It looks fine.", "cost_usd": 0.1, "wall_s": 1}
 
@@ -58,7 +60,7 @@ class Page:
     googles_code: list[str] = field(default_factory=list)  # lines that are in code blocks of Google Docs
     gives_time: bool = True  # check_cold_read says when the page was last changed
     user_changed_at: datetime | None = None
-    history_is_refused: bool = False  # Drive doesn't say who changed the page and when
+    unread: str | None = None  # HISTORY_UNREAD or ACCOUNTS_UNREAD: why check_cold_read can't say who changed the page
     check_fails: bool = False  # the call of check_cold_read fails
     refuses: str | None = None  # nn-gdocs refuses a change of these words
     unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
@@ -189,8 +191,9 @@ class World:
         if page.check_fails:
             return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Google doesn't answer"]}, 2)
         times = {"text_changed_at": page.changed_at if page.gives_time else None, "user_changed_at": page.user_changed_at, "user_commented_at": None}
-        activity = {name: f"{time:%Y-%m-%dT%H:%M:%SZ}" if time and not page.history_is_refused else None for name, time in times.items()}
-        reasons = ["the doc's history couldn't be read (HttpError: 403)"] if page.history_is_refused and "--with_activity" in options else []
+        unknown = {HISTORY_UNREAD: ["text_changed_at", "user_changed_at"], ACCOUNTS_UNREAD: ["user_changed_at"]}.get(page.unread, [])
+        activity = {name: f"{time:%Y-%m-%dT%H:%M:%SZ}" if time and name not in unknown else None for name, time in times.items()}
+        reasons = [f"{page.unread} (RuntimeError: 403)"] if page.unread and "--with_activity" in options else []
         answer = {"output_state": "changed", "doc_id": page.doc_id, "title": page.title, "revision_id": f"R{page.revision}", "reasons": reasons}
         return nn_gdocs_result(cmd, answer | ({"activity": activity} if "--with_activity" in options else {}), 1)
 

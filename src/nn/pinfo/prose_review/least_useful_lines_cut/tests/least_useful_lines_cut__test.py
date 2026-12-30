@@ -8,8 +8,10 @@ from functools import partial
 import pytest
 
 from nn.pinfo.prose_review.least_useful_lines_cut.tests.least_useful_lines_cut_fakes__common import (
+    ACCOUNTS_UNREAD,
     CHECKER,
     CUTTER,
+    HISTORY_UNREAD,
     NO_CUTS_FIELD,
     NOW,
     READER_FAILS,
@@ -402,7 +404,8 @@ def test_a_page_that_is_left_out_is_refused_also_when_it_is_named(world, title):
 @pytest.mark.parametrize(
     ("more", "file_is_broken"),
     [
-        pytest.param({"history_is_refused": True}, False, id="Drive doesn't say who changed the page"),
+        pytest.param({"unread": HISTORY_UNREAD}, False, id="the page's history can't be read"),
+        pytest.param({"unread": ACCOUNTS_UNREAD}, False, id="the list of our agent accounts can't be read"),
         pytest.param({"check_fails": True}, False, id="check_cold_read fails"),
         pytest.param({}, True, id="the file of the pages that the user edited is broken"),
     ],
@@ -444,7 +447,7 @@ def test_a_page_that_the_user_edited_is_not_cut_although_only_one_of_two_runs_se
     long = world.add_page("long_walrus__runbook", *LINES, **edit)
     short = world.add_page("short_walrus__runbook", *LINES, sentences=80, **edit)
     edited_later = world.add_page("later_walrus__runbook", *LINES, sentences=80)
-    refused = world.add_page("refused_walrus__runbook", *LINES, history_is_refused=True)
+    unread = world.add_page("unread_walrus__runbook", *LINES, unread=ACCOUNTS_UNREAD)
     failing = world.add_page("failing_walrus__runbook", *LINES, check_fails=True)
     quiet, busy = world.add_page("quiet_walrus__runbook", *LINES), world.add_page("busy_walrus__runbook", *LINES, minutes_ago=30)
     assert len(short.text.split()) < 1000 and len(edited_later.text.split()) < 1000
@@ -458,8 +461,8 @@ def test_a_page_that_the_user_edited_is_not_cut_although_only_one_of_two_runs_se
 
     assert cut_by(lambda: world.command("run")) == {quiet.title}
     long.user_changed_at = short.user_changed_at = read.user_changed_at = None
-    edited_later.user_changed_at = refused.user_changed_at = failing.user_changed_at = edit["user_changed_at"]
-    refused.history_is_refused = failing.check_fails = False
+    edited_later.user_changed_at = unread.user_changed_at = failing.user_changed_at = edit["user_changed_at"]
+    unread.unread, failing.check_fails = None, False
     for title, words in {short.title: 300, edited_later.title: 300, read.title: 120}.items():
         world.add_words(title, words, NEW_TEN)
     assert cut_by(world.run_later) == {busy.title}
