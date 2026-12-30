@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -45,6 +46,7 @@ class Pages:
         self.calls: list[list[str]] = []
         self.during_export: Step | None = None  # called once, after an export has taken its text
         self.messages: list[tuple[str, str]] = []
+        self.undelivered = 0  # how many of the next messages don't arrive
         self.lock = threading.RLock()
 
     # Google
@@ -113,6 +115,12 @@ class Pages:
 
     # The program
 
+    def send(self, recipient: str, text: str) -> None:
+        if self.undelivered:
+            self.undelivered -= 1
+            raise RuntimeError("not delivered")
+        self.messages.append((recipient, text))
+
     def run(self, *steps: Step, once: bool = False, interval: int = 20) -> tuple[int, list[dict[str, Any]]]:
         """One round, and then one more after each step. The end is a Ctrl-C."""
         waiting = list(steps)
@@ -131,7 +139,7 @@ class Pages:
             run_gdocs=self.run_gdocs,
             now=lambda: self.now,
             sleep=sleep,
-            send_message=lambda recipient, text: self.messages.append((recipient, text)),
+            send_message=self.send,
             tell_alive=lambda: None,
             loaded_code=NotNewCode(),
             replace=lambda *_: pytest.fail("no new code is ready"),
@@ -209,7 +217,9 @@ def test_one_run_writes_every_page_and_shows_closed_pages_only_in_the_closed_fol
 
 LINKED = f"See {link('B', 'b__AA')}, {link('B', 'the b page')}, {link('GONE', 'x')} and [NN](https://example.com/a_b)."
 SHOWN = f"See [[b__AA]], the b page ([[b__AA]]), {link('GONE', 'x')} and [NN](https://example.com/a_b)."
+PLACE = "https://docs.google.com/document/d/B/edit?tab=t.0#heading=h.1"
 TEXTS = {
+    "links to a place in a page": (f"[b__AA]({PLACE}) [part](https://www.google.com/url?q={quote(PLACE, safe='')}&sa=D)", "[[b__AA]] part ([[b__AA]])"),
     "links": (LINKED, SHOWN),
     "escapes": (r"a\_b \~ \` \* `c\_d` e\_f", r"a_b ~ ` \* `c\_d` e_f"),
     "a code block": ("x\\_y\n\n```\na\\_b\n```\n\nz\\_z", "x_y\n\n```\na\\_b\n```\n\nz_z"),
@@ -236,6 +246,12 @@ def test_a_strangers_suggestion_never_stands_in_a_file(pages: Pages, is_open: bo
     pages.put("A", "a__AA", "Accepted.\n", excluded="Without.\n", open=is_open)
     pages.run(once=True)
     assert pages.read("a__AA.md").split("\n", 1)[1].strip() == shown
+
+
+def test_a_doc_that_is_opened_to_anyone_loses_its_suggestions_within_an_hour(pages: Pages) -> None:
+    pages.put("A", "a__AA", "Accepted.\n", excluded="Without.\n")
+    pages.run(lambda: pages.put("A", named=False, open=True), lambda: pages.later(hours=1))
+    assert pages.read("a__AA.md").split("\n", 1)[1].strip() == "Without."
 
 
 CHANGES: dict[str, tuple[Callable[[Pages], object], set[str]]] = {
@@ -402,14 +418,31 @@ def test_an_agents_edits_are_undone_and_kept_in_git_and_docs_manager_hears_of_th
     kept = next(commit for commit in git(pages.folder, "log", "--format=%H").split() if "An agent's work." in show(pages.folder, commit, "a__AA.md"))
     assert recipient == "docs_manager" and kept[:7] in message
     assert all(name in message for name in ("a__AA.md", "b__AA.md", "mine.md"))
+    edit("Work while the program was stopped.\n")
+    pages.run(once=True)
+    assert "Text of a." in pages.read("a__AA.md") and "Work while the program was stopped.\n" in pages.versions("a__AA.md")
+
+
+def test_a_message_on_edits_that_did_not_arrive_does_not_silence_the_next_one(pages: Pages) -> None:
+    pages.put("A", "a__AA", "A.\n")
+    pages.undelivered = 1
+
+    def add_file(name: str) -> Step:
+        return lambda: (pages.folder / name).write_text("An agent's own file.\n")
+
+    code, _ = pages.run(add_file("first.md"), add_file("second.md"), add_file("third.md"))
+    ((recipient, message),) = pages.messages
+    assert (code, recipient) == (0, "docs_manager") and "second.md" in message
 
 
 def show(folder: Path, commit: str, name: str) -> str:
     return subprocess.run(["git", "-C", str(folder), "show", f"{commit}:{name}"], capture_output=True, text=True, check=False).stdout
 
 
-def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: Pages) -> None:
+@pytest.mark.parametrize("undelivered, expected", [(0, [0, 0, 1, 1]), (1, [0, 0, 0, 1])])
+def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: Pages, undelivered: int, expected: list[int]) -> None:
     pages.put("A", "a__AA", "A.\n")
+    pages.undelivered = undelivered
     sent = []
 
     def fail() -> None:
@@ -423,7 +456,7 @@ def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: 
         return step
 
     pages.run(fail, wait(13), wait(3), wait(60), wait(0))
-    assert sent == [0, 0, 1, 1]
+    assert sent == expected
     ((recipient, message),) = pages.messages
     assert recipient == "docs_manager" and "no answer to list-" in message
 
