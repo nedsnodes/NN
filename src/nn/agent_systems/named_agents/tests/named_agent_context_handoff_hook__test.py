@@ -13,7 +13,8 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 
 LIMITS = {
-    **dict.fromkeys(("trial-manager", "nn-leader"), 33),
+    "trial-manager": 33,
+    "nn-leader": 23,
     **dict.fromkeys(("trial_coder", "trial_test_coder", "trial_coder_2"), 30),
     **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 50),
 }
