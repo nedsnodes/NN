@@ -17,7 +17,7 @@ from nn.common.trial_share__common import is_session_in_trial
 from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
 
 TRIAL = "simplify_new_code"  # its percentage is in trial_percentages in nn-agents.json
-LOG_FILE = Path(".local/state/nn-agents/simplify_new_code_trial/draws.jsonl")  # below the home folder, on ned-box
+LOG_FILE = Path(".local/state/NN_logs/design_to_main/git_and_github/simplify_new_code_trial/draws.jsonl")  # below the home folder, on ned-box
 SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"  # Claude Code sets it, and subagents have their parent's
 
 
