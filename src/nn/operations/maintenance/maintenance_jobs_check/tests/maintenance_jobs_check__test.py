@@ -172,7 +172,9 @@ class NedBox:
             control = f"Created control file: /run/timeshift/1/backup/timeshift/snapshots/{start}/info.json"
             self.write(self.timeshift / f"{start}_backup.log", f"[10:00:02] {control}", f"[10:00:14] {last_line}")
 
-    def mac_status(self, hours: float, exit_code: int = 0, drift_check_exit_code: int = 1, launchctl_works: bool = True) -> None:
+    def mac_status(self, hours: float, exit_code: int = 0, drift_check_exit_code: int = 1, launchctl_works: bool = True, **pages: float | None) -> None:
+        """pages: how long ago each folder of pages was fetched, or None for never."""
+        fetched = {"NN-pages": pages.get("pages", 24 - A_BIT), "NN-closed-pages": pages.get("closed_pages", 24 - A_BIT)}
         jobs = [
             f"-\t{exit_code}\tcom.nedsnodes.nn-mac-programs-update",
             f"-\t{drift_check_exit_code}\tcom.nedsnodes.nn-instructions-drift-check",
@@ -185,6 +187,7 @@ class NedBox:
             self.mac / "mac-status.txt",
             f"time: {self.ago_in_local_time(hours)} {self.ago(hours).astimezone():%Z}",
             "nn_head: abc",
+            *[f"fetched {name}: {self.ago_in_local_time(age)} {self.ago(age).astimezone():%Z}" for name, age in fetched.items() if age is not None],
             "launchd:",
             *jobs,
             "settings_sha256: abc",
@@ -464,12 +467,15 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "no search for signs": (lambda box: box.late_signs(None), "signs"),
     "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
     "no snapshot": (lambda box: shutil.rmtree(box.timeshift), "imeshift"),
-    "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
     "no fetch": (lambda box: (box.mac / "logs/ned-box-records-fetch.log").unlink(), "ned-box-records-fetch.log"),
     "no cloud copy": (lambda box: (box.mac / "logs/records-cloud-copy.log").unlink(), "The Mac's last good cloud copy (records-cloud-copy.log)"),
     "no btrbk log": (lambda box: box.btrbk.unlink(), "btrbk"),
     "an old snapshot": (lambda box: (shutil.rmtree(box.timeshift), box.snapshot(12 + A_BIT)), "imeshift"),
     "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
+    "an old fetch of the pages": (lambda box: box.mac_status(1, pages=24 + A_BIT), "NN-pages"),
+    "an old fetch of the closed pages": (lambda box: box.mac_status(1, closed_pages=24 + A_BIT), "NN-closed-pages"),
+    "no fetch of the pages": (lambda box: box.mac_status(1, pages=None), "NN-pages"),
+    "no fetch of the closed pages": (lambda box: box.mac_status(1, closed_pages=None), "NN-closed-pages"),
     "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
     "an old fetch": (lambda box: box.fetch(24 + A_BIT), "ned-box-records-fetch.log"),
     "an old cloud copy": (lambda box: box.cloud_copy(24 + A_BIT), "The Mac's last good cloud copy (records-cloud-copy.log)"),
@@ -509,6 +515,7 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "systemctl can't show a timer": (lambda box: (box.timers.update({"nn-sweep.timer": None}), box.failures.update({"show": (1, "")})), "timer"),
     "no git": (lambda box: box.failures.update({"git": FileNotFoundError("git")}), "worktree"),
     "git worktree prune fails": (lambda box: box.failures.update({"prune": (1, "")}), "worktree"),
+    "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
     "a Mac status without a time": (lambda box: box.write(box.mac / "mac-status.txt", "nothing"), "mac-status.txt"),
     "a test log that isn't JSON": (lambda box: box.write(box.all_tests, "{half"), "test"),
     "tests of a commit that isn't in NN": (lambda box: box.tests_run(1, "0" * 40), "test"),

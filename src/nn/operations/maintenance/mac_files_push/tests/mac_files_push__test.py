@@ -46,6 +46,8 @@ GIT_COMMANDS = [
     ["merge", "--quiet", "--ff-only", "origin/main"],
     ["rev-parse", "HEAD"],
 ]
+PAGES_FOLDERS = ("NN-pages", "NN-closed-pages")
+PAGES_GIT_COMMANDS = {"init", "fetch", "rev-list", "checkout"}
 GIT_ENVIRONMENT = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 GIT_ENVIRONMENT |= {f"GIT_{role}_{field}": "t@t" for role in ("AUTHOR", "COMMITTER") for field in ("NAME", "EMAIL")}
 Failure = int | Exception
@@ -74,7 +76,7 @@ class Mac:
         self.box = root / "box"
         self.capsys = capsys
         self.commands: list[list[str]] = []
-        self.failures: dict[str, Failure] = {}  # program, a git command such as "git fetch", or "delete" for an ssh that is given paths
+        self.failures: dict[str, Failure] = {}  # a program, a git command in HOME/NN such as "git fetch", a folder of pages, or "delete" for an ssh with paths
         self.failure_stderr = ""
         self.on_command: Callable[[str], None] = lambda program: None
         self.after_rsync: Callable[[], None] = lambda: None
@@ -82,6 +84,7 @@ class Mac:
         self.keeps_source_modes = False  # as the Mac's own rsync does, which ignores the receiver's umask
         self.rsync_exit: int | None = None  # given in place of rsync's own, after it has copied
         self.real_git = False  # HOME/NN is a real repository. Otherwise there is never anything to update
+        self.fetched_pages: set[str] = set()  # the folders of pages that the last run fetched from ned-box
         self.processes: list[str] = []  # the command lines that ps gives
         self.box_path = os.environ["PATH"]
         self.platform = "darwin"
@@ -129,7 +132,8 @@ class Mac:
         program = Path(command[0]).name
         self.on_command(program)
         paths = options.get("input") or ""
-        special = f"git {command[3]}" if program == "git" else "delete" if program == "ssh" and paths else program
+        folder = Path(command[2]).name if program == "git" else ""
+        special = folder if folder in PAGES_FOLDERS else f"git {command[3]}" if program == "git" else "delete" if program == "ssh" and paths else program
         failure = self.failures.get(special, self.failures.get(program, 0))
         if isinstance(failure, subprocess.TimeoutExpired):
             assert options.get("timeout"), f"{program} hung, and the command gave it no time limit"
@@ -137,6 +141,8 @@ class Mac:
             raise failure
         if failure:
             return subprocess.CompletedProcess(command, failure, "", self.failure_stderr)
+        if folder in PAGES_FOLDERS:
+            return self._fetch_pages(folder, command)
         if program == "git":
             assert command[1:3] == ["-C", str(self.home / "NN")] and command[3:] in GIT_COMMANDS
             if self.real_git:
@@ -158,6 +164,16 @@ class Mac:
             return subprocess.run(shell, check=False, cwd=self.box, env=self._box_environment(), input=paths, capture_output=True, text=as_text, timeout=60)
         assert program == "rsync", f"a program that the contract doesn't name: {command}"
         return self._rsync(command)
+
+    def _fetch_pages(self, folder: str, command: list[str]) -> subprocess.CompletedProcess[str]:
+        """Do nothing, successfully, as when ned-box has nothing new. pages_fetch__test.py has the tests with real git."""
+        assert command[1:3] == ["-C", str(self.home / folder)]
+        [action] = PAGES_GIT_COMMANDS & set(command)
+        if action == "init":
+            (self.home / folder / ".git").mkdir(parents=True, exist_ok=True)
+        if action == "fetch" and f"ned-box:{folder}" in command:
+            self.fetched_pages.add(folder)
+        return subprocess.CompletedProcess(command, 0, "", "")
 
     def _rsync(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         assert command[-1] == "ned-box:.local/state/nn-agents/"
@@ -193,7 +209,7 @@ class Mac:
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
-        self.commands = []
+        self.commands, self.fetched_pages = [], set()
         code = run_mac_files_push_cli(list(argv), paths=MacFilesPushPaths(home=self.home), run=self._run, now=lambda: NOW, platform=lambda: self.platform)
         captured = self.capsys.readouterr()
         self.stderr, self.raw = captured.err, captured.out + captured.err
@@ -725,6 +741,36 @@ def test_status_says_unknown(mac: Mac, program: str, failure: Failure) -> None:
     assert mac.on_box("mac-codex-sessions") == {CHOSEN}
 
 
+def _hours_since_last_fetches(mac: Mac) -> dict[str, int]:
+    """How long ago each folder's last good fetch was, by mac-status.txt. Its times are in the test machine's own zone."""
+    lines = (mac.box / STATE / "mac-state/mac-status.txt").read_text().splitlines()
+    fetched = [line.removeprefix("fetched ").split(": ", 1) for line in lines if line.startswith("fetched ")]
+    times = {folder: datetime.strptime(time.rsplit(" ", 1)[0], "%Y-%m-%d %H:%M:%S").astimezone() for folder, time in fetched}
+    return {folder: round((datetime.now(UTC) - time).total_seconds() / 3600) for folder, time in times.items()}
+
+
+@pytest.mark.parametrize("failure", [128, OSError("missing"), subprocess.TimeoutExpired("git", 60)], ids=["exit 128", "missing", "hangs"])
+@pytest.mark.parametrize(("failing", "other"), [PAGES_FOLDERS, PAGES_FOLDERS[::-1]])
+def test_pages_that_cannot_be_fetched_are_a_warning_and_keep_the_time_of_their_last_good_fetch(mac: Mac, failing: str, other: str, failure: Failure) -> None:
+    mac.quick_copy = True
+    mac.failures[failing] = failure
+    mac.push()
+    assert _hours_since_last_fetches(mac) == {other: 0}  # a folder that was never fetched has no line
+    mac.failures.clear()
+    assert mac.push()["warnings"] == []
+    assert _hours_since_last_fetches(mac) == {failing: 0, other: 0}
+    five_hours_ago = datetime.now(UTC).timestamp() - 5 * 3600
+    for path in [path for folder in PAGES_FOLDERS for path in (mac.home / folder / ".git").iterdir()]:
+        os.utime(path, (five_hours_ago,) * 2)  # the time of the last good fetch is that of a file in there
+    mac.failures[failing] = failure
+    mac.session(CHOSEN)
+    [warning] = mac.push()["warnings"]
+    assert failing in str(warning)
+    assert mac.fetched_pages == {other}
+    assert _hours_since_last_fetches(mac) == {failing: 5, other: 0}
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+
+
 def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:
     target = mac.write("private/target.md", CONTENT + "linked")
     for source in PROGRAM_FILES:
@@ -934,7 +980,7 @@ def test_modes_that_cannot_be_set_after_the_copy(mac: Mac, tmp_path: Path) -> No
 
 
 def _mac_files(mac: Mac) -> dict[str, tuple[str, int, bytes]]:
-    ours = (OUTBOX, f"{STATE}/maintenance_manager")
+    ours = (OUTBOX, f"{STATE}/maintenance_manager", *PAGES_FOLDERS)
     return {name: entry for name, entry in _tree(mac.home).items() if not name.startswith(ours)}
 
 
@@ -1089,7 +1135,8 @@ class Repository:
         return any(all(word in command for word in words) for command in self.mac.commands)
 
     def assert_copied(self) -> None:
-        """The copying was done, and mac-status.txt has the commit that HOME/NN is at now."""
+        """The pages were fetched, the copying was done, and mac-status.txt has the commit that HOME/NN is at now."""
+        assert self.mac.fetched_pages == set(PAGES_FOLDERS)
         assert self.mac.on_box("mac-codex-sessions") == {CHOSEN}
         assert self.head() in (self.mac.box / STATE / "mac-state/mac-status.txt").read_text()
 
@@ -1183,6 +1230,7 @@ def test_nn_is_updated_even_if_the_copying_fails(mac: Mac, repository: Repositor
         mac.failures["ssh"] = 255
     output = mac.fail("--apply")
     assert (output["nn_update"], repository.head(), mac.on_box()) == ("updated", newest, set())
+    assert mac.fetched_pages == set(PAGES_FOLDERS)
     assert not before_choosing or set(output) == {"output_state", "reasons", "nn_update"}
 
 
