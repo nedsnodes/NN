@@ -13,6 +13,8 @@ from nn.pinfo.prose_review.least_useful_lines_cut.page_units import LIST_MARK, N
 REASONS = ("elsewhere", "anyway", "history")
 MIN_QUOTE_WORDS = 4
 _NUMBER = r"(?:\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twice|once|half)\b|\d[\d.,:]*)"
+_LIMIT = r"\b(?:at most|at least|up to|no more than|more than|fewer than|less than|under|over|within|every)"
+_COUNT = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+(?:[.,:]\d+)*)"
 _THING = r"(?:%|(?:percent|words?|lines?|minutes?|hours?|days?|weeks?|months?|seconds?|times|MB|GB|KB|bytes|tokens?|rounds?|runs?|agents?|reviews?)\b)"
 # What an agent couldn't find out by itself if the page no longer said it.
 EXACT_FACTS = (
@@ -23,6 +25,7 @@ EXACT_FACTS = (
     re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
     re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
     re.compile(rf"({_NUMBER}[ -]?(?:[\w-]+ )?{_THING})", re.IGNORECASE),  # an amount with its unit, also with a word between, as in 4 Fable runs
+    re.compile(rf"{_LIMIT} ({_COUNT}[ -][a-z][\w-]*)", re.IGNORECASE),  # any number behind such words, with the word after it
     re.compile(r"(\$\d[\d.,]*\w*)"),  # an amount of money
 )
 
