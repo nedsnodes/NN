@@ -8,7 +8,7 @@ SendMessage texts. Queued messages that the old session never read come last. It
 thinking, subagents, task notifications, skill texts, compaction summaries, launch prompts and other lines that a program typed.
 
 The file holds only the talk between the user and the agent (keep_user_talk), because the messages between agents distract the new session from what
-the user wants, and the old session's handoff note says what is still open with other agents. If it left a note and there is no such
+the user wants; named_agent_last_agent_messages.py writes the beginnings of the newest of those to a file of their own. If the old session left a note and there is no such
 talk, there is no file. If it left no note, there is always a file, with the whole dialog. Of a long dialog, the oldest messages are left out.
 
 It is a helper of named_agent_start, not a command.
