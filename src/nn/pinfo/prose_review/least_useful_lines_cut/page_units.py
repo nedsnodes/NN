@@ -9,8 +9,9 @@ from dataclasses import dataclass
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import HEADING_MARK, INLINE_LINK, TABLE_ROW, find_sentences
 
-LIST_MARK = re.compile(r"[ \t]*(?:(?:[-*+]|\d+\\?[.)])[ \t]+)?")
-NUMBERED_ITEM = re.compile(r"[ \t]*\d+\\?[.)][ \t]")
+NUMBERED_ITEM = re.compile(r"\d+\. (?=.*\S)")
+LIST_MARK = re.compile(rf"(?:- (?=\S)|{NUMBERED_ITEM.pattern})")  # what nn-gdocs read writes in front of a list item
+SHORT_LINK = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 LEAD_LINE = re.compile(r"\W*(?:When to read this|Who does it|Done when)\b", re.IGNORECASE)
 SENSITIVE_WORDS = re.compile(r"secret|token|password|credential|key|private", re.IGNORECASE)
 
@@ -55,14 +56,16 @@ def split_into_units(
     text: str,
     *,
     header: str = "",
-    code_blocks: Sequence[Sequence[int]] = (),
+    code_blocks: Sequence[tuple[int, int]] = (),
+    open_threads: Sequence[tuple[int, int]] = (),
     put_back: Collection[str] = (),
     known: Collection[str] = (),
 ) -> Page:
     """The page in units, each with whether a reader may cut it.
 
-    header: the page's header, as find_header gives it. code_blocks: where Google's own code blocks stand in the text. put_back: old words that were
-    cut from this page before. known: the compare_form of the units that an earlier pass has seen.
+    header: the page's header, as find_header gives it. code_blocks: where Google's own code blocks stand in the text. open_threads: where the words of
+    open comments and suggestions do. put_back: old words that were cut from this page before. known: the compare_form of the units that an earlier
+    pass has seen.
     """
     header_lines = set(header.splitlines())
     put_back_forms = [compare_form(words) for words in put_back]
@@ -78,19 +81,26 @@ def split_into_units(
             or any(start < match.end() and match.start() < stop for start, stop in code_blocks)
         )
         for start, stop in sentences:
-            if start == match.start() and not match["fence"]:
-                start += LIST_MARK.match(block).end()
+            if start == match.start() and (mark := LIST_MARK.match(block)):
+                start += mark.end()
+            start += len(text[start:stop]) - len(text[start:stop].lstrip())
             words = text[start:stop].rstrip()
             form = compare_form(words)
-            may_be_cut = not (is_fixed or SENSITIVE_WORDS.search(words) or form in known or any(form in old for old in put_back_forms))
+            is_discussed = any(first <= start + len(words) and start <= last for first, last in open_threads)
+            may_be_cut = not (is_fixed or is_discussed or SENSITIVE_WORDS.search(words) or form in known or any(form in old for old in put_back_forms))
             units.append(Unit(len(units) + 1, start, start + len(words), line, may_be_cut and bool(form.strip())))
     return Page(title, text, tuple(units))
 
 
 def show_as_in_doc(text: str) -> str:
-    """The text as nn-gdocs finds it in the doc: without the marks that its read writes for headings, list items and links."""
+    """The text without the marks that nn-gdocs read writes for headings, list items and links with an address."""
     text = re.sub(rf"^{LIST_MARK.pattern}", "", HEADING_MARK.sub("", text), flags=re.MULTILINE)
     return INLINE_LINK.sub(r"\1", text)
+
+
+def count_as_in_doc(find: str, text: str) -> int:
+    """How often nn-gdocs finds this in the doc. It takes [[NAME]] for NAME, so a linked and an unlinked copy of a sentence are the same to it."""
+    return SHORT_LINK.sub(r"\1", show_as_in_doc(text)).count(SHORT_LINK.sub(r"\1", find))
 
 
 if __name__ == "__main__":

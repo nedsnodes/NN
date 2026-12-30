@@ -3,8 +3,8 @@
 Agents add to pages and hardly ever delete. So once a page is long and has much that is new, a fresh AI reader names its least useful units, which are
 sentences. Code refuses each cut that would lose an exact fact, or whose quote stands nowhere else on the page, and a second reader has to prove each
 of the others (page_cuts.py). An owner puts a line back by writing it into the page again, and then it is never cut again. FOLDER holds
-passes.jsonl, with a line for each finished look at a page, cut_lines.jsonl, with a line for each cut, and notices_to_send.json, with what the owners
-haven't been told yet. prose_review__contract, section 9, says the rest.
+passes.jsonl, with a line for each finished look at a page, cut_lines.jsonl, with a line for each cut, notices_to_send.json, with what the owners
+haven't been told yet, and failed_pages.json, with when a page last failed. prose_review__contract, section 9, says the rest.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs i
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import find_kept_cases_file
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
+from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, move_into_accepted_text
 from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     Cut,
     build_changes,
@@ -53,6 +54,7 @@ from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     show_with_cuts,
 )
 from nn.pinfo.prose_review.least_useful_lines_cut.page_units import Page, compare_form, split_into_units
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 TOOL_NAME = "least_useful_lines_cut"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -81,8 +83,12 @@ class PageLeftOutError(Exception):
     """This job never cuts the page; the message says why."""
 
 
+class PageChangedError(Exception):
+    """Somebody is changing the page, so it isn't cut this time."""
+
+
 class PageFailedError(Exception):
-    """The page couldn't be cut this time; the message says why."""
+    """A reader or a tool failed; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +125,16 @@ class Outside:
     @property
     def notices_file(self) -> Path:
         return self.home / FOLDER / "notices_to_send.json"
+
+    @property
+    def failed_pages_file(self) -> Path:
+        return self.home / FOLDER / "failed_pages.json"
+
+    def read_failed_pages(self) -> dict[str, str]:
+        """When each page failed that failed in the last 20 hours, by the doc's ID."""
+        file = self.failed_pages_file
+        failed = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+        return {doc_id: at for doc_id, at in failed.items() if self.now() - datetime.fromisoformat(at) < A_DAY}
 
 
 @dataclass
@@ -163,23 +179,37 @@ def find_why_left_out(outside: Outside, doc: Json) -> str | None:
     return None
 
 
+def read_about(outside: Outside, doc: Json) -> Json:
+    """What nn-gdocs read says of the doc, with its text in which the pending suggestions are marked."""
+    return outside.nn_gdocs("read", doc["id"], "--pending_suggestions", "mark")
+
+
+def find_page_header(about: Json, text: str) -> str | None:
+    before_rule = about.get("header_before_first_hr")
+    return find_header(text, None if before_rule is None else accept_suggestions(before_rule))
+
+
 def read_page(run: Run, doc: Json) -> tuple[Page, Json]:
     """The page in units, and what nn-gdocs read says of the doc."""
-    outside = run.outside
     # The revision first: if the doc changes between the two reads, nn-gdocs then refuses the changes, which were made for a newer text.
-    about = outside.nn_gdocs("read", doc["id"], "--pending_suggestions", "apply")
-    text = outside.read_text(doc["id"])
-    header = find_header(text, about.get("header_before_first_hr"))
+    about = read_about(run.outside, doc)
+    text = run.outside.read_text(doc["id"])
+    header = find_page_header(about, text)
     if header is None:
         raise PageLeftOutError("it has no NN header")
-    last_pass = find_last_pass(run, doc)
+    marked_text, suggested_texts = about.get("text") or "", [suggestion["text"] for suggestion in about.get("suggestions") or []]
+    code_blocks = about.get("code_blocks") or []
+    accepted_text, suggested = find_suggestions(marked_text, suggested_texts)
+    if (suggested or code_blocks) and accepted_text.rstrip() != text.rstrip():
+        raise PageChangedError("it changed between two reads")
     page = split_into_units(
         doc["name"],
         text,
         header=header,
-        code_blocks=(about.get("code_blocks") or []) if about.get("text", "").rstrip() == text.rstrip() else [],
+        code_blocks=move_into_accepted_text(code_blocks, marked_text, suggested_texts),
+        open_threads=[*suggested, *find_comments(text, about.get("comments") or [])],
         put_back=[line["cut"] for line in run.cut_lines if is_about(line, doc)],
-        known=list_known_units(last_pass),
+        known=list_known_units(find_last_pass(run, doc)),
     )
     return page, about
 
@@ -207,15 +237,19 @@ def is_due(run: Run, doc: Json) -> bool:
         new_units = [page.words_of(unit) for unit in page.units if compare_form(page.words_of(unit)) not in known]
         if sum(map(count_words, new_units)) < MIN_NEW_WORDS:
             return False
-    about = outside.nn_gdocs("read", doc["id"], "--pending_suggestions", "apply")
-    if find_header(text, about.get("header_before_first_hr")) is None:
-        return False
+    return find_page_header(read_about(outside, doc), text) is not None and is_quiet(outside, doc)
+
+
+def is_quiet(outside: Outside, doc: Json) -> bool:
+    """Whether nobody has changed the doc for an hour. If Google doesn't say when it last changed, it counts as just changed."""
     try:
         activity = outside.nn_gdocs("check_cold_read", doc["id"], "--with_activity")["activity"]
     except NnGdocsError as error:
         if not (error.exit_code == 1 and error.output and "activity" in error.output):  # exit 1 only says that a cold read is due
             raise
         activity = error.output["activity"]
+    if not activity.get("text_changed_at"):
+        return False
     changed_at = [datetime.fromisoformat(time) for name in ("text_changed_at", "user_changed_at") if (time := activity.get(name))]
     return all(outside.now() - time >= QUIET_TIME for time in changed_at)
 
@@ -232,11 +266,12 @@ def find_due_docs(run: Run, docs: Sequence[Json]) -> list[Json]:
     except DocUseCountsError as error:
         run.warnings.append(f"how often agents open each page isn't known: {error}. So the pages come in the order of their titles.")
     due: list[Json] = []
+    failed_before = run.outside.read_failed_pages()
     failed = checked = 0
     for doc in sorted(docs, key=lambda doc: (-uses.get(doc["name"], 0), doc["name"])):
         if len(due) == places:
             break
-        if find_why_left_out(run.outside, doc):
+        if doc["id"] in failed_before or find_why_left_out(run.outside, doc):
             continue
         checked += 1
         try:
@@ -279,40 +314,58 @@ def choose_cuts(run: Run, page: Page) -> tuple[list[Cut], int]:
     return proven, refused + len(proposed) - len(proven)
 
 
-def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], revision_id: str) -> list[tuple[Cut, str]]:
-    """Make the cuts in the doc. Return those that nn-gdocs made, each with applied or suggested."""
+def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json) -> tuple[list[tuple[Cut, str]], str]:
+    """Make the cuts in the doc. Return those that are made, each with applied or suggested, and the page's text after them."""
+    outside = run.outside
     places = find_places(page, cuts)
+    problem = ""
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix=f"nn_{TOOL_NAME}_") as file:
         json.dump(build_changes(page, places), file, ensure_ascii=False)
         file.flush()
         try:
-            result = run.outside.nn_gdocs("doc_change_list_apply", doc["id"], "--changes", file.name, "--expected-revision-id", revision_id)
-        except NnGdocsError as error:
-            if error.exit_code != 1 or not error.output:
-                raise
-            result = error.output
+            result = outside.nn_gdocs("doc_change_list_apply", doc["id"], "--changes", file.name, "--expected-revision-id", about["revision_id"])
+        except NnGdocsError as error:  # exit 1 with an answer: it refused some changes, or all
+            result, problem = (error.output or {}) if error.exit_code == 1 else {}, str(error)
+    if result.get("output_state") == "conflict":
+        raise PageChangedError("it changed while the readers read it")
     changes = result.get("changes") or []
-    if result.get("output_state") == "conflict" or len(changes) != len(places):
-        raise PageFailedError(
-            f"nn-gdocs made no change: {result.get('output_state')}: {'; '.join(result.get('reasons') or []) or 'the doc has changed meanwhile'}"
-        )
+    if len(changes) != len(places):  # no clear answer: the doc itself has to show what was made
+        changes = [{"status": "unverified"}] * len(places)
+    text_now = None
+    try:
+        text_now = outside.read_text(doc["id"])
+    except (NnGdocsError, subprocess.TimeoutExpired) as error:
+        problem = f"{problem} {error}".strip()
+    default_mode = result.get("write_mode") or ("SUGGEST" if "#suggest" in (find_page_header(about, page.text) or "") else "EDIT")
+
+    def is_gone(cut: Cut) -> bool:
+        words = cut.old_words(page)
+        return text_now is not None and count_times(words, text_now) < count_times(words, page.text)
+
     made = [
-        (place, "suggested" if change.get("write_mode", result.get("write_mode")) == "SUGGEST" else "applied")
+        (cut, "suggested" if change.get("write_mode", default_mode) == "SUGGEST" else "applied")
         for place, change in zip(places, changes, strict=True)
-        if change["status"] in ("applied", "unverified")  # unverified: written, but the second look at the doc couldn't confirm it
+        for cut in place.cuts
+        if change["status"] == "applied" or (change["status"] == "unverified" and is_gone(cut))
     ]
-    return [(cut, status) for place, status in made for cut in place.cuts]
+    if not made and not result.get("changes"):
+        raise PageFailedError(f"nn-gdocs made no cut, as far as the doc shows: {problem or result.get('output_state')}")
+    text_after = cut_text(page, [cut for cut, _ in made])
+    # What somebody else wrote meanwhile isn't in it, so that the next pass takes that for new.
+    return made, text_now if text_now is not None and compare_form(text_now) == compare_form(text_after) else text_after
 
 
-def cut_page(run: Run, doc: Json) -> Json:
+def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
     """One pass over a page. Return the page's part of the output."""
     outside = run.outside
+    if not by_hand and not is_quiet(outside, doc):  # it can have waited long for its turn
+        raise PageChangedError("somebody changed it in the last hour")
     page, about = read_page(run, doc)
     owner = find_doc_owner(about)
     cuts, refused = choose_cuts(run, page)
     text_after = cut_text(page, cuts)
     if not run.dry_run:
-        made = apply_cuts(run, doc, page, cuts, about["revision_id"]) if cuts else []
+        made, text_after = apply_cuts(run, doc, page, cuts, about) if cuts else ([], page.text)
         refused += len(cuts) - len(made)
         cuts = [cut for cut, _ in made]
         at = outside.now().isoformat()
@@ -332,10 +385,6 @@ def cut_page(run: Run, doc: Json) -> Json:
             append_json_line(outside.cut_lines_file, line)
         if cuts:
             run.notices.append({"page": page.title, "owner": owner, "words": sum(cut.count_words(page) for cut in cuts), "cuts": len(cuts)})
-        try:
-            text_after = outside.read_text(doc["id"]) if cuts else page.text
-        except NnGdocsError:
-            text_after = cut_text(page, cuts)  # the cuts are made, so this is a pass all the same
         words = {"words_before": count_words(page.text), "words_after": count_words(text_after)}
         append_json_line(outside.passes_file, {"at": at, "page": page.title, "doc_id": doc["id"], **words, "text_after": text_after})
     return {
@@ -391,27 +440,35 @@ def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
     if title is None:
         chosen = find_due_docs(run, docs)
     else:
-        chosen = [doc for doc in docs if doc["name"] == title][:1]
-        why = find_why_left_out(outside, chosen[0]) if chosen else "the NN folder has no Google Doc with this title"
+        chosen = [doc for doc in docs if doc["name"] == title]
+        why = "the NN folder has no Google Doc with this title" if not chosen else find_why_left_out(outside, chosen[0])
+        if len(chosen) > 1:
+            why = f"the NN folder has {len(chosen)} Google Docs with this title"
         if why:
             return {"output_state": "refused", "changed": False, "reasons": [f"{title} isn't cut: {why}."]}
     pages: list[Json] = []
-    failures = []
+    changed, failures = [], []
+    failed_pages = outside.read_failed_pages()
     with ThreadPoolExecutor(PAGES_AT_ONCE) as pool:
-        for doc, future in [(doc, pool.submit(cut_page, run, doc)) for doc in chosen]:
+        for doc, future in [(doc, pool.submit(cut_page, run, doc, by_hand=title is not None)) for doc in chosen]:
             try:
                 pages.append(future.result())
+                failed_pages.pop(doc["id"], None)
             except PageLeftOutError as error:
                 return {"output_state": "refused", "changed": False, "reasons": [f"{doc['name']} isn't cut: {error}."]}
+            except PageChangedError as error:
+                changed.append(f"{doc['name']} had no pass, and stays due: {error}.")
             except Exception as error:  # noqa: BLE001 - one page that fails doesn't stop the others
-                failures.append(f"{doc['name']} had no pass, and stays due: {type(error).__name__}: {error}")
-    reasons = [] if pages else failures
-    run.warnings += failures if pages else []
+                failures.append(f"{doc['name']} had no pass: {type(error).__name__}: {error}. The timer tries it again in 20 hours.")
+                failed_pages[doc["id"]] = outside.now().isoformat()
+    reasons = failures if failures and not pages and not changed else []
+    run.warnings += changed + (failures if not reasons else [])
     if not dry_run:
         try:
-            reasons += send_notices(outside, run.notices)
+            write_file_atomically(outside.failed_pages_file, json.dumps(failed_pages, indent=1) + "\n", 0o600)
+            reasons = reasons + send_notices(outside, run.notices)
         except Exception as error:  # noqa: BLE001 - so that the output still tells what was cut
-            reasons.append(f"the owners couldn't be told of the cuts: {type(error).__name__}: {error}. The next run tries it again.")
+            reasons = [*reasons, f"the owners couldn't be told of the cuts: {type(error).__name__}: {error}. The next run tries it again."]
     has_cut = any(page["cuts"] for page in pages)
     return {
         "output_state": "error" if reasons else "planned" if dry_run else "cut" if has_cut else "nothing_cut",
@@ -444,9 +501,10 @@ def report(outside: Outside, days: int) -> Json:
         put_back = []
         for line in cut_lines:
             if is_about(line, doc):
-                # The same words can stand on the page twice, and only one of them was cut.
+                # A unit can stand on the page twice, and only one of them was cut.
                 after = next((pass_["text_after"] for pass_ in passes if is_about(pass_, doc) and pass_["at"] >= line["at"]), "")
-                if count_times(line["cut"], text) > count_times(line["cut"], after):
+                old = split_into_units(first["page"], line["cut"])
+                if any(count_times(old.words_of(unit), text) > count_times(old.words_of(unit), after) for unit in old.units):
                     put_back.append(line["cut"])
         pages.append({"page": first["page"], "words_before": first["words_before"], "words_now": count_words(text), "put_back": put_back})
     if warnings and not pages:

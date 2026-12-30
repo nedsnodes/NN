@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from nn.pinfo.prose_review.least_useful_lines_cut.page_units import LIST_MARK, NUMBERED_ITEM, Page, Unit, compare_form, show_as_in_doc
+from nn.pinfo.prose_review.least_useful_lines_cut.page_units import LIST_MARK, NUMBERED_ITEM, Page, Unit, compare_form, count_as_in_doc, show_as_in_doc
 
 REASONS = ("elsewhere", "anyway", "history")
 MIN_QUOTE_WORDS = 4
@@ -19,11 +18,10 @@ _THING = r"(?:%|(?:percent|words?|lines?|minutes?|hours?|days?|weeks?|months?|se
 EXACT_FACTS = (
     re.compile(r"\[\[([^\]]+)\]\]"),
     re.compile(r"`([^`]+)`"),
-    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]+)"),  # an option
+    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*)"),  # an option
     re.compile(r"([\w$#~./-]*[A-Za-z]\w*_\w[\w./-]*)"),  # a name with _
     re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
-    re.compile(r"([$#][A-Za-z]\w+|\$\d[\d.,]*)"),  # a tag, a state or a price
-    re.compile(r"(\bexit(?:s| codes?)? \d)", re.IGNORECASE),
+    re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
     re.compile(rf"({_NUMBER}[ -]?{_THING})", re.IGNORECASE),
 )
 
@@ -40,6 +38,7 @@ class Cut:
     now: str
     reason: str
     quote: str
+    proof: str | None = None  # the second reader's quote, if its verdict was said
 
     def old_words(self, page: Page) -> str:
         return page.text[self.units[0].start : self.units[-1].stop]
@@ -164,7 +163,7 @@ def _has_quote(quote: str, text_form: str) -> bool:
 
 
 def keep_harmless(page: Page, cuts: Sequence[Cut]) -> list[Cut]:
-    """The cuts that lose no exact fact, no quote that another cut relies on and no whole numbered item, looked at in the page as it is after all of them."""
+    """The cuts that lose no exact fact, no quote that a cut relies on and no whole numbered item, looked at in the page as it is after all of them."""
     kept = list(cuts)
     while kept:
         left = " ".join(cut_text(page, kept).split())
@@ -174,13 +173,15 @@ def keep_harmless(page: Page, cuts: Sequence[Cut]) -> list[Cut]:
         def is_harmful(cut: Cut, left: str = left, left_form: str = left_form, gone: set[int] = gone) -> bool:
             if cut.reason == "elsewhere" and not _has_quote(cut.quote, left_form):
                 return True
+            if cut.proof is not None and not _has_quote(cut.proof, left_form):
+                return True
             if cut.reason != "history" and not all(_stands_in(fact, left) for fact in list_facts(cut.old_words(page))):
                 return True
             line = [unit for unit in page.units if unit.line == cut.units[0].line]
             line_start = page.text.rfind("\n", 0, line[0].start) + 1
             return NUMBERED_ITEM.match(page.text, line_start) is not None and all(unit.number in gone for unit in line)
 
-        # One at a time, the most useful line first: with it back, the others may lose nothing any more.
+        # One at a time, the reader's last one first: with it back, the others may lose nothing any more.
         harmful = next((cut for cut in reversed(kept) if is_harmful(cut)), None)
         if harmful is None:
             break
@@ -202,14 +203,16 @@ def show_with_cuts(page: Page, cuts: Sequence[Cut]) -> str:
 
 def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut]) -> list[Cut]:
     """The cuts that the second reader lets through. One without a verdict stays out."""
-    left_form = compare_form(cut_text(page, cuts))
     verdicts = {item.get("cut"): item for item in _list_cuts_in_answer(answer)}
-
-    def is_proven(number: int) -> bool:
+    proven = []
+    for number, cut in enumerate(cuts, 1):
         item = verdicts.get(number) or {}
-        return item.get("verdict") == "needless" or (item.get("verdict") == "said" and _has_quote(str(item.get("quote") or ""), left_form))
-
-    return [cut for number, cut in enumerate(cuts, 1) if is_proven(number)]
+        if item.get("verdict") == "needless":
+            proven.append(cut)
+        elif item.get("verdict") == "said":
+            proven.append(replace(cut, proof=str(item.get("quote") or "")))
+    # Once more, because a quote or a fact can stand in the new words of a cut that the second reader refused.
+    return keep_harmless(page, proven)
 
 
 # --- The changes of the doc ---
@@ -217,20 +220,15 @@ def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut]) -> list
 
 def build_changes(page: Page, places: Sequence[Place]) -> list[dict[str, Any]]:
     """For each place, a change as nn-gdocs doc_change_list_apply takes it."""
-    whole = show_as_in_doc(page.text)
     changes = []
     for place in places:
         old = page.text[place.start : place.stop]
         find = show_as_in_doc(old) if old.startswith("\n") else show_as_in_doc("." + old)[1:]  # what stands inside a line has no mark
         change: dict[str, Any] = {"op": "replace", "find": find, "text": place.now}
-        if whole.count(find) > 1:
-            change["occurrence"] = show_as_in_doc(page.text[: place.stop]).count(find)
+        if count_as_in_doc(find, page.text) > 1:
+            change["occurrence"] = count_as_in_doc(find, page.text[: place.stop])
         changes.append(change)
     return changes
-
-
-def list_cuts(places: Sequence[Place]) -> list[Cut]:
-    return list(itertools.chain.from_iterable(place.cuts for place in places))
 
 
 if __name__ == "__main__":
