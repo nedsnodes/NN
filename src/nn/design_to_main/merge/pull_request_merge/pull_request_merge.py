@@ -75,6 +75,9 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import CHECK_NAME as NN_GDOCS_CHECK_NAME
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import COMMAND as NN_GDOCS_CHECK_COMMAND
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import changes_nn_gdocs, find_result
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -186,6 +189,37 @@ def run_gh(args: list[str], env: dict[str, str]) -> str:
     return done.stdout
 
 
+def is_by_trusted_author(post: dict) -> bool:
+    """Whether a review or a comment on a PR counts.
+
+    On a public repo anyone can post; only people with access count, and NN's own Apps: the review tool's and each named agent's
+    (nn-NAME[bot]), whose posts GitHub marks NONE. Only an App installed on the repo can post, and only the user installs Apps; a bot's
+    login ends in [bot], which no user account can have. A deleted account's post doesn't count.
+    """
+    user = post["user"]
+    if user is None:
+        return False
+    is_nn_app = user["login"].startswith("nn-") and user["login"].endswith("[bot]") and user.get("type") == "Bot"
+    return is_nn_app or post.get("author_association") in TRUSTED_REVIEWERS
+
+
+def find_nn_gdocs_blockers(repo: str, number: int, head: str, env: dict[str, str], gh: GhRunner) -> list[str]:
+    """A PR that changes nn-gdocs needs a run of its head on real Google Docs, whose result is a comment on the PR."""
+    if not changes_nn_gdocs(read_all_pages(f"repos/{repo}/pulls/{number}/files", env, gh)):
+        return []
+    comments = [comment for comment in read_all_pages(f"repos/{repo}/issues/{number}/comments", env, gh) if is_by_trusted_author(comment)]
+    result = find_result(comments, head)
+    if result == "success":
+        return []
+    found = "failed" if result else "has no result"
+    advice = "repair what it found, and run it again on the new commit" if result else "run it"
+    return [f"{NN_GDOCS_CHECK_NAME} {found} for the head {head[:7]}: {advice}, from your worktree on ned-box: {NN_GDOCS_CHECK_COMMAND} {number}"]
+
+
+def read_all_pages(path: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
+    return [entry for page in json.loads(gh(["api", "--paginate", "--slurp", path], env)) for entry in page]
+
+
 def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True) -> list[str]:
     """Return why a PR can't merge yet; an empty list means it's ready."""
     blockers: list[str] = []
@@ -220,18 +254,8 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
 
     latest: dict[str, dict] = {}
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        # On a public repo anyone can leave a review; only people with access count, and NN's own Apps: the review
-        # tool's and each named agent's (nn-NAME[bot]), whose reviews GitHub marks NONE. Only an App installed on the
-        # repo can review, and only the user installs Apps; a bot's login ends in [bot], which no user account can have.
-        user = review["user"]
-        if user is None:
-            continue  # A deleted account's review neither approves nor blocks.
-        login = user["login"]
-        is_nn_app = login.startswith("nn-") and login.endswith("[bot]") and user.get("type") == "Bot"
-        if not is_nn_app and review.get("author_association") not in TRUSTED_REVIEWERS:
-            continue
-        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[login] = review
+        if is_by_trusted_author(review) and review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[review["user"]["login"]] = review
     for login, review in latest.items():
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
@@ -486,15 +510,15 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     pr_path = f"repos/{repo}/pulls/{number}"
     pr = json.loads(gh(["api", pr_path], env))
     head = pr["head"]["sha"]
-    reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
-    reviews = [r for page in reviews for r in page]
+    reviews = read_all_pages(f"repos/{repo}/pulls/{number}/reviews", env, gh)
     checks = read_check_runs(repo, head, env, gh)
+    nn_gdocs_blockers = find_nn_gdocs_blockers(repo, number, head, env, gh)
     current_pr = json.loads(gh(["api", pr_path], env))
     # Not base.sha: GitHub changes it in its own time after each merge into the base, and read_branch_commit checks for that.
     if current_pr["head"]["sha"] != head or current_pr["base"]["ref"] != pr["base"]["ref"]:
         raise GhError(f"PR {number} head or base changed while its state was being read. Run the merge check again.")
     # The second reading: GitHub may have found a conflict in the meantime.
-    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required)
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required) + nn_gdocs_blockers
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
