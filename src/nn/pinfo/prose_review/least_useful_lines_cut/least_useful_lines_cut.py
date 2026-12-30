@@ -42,7 +42,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs i
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import find_kept_cases_file
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
-from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, move_into_accepted_text
+from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, move_code_blocks, move_spans
 from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     Cut,
     build_changes,
@@ -204,16 +204,21 @@ def read_page(run: Run, doc: Json) -> tuple[Page, Json]:
     marked_text, suggested_texts = about.get("text") or "", [suggestion["text"] for suggestion in about.get("suggestions") or []]
     code_blocks = about.get("code_blocks") or []
     accepted_text, suggested = find_suggestions(marked_text, suggested_texts)
-    if (suggested or code_blocks) and accepted_text.rstrip() != text.rstrip():
-        raise PageChangedError("it changed between two reads")
+    code_spans = move_spans(move_code_blocks(code_blocks, marked_text, suggested_texts), accepted_text, text) if code_blocks else []
+    suggested_spans = move_spans(suggested, accepted_text, text) if suggested else []
+    if code_spans is None or suggested_spans is None:
+        raise PageFailedError(
+            "where its suggestions or code blocks stand isn't clear, because two reads gave different lines: somebody may have changed it between them"
+        )
     page = split_into_units(
         doc["name"],
         text,
         header=header,
-        code_blocks=move_into_accepted_text(code_blocks, marked_text, suggested_texts),
-        open_threads=[*suggested, *find_comments(text, about.get("comments") or [])],
+        code_blocks=code_spans,
+        open_threads=[*suggested_spans, *find_comments(text, about.get("comments") or [])],
         put_back=[line["cut"] for line in run.cut_lines if is_about(line, doc)],
         known=list_known_units(find_last_pass(run, doc)),
+        repeated_may_be_cut=not suggested,
     )
     return page, about
 
@@ -356,6 +361,8 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json
         for cut in place.cuts
         if change["status"] == "applied" or (change["status"] == "unverified" and is_gone(cut))
     ]
+    if text_now is None and any(change["status"] == "unverified" for change in changes):
+        raise PageFailedError(f"nn-gdocs may have made cuts that are in no log, because the doc couldn't be read after the write: {problem}")
     if not made and not result.get("changes"):
         raise PageFailedError(f"nn-gdocs made no cut, as far as the doc shows: {problem or result.get('output_state')}")
     text_after = cut_text(page, [cut for cut, _ in made])
@@ -473,14 +480,15 @@ def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
     run.warnings += changed + (failures if not reasons else [])
     if not dry_run:
         try:
-            write_file_atomically(outside.failed_pages_file, json.dumps(failed_pages, indent=1) + "\n", 0o600)
+            if failed_pages != outside.read_failed_pages():
+                write_file_atomically(outside.failed_pages_file, json.dumps(failed_pages, indent=1) + "\n", 0o600)
             reasons = reasons + send_notices(outside, run.notices)
         except Exception as error:  # noqa: BLE001 - so that the output still tells what was cut
             reasons = [*reasons, f"the owners couldn't be told of the cuts: {type(error).__name__}: {error}. The next run tries it again."]
     has_cut = any(page["cuts"] for page in pages)
     return {
         "output_state": "error" if reasons else "planned" if dry_run else "cut" if has_cut else "nothing_cut",
-        "changed": bool(pages) if dry_run else has_cut,
+        "changed": has_cut,
         **({"dry_run": True} if dry_run else {}),
         "reasons": reasons,
         "warnings": run.warnings,

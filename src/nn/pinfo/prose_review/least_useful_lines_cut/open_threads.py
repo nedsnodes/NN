@@ -8,26 +8,58 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
+from nn.pinfo.prose_review.least_useful_lines_cut.page_units import LIST_MARK
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
+_BETWEEN_WORDS = r"(?:\]\([^()\s]*\)|\W)+"  # nn-gdocs read writes the address of a link behind its words
 Span = tuple[int, int]  # start and stop; both are the same where a deletion is suggested
 
 
 def find_suggestions(marked_text: str, suggested_texts: Sequence[str]) -> tuple[str, list[Span]]:
-    """The text with every suggestion accepted, and where it is only suggested. marked_text: as nn-gdocs read gives it with --pending_suggestions mark."""
+    """The text with every suggestion accepted, and where something is suggested. marked_text: as nn-gdocs read gives it with --pending_suggestions mark."""
     text, spans = "", []
     for part in split_at_suggestions(marked_text, suggested_texts):
-        if part.is_suggested:
+        if part.is_suggested or part.has_suggested_link:
             spans.append((len(text), len(text) + len(part.text)))
         text += part.text
     return text, spans
 
 
-def move_into_accepted_text(spans: Sequence[Sequence[int]], marked_text: str, suggested_texts: Sequence[str]) -> list[Span]:
-    """Places in marked_text as places in the text with every suggestion accepted."""
+def move_code_blocks(blocks: Sequence[Sequence[int]], marked_text: str, suggested_texts: Sequence[str]) -> list[Span]:
+    """Places in marked_text as places in the text that find_suggestions gives."""
     return [
-        (len(accept_suggestions(marked_text[:start], suggested_texts)), len(accept_suggestions(marked_text[:stop], suggested_texts))) for start, stop in spans
+        (len(accept_suggestions(marked_text[:start], suggested_texts)), len(accept_suggestions(marked_text[:stop], suggested_texts))) for start, stop in blocks
     ]
+
+
+def move_spans(spans: Sequence[Span], text: str, page_text: str) -> list[Span] | None:
+    """Places in text as places in page_text, or None if the two don't have the same lines.
+
+    They are the same text, once made here from the marked one and once by nn-gdocs. Where a whole line is suggested to go, only this one still has an
+    empty line, and the numbers of a list can differ.
+    """
+    lines, page_lines = _list_lines(text), _list_lines(page_text)
+    if [line for _, line in lines] != [line for _, line in page_lines]:
+        return None
+    moved = []
+    for (line_start, line), (page_line_start, _) in zip(lines, page_lines, strict=True):
+        for start, stop in spans:
+            first, last = max(start, line_start), min(stop, line_start + len(line))
+            if first < last or first == last == start == stop:
+                moved.append((page_line_start + first - line_start, page_line_start + last - line_start))
+    return moved
+
+
+def _list_lines(text: str) -> list[tuple[int, str]]:
+    """Each line that isn't blank, without a list item's mark, and where it starts."""
+    lines, start = [], 0
+    for line in text.split("\n"):
+        mark = LIST_MARK.match(line)
+        words = line[mark.end() :] if mark else line
+        if words.strip():
+            lines.append((start + len(line) - len(words), words.rstrip()))
+        start += len(line) + 1
+    return lines
 
 
 def find_comments(text: str, comments: Sequence[dict[str, Any]]) -> list[Span]:
@@ -36,7 +68,7 @@ def find_comments(text: str, comments: Sequence[dict[str, Any]]) -> list[Span]:
     for comment in comments:
         words = re.findall(r"\w+", html.unescape(comment.get("plainTextQuote") or ""))  # the first and the last can be a part of a word
         if words:
-            spans += [match.span() for match in re.finditer(r"\W+".join(map(re.escape, words)), text)]
+            spans += [match.span() for match in re.finditer(_BETWEEN_WORDS.join(map(re.escape, words)), text)]
     return spans
 
 

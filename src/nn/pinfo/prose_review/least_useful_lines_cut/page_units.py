@@ -60,12 +60,14 @@ def split_into_units(
     open_threads: Sequence[tuple[int, int]] = (),
     put_back: Collection[str] = (),
     known: Collection[str] = (),
+    repeated_may_be_cut: bool = True,
 ) -> Page:
     """The page in units, each with whether a reader may cut it.
 
     header: the page's header, as find_header gives it. code_blocks: where Google's own code blocks stand in the text. open_threads: where the words of
     open comments and suggestions do. put_back: old words that were cut from this page before. known: the compare_form of the units that an earlier
-    pass has seen.
+    pass has seen. repeated_may_be_cut: False if the doc has open suggestions, because nn-gdocs then counts the copies of a sentence in another text
+    than this one, and could cut the wrong copy.
     """
     header_lines = set(header.splitlines())
     put_back_forms = [compare_form(words) for words in put_back]
@@ -88,6 +90,7 @@ def split_into_units(
             form = compare_form(words)
             is_discussed = any(first <= start + len(words) and start <= last for first, last in open_threads)
             may_be_cut = not (is_fixed or is_discussed or SENSITIVE_WORDS.search(words) or form in known or any(form in old for old in put_back_forms))
+            may_be_cut = may_be_cut and (repeated_may_be_cut or count_as_in_doc(show_as_in_doc("." + words)[1:], text) == 1)
             units.append(Unit(len(units) + 1, start, start + len(words), line, may_be_cut and bool(form.strip())))
     return Page(title, text, tuple(units))
 

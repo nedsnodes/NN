@@ -75,11 +75,13 @@ def read_cuts(answer: dict[str, Any], page: Page) -> tuple[list[Cut], int]:
     refused = 0
     used: set[str] = set()
     for item in _list_cuts_in_answer(answer):
-        ids, joined, quote = item.get("ids"), item.get("joined") or "", item.get("quote") or ""
+        ids, joined, quote = item.get("ids"), "" if item.get("joined") is None else item["joined"], item.get("quote") or ""
         if not isinstance(ids, list) or not ids or not all(isinstance(id_, str) for id_ in ids) or not isinstance(joined, str) or not isinstance(quote, str):
             raise UnusableAnswerError("one of its cuts has no list of ids, or a joined or a quote that is no text")
         units = sorted((by_id[id_] for id_ in dict.fromkeys(ids) if id_ in by_id), key=lambda unit: unit.number)
-        joined = LIST_MARK.sub("", " ".join(joined.split()), count=1)
+        joined = " ".join(joined.split())
+        if mark := LIST_MARK.match(joined):
+            joined = joined[mark.end() :]
         groups = _group_neighbors(units)
         if (
             len(units) != len(set(ids))
@@ -155,7 +157,8 @@ def list_facts(text: str) -> set[str]:
 
 
 def _stands_in(fact: str, text: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(fact)}(?!\w)", text, re.IGNORECASE) is not None
+    """Whether the text has the whole fact, not only as a part of a longer name, number or path."""
+    return re.search(rf"(?<![\w/~])(?<!\w[.-]){re.escape(fact)}(?![\w/]|[.-]\w)", text, re.IGNORECASE) is not None
 
 
 def _has_quote(quote: str, text_form: str) -> bool:
@@ -163,14 +166,18 @@ def _has_quote(quote: str, text_form: str) -> bool:
 
 
 def keep_harmless(page: Page, cuts: Sequence[Cut]) -> list[Cut]:
-    """The cuts that lose no exact fact, no quote that a cut relies on and no whole numbered item, looked at in the page as it is after all of them."""
+    """The cuts that lose no exact fact, no quote that a cut relies on and no whole numbered item, looked at in the page as it is after all of them.
+
+    What a cut relies on has to stand outside all cuts or in its own new words: those of another cut may never get into the doc.
+    """
     kept = list(cuts)
     while kept:
-        left = " ".join(cut_text(page, kept).split())
-        left_form = compare_form(left)
+        stays = " ".join(cut_text(page, [replace(cut, now="") for cut in kept]).split())
         gone = {unit.number for cut in kept if not cut.now for unit in cut.units}
 
-        def is_harmful(cut: Cut, left: str = left, left_form: str = left_form, gone: set[int] = gone) -> bool:
+        def is_harmful(cut: Cut, stays: str = stays, gone: set[int] = gone) -> bool:
+            left = f"{stays}\n{cut.now}"
+            left_form = compare_form(left)
             if cut.reason == "elsewhere" and not _has_quote(cut.quote, left_form):
                 return True
             if cut.proof is not None and not _has_quote(cut.proof, left_form):
@@ -202,16 +209,13 @@ def show_with_cuts(page: Page, cuts: Sequence[Cut]) -> str:
 
 
 def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut]) -> list[Cut]:
-    """The cuts that the second reader lets through. One without a verdict stays out."""
-    verdicts = {item.get("cut"): item for item in _list_cuts_in_answer(answer)}
+    """The cuts that the second reader lets through. One without a verdict stays out, and so does one with a verdict against it beside another."""
+    items = [item for item in _list_cuts_in_answer(answer) if type(item.get("cut")) is int]  # True is no number of a cut
     proven = []
     for number, cut in enumerate(cuts, 1):
-        item = verdicts.get(number) or {}
-        if item.get("verdict") == "needless":
-            proven.append(cut)
-        elif item.get("verdict") == "said":
-            proven.append(replace(cut, proof=str(item.get("quote") or "")))
-    # Once more, because a quote or a fact can stand in the new words of a cut that the second reader refused.
+        verdicts = {item.get("verdict"): item for item in items if item["cut"] == number}
+        if verdicts and verdicts.keys() <= {"said", "needless"}:
+            proven.append(replace(cut, proof=str(verdicts["said"].get("quote") or "")) if "said" in verdicts else cut)
     return keep_harmless(page, proven)
 
 
