@@ -113,7 +113,7 @@ def fill_agy_home(home: Path, system_prompt: str) -> None:
     agent_file.write_text(_AGENT_FILE_START + system_prompt, encoding="utf-8")
 
 
-@log_mini_agent_run
+@log_mini_agent_run("agy")
 def run_agy_reader(
     setup: MiniAgentSetup,
     pack: MiniAgentContextPack,
