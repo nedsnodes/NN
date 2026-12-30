@@ -13,9 +13,8 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 
 LIMITS = {
-    "trial-manager": 33,
-    "nn-leader": 23,
-    **dict.fromkeys(("trial_coder", "trial_test_coder", "trial_coder_2"), 30),
+    **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2"), 36),
+    "nn-leader": 33,
     **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 50),
 }
 
@@ -102,14 +101,14 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
 
 def test_an_entry_with_several_requests_counts_only_the_last_one(home):
     assert run(home, write_transcript(home, assistant_after_advice(183_355, 184_175))) == ""
-    assert run(home, write_transcript(home, assistant_after_advice(329_999, 330_001))) != ""
+    assert run(home, write_transcript(home, assistant_after_advice(359_999, 360_001))) != ""
 
 
 def test_past_threshold_reminds_once_per_session(home):
-    transcript = write_transcript(home, assistant(100_000), assistant(363_572))
+    transcript = write_transcript(home, assistant(100_000), assistant(383_572))
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
     assert reminder["hookEventName"] == "UserPromptSubmit"
-    assert "36% of the 1M window, past the 33%" in reminder["additionalContext"]
+    assert "38% of the 1M window, past the 36%" in reminder["additionalContext"]
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
@@ -141,7 +140,7 @@ def test_falls_back_to_cwd_without_project_dir_variable(home):
     stdin = io.StringIO(json.dumps({"session_id": "s1", "transcript_path": str(transcript), "cwd": str(home / "NN-worktrees" / "trial-manager")}))
     stdout = io.StringIO()
     hook.main(stdin, stdout, {}, home)
-    assert "past the 33%" in stdout.getvalue()
+    assert "past the 36%" in stdout.getvalue()
 
 
 def test_cut_first_line_of_the_tail_is_skipped(home, monkeypatch):
