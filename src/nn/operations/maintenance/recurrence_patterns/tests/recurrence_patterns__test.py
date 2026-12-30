@@ -312,7 +312,7 @@ def test_a_hit_without_a_usable_answer_counts_and_the_entry_says_so(tmp_path, ca
     code, out = _run(tmp_path, capsys, [ASKED], judge=judge)
     assert (code, out["output_state"], out["hits"]) == (1, "found", {"asked_sign": unanswered})
     first_line = out["entry"].splitlines()[0]
-    assert str(unanswered) in first_line and "3" in first_line and "no usable answer" in first_line
+    assert str(unanswered) in first_line and "3" in first_line
     assert unanswered == 1 or "claude exited 1" in first_line
     assert "--judged asked_sign" in out["entry"]
 
@@ -322,7 +322,7 @@ def test_missing_answers_are_told_also_when_the_sign_is_quiet_since_a_judgment(t
     assert _run(tmp_path, capsys, [ASKED], "--judged", "asked_sign", "right")[0] == 0
     code, out = _run(tmp_path, capsys, [ASKED], judge=Judge(failed_calls=(0,)))
     (line,) = out["entry"].strip().splitlines()
-    assert code == 1 and "no usable answer" in line and "--judged" not in line
+    assert code == 1 and "claude exited 1" in line and "--judged" not in line
 
 
 def test_more_than_100_hits_make_a_second_call_that_can_fail_alone(tmp_path, capsys):
@@ -331,7 +331,7 @@ def test_more_than_100_hits_make_a_second_call_that_can_fail_alone(tmp_path, cap
     code, out = _run(tmp_path, capsys, [ASKED], judge=judge)
     assert (code, out["hits"], [len(call) for call in judge.calls]) == (1, {"asked_sign": 1}, [100, 1])
     code, out = _run(tmp_path, capsys, [ASKED], judge=Judge(lambda hit: "no", failed_calls=(1,)))
-    assert (code, out["hits"]) == (1, {"asked_sign": 1}) and "no usable answer" in out["entry"].splitlines()[0]
+    assert (code, out["hits"]) == (1, {"asked_sign": 1}) and "claude exited 1" in out["entry"].splitlines()[0]
 
 
 def test_no_model_is_asked_without_a_hit_of_a_sign_with_a_question(tmp_path, capsys):

@@ -1190,7 +1190,7 @@ def test_the_digest_asks_the_model_about_the_hits_of_a_sign_with_a_question(tmp_
     assert (code, result["sign_hits"], len(judge.calls)) == (hits, {"back_sign": 1} if hits else {}, 1)
     assert read_counts(tmp_path)["back_sign"]["hits"] == hits
     assert ["back_sign" in message[-1] for message in runner.calls] == [True] * hits
-    assert not judge.failed_calls or "no usable answer" in runner.calls[0][-1]
+    assert not judge.failed_calls or "claude exited 1" in runner.calls[0][-1]
 
 
 def _sign_search(paths, capsys, days, *argv, **fakes):
