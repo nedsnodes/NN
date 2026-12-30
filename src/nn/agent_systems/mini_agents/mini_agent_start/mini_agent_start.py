@@ -80,7 +80,8 @@ MINI_AGENT_TMUX_TIMEOUT_S = 30
 # For an agent that runs the command. Not in reasons, which programs pass on beside their own advice, because a program can't judge a reply.
 UNPARSED_ANSWER_ADVICE = (
     "Read result first: if it holds what you need, use it, and don't run the job again. "
-    "Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again."
+    "Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job once more; "
+    "if that gives nothing usable either, report the failure instead of running it again."
 )
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
