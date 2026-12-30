@@ -273,8 +273,9 @@ def review_pull_request_with_mini_agent(
         if dry_run:
             result.output_state = "planned"
             result.changed = True
+            only_if = " if there are any" if job.focus.ends_if_nothing_found else ""
             result.planned_actions = [
-                f"run the code_review mini-agent ({setup.model}) twice on {head_sha[:7]}, to find problems and then to check them with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
+                f"run the code_review mini-agent ({setup.model}) on {head_sha[:7]}, once to find problems and once more to check them{only_if}, with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"append a cost line to {log_path}",
             ]
