@@ -39,7 +39,7 @@ from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_r
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import find_doc_owner
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import find_kept_cases_file
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, move_into_accepted_text
@@ -184,9 +184,15 @@ def read_about(outside: Outside, doc: Json) -> Json:
     return outside.nn_gdocs("read", doc["id"], "--pending_suggestions", "mark")
 
 
-def find_page_header(about: Json, text: str) -> str | None:
+def find_page_header(about: Json, text: str) -> str:
+    """The page's header. PageLeftOutError if the header, or the lack of one, says that this job never cuts the page."""
     before_rule = about.get("header_before_first_hr")
-    return find_header(text, None if before_rule is None else accept_suggestions(before_rule))
+    header = find_header(text, None if before_rule is None else accept_suggestions(before_rule))
+    if header is None:
+        raise PageLeftOutError("it has no NN header")
+    if "archived" in TAG.findall(header):
+        raise PageLeftOutError("its header has the tag #archived")
+    return header
 
 
 def read_page(run: Run, doc: Json) -> tuple[Page, Json]:
@@ -195,8 +201,6 @@ def read_page(run: Run, doc: Json) -> tuple[Page, Json]:
     about = read_about(run.outside, doc)
     text = run.outside.read_text(doc["id"])
     header = find_page_header(about, text)
-    if header is None:
-        raise PageLeftOutError("it has no NN header")
     marked_text, suggested_texts = about.get("text") or "", [suggestion["text"] for suggestion in about.get("suggestions") or []]
     code_blocks = about.get("code_blocks") or []
     accepted_text, suggested = find_suggestions(marked_text, suggested_texts)
@@ -237,7 +241,11 @@ def is_due(run: Run, doc: Json) -> bool:
         new_units = [page.words_of(unit) for unit in page.units if compare_form(page.words_of(unit)) not in known]
         if sum(map(count_words, new_units)) < MIN_NEW_WORDS:
             return False
-    return find_page_header(read_about(outside, doc), text) is not None and is_quiet(outside, doc)
+    try:
+        find_page_header(read_about(outside, doc), text)
+    except PageLeftOutError:
+        return False
+    return is_quiet(outside, doc)
 
 
 def is_quiet(outside: Outside, doc: Json) -> bool:
@@ -336,7 +344,7 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json
         text_now = outside.read_text(doc["id"])
     except (NnGdocsError, subprocess.TimeoutExpired) as error:
         problem = f"{problem} {error}".strip()
-    default_mode = result.get("write_mode") or ("SUGGEST" if "#suggest" in (find_page_header(about, page.text) or "") else "EDIT")
+    default_mode = result.get("write_mode") or ("SUGGEST" if "suggest" in TAG.findall(find_page_header(about, page.text)) else "EDIT")
 
     def is_gone(cut: Cut) -> bool:
         words = cut.old_words(page)
