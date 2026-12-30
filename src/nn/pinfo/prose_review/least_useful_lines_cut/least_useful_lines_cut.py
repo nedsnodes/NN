@@ -30,13 +30,14 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.json_file__common import append_json_line
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
+from nn.common.command_run__common import run_command
+from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import find_doc_owner
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import TAG, find_header
@@ -109,10 +110,7 @@ class Outside:
         """The page's text, as if every pending suggestion were accepted."""
         # Not with run_nn_gdocs, because this prints the text itself and no JSON.
         command = [str(self.home / NN_GDOCS), "--account", ACCOUNT, "read", doc_id, "--format", "text", "--pending_suggestions", "apply"]
-        done = self.runner(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S, check=False)
-        if done.returncode != 0:
-            raise NnGdocsError(f"nn-gdocs exited {done.returncode} for read {doc_id}: {done.stderr.strip()[-300:]}", exit_code=done.returncode)
-        return done.stdout
+        return run_command(command, self.runner, timeout=NN_GDOCS_TIMEOUT_S, error=NnGdocsError).stdout
 
     @property
     def passes_file(self) -> Path:
@@ -148,10 +146,6 @@ class Run:
     warnings: list[str] = field(default_factory=list)
     costs: list[float] = field(default_factory=list)
     notices: list[Json] = field(default_factory=list)
-
-
-def read_json_lines(file: Path) -> list[Json]:
-    return [json.loads(line) for line in file.read_text(encoding="utf-8").split("\n") if line.strip()] if file.exists() else []
 
 
 def is_about(line: Json, doc: Json) -> bool:
@@ -347,7 +341,7 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json
     text_now = None
     try:
         text_now = outside.read_text(doc["id"])
-    except (NnGdocsError, subprocess.TimeoutExpired) as error:
+    except NnGdocsError as error:
         problem = f"{problem} {error}".strip()
     default_mode = result.get("write_mode") or ("SUGGEST" if "suggest" in TAG.findall(find_page_header(about, page.text)) else "EDIT")
 
@@ -450,7 +444,7 @@ def list_docs(outside: Outside) -> list[Json]:
 
 
 def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
-    run = Run(outside, dry_run, read_json_lines(outside.passes_file), read_json_lines(outside.cut_lines_file))
+    run = Run(outside, dry_run, read_JSON_lines(outside.passes_file), read_JSON_lines(outside.cut_lines_file))
     docs = list_docs(outside)
     if title is None:
         chosen = find_due_docs(run, docs)
@@ -504,8 +498,8 @@ def count_times(words: str, text: str) -> int:
 def report(outside: Outside, days: int) -> Json:
     """The words of each page before its first pass in these days and now, and the lines that were put back."""
     since = outside.now() - timedelta(days=days)
-    passes = [line for line in read_json_lines(outside.passes_file) if datetime.fromisoformat(line["at"]) >= since]
-    cut_lines = [line for line in read_json_lines(outside.cut_lines_file) if datetime.fromisoformat(line["at"]) >= since]
+    passes = [line for line in read_JSON_lines(outside.passes_file) if datetime.fromisoformat(line["at"]) >= since]
+    cut_lines = [line for line in read_JSON_lines(outside.cut_lines_file) if datetime.fromisoformat(line["at"]) >= since]
     pages, warnings = [], []
     for doc_id, first in {line["doc_id"]: line for line in reversed(passes)}.items():
         doc = {"id": doc_id, "name": first["page"]}
@@ -572,19 +566,18 @@ def main(
 ) -> int:
     args = build_parser().parse_args(argv)
     outside = Outside(home or Path.home(), repo, now, runner, job_runner, send)
-    try:
+
+    def work() -> Json:
         if args.command == "report":
-            output = report(outside, args.days)
-        elif args.dry_run:
-            output = run_cuts(outside, args.page, dry_run=True)
-        else:
-            with hold_lock(outside.home / FOLDER / "lock") as is_only_run:
-                if not is_only_run:
-                    raise PageFailedError("another run is still going. This one did nothing. Run it again when that one has ended.")
-                output = run_cuts(outside, args.page, dry_run=False)
-    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+            return report(outside, args.days)
+        if args.dry_run:
+            return run_cuts(outside, args.page, dry_run=True)
+        with hold_lock(outside.home / FOLDER / "lock") as is_only_run:
+            if not is_only_run:
+                raise PageFailedError("another run is still going. This one did nothing. Run it again when that one has ended.")
+            return run_cuts(outside, args.page, dry_run=False)
+
+    return run_and_print_tool_output(TOOL_NAME, work, EXIT_CODES)
 
 
 if __name__ == "__main__":
