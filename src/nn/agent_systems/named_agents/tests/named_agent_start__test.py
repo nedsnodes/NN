@@ -1870,6 +1870,12 @@ def types(text):
     return {"type": "user", "message": {"role": "user", "content": text}, "origin": {"kind": "human"}}
 
 
+def desktop_app_puts_in(text):
+    """A text that the desktop app put into the session, although the record looks like one of the user's."""
+    marks = {"turnOrigin": {"kind": "host_synthetic"}, "promptSource": "sdk", "hostSaysNotTyped": True}
+    return {"type": "user", "message": {"role": "user", "content": text}, **marks}
+
+
 def is_never_read(text):
     """A message that Claude Code queued and never passed on to the session."""
     return {"type": "queue-operation", "operation": "enqueue", "content": text}
@@ -1962,7 +1968,9 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
         A_REMARK, writes("GONE Noted."), A_REPORT, writes("KEPT 3 Shall I merge it?"), hears("GONE"), writes("KEPT 4 The tests pass."),
     ],
     "nothing typed, and another agent's message never read": [hears("GONE"), writes("GONE"), is_never_read(of_agent("KEPT 1 Please review."))],
+    "a text of the desktop app before the user's": [desktop_app_puts_in("GONE"), writes("KEPT 1 Noted."), types("KEPT 2 Go."), writes("KEPT 3 Done.")],
     "nothing typed": [hears("GONE"), writes("GONE")],
+    "only a text of the desktop app": [desktop_app_puts_in("GONE"), writes("GONE")],
     "only /login typed": [A_LOGIN, hears("GONE"), writes("GONE")],
 }  # fmt: skip
 
@@ -3501,6 +3509,29 @@ def read_last_messages(box):
         elif messages and ".jsonl" not in line:
             messages[-1][-1] += line + "\n"
     return [(*head, text.strip()) for *head, text in messages]
+
+
+def test_without_a_note_the_dialog_holds_each_message_of_another_agent_once_and_no_text_of_the_desktop_app(box, read_dialog):
+    senders = {"WAITED ONE": "other_manager", "WAITED TWO": "third_manager", "AT WORK ONE": "third_manager", "AT WORK TWO": "other_manager"}
+    texts = {f"{start}\n\nwith a second paragraph of {start.lower()}": sender for start, sender in senders.items()}
+    box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager", "third_manager")})
+    waited, at_work = (list(texts.items())[part] for part in (slice(2), slice(2, 4)))
+    for text, sender in waited:
+        keep(box, sender, NAME, text, NOON)
+    results = [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "It ran."}]
+    reminders = [
+        {"type": "text", "text": f'<system-reminder id="1">\n{hears(text, sender)["message"]["content"]}\n</system-reminder id="1">'}
+        for text, sender in at_work
+    ]
+    sent_to_the_model = {"type": "api-request-blob", "hash": "f0", "message": {"role": "user", "content": results + reminders}}  # Claude Code's own copy
+    dialog = read_dialog(
+        types("Go."), hears_what_waited(box), works("I begin."), *(record for text, sender in at_work for record in is_heard_at_work(text, sender)),
+        sent_to_the_model, writes("Done."), desktop_app_puts_in("NOT TYPED"), writes("Noted."),
+    )  # fmt: skip
+    assert "NOT TYPED" not in dialog and "Noted." in dialog
+    for text, sender in texts.items():
+        assert dialog.count(text) == 1 and dialog.count(text.split("\n")[0]) == 1, dialog
+        assert re.search(rf"\bMESSAGE FROM {sender}\b", dialog[: dialog.index(text)].rstrip().splitlines()[-1]), dialog
 
 
 def shows(moment):

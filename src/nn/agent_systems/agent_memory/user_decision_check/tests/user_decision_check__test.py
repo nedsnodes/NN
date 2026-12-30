@@ -45,6 +45,13 @@ def types(text, at, **fields):
     return {**record, **fields}
 
 
+def desktop_app_puts_in(text, at, **marks):
+    """A text that the desktop app put into the session. Only the marks tell it from what a user typed."""
+    record = {**types(text, at), "promptSource": "sdk", **marks}
+    del record["origin"]
+    return record
+
+
 def queues(text, at):
     """What the user typed and the session never read."""
     return {"type": "queue-operation", "operation": "enqueue", "timestamp": stamp(at), "content": text}
@@ -397,7 +404,14 @@ def peer_message(text):
 
 REPORT = '<agent-message from="a23f83e57847a7d42">\nNOT TYPED\n</agent-message>'
 SUBAGENT = {"kind": "peer", "from": "a23f83e57847a7d42", "senderTaskId": "a23f83e57847a7d42", "name": "Explore"}
+NOT_TYPED_MARK, HOST_ORIGIN = {"hostSaysNotTyped": True}, {"turnOrigin": {"kind": "host_synthetic"}}
+OF_DESKTOP_APP = {
+    "a text of the desktop app": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK, **HOST_ORIGIN),
+    "a text of the desktop app, with only hostSaysNotTyped": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK),
+    "a text of the desktop app, with only its turnOrigin": desktop_app_puts_in("NOT TYPED", OLD, **HOST_ORIGIN),
+}
 NOT_TYPED = {
+    **OF_DESKTOP_APP,
     "a subagent's report": types("<task-notification>\nNOT TYPED\n</task-notification>", OLD, origin={"kind": "task-notification"}),
     "a subagent's report as another agent's message": types(f"Another Claude session sent a message:\n{REPORT}", OLD, origin=SUBAGENT, isMeta=True),
     "an interruption": types([{"type": "text", "text": "[Request interrupted by user for tool use] NOT TYPED"}], OLD),
@@ -411,6 +425,11 @@ def test_only_what_the_user_typed_counts(world, record):
     world.chat(record, types("I typed this.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
     assert "I typed this." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
+def test_with_only_texts_of_the_desktop_app_there_is_nothing_to_check(world):
+    world.chat(*OF_DESKTOP_APP.values())
+    assert world.check()["output_state"] == "nothing_to_check"
 
 
 @pytest.mark.parametrize("line_above", ["Another Claude session sent a message:\n", ""], ids=["with the line above it", "without it"])
