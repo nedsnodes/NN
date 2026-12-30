@@ -14,6 +14,7 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from nn.agent_systems.named_agents.waiting_messages__common import INTRODUCTION as WAITING_MESSAGES_START
 from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
@@ -46,6 +47,7 @@ _MESSAGE_QUOTER = re.compile(
     r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|transcript_part_read|user_dialog_search|transcript_sweep|recurrence_patterns"
     r"|failed_calls_digest)\b"
 )
+_WAITING_MESSAGES = re.compile(rf"^{re.escape(WAITING_MESSAGES_START)}", re.MULTILINE)
 _HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|-m\s+nn\.test_systems\.|__test\.py\b")
 _GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
 _COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
@@ -184,6 +186,14 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
     return found
 
 
+def cut_waiting_messages(record: Mapping[str, Any], text: str) -> str:
+    """What a hook told the agent, without the messages that send_named_agent_message --can_wait kept for this prompt. They stand last, and only
+    quote, as this job's own notices do."""
+    if (record.get("attachment") or {}).get("hookEvent") != "UserPromptSubmit":
+        return text
+    return _WAITING_MESSAGES.split(text, maxsplit=1)[0]
+
+
 def _list_records_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, dict[str, str]]]:
     """The time of each record that holds results of NN programs or texts from a hook, with these texts by their command, "" for a hook.
 
@@ -206,7 +216,7 @@ def _list_records_that_count(home: Path, now: datetime) -> Iterator[tuple[dateti
                 elif event.kind == EventKind.CALL and event.tool.startswith(_MCP_TOOL_START):
                     commands[event.call_id] = f"{event.tool} {event.text}"
                 elif event.kind == EventKind.HOOK:
-                    texts[""].append(event.text.partition(WAITING_MESSAGES_START)[0])  # they come last, and only quote, as this job's own notices do
+                    texts[""].append(cut_waiting_messages(record, event.text))
                 elif event.kind in (EventKind.RESULT, EventKind.FAILED) and event.call_id in commands:
                     texts[commands[event.call_id]].append(event.text)
             if not is_copy:
