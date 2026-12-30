@@ -214,7 +214,7 @@ class PagesFolderUpdate:
             done.reasons.append(str(error))
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
-        if done.knows_changes:
+        if done.knows_changes and self._state.page_token:  # empty after a question to Google that failed, also in rounds that ask nothing
             self._tell_typing()
         if asks_google:
             self._note_if_behind(done)
