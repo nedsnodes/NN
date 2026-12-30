@@ -52,11 +52,11 @@ def _words_without_links(text: str) -> list[str]:
 
 
 def words_changed_between(old: Sequence[str], new: Sequence[str]) -> WordChange:
-    """The words added and removed between two versions of a text, given as lines."""
+    """The words added and removed between two versions of a text, given as lines, without the addresses of links."""
     total = WordChange()
     for kind, i1, i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if kind != "equal":
-            old_words, new_words = " ".join(old[i1:i2]).split(), " ".join(new[j1:j2]).split()
+            old_words, new_words = _words_without_links("\n".join(old[i1:i2])), _words_without_links("\n".join(new[j1:j2]))
             kept = sum(block.size for block in SequenceMatcher(None, old_words, new_words, autojunk=False).get_matching_blocks())
             total = total.plus(WordChange(len(new_words) - kept, len(old_words) - kept))
     return total
