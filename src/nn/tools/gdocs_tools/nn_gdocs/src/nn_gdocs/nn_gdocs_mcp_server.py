@@ -25,6 +25,8 @@ from nn_gdocs.google_docs_client import (
     agent_account_matcher,
     find_doc_id_of_title,
     found_by_title,
+    note_found_by_title,
+    read_doc_by_ID_or_title,
 )
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
@@ -96,11 +98,11 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         found_by_title.set({})
         try:
-            if (doc_ref := kwargs.get("doc_id_or_url")) and fn is not gdocs_doc_change_list_apply:  # it finds the docs of its changes itself
+            if (doc_ref := kwargs.get("doc_id_or_url")) and fn not in (gdocs_doc_change_list_apply, gdocs_read):  # they find their docs themselves
                 doc_id, title = find_doc_id_of_title(doc_ref, _client)
                 if title:
                     kwargs["doc_id_or_url"] = doc_id
-                    found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (title, doc_id), strict=True)))
+                    note_found_by_title(title, doc_id)
             result = fn(*args, **kwargs)
             return {**found_by_title.get(), **result}
         except ToolError:
@@ -185,7 +187,7 @@ def gdocs_read(
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
-        result = add_threads_awaiting_agent(client.read_doc(doc_id_or_url, tab_id=tab_id, short_links=not include_links, drive_values=True))
+        result = add_threads_awaiting_agent(read_doc_by_ID_or_title(client, doc_id_or_url, tab_id=tab_id, short_links=not include_links, drive_values=True))
     return trim_doc_read(
         result,
         include_comments=include_comments,

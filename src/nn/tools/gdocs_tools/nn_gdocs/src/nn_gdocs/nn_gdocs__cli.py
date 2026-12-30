@@ -21,7 +21,14 @@ from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_d
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
-from nn_gdocs.google_docs_client import GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher, found_by_title
+from nn_gdocs.google_docs_client import (
+    GoogleDocsClient,
+    add_threads_awaiting_agent,
+    agent_account_matcher,
+    found_by_title,
+    note_found_by_title,
+    read_doc_by_ID_or_title,
+)
 from nn_gdocs.link_doc_names import link_doc_names
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
@@ -46,6 +53,7 @@ from nn_gdocs.print_cli_result__common import (
     _one_line,
     _print_json,
     _replace_titles_by_ids,
+    _say_found_by_title,
     _with_how_to_change,
     _with_output_state,
 )
@@ -137,7 +145,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
         parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
 
-    if args.command != "doc_change_list_apply":  # it finds the docs of its changes itself
+    if args.command not in ("doc_change_list_apply", "read"):  # they find their docs themselves
         _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
@@ -155,8 +163,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             short_links = not (args.link_addresses or args.include_links)
-            result = client.read_doc(
+            result = read_doc_by_ID_or_title(
+                client,
                 args.doc,
+                note_found=_say_found_by_title if _is_plain_text_read(args) else note_found_by_title,
                 tab_id=args.tab,
                 short_links=short_links,
                 drive_values=not args.lines_with and args.format != "text",
