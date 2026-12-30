@@ -1,8 +1,8 @@
 [Unit]
-Description=Once a day, have AI readers read the NN docs that changed and that nobody had read
+Description=Every 4 hours, have AI readers read the NN docs that changed and that nobody had read, if the wait since the last round is over
 
 [Timer]
-OnCalendar=*-*-* 01:00:00 America/Los_Angeles
+OnCalendar=*-*-* 01/4:00:00 America/Los_Angeles
 Persistent=true
 
 [Install]

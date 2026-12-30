@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from nn.common.json_file__common import append_json_line
+from nn.pinfo.prose_review.job_pace__common import JobPace
 from nn.pinfo.prose_review.records_file__common import RecordsFile
 
 FAILURES_BEFORE_SET_ASIDE = 3
@@ -45,12 +46,14 @@ class Finding:
     sent_at: str | None = None
     decision: str | None = None
     decision_reason: str | None = None
+    round_id: str | None = None  # of the run that found it; None if that was before there were rounds
 
 
 @dataclass
 class Records:
     old_pieces: list[str] | None = None  # what was on main at the first real run; None before that
     read_pieces: list[str] = field(default_factory=list)
+    read_versions: dict[str, int] = field(default_factory=dict)  # by read piece, the version of the check that read it, if above 1
     failures: dict[str, int] = field(default_factory=dict)  # by unread piece
     first_seen: dict[str, str] = field(default_factory=dict)  # by unread new piece, the time of the run that first saw it on main
     findings: list[Finding] = field(default_factory=list)
@@ -113,6 +116,17 @@ def record_decision(folder: RecordsFolder, ids: list[str], decision: str, reason
 
     folder.change(save)
     return []
+
+
+def write_round_results(folder: RecordsFolder, now: datetime) -> None:
+    """Write down what the findings and decisions now say of each round. Under the lock, so that a run and record_decision don't write an older result."""
+
+    def write(records: Records) -> None:
+        found = {finding.round_id for finding in records.findings if finding.decision == "accepted"}
+        undecided = {finding.round_id for finding in records.findings if finding.decision is None and (finding.sent_at or finding.notice_failed)}
+        JobPace(folder.folder).write_results(found=found, undecided=undecided, now=now)
+
+    folder.change(write)
 
 
 def count_decisions(folder: RecordsFolder, decisions: tuple[str, ...], days: int, now: datetime) -> dict[str, Any]:

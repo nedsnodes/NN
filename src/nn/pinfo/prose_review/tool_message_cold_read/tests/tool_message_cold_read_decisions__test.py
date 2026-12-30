@@ -20,7 +20,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
 def ids(world):
     """The ids of four findings that a run has sent."""
     world.add(a=4)
-    world.verdicts = dict.fromkeys(texts("a", 4), "misled")
+    world.mislead(*texts("a", 4))
     return [finding["id"] for finding in world.run()["findings"]]
 
 
@@ -70,7 +70,7 @@ def test_the_report_counts_the_findings_and_costs_of_its_days(world, ids, days_l
 def test_a_finding_whose_notice_failed_has_the_time_of_its_decision(world, arrived, decided_days_ago, counted):
     """The notice was tried 35 days before the report, which counts 28 days."""
     world.add(a=1)
-    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    world.mislead(*texts("a", 1))
     if not arrived:
         world.send_failures["tools_manager"] = "no answer in time"
     ran = world.run()
@@ -107,6 +107,7 @@ def test_saved_findings_that_cannot_be_read_are_an_error(world, ids):
         ("read",),
         ("run", "--dry-run-now"),
         ("run", "--program"),
+        ("run", "--if_due", "--program", tool_path("a")),
         ("record_decision", "--decision", "accepted"),
         ("record_decision", "some-id"),
         ("record_decision", "some-id", "--decision", "maybe"),

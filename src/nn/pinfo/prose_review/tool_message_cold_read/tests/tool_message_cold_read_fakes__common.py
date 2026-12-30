@@ -5,6 +5,7 @@ calls every message ok. A test changes only the answers that it is about."""
 
 import copy
 import errno
+import itertools
 import json
 import os
 import re
@@ -14,8 +15,10 @@ import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from nn.common.transcript_read__common import default_roots
 
 TOOL_FOLDER = Path(__file__).resolve().parents[1]  # beside the tool's code, where its setup files are
 LIST, READ, COMPARE = "tool-message-list", "tool-message-read", "tool-message-compare"
@@ -29,6 +32,7 @@ STATES = {
     "decisions_report": {0: "reported", 2: "error"},
 }
 TOOLS_PAGE = "src/nn/tools/tools__AA.md"
+NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 NAMED_CONTEXT_FILES = {
     "AGENTS.md": "# Working in NN\n",
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": "Owner: glossaries\\_manager · Status: #live\n\n---\n\n| Term | Meaning |\n| --- | --- |\n",
@@ -116,6 +120,47 @@ class CommandAnswer(dict):
         self.code = code
 
 
+class Transcripts:
+    """Writes transcripts in the form that transcript_read__common describes, where it looks for them under the temporary home."""
+
+    def __init__(self, home: Path, now: Callable[[], datetime]) -> None:
+        self.now = now
+        self.folders = {root.machine: root.path / f"{root.folder_glob[:-1]}-worktrees-trial".replace("*", "x") for root in default_roots(home)}
+        self.numbers = itertools.count(1)
+
+    def write(self, *records, machine="ned-box", days_ago=1.0, session=None):
+        """Writes records into a transcript, a new one unless it is given a session's name."""
+        when = self.now() - timedelta(days=days_ago)
+        path = self.folders[machine] / f"{session or f'session{next(self.numbers)}'}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            for record in records:
+                file.write(json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "uuid": f"uuid{next(self.numbers)}"} | record) + "\n")
+        os.utime(path, (when.timestamp(), when.timestamp()))
+
+    def result(self, text, command=NN_COMMAND, failed=False, tool=None):
+        """The records of a command and its result, or of a call of another tool than Bash."""
+        call = f"call{next(self.numbers)}"
+        asked = {"type": "tool_use", "id": call, "name": tool or "Bash", "input": {"doc": "DOC-OF-THE-TOOL"} if tool else {"command": command}}
+        got = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
+        return [
+            {"type": "assistant", "message": {"role": "assistant", "content": [asked]}},
+            {"type": "user", "message": {"role": "user", "content": [got]}},
+        ]
+
+    def parallel_results(self, *results):
+        """One record with the calls of several commands, and one with all their results."""
+        calls, answers = zip(*(self.result(text, command) for text, command in results), strict=True)
+        for records in (calls, answers):
+            for record in records[1:]:
+                records[0]["message"]["content"] += record["message"]["content"]
+        return [calls[0], answers[0]]
+
+    def see(self, text, times, **where):
+        for _ in range(times):
+            self.write(*self.result(text), **where)
+
+
 class World:
     def __init__(self, folder: Path, capsys=None) -> None:
         self.capsys = capsys
@@ -123,6 +168,7 @@ class World:
         self.tool_folder = self.home / ".local/state/tool_message_cold_read"
         self.log = self.home / ".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read/runs.jsonl"
         self.now = NOW
+        self.transcripts = Transcripts(self.home, lambda: self.now)
         self.messages: list[tuple[str, ...]] = []  # messages made of these pieces; every other piece is a message of its own
         self.not_for_agents: set[str] = set()
         self.verdicts: dict[str, str] = {}  # by message; ok for every other
@@ -175,6 +221,13 @@ class World:
     def spoil(self, kind: str, program: str, change: Change, number: int | None = None) -> None:
         """Changes the model's answers of this kind to the calls that show pieces of this program, or the one with this number in texts()."""
         self.spoiled.append((kind, f" of {program} " if number is None else f"Message {number} of {program} ", change))
+
+    def mislead(self, *messages: str) -> None:
+        """Makes these messages misled, and lets each come once, because a misled finding is sent only once its message came."""
+        for message in messages:
+            if self.verdicts.get(message) != "misled":
+                self.verdicts[message] = "misled"
+                self.transcripts.see(message, 1)
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir) -> dict:
         given = _read_numbered_lines(brief)
@@ -247,6 +300,11 @@ class World:
         """Runs the command run. Afterwards, calls and notices hold only those of this run."""
         self.calls, self.notices = [], []
         return self.command("run", *options)
+
+    def start(self, *options: str, hours_later: float = 0) -> CommandAnswer:
+        """What the timer does, this many hours later."""
+        self.now += timedelta(hours=hours_later)
+        return self.run("--if_due", *options)
 
     def settle(self) -> None:
         """The first real run, after which every piece that comes to main is new."""

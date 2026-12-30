@@ -8,10 +8,12 @@ OnFailure=nn-job-failure-alert@%N.service
 Type=oneshot
 # Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read --help >/dev/null || exit 2'
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet --help >/dev/null || exit 2'
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run --if_due
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
 # At worst 10 full reads, one at a time, then 10 fast ones, 2 at a time, each of 40 minutes, and then the notices: 10 hours of reads.
-TimeoutStartSec=11h
+# Before that, up to 2 hours of waiting until ned-box is quiet, and up to 30 minutes for the reads of changed paragraphs.
+TimeoutStartSec=13h
 Nice=10
 IOSchedulingClass=idle

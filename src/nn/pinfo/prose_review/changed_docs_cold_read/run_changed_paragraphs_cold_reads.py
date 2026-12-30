@@ -327,7 +327,7 @@ def run_changed_paragraphs_cold_reads(outside: Outside) -> dict[str, Any]:
         output["warnings"].append(
             f"{FAILURES_TO_STOP} reads of changed paragraphs failed in a row, so this run started no more. {len(waiting)} docs wait for the next run."
         )
-    send_notices(outside, output)
+    output["reasons"] += send_notices(outside, output).values()
     report_problems(outside, notes, output)
     output["output_state"] = "error" if output["reasons"] else "findings_sent" if output["sent"] else "nothing_sent"
     return output

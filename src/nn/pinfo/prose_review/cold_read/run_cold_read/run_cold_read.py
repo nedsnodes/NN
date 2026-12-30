@@ -63,8 +63,8 @@ COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pe
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
 whether a new cold read is due. A doc it calls exempt gets no cold_read_snapshot. The cold_read_snapshot names the Claude session that ran
 the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; that hook later replaces the text with
-the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session and
-fingerprint (FULL_READ_FIELDS): a fast read takes them over from the cold_read_snapshot that it replaces. Its field findings holds the
+the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session,
+fingerprint and FULL_READ_CHECK_VERSION (FULL_READ_FIELDS): a fast read takes them over from the cold_read_snapshot that it replaces. Its field findings holds the
 read's findings, so that the next read can mark those that it gives too with "(The last read reported this too.)": the owner
 may have left such a problem as it is on purpose. Nothing is marked if nobody edited the doc between the two reads, because
 their findings are triaged together; then the cold_read_snapshot keeps the findings of both. Only a machine that has
@@ -183,7 +183,8 @@ READERS_AT_ONCE = 10  # only a file of messages has so many
 TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
 LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
-FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id")
+FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id", "full_read_check_version")
+FULL_READ_CHECK_VERSION = 1  # raise it when a full read's readers or prompts change so that they could find more: then changed_docs_cold_read makes all again
 
 Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
@@ -343,9 +344,8 @@ def find_last_full_read(cold_read_snapshot: dict) -> dict:
 
 def build_full_read_fields(cold_read_snapshot: dict, session_id: str | None) -> dict:
     """FULL_READ_FIELDS for the full read by this session that left this cold_read_snapshot."""
-    return dict(
-        zip(FULL_READ_FIELDS, (cold_read_snapshot["text"], cold_read_snapshot["read_at"], cold_read_snapshot.get("fingerprint"), session_id), strict=True)
-    )
+    values = (cold_read_snapshot["text"], cold_read_snapshot["read_at"], cold_read_snapshot.get("fingerprint"), session_id, FULL_READ_CHECK_VERSION)
+    return dict(zip(FULL_READ_FIELDS, values, strict=True))
 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:

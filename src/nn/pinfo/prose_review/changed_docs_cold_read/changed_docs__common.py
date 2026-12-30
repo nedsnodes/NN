@@ -1,4 +1,4 @@
-"""What the daily reads and the reads of changed paragraphs in changed_docs_cold_read share: the records, the docs to look at, and the notices to their owners."""
+"""What the reads of whole docs and the reads of changed paragraphs in changed_docs_cold_read share: the records, the docs to look at, and the notices to their owners."""
 
 from __future__ import annotations
 
@@ -58,6 +58,7 @@ class DocRead:
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
     kind: str = "fast"  # one of READ_KINDS
     is_in_drive: bool = False  # whether a full read needs no record in Drive any more
+    round_id: str | None = None  # of the run that made this read of the whole doc; None if that was before there were rounds
 
     @property
     def team(self) -> str:
@@ -82,6 +83,7 @@ class Records:
     due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
     reads: list[DocRead] = field(default_factory=list)
     failed_full_reads: list[str] = field(default_factory=list)  # when each failed
+    both_defect_hunts_failed_at: str | None = None  # in the last full read in which they did: codex was probably out of credits
     failed_changed_paragraphs_cold_reads: list[str] = field(default_factory=list)
     failing_docs: dict[str, FailingDoc] = field(default_factory=dict)  # by doc, of run_changed_paragraphs_cold_reads alone
 
@@ -231,7 +233,9 @@ def build_notice(reads: Sequence[DocRead]) -> str:
     return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
 
 
-def send_notices(outside: Outside, output: dict[str, Any]) -> None:
+def send_notices(outside: Outside, output: dict[str, Any]) -> dict[str, str]:
+    """Send each owner one notice of the findings that wait, and note it in the output. Return what went wrong, by owner."""
+    problems = {}
     agents = read_nn_agents_config(nn_agents_config_path(outside.home))["agents"]
     by_recipient: dict[str, list[DocRead]] = {}
     for read in outside.read_records().reads:
@@ -240,11 +244,12 @@ def send_notices(outside: Outside, output: dict[str, Any]) -> None:
     for owner, reads in by_recipient.items():
         if problem := outside.send(owner, build_notice(reads)):
             names = ", ".join(read.name for read in reads)
-            output["reasons"].append(f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it.")
+            problems[owner] = f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it."
             continue
         for read in reads:
             output["changed"] |= outside.change_read(read, notice_sent=True)
         output["sent"] += [{"doc": read.name, "owner": owner, "findings": read.sent} for read in reads]
+    return problems
 
 
 if __name__ == "__main__":
