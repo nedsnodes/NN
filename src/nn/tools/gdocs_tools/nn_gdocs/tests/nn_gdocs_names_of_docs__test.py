@@ -99,7 +99,14 @@ COMMANDS = {
     "edit-append": ({"text": f" {NEW}"}, "🎉 Start old end. <tools__contract>, or <NN Glossary>.\n"),
     "edit-replace-all": ({"text": NEW, "expected-revision-id": "rev-1"}, "<tools__contract>, or <NN Glossary>.\n"),
 }
-each_command = pytest.mark.parametrize("name", COMMANDS)
+TOOLS = {
+    "edit-replace": "gdocs_edit_replace",
+    "suggest-insert": "gdocs_suggest_insert",
+    "edit-append": "gdocs_edit_append",
+    "edit-replace-all": "gdocs_overwrite_body_below_rule",
+}
+_WAYS = [*((name, "command") for name in COMMANDS), *((name, "mcp") for name in TOOLS)]
+each_command = pytest.mark.parametrize(("name", "write"), _WAYS, indirect=["write"], ids=[f"{way}-{name}" for name, way in _WAYS])
 
 
 def _argv(options: dict[str, str]) -> list[str]:
@@ -114,8 +121,7 @@ def write(request, google, run_command, run_mcp_tool):
         options = {key: value.replace(NEW, new) for key, value in COMMANDS[name][0].items()}
         if request.param == "command":
             return run_command(name, google.doc_id, *_argv(options)).out
-        tool = "gdocs_overwrite_body_below_rule" if name == "edit-replace-all" else f"gdocs_{name.replace('-', '_')}"
-        return run_mcp_tool(tool, doc_id_or_url=google.doc_id, **{key.replace("-", "_"): value for key, value in options.items()})
+        return run_mcp_tool(TOOLS[name], doc_id_or_url=google.doc_id, **{key.replace("-", "_"): value for key, value in options.items()})
 
     return run
 
@@ -1189,13 +1195,12 @@ def test_a_short_link_is_not_written_without_a_readable_list(google, folder, wri
     assert write(name, SHORT)["output_state"] == "ok" and doc.view() == real(COMMANDS[name][1])
 
 
-def test_create_makes_no_doc_for_a_short_link_without_a_readable_list(google, folder, run_command, run_mcp_tool, tmp_path) -> None:
+def test_create_makes_no_doc_for_a_short_link_without_a_readable_list(google, folder, run_command, tmp_path) -> None:
     google.list_failure = 503
     docs = set(google.docs)
     page = tmp_path / "page.md"
     page.write_text(f"{SHORT}\n")
     assert run_command("create", "--title", "Fresh page", "--from-md", str(page)).state == "error"
-    assert "raised" in run_mcp_tool("gdocs_create", title="Fresh page", markdown=f"{SHORT}\n")
     assert set(google.docs) == docs and google.writes_received == 0
 
 

@@ -23,35 +23,35 @@ MAY_HAVE_LANDED = re.compile(r"\b(may|might|could) have\b", re.IGNORECASE)
 class WritingCommand:
     name: str
     argv: list[str]  # after the doc
-    tool: str
+    tool: str | None  # its MCP tool, if it has one
     tool_arguments: dict[str, Any]
 
 
 def _write(name: str, argv: list[str], tool: str | None = None, **tool_arguments: Any) -> WritingCommand:
-    return WritingCommand(name, argv, tool or "gdocs_" + name.replace("-", "_"), tool_arguments)
+    return WritingCommand(name, argv, tool, tool_arguments)
 
 
 CHANGES = [{"op": "replace", "find": "beta", "text": "NEW"}]
 FINDING_COMMANDS = [
-    _write("edit-replace", ["--find", "beta", "--replace", "NEW"], find="beta", replace="NEW"),
-    _write("edit-insert", ["--after", "beta", "--text", "NEW"], after="beta", text="NEW"),
-    _write("edit-link", ["--text", "beta", "--url", URL], text="beta", url=URL),
-    _write("suggest-replace", ["--find", "beta", "--replace", "NEW"], find="beta", replace="NEW"),
-    _write("suggest-insert", ["--after", "beta", "--text", "NEW"], after="beta", text="NEW"),
-    _write("comment", ["--quote", "beta", "--text", "Why?"], quote="beta", text="Why?"),
+    _write("edit-replace", ["--find", "beta", "--replace", "NEW"], "gdocs_edit_replace", find="beta", replace="NEW"),
+    _write("edit-insert", ["--after", "beta", "--text", "NEW"]),
+    _write("edit-link", ["--text", "beta", "--url", URL]),
+    _write("suggest-replace", ["--find", "beta", "--replace", "NEW"]),
+    _write("suggest-insert", ["--after", "beta", "--text", "NEW"], "gdocs_suggest_insert", after="beta", text="NEW"),
+    _write("comment", ["--quote", "beta", "--text", "Why?"]),
 ]
 WRITING_COMMANDS = [
     *FINDING_COMMANDS,
     _write("format-tables", []),
-    _write("edit-append", ["--text", "NEW"], text="NEW"),
+    _write("edit-append", ["--text", "NEW"], "gdocs_edit_append", text="NEW"),
     _write(
         "edit-replace-all", ["--text", "NEW", "--expected-revision-id", "rev-1"], "gdocs_overwrite_body_below_rule", text="NEW", expected_revision_id="rev-1"
     ),
-    _write("reply", ["--comment-id", "comment.a", "--text", "Done"], comment_id="comment.a", text="Done"),
-    _write("accept-suggestion", ["--suggestion-id", "suggest.a"], suggestion_ids=["suggest.a"]),
-    _write("reject-suggestion", ["--suggestion-id", "suggest.a"], suggestion_id="suggest.a"),
-    _write("delete-suggestion", ["--suggestion-id", "suggest.a"], suggestion_id="suggest.a"),
-    _write("rename", ["--title", "NN Test — new"], title="NN Test — new"),
+    _write("reply", ["--comment-id", "comment.a", "--text", "Done"], "gdocs_reply", comment_id="comment.a", text="Done"),
+    _write("accept-suggestion", ["--suggestion-id", "suggest.a"], "gdocs_accept_suggestion", suggestion_ids=["suggest.a"]),
+    _write("reject-suggestion", ["--suggestion-id", "suggest.a"], "gdocs_reject_suggestion", suggestion_id="suggest.a"),
+    _write("delete-suggestion", ["--suggestion-id", "suggest.a"], "gdocs_delete_suggestion", suggestion_id="suggest.a"),
+    _write("rename", ["--title", "NN Test — new"]),
     _write("trash", []),
 ]
 each_writing_command = pytest.mark.parametrize("command", WRITING_COMMANDS, ids=lambda c: c.name)
@@ -101,11 +101,12 @@ def test_a_write_with_no_clear_answer_says_that_it_may_have_landed(google, run_c
     result = run_command(command.name, google.doc_id, *command.argv)
     assert (result.state, result.exit_code) == ("error", 2), result
     assert MAY_HAVE_LANDED.search(result.reasons) and re.search(r"\bread\b", result.reasons, re.IGNORECASE), result.reasons
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
-    assert MAY_HAVE_LANDED.search(tool_result.get("raised", "")), tool_result
-    assert re.search(r"\bread\b", tool_result["raised"], re.IGNORECASE), tool_result
-    assert _names_the_cause(result.reasons, failure) and _names_the_cause(tool_result["raised"], failure), (result, tool_result)
-    assert google.writes_received == 2 and not google.waits  # one by the command, one by the tool
+    assert _names_the_cause(result.reasons, failure), result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+        assert MAY_HAVE_LANDED.search(tool_result.get("raised", "")), tool_result
+        assert re.search(r"\bread\b", tool_result["raised"], re.IGNORECASE) and _names_the_cause(tool_result["raised"], failure), tool_result
+    assert google.writes_received == (2 if command.tool else 1) and not google.waits  # one by the command, one by the tool
 
 
 @each_writing_command
@@ -125,9 +126,10 @@ def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_lande
     before = doc.snapshot()
     result = run_command(command.name, google.doc_id, *command.argv)
     assert result.exit_code != 0 and not MAY_HAVE_LANDED.search(result.reasons), result
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
-    assert "raised" in tool_result or tool_result["output_state"] != "ok", tool_result
-    assert not MAY_HAVE_LANDED.search(json.dumps(tool_result)), tool_result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+        assert "raised" in tool_result or tool_result["output_state"] != "ok", tool_result
+        assert not MAY_HAVE_LANDED.search(json.dumps(tool_result)), tool_result
     assert doc.snapshot() == before
 
 
@@ -188,26 +190,22 @@ def test_a_doc_change_list_that_google_clearly_refuses_does_not_say_that_it_may_
 
 @pytest.mark.parametrize("from_markdown", [False, True])
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_create_with_no_clear_answer_says_to_look_for_the_title_in_the_folder(google, run_command, run_mcp_tool, tmp_path, failure, from_markdown) -> None:
+def test_create_with_no_clear_answer_says_to_look_for_the_title_in_the_folder(google, run_command, tmp_path, failure, from_markdown) -> None:
     google.write_failure = failure
     page = tmp_path / "page.md"
     page.write_text("# Page\n")
     result = run_command("create", "--title", "Fresh page", *(["--from-md", str(page)] if from_markdown else []))
     assert (result.state, result.exit_code) == ("error", 2), result
-    tool_result = run_mcp_tool("gdocs_create", title="Fresh page", **({"markdown": "# Page\n"} if from_markdown else {}))
-    for words in (result.reasons, tool_result.get("raised", "")):
-        assert MAY_HAVE_LANDED.search(words) and "title" in words.lower() and "folder" in words.lower(), words
-        assert _names_the_cause(words, failure), words
-    assert google.writes_received == 2  # one by the command, one by the tool
+    words = result.reasons
+    assert MAY_HAVE_LANDED.search(words) and "title" in words.lower() and "folder" in words.lower(), words
+    assert _names_the_cause(words, failure) and google.writes_received == 1, words
 
 
 @pytest.mark.parametrize("status", [400, 403])
-def test_create_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, run_mcp_tool, status) -> None:
+def test_create_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, status) -> None:
     google.write_failure = status
     result = run_command("create", "--title", "Fresh page")
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
-    tool_result = run_mcp_tool("gdocs_create", title="Fresh page")
-    assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
 
 
 @pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=_name)
@@ -292,10 +290,14 @@ SOMEONE_ELSES_CHANGES = {
 }
 
 
+TIED_TO_A_VERSION = [*FINDING_COMMANDS, *(c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all"))]
+
+
 @pytest.mark.parametrize(
-    "command", [*FINDING_COMMANDS, *(c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all"))], ids=lambda c: c.name
+    ("command", "through_mcp"),
+    [*((c, False) for c in TIED_TO_A_VERSION), *((c, True) for c in TIED_TO_A_VERSION if c.tool)],
+    ids=[*(c.name for c in TIED_TO_A_VERSION), *(c.tool for c in TIED_TO_A_VERSION if c.tool)],
 )
-@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
 @pytest.mark.parametrize("change", SOMEONE_ELSES_CHANGES.values(), ids=SOMEONE_ELSES_CHANGES)
 def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(google, run_command, run_mcp_tool, doc, command, change, through_mcp) -> None:
     after_their_change = []
@@ -444,7 +446,6 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
         ("gdocs_read", {"doc_id_or_url": google.doc_id}),
         ("gdocs_export_md", {"doc_id_or_url": google.doc_id}),
         ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
-        ("gdocs_create", {"title": "Fresh"}),
     ):
         shown = run_mcp_tool(tool, **arguments)["raised"]
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
@@ -532,15 +533,16 @@ def test_a_new_paragraph_that_is_gone_or_changed_is_unverified(google, run_mcp_t
 COMMANDS_THAT_READ_FIRST = [command for command in WRITING_COMMANDS if command.name not in ("reply", "delete-suggestion")]
 
 
-@pytest.mark.parametrize("command", [_write("read", []), *COMMANDS_THAT_READ_FIRST], ids=lambda c: c.name)
+@pytest.mark.parametrize("command", [_write("read", [], "gdocs_read"), *COMMANDS_THAT_READ_FIRST], ids=lambda c: c.name)
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
 def test_a_read_that_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, command, failure) -> None:
     google.read_failure = failure
     before = doc.snapshot()
     result = run_command(command.name, google.doc_id, *command.argv)
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
-    assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+        assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
     assert google.writes_received == 0 and doc.snapshot() == before
 
 

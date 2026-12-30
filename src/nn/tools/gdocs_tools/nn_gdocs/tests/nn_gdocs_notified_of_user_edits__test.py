@@ -235,12 +235,8 @@ def test_a_change_list_for_two_tabs_notes_the_agent_once(google, run_command, ac
 
 TOOLS = {
     "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
-    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
-    "gdocs_edit_insert": {"after": "beta", "text": "NEW"},
     "gdocs_suggest_insert": {"after": "beta", "text": "NEW"},
     "gdocs_edit_append": {"text": "NEW"},
-    "gdocs_edit_link": {"text": "beta", "url": LINK},
-    "gdocs_comment": {"quote": "beta", "text": "Is it?"},
     "gdocs_reply": {"comment_id": "comment.a", "text": "Is it?"},
     "gdocs_doc_change_list_apply": {"changes": [REPLACE]},
 }

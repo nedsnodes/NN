@@ -22,13 +22,11 @@ def neighbor(google, monkeypatch):
     return doc
 
 
-@pytest.fixture(params=["command", "mcp"])
-def create(request, google, run_command, run_mcp_tool):
-    """Run create as the command or as the MCP tool, and give its result."""
+@pytest.fixture
+def create(google, run_command):
+    """Run create, and give its result."""
 
     def run(**options) -> dict:
-        if request.param == "mcp":
-            return run_mcp_tool("gdocs_create", title="Fresh", **options)
         return run_command("create", "--title", "Fresh", *(part for key, value in options.items() for part in (f"--{key}", value))).out
 
     return run
@@ -53,11 +51,10 @@ def test_a_doc_made_from_markdown_can_go_beside_another(google, neighbor, run_co
     assert result.state == "ok" and google.docs[result.out["document_id"]].drive["parents"] == ["OtherFolder_abcdefghijklmnopqrstuv"], result
 
 
-def test_a_folder_and_a_doc_together_are_wrong_usage(google, neighbor, run_command, run_mcp_tool) -> None:
+def test_a_folder_and_a_doc_together_are_wrong_usage(google, neighbor, run_command) -> None:
     with pytest.raises(SystemExit) as wrong_usage:
         run_command("create", "--title", "Fresh", "--folder", google.nn_folder_id, "--beside", google.doc_id)
     assert wrong_usage.value.code == 2
-    assert "raised" in run_mcp_tool("gdocs_create", title="Fresh", beside=google.doc_id, folder_id_or_url=google.nn_folder_id)
     assert google.writes_received == 0
 
 
@@ -73,7 +70,7 @@ def test_no_doc_is_made_beside_one_that_can_not_be_used(google, neighbor, create
         neighbor.drive |= drive
     docs = len(google.docs)
     out = create(beside=google.doc_id)
-    assert out.get("output_state") == state or (state == "error" and "raised" in out), out
+    assert out["output_state"] == state, out
     assert google.writes_received == 0 and len(google.docs) == docs
 
 
@@ -114,11 +111,10 @@ def test_a_doc_whose_layout_failed_is_in_the_record(google, create) -> None:
     google.after_write = lambda: setattr(google, "write_failure", 403)
     out = create()
     (new,) = google.docs
-    assert ("raised" in out or out["output_state"] == "error") and [line["doc_id"] for line in _lines()] == [new], out
+    assert out["output_state"] == "error" and [line["doc_id"] for line in _lines()] == [new], out
 
 
-@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
-def test_a_new_doc_that_someone_changes_before_its_layout_keeps_the_change_and_gets_no_layout(google, run_command, run_mcp_tool, tmp_path, through_mcp) -> None:
+def test_a_new_doc_that_someone_changes_before_its_layout_keeps_the_change_and_gets_no_layout(google, run_command, tmp_path) -> None:
     markdown = "# Page\n\n- one\n- two\n\n| a | b |\n| --- | --- |\n| c | d |\n"
     after_their_change = []
 
@@ -129,14 +125,11 @@ def test_a_new_doc_that_someone_changes_before_its_layout_keeps_the_change_and_g
             after_their_change.append(new.snapshot())
 
     google.before_write = someone_changes_the_new_doc
-    if through_mcp:
-        words = run_mcp_tool("gdocs_create", title="Fresh", markdown=markdown).get("raised", "")
-    else:
-        page = tmp_path / "page.md"
-        page.write_text(markdown)
-        result = run_command("create", "--title", "Fresh", "--from-md", str(page))
-        assert (result.state, result.exit_code) == ("error", 2), result
-        words = result.reasons
+    page = tmp_path / "page.md"
+    page.write_text(markdown)
+    result = run_command("create", "--title", "Fresh", "--from-md", str(page))
+    assert (result.state, result.exit_code) == ("error", 2), result
+    words = result.reasons
     (new,) = google.docs.values()
     assert after_their_change == [new.snapshot()], words
     assert new.doc_id in words and re.search(r"\b(not|n't|never)\b.*\bcreate\b.*\bagain\b", words, re.IGNORECASE | re.DOTALL), words

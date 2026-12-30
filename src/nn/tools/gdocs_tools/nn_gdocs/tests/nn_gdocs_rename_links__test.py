@@ -266,14 +266,6 @@ def test_without_an_nn_folder_only_the_title_changes(target, page, run_command, 
     assert page.snapshot() == before
 
 
-def test_the_mcp_tool_changes_links_too(target, page, run_mcp_tool) -> None:
-    arguments = {"doc_id_or_url": TARGET, "title": NEW, "expect_title": OLD}
-    assert run_mcp_tool("gdocs_rename", **arguments, dry_run=True)["output_state"] == "would_rename" and target.title == OLD
-    out = run_mcp_tool("gdocs_rename", **arguments)
-    assert out["output_state"] == "renamed" and changed_docs(out) == [(PAGE, "a page", address(PAGE), 1)], out
-    assert f"See [{NEW}]({URL})." in page.view()
-
-
 # rename --changes.
 
 
