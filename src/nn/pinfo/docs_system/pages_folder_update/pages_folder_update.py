@@ -8,6 +8,7 @@ question it compares the whole Drive folder instead, so that nothing missed stay
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -67,8 +68,9 @@ class UpdateState:
     full_look_at: str = ""  # empty: look at the whole folder in the next round
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
+    is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
     behind_since: str = ""  # since when each round had a failure
-    messaged: dict[str, str] = field(default_factory=dict)  # by kind of message
+    told_behind_at: str = ""
 
 
 @dataclass
@@ -132,22 +134,23 @@ class PagesFolderUpdate:
             self._saved_text = text
 
     def run_round(self) -> Round:
-        """Raises OSError or CalledProcessError if the folders can't be written; a failure of Google is in the round's reasons."""
+        """Raises OSError if the folders can't be written; a failure of Google or Git is in the round's reasons."""
         done = Round()
-        for folder in (self._pages_folder, self._closed_folder):
-            if not (folder / ".git").is_dir():
-                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-                self._run_git(["init", "--quiet"], folder)
-            self._undo_changes_by_others(folder, done)
         try:
+            for folder in (self._pages_folder, self._closed_folder):
+                self._prepare_folder(folder, done)
             self._note_changes()
+            self._state.is_writing = True
+            self.save()
+            self._write_pages(done)
+            self._remove_old_files(done)
+            self._commit()
+            self._state.is_writing = False
         except NnGdocsError as error:
             self._state.page_token = self._state.full_look_at = ""  # the token may be what is wrong, and a full look needs none
             done.reasons.append(str(error))
-        else:
-            self._write_pages(done)
-            self._remove_old_files(done)
-            self._commit(done)
+        except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
+            done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
         self._note_if_behind(done)
         self.save()
         return done
@@ -157,19 +160,31 @@ class PagesFolderUpdate:
         kind = find_closed_kind(title)
         return self._closed_folder / kind.subfolder / name if kind else self._pages_folder / name
 
+    def _prepare_folder(self, folder: Path, done: Round) -> None:
+        if not (folder / ".git").is_dir():
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._run_git(["init", "--quiet"], folder)
+            self._run_git(["commit", "--quiet", "--allow-empty", "--message", "Start"], folder)
+            (folder / ".git" / "info" / "exclude").write_text(".*\n", encoding="utf-8")  # such as the .DS_Store of a Mac that has the folder open
+        if self._state.is_writing:
+            self._commit()
+        else:
+            self._undo_changes_by_others(folder, done)
+
     def _undo_changes_by_others(self, folder: Path, done: Round) -> None:
-        """Only this program may write here. Keep what someone changed as a commit of its own, put the page back, and tell docs_manager."""
+        """Only this program may write here. Keep what someone changed as a commit on a branch of its own, put the page back, and tell docs_manager."""
         if not self._run_git(["status", "--porcelain"], folder).strip():
             return
+        # HEAD stays, so if a step fails, the next round finds the change again.
         self._run_git(["add", "--all"], folder)
-        self._run_git(["commit", "--quiet", "--message", "Changed by someone else, and undone in the next commit"], folder)
-        changed = self._run_git(["show", "--name-only", "--no-renames", "--format=", "-z", "HEAD"], folder).split("\0")
-        commit = self._run_git(["rev-parse", "HEAD"], folder).strip()
-        self._run_git(["revert", "--no-edit", "HEAD"], folder)
+        changed = self._run_git(["diff", "--cached", "--name-only", "--no-renames", "-z"], folder).split("\0")
+        tree = self._run_git(["write-tree"], folder).strip()
+        commit = self._run_git(["commit-tree", tree, "-p", "HEAD", "-m", "Changed by someone else, and undone"], folder).strip()
+        self._run_git(["update-ref", f"refs/heads/undone/{commit}", commit], folder)  # so that Git never deletes it
+        self._run_git(["reset", "--quiet", "--hard", "HEAD"], folder)
         paths = [str(folder / name) for name in changed if name]
         done.restored += paths
-        self._message(
-            f"changed {folder}",
+        self._send(
             f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
             f"git -C {folder} show {commit}. Files: {', '.join(paths[:10])}. If the change is wanted, make it in the Google Doc, or ask the agent that made it to.",
         )
@@ -263,9 +278,9 @@ class PagesFolderUpdate:
             path.unlink()
             done.removed.append(path.stem)
 
-    def _commit(self, done: Round) -> None:
+    def _commit(self) -> None:
         for folder in (self._pages_folder, self._closed_folder):
-            if self._run_git(["status", "--porcelain"], folder).strip():
+            if (folder / ".git").is_dir() and self._run_git(["status", "--porcelain"], folder).strip():
                 self._run_git(["add", "--all"], folder)
                 names = self._run_git(["diff", "--cached", "--name-only"], folder).split("\n")
                 stems = [Path(name).stem for name in names if name]
@@ -276,23 +291,23 @@ class PagesFolderUpdate:
             self._state.behind_since = ""
             return
         self._state.behind_since = self._state.behind_since or format_time(self._now())
-        if self._now() - datetime.fromisoformat(self._state.behind_since) >= BEHIND_FOR:
-            self._message(
-                "behind",
+        told_at = self._state.told_behind_at
+        is_told = told_at and self._now() - datetime.fromisoformat(told_at) < TIME_BETWEEN_MESSAGES
+        if self._now() - datetime.fromisoformat(self._state.behind_since) >= BEHIND_FOR and not is_told:
+            was_sent = self._send(
                 f"since {self._state.behind_since}, at least one page in {self._pages_folder} or {self._closed_folder} can be older than its Google Doc. It goes on trying, and "
                 f"catches up by itself. The last errors: {'; '.join(done.reasons[:3])}. If they name the sign-in, run nn-gdocs auth status on ned-box and do what it says.",
             )
+            if was_sent:
+                self._state.told_behind_at = format_time(self._now())
 
-    def _message(self, kind: str, text: str) -> None:
-        last = self._state.messaged.get(kind)
-        if last and self._now() - datetime.fromisoformat(last) < TIME_BETWEEN_MESSAGES:
-            return
+    def _send(self, text: str) -> bool:
         try:
             self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}")
         except RuntimeError as error:
             print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
-        else:
-            self._state.messaged[kind] = format_time(self._now())
+            return False
+        return True
 
 
 def find_closed_kind(title: str) -> ClosedKind | None:
