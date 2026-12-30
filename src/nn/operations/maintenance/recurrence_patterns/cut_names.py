@@ -5,7 +5,7 @@ Whoever cuts something adds an object for each name:
   name      as a caller writes it: --min-col, edit-insert, nn.SUBSYSTEM.TOOL or gdocs_comment
   program   for an option or a command, the program as its own error messages name it: nn-gdocs, or python -m nn.SUBSYSTEM.TOOL.
             For an MCP tool, its server. "" for a module
-  cut       when the pull request was merged (ISO 8601, UTC)
+  cut       when the pull request was merged, or, in that same pull request, when the object is added (ISO 8601, UTC)
   report    the pull request
   owner     the agent who decides whether it comes back
 
