@@ -1,7 +1,7 @@
 """Tests of efficiency__contract section 4. IDs such as B9 are rows of efficiency__test_plan.
 
 The first part replaces the harness with an executor. The second part, "Fake programs", tests the † promises: how
-claude, codex and agy are run. Each of its tests puts a fake program on PATH, built from "What it reads from each
+claude and codex are run. Each of its tests puts a fake program on PATH, built from "What it reads from each
 program" in the contract.
 """
 
@@ -45,9 +45,6 @@ BUILT_IN_MODELS = [
     "sonnet",
     "haiku",
     "fable",
-    "gemini-4-neon",
-    "gemini-4-carbon",
-    "gemini-4-hydrogen",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
 ]
@@ -96,9 +93,8 @@ def benchmark(tmp_path, data, executor, *, reader=None, **kwargs):
     return run_ab_benchmark(
         parse_ab_plan(data, base_dir=tmp_path),
         output_jsonl=tmp_path / "out" / "runs.jsonl",
-        logs_dir=tmp_path / "out" / "logs",
         executor=executor,
-        log_readers=dict.fromkeys(["claude-code", "codex", "agy"], reader),
+        log_readers=dict.fromkeys(["claude-code", "codex"], reader),
         base_dir=tmp_path,
         **kwargs,
     )
@@ -163,7 +159,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"variants": [variant(), variant()]}, "name"),
         ({"variants": [variant(" ")]}, "name"),
         ({"variants": [variant(model="")]}, "model"),
-        ({"variants": [variant(harness="gemini")]}, "harness"),
+        ({"variants": [variant(harness="agy")]}, "harness"),
         ({"variants": [variant(effort=1)]}, "effort"),
         ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
         ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
@@ -236,7 +232,7 @@ def test_missing_prompt_file_is_named(tmp_path):
 def test_missing_prereq_file_stops_before_any_run(tmp_path, log):
     ran = []
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         ran.append(v.name)
         return outcome(log_path=log)
 
@@ -252,7 +248,7 @@ def test_missing_prereq_file_stops_before_any_run(tmp_path, log):
 def order_of(tmp_path, log, data):
     seen = []
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         seen.append((v.name, run_index, t.task_id))
         return outcome(log_path=log)
 
@@ -288,7 +284,7 @@ def test_interleaved_order_shuffles_variants_within_each_task_and_repeats_by_see
 def test_each_record_is_saved_before_the_next_run_and_returned_in_order(tmp_path, log):
     saved_before = []
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         path = tmp_path / "out" / "runs.jsonl"
         saved_before.append(len(saved(tmp_path)) if path.exists() else 0)
         return outcome("error" if run_index == 1 else "ok", log_path=log)
@@ -340,7 +336,7 @@ def test_invalid_value_from_the_callers_function_stops_the_benchmark(tmp_path, l
 
     runs = []
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         runs.append(run_index)
         return outcome(log_path=log, cost_usd=-1 if bad("executor", run_index) else 1)
 
@@ -376,7 +372,7 @@ def test_scorer_replaces_the_rule_and_sees_only_ok_runs(tmp_path, log):
         seen.append((t.task_id, text))
         return RunQuality("mine", 0.5)
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         return outcome(["ok", "error", "timed_out"][run_index - 1], log_path=log)
 
     data = plan_data(tasks=[task(expected_substring="PASS")], runs_per_cell=3)
@@ -411,7 +407,7 @@ def test_log_without_model_or_start_uses_the_plan_and_the_outcome(tmp_path, log)
 # B8: missing and unreadable logs
 
 
-@pytest.mark.parametrize("harness", ["claude-code", "codex", "agy"])
+@pytest.mark.parametrize("harness", ["claude-code", "codex"])
 def test_ok_run_without_a_reading_is_an_error_with_zero_usage(tmp_path, harness):
     (record,) = benchmark(tmp_path, plan_data(variants=[variant(harness=harness)]), lambda *a: outcome())
     assert record.status == "error" and record.error
@@ -529,7 +525,7 @@ def test_prereq_hash_repeats_and_changes_with_content(tmp_path, log):
     second.write_text("two", encoding="utf-8")
     passed = []
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         passed.append(sha)
         return outcome(log_path=log)
 
@@ -551,7 +547,7 @@ def test_prereq_hash_repeats_and_changes_with_content(tmp_path, log):
 def test_inter_call_elapsed_is_the_gap_since_the_same_variant_ended(tmp_path, log):
     now = [100.0]
 
-    def executor(v, t, run_index, logs_dir, sha):
+    def executor(v, t, run_index, sha):
         now[0] += {"A": 5.0, "B": 3.0}[v.name]
         return outcome(log_path=log)
 
@@ -571,7 +567,7 @@ def test_inter_call_elapsed_is_the_gap_since_the_same_variant_ended(tmp_path, lo
 
 def write_plan(tmp_path, **fields):
     path = tmp_path / "plan.json"
-    data = plan_data(variants=[variant(name, cwd=str(tmp_path), harness=h) for name, h in [("A", "claude-code"), ("B", "codex"), ("C", "agy")]])
+    data = plan_data(variants=[variant(name, cwd=str(tmp_path), harness=h) for name, h in [("A", "claude-code"), ("B", "codex")]])
     path.write_text(json.dumps(data | fields), encoding="utf-8")
     return path
 
@@ -580,9 +576,9 @@ def test_missing_programs_make_every_run_an_error_and_the_command_exits_1(tmp_pa
     output = tmp_path / "out" / "runs.jsonl"
     assert run_ab_benchmark_cli(["--plan", str(write_plan(tmp_path)), "--output", str(output)]) == 1
     result = json.loads(capsys.readouterr().out)
-    assert (result["plan"], result["total_runs"], result["ok_runs"]) == ("demo", 3, 0)
+    assert (result["plan"], result["total_runs"], result["ok_runs"]) == ("demo", 2, 0)
     assert result["output"] == str(output)
-    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "error"), ("C", "error")]
+    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "error")]
 
 
 def exits_2_with_a_reason_and_no_stdout(capsys, argv):
@@ -619,15 +615,12 @@ def test_command_exits_2_for_a_relative_cwd_before_any_run(tmp_path, capsys):
     assert not (tmp_path / "runs.jsonl").exists()
 
 
-@pytest.mark.parametrize("blocked", ["output", "output_parent", "logs"])
-def test_command_exits_2_when_output_or_logs_cannot_be_written(tmp_path, capsys, blocked):
+@pytest.mark.parametrize("blocked", ["output", "output_parent"])
+def test_command_exits_2_when_the_output_cannot_be_written(tmp_path, capsys, blocked):
     (tmp_path / "a_file").write_text("", encoding="utf-8")
     (tmp_path / "a_dir").mkdir()
-    output = {"output": tmp_path / "a_dir", "output_parent": tmp_path / "a_file" / "runs.jsonl", "logs": tmp_path / "runs.jsonl"}[blocked]
-    argv = ["--plan", str(write_plan(tmp_path)), "--output", str(output)]
-    if blocked == "logs":
-        argv += ["--logs-dir", str(tmp_path / "a_file")]
-    exits_2_with_a_reason_and_no_stdout(capsys, argv)
+    output = {"output": tmp_path / "a_dir", "output_parent": tmp_path / "a_file" / "runs.jsonl"}[blocked]
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(write_plan(tmp_path)), "--output", str(output)])
 
 
 def test_command_exits_2_for_an_unknown_context_window(tmp_path, capsys):
@@ -668,7 +661,7 @@ number = len(list(folder.glob("call-*")))
 reply = json.loads((folder / "replies").read_text())[number]
 argv = sys.argv[1:]
 now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-stdin = sys.stdin.readline() if {name!r} == "agy" else sys.stdin.read()
+stdin = sys.stdin.read()
 file = argv[argv.index("--system-prompt-file") + 1] if "--system-prompt-file" in argv else None
 call = {{"argv": argv, "stdin": stdin, "cwd": os.getcwd(), "file": file, "file_text": file and pathlib.Path(file).read_text()}}
 (folder / f"call-{{number}}").write_text(json.dumps(call))
@@ -677,21 +670,19 @@ for name, text in reply["logs"].items():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.replace("NOW", now))
 print(reply["stderr"], file=sys.stderr, flush=True)
-for part in reply["stdout"].splitlines() if reply["gap"] else [reply["stdout"]]:
-    print(part, flush=True)
-    time.sleep(reply["gap"])
+print(reply["stdout"], flush=True)
 (folder / "sleeping").touch()
 time.sleep(reply["sleep"])
 sys.exit(reply["exit"])
 """
 TIME_LIMIT = 0.5  # seconds: short, but several times what a fake needs to start and reach its sleep
-MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon"}
+MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol"}
 
 
-def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0):
-    """What the fake does: gap is the seconds after each line, and sleep the seconds before it exits."""
+def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0):
+    """What the fake does: sleep is the seconds before it exits."""
     text = stdout if isinstance(stdout, str) else "\n".join(json.dumps(line) for line in stdout)
-    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}, "sleep": sleep, "gap": gap}
+    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}, "sleep": sleep}
 
 
 @pytest.fixture
@@ -704,7 +695,7 @@ def program(tmp_path, monkeypatch):
         (folder / "replies").write_text(json.dumps(replies), encoding="utf-8")
         path = tmp_path / "bin" / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text(FAKE.format(python=sys.executable, folder=str(folder), name=name), encoding="utf-8")
+        path.write_text(FAKE.format(python=sys.executable, folder=str(folder)), encoding="utf-8")
         path.chmod(0o755)
         monkeypatch.setenv("PATH", str(path.parent))
         return lambda: [json.loads((folder / f"call-{n}").read_text()) for n in range(len(list(folder.glob("call-*"))))]
@@ -723,7 +714,7 @@ def run_variant(tmp_path):
             "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": expected}],
             "variants": [{"name": "A", "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant],
         }
-        return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs", base_dir=tmp_path)
+        return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", base_dir=tmp_path)
 
     return run
 
@@ -826,10 +817,12 @@ def test_missing_cwd_is_an_error_though_the_program_works(program, run_variant, 
     assert record.status == "error" and record.error
 
 
-def test_text_before_the_prompt_puts_files_first(program, run_variant, tmp_path):
+# On codex, system_prompt acts as stateless.
+@pytest.mark.parametrize("harness, name, warm_mode", [("claude-code", "claude", "stateless"), ("codex", "codex", "system_prompt")])
+def test_text_before_the_prompt_puts_files_first(program, run_variant, tmp_path, harness, name, warm_mode):
     (tmp_path / "rules.md").write_text("THE FILE", encoding="utf-8")
-    calls = program("claude", [reply(claude_answer("s1"))])
-    run_variant("claude-code", prereq_files=["rules.md"], prefix_text="THE PREFIX")
+    calls = program(name, [reply()])
+    run_variant(harness, prereq_files=["rules.md"], prefix_text="THE PREFIX", warm_mode=warm_mode)
     stdin = calls()[0]["stdin"]
     assert -1 < stdin.find("THE FILE") < stdin.find("THE PREFIX") < stdin.find("THE PROMPT")
 
@@ -968,160 +961,10 @@ def test_codex_failure_or_missing_log_is_an_error_and_a_failure_keeps_the_number
     assert (failed.turns, failed.context.window) == (1, 475000)
 
 
-# agy
+# Both
 
 
-def agy_answer(**result):
-    usage = {"input_tokens": 100, "cache_read_tokens": 40, "output_tokens": 5}
-    values = {"status": "SUCCESS", "response": "one\ntwo", "duration_seconds": 1.5, "num_turns": 1, "usage": usage} | result
-    return [{"event": "init", "init": {"model": MODELS["agy"]}}, {"event": "result", "result": values}]
-
-
-def test_agy_run_saves_its_stream_as_its_log(program, run_variant, tmp_path):
-    calls = program("agy", [reply(agy_answer())])
-    (record,) = run_variant("agy")
-    assert (record.status, record.cost_usd, record.quality.value) == ("ok", None, 1)
-    assert (record.tokens.input_uncached, record.tokens.cache_read) == (100, 40)
-    assert Path(record.source_log).is_relative_to(tmp_path / "logs")
-    message = json.loads(calls()[0]["stdin"])
-    assert message["event"] == "user" and "THE PROMPT" in message["message"]["content"]
-
-
-@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
-def test_agy_answer_with_a_line_separator_is_whole_and_its_log_is_read(program, run_variant, separator):
-    text = f"one{separator}more"
-    program("agy", [reply(unescaped(agy_answer(response=text)))])
-    (record,) = run_variant("agy", expected=text)
-    assert (record.status, record.quality.value, record.tokens.input_uncached) == ("ok", 1, 100)
-
-
-def test_agy_gets_its_model_and_only_the_mcp_tools_its_mode_allows(program, run_variant):
-    calls = program("agy", [reply(agy_answer()), reply(agy_answer())])
-    run_variant("agy")
-    run_variant("agy", tool_mode="read_only_mcp", allowed_mcp_tools=["docs/read", "docs/list"])
-    argvs = [call["argv"] for call in calls()]
-    for argv in argvs:
-        assert argv[argv.index("--model") + 1] == MODELS["agy"]
-    no_tools, some_tools = (json.loads(argv[argv.index("--settings") + 1])["permissions"] for argv in argvs)
-    assert "mcp(*)" in no_tools["deny"]
-    assert sorted(some_tools["allow"]) == ["mcp(docs/list)", "mcp(docs/read)"]
-
-
-@pytest.mark.parametrize(
-    "gap",
-    [0.2, 0],
-    ids=["result printed alone", "result printed with an earlier line"],
-)
-def test_agy_is_stopped_as_soon_as_it_prints_its_result(program, run_variant, gap):
-    program("agy", [reply(agy_answer(), sleep=25, gap=gap)])
-    started = time.monotonic()
-    (record,) = run_variant("agy")
-    assert time.monotonic() - started < 15
-    assert (record.status, record.quality.value) == ("ok", 1)
-
-
-def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant, tmp_path):
-    program("agy", [reply(agy_answer()[:1], sleep=25)])
-    started = time.monotonic()
-    (record,) = run_variant("agy", timeout_s=TIME_LIMIT)
-    assert TIME_LIMIT <= time.monotonic() - started < 15
-    assert record.status == "timed_out" and record.error
-    assert (tmp_path / "fake-agy" / "sleeping").exists()
-
-
-AGY_LIMIT = 190_000  # bytes of UTF-8
-
-
-@pytest.mark.parametrize("prompt", ["x" * AGY_LIMIT, "é" * (AGY_LIMIT // 2)], ids=["one-byte characters", "two-byte characters"])
-def test_agy_prompt_at_the_limit_is_sent_whole(program, run_variant, prompt):
-    calls = program("agy", [reply(agy_answer())])
-    (record,) = run_variant("agy", prompt=prompt)
-    assert record.status == "ok"
-    assert prompt in json.loads(calls()[0]["stdin"])["message"]["content"]
-
-
-HALF = "x" * (AGY_LIMIT // 2 + 1)
-
-
-@pytest.mark.parametrize(
-    "prompt, file_text, fields",
-    [
-        ("x" * (AGY_LIMIT + 1), None, {}),
-        ("é" * (AGY_LIMIT // 2) + "x", None, {}),
-        (HALF, HALF, {}),
-        (HALF, None, {"prefix_text": HALF}),
-        (HALF, None, {"prefix_text": HALF, "warm_mode": "system_prompt"}),
-    ],
-    ids=["prompt", "two-byte characters", "prereq file", "prefix_text", "system_prompt acts as stateless"],
-)
-def test_agy_prompt_over_the_limit_is_a_plan_error_before_any_run(program, tmp_path, capsys, prompt, file_text, fields):
-    calls = program("agy", [reply(agy_answer())] * 4)
-    if file_text:
-        (tmp_path / "rules.md").write_text(file_text, encoding="utf-8")
-        fields = fields | {"prereq_files": ["rules.md"]}
-    agy = {"harness": "agy", "model": MODELS["agy"], "cwd": str(tmp_path)}
-    # Runs that are within the limit come first, so a check made just before each run would start agy.
-    tasks = [task("small-task"), task("big-task", prompt=prompt)]
-    variants = [variant("wordy-variant", **agy, **fields)]
-    if fields:
-        variants.insert(0, variant("plain-variant", **agy))
-    path = write_plan(tmp_path, tasks=tasks, variants=variants)
-    output = tmp_path / "out" / "runs.jsonl"
-    with pytest.raises(ABPlanError) as raised:
-        run_ab_benchmark(load_ab_plan(path), output_jsonl=output, logs_dir=tmp_path / "logs", base_dir=tmp_path)
-    assert "wordy-variant" in str(raised.value) and "big-task" in str(raised.value)
-    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(path), "--output", str(output)])
-    assert calls() == []
-
-
-def test_prompt_limit_is_only_for_agy(program, run_variant):
-    prompt = "x" * (AGY_LIMIT + 1)
-    calls = program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", 100))])
-    (record,) = run_variant("claude-code", prompt=prompt)
-    assert record.status == "ok" and prompt in calls()[0]["stdin"]
-
-
-def test_prompt_limit_does_not_apply_to_a_callers_own_executor(tmp_path, log):
-    data = plan_data(tasks=[task(prompt="x" * (AGY_LIMIT + 1))], variants=[variant(harness="agy", model=MODELS["agy"])])
-    (record,) = benchmark(tmp_path, data, lambda *args: outcome(log_path=log))
-    assert record.status == "ok"
-
-
-def test_agy_denied_actions_are_an_error_only_without_an_answer(program, run_variant):
-    denied = [{"action": "mcp_read"}, {"action": "shell_run"}]
-    program("agy", [reply(agy_answer(response=" ", denied_actions=denied)), reply(agy_answer(denied_actions=denied))])
-    unanswered, answered = run_variant("agy", runs=2)
-    assert (unanswered.status, answered.status) == ("error", "ok")
-    assert "mcp_read" in unanswered.error and "shell_run" in unanswered.error
-
-
-def test_agy_failure_gives_the_results_error(program, run_variant):
-    program("agy", [reply(agy_answer(status="ERROR", error="bad model"))])
-    (record,) = run_variant("agy")
-    assert record.status == "error" and "bad model" in record.error
-
-
-@pytest.mark.parametrize("answer", [agy_answer(status="ERROR"), agy_answer()[:1]], ids=["failed status", "no result"])
-def test_agy_failure_without_a_reason_gives_the_last_lines_of_stderr(program, run_variant, answer):
-    stderr = "\n".join(f"stderr line {n}" for n in range(1000, 1200))
-    program("agy", [reply(answer, stderr=stderr)])
-    (record,) = run_variant("agy")
-    assert record.status == "error"
-    assert "stderr line 1199" in record.error and "stderr line 1000" not in record.error
-
-
-def test_raw_logs_are_never_overwritten(program, run_variant, tmp_path):
-    program("agy", [reply(agy_answer()), reply(agy_answer(duration_seconds=9.5))])
-    run_variant("agy")
-    before = {path: path.read_bytes() for path in (tmp_path / "logs").rglob("*") if path.is_file()}
-    run_variant("agy")
-    assert before and {path: path.read_bytes() for path in before} == before
-
-
-# All three
-
-
-@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
+@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
 def test_run_over_its_time_limit_is_stopped(program, run_variant, tmp_path, harness, name):
     program(name, [reply(sleep=25)])
     started = time.monotonic()
@@ -1146,22 +989,19 @@ def test_program_that_answers_but_never_exits_is_timed_out_and_the_next_run_star
 
 
 def test_command_exits_1_when_only_some_runs_fail(program, tmp_path, capsys):
-    program("agy", [reply(agy_answer())])  # claude and codex are missing
+    program("codex", [reply(codex_answer("t1"), logs=codex_log("t1"))])  # claude is missing
     output = tmp_path / "out" / "runs.jsonl"
     assert run_ab_benchmark_cli(["--plan", str(write_plan(tmp_path)), "--output", str(output)]) == 1
     result = json.loads(capsys.readouterr().out)
-    assert (result["plan"], result["total_runs"], result["ok_runs"], result["output"]) == ("demo", 3, 1, str(output))
-    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "error"), ("C", "ok")]
+    assert (result["plan"], result["total_runs"], result["ok_runs"], result["output"]) == ("demo", 2, 1, str(output))
+    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "ok")]
 
 
 def test_command_exits_0_when_every_run_is_ok(program, tmp_path, capsys):
-    program("agy", [reply(agy_answer())])
-    plan, output = tmp_path / "plan.json", tmp_path / "out" / "runs.jsonl"
-    task = {"task_id": "t1", "prompt": "hi", "quality_measure": "probe"}
-    variant = {"name": "A", "harness": "agy", "model": MODELS["agy"], "cwd": str(tmp_path)}
-    plan.write_text(json.dumps({"name": "demo", "tasks": [task], "variants": [variant]}), encoding="utf-8")
-    assert run_ab_benchmark_cli(["--plan", str(plan), "--output", str(output)]) == 0
+    program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", 100))])
+    program("codex", [reply(codex_answer("t1"), logs=codex_log("t1"))])
+    output = tmp_path / "out" / "runs.jsonl"
+    assert run_ab_benchmark_cli(["--plan", str(write_plan(tmp_path)), "--output", str(output)]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert (result["plan"], result["total_runs"], result["ok_runs"], result["output"]) == ("demo", 1, 1, str(output))
-    assert len(list(read_run_records(output))) == 1
-    assert any((tmp_path / "out" / "logs").iterdir())
+    assert (result["plan"], result["total_runs"], result["ok_runs"], result["output"]) == ("demo", 2, 2, str(output))
+    assert len(list(read_run_records(output))) == 2

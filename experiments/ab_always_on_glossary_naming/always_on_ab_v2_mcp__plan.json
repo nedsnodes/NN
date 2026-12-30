@@ -4,7 +4,7 @@
   "seed": 0,
   "order": "interleaved",
   "scorer_file": "always_on_ab_v2_score.py",
-  "scorer_sha256": "6b994128cde82cbd63babc2749a4187b694e32e6fcbf52182fdfe5b82165807b",
+  "scorer_sha256": "97a8d4f49deaaf245d2db24c4b0cb69903c8e0c06c0d395468116bf60f91aef6",
   "tasks": [
     {
       "task_id": "naming_conventions",
@@ -71,40 +71,7 @@
         "prereqs/always_on_ab_naming_rules_snapshot.md"
       ],
       "timeout_s": 150
-    },
-    {
-      "name": "agy-A:agents-only",
-      "harness": "agy",
-      "model": "gemini-4-neon-high",
-      "warm_mode": "stateless",
-      "tool_mode": "read_only_mcp",
-      "allowed_mcp_tools": [
-        "nn-gdocs/gdocs_whoami",
-        "nn-gdocs/gdocs_list_folder",
-        "nn-gdocs/gdocs_read"
-      ],
-      "prereq_files": [
-        "prereqs/always_on_ab_agents_snapshot.md"
-      ],
-      "timeout_s": 150
-    },
-    {
-      "name": "agy-B:agents+glossary+naming",
-      "harness": "agy",
-      "model": "gemini-4-neon-high",
-      "warm_mode": "stateless",
-      "tool_mode": "read_only_mcp",
-      "allowed_mcp_tools": [
-        "nn-gdocs/gdocs_whoami",
-        "nn-gdocs/gdocs_list_folder",
-        "nn-gdocs/gdocs_read"
-      ],
-      "prereq_files": [
-        "prereqs/always_on_ab_agents_snapshot.md",
-        "prereqs/always_on_ab_glossary_snapshot.md",
-        "prereqs/always_on_ab_naming_rules_snapshot.md"
-      ],
-      "timeout_s": 150
     }
-  ]
+  ],
+  "notes": "2026-12-30: the two variants on agy (gemini-4-neon-high) were removed, because ab_benchmark_run no longer runs agy. scorer_sha256 was set to the scorer of today, which differs from the first one only in its imports and formatting."
 }

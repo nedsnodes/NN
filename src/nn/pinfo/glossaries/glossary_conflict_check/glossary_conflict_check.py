@@ -100,8 +100,6 @@ def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: 
     """The conflicts that the mini-agent lists; raise UnusableAnswerError if one of them hasn't the form that the prompt asks for."""
     answer = record.get("answer")
     if record.get("output_state") != "answered" or not isinstance(answer, dict):
-        if record.get("output_state") == "unparsed_answer":  # its reasons tell the caller to change the brief, which only this tool writes
-            raise UnusableAnswerError("its reply held no JSON object with an output_state")
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
     if answer.get("output_state") != "answered":
         raise UnusableAnswerError(f"its answer has the output_state {answer.get('output_state')}, not answered")

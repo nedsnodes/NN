@@ -299,8 +299,6 @@ def review_pull_request_with_mini_agent(
         answer = record.get("answer")
         if record["output_state"] == "answered":
             problems = validate_pull_request_mini_agent_review_answer(answer)
-        elif record["output_state"] == "unparsed_answer":  # its reasons say to use the reply as it is, but only a review in the right form can be posted
-            problems = ["it holds no JSON object with an output_state"]
         else:
             problems = record.get("reasons", [])
         if problems:

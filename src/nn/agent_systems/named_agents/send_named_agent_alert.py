@@ -9,14 +9,16 @@ the first whose session has the message. It skips --about, the agent in trouble,
 list, so a test config's alerts never reach a real manager. Only a running wake daemon can start a parked manager, so an
 alert about the daemon's own exit reaches only a manager that is already running.
 
-If claude fails before it has sent the alert, as at a usage limit, the alert is kept for that manager and sent as soon as claude works again
-(send_named_agent_message). It then counts as sent, and the next manager isn't tried, because a message to it would need the same claude.
+If claude fails before it has sent the alert, as at a usage limit, the alert is kept for that manager (send_named_agent_message), and a later run of
+due_agent_messages_send sends it, up to about an hour after claude works again. A kept alert counts as sent, and the next manager isn't tried,
+because a message to it would need the same claude.
 
 --detach LOG does all that in a background process that logs to LOG. Programs send alerts that way, through
 start_named_agent_alert, because a send can take minutes: the wake daemon must stay free to start the manager that its
 own alert is for, and a park helper's session keeps its agent from being started for as long as it lives.
 
-Output is one JSON object on stdout: output_state "sent" or "started" (exit 0), "not_sent" (exit 1) or "error" (exit 2).
+Output is one JSON object on stdout: output_state "sent" (a manager has the alert, or it is kept for one) or "started" (exit 0), "not_sent" (exit 1)
+or "error" (exit 2).
 --dry-run sends and writes nothing. It lists who would be tried, but can't tell which of them can be reached.
 """
 
@@ -112,8 +114,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"uv run --project ~/NN python -m {MODULE}",
         allow_abbrev=False,
-        description="Exit 0 if a manager has the alert (with --detach: if the send started), 1 if none is known to have it, 2 on an error. "
-        "Sends an alert from plain code to an agent who can act on it. Agents use SendMessage instead.",
+        description="Exit 0 if a manager has the alert or it is kept for one (with --detach: if the send started), 1 if neither is known, 2 on an error. "
+        "If claude fails before it has sent the alert, the alert is kept, and a later run of due_agent_messages_send sends it, up to about an hour after "
+        "claude works again. Sends an alert from plain code to an agent who can act on it. Agents use SendMessage instead.",
     )
     parser.add_argument("--from", dest="sender", required=True, help="the program's name")
     parser.add_argument("--config", type=Path, required=True, help="the nn-agents.json whose agents may get the alert")

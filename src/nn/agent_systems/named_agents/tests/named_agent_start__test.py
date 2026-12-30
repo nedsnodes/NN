@@ -600,7 +600,7 @@ def test_the_export_gets_ten_seconds_in_all(box):
 
 # --- the standing text, which goes into claude's system prompt
 
-DURABLE = "THE LASTING PART, with {name} and {another} brace.\n\n### A lower heading\n\nTHE END OF THE LASTING PART."
+DURABLE = "THE LASTING PART, with {name} and {another} brace.\n\n### A lower heading\n\n```bash\n# a comment\n## another\n```\n\nTHE END OF THE LASTING PART."
 AT_THE_START = "THE FIRST READS, with {name} and {another} brace.\n\n### A lower heading\n\nTHE END OF THE FIRST READS."
 START_PART, DURABLE_PART = f"## At the Start\n\n{AT_THE_START}\n\n", f"## Durable\n\n{DURABLE}\n\n"
 INTRODUCTION, LAST_PART = "THE INTRODUCTION.\n\n", "## More\n\nTHE REST.\n"
