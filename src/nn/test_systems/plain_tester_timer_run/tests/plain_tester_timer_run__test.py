@@ -60,11 +60,14 @@ class World:
         self.broken: str | None = None  # The program that fails.
         self.tested: list[int] = []
         self.messages: list[tuple[str, str]] = []
-        config = home / ".config/nn-agents/nn-agents.json"
-        config.parent.mkdir(parents=True)
-        config.write_text(json.dumps({"agents": {name: {} for name in ("zoo_coder", "test_systems_manager", "coordination_manager", "nn-leader")}}))
+        self.docs_read = 0
+        (home / ".config/nn-agents").mkdir(parents=True)
+        self.configure("zoo_coder", "test_systems_manager", "coordination_manager", "nn-leader")
         (home / "NN").mkdir()
         (home / "NN/work.txt").write_text("An agent's work.")
+
+    def configure(self, *agents: str) -> None:
+        (self.home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {name: {} for name in agents}}))
 
     def run(self, command, **kwargs) -> subprocess.CompletedProcess:
         command = [str(part) for part in command]
@@ -73,6 +76,7 @@ class World:
                 return answer(command, kwargs.get("input"))
         name = next((name for name in ("gh", "git", "uv", "nn-gdocs") if Path(command[0]).name == name), None)
         assert name, command
+        self.docs_read += name == "nn-gdocs"
         if self.broken == name:
             return self._done(command, 1, "", "zoo: it is down")
         if name == "gh":
@@ -188,7 +192,8 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
     assert not [name for name in ("wrong", "stuck", "missing") if f"{name}-" in text]
     handin = world.home / f".local/state/nn-agents/plain_tester/{DRAWN[0]}/handin"
     assert TEST_CODE not in text
-    assert all(part in text for part in (str(DRAWN[0]), "zoo_coder/task", head_sha(DRAWN[0])[:7], str(handin), "Plain tester"))
+    assert str(DRAWN[0]) in text.replace(str(handin), "")
+    assert all(part in text for part in ("zoo_coder/task", head_sha(DRAWN[0])[:7], str(handin), "Plain tester"))
     assert (handin / "new__test.py").is_file()
 
     assert [path.name for path in (world.home / "NN").iterdir()] == ["work.txt"]
@@ -223,6 +228,12 @@ def test_an_author_who_cannot_get_the_message_is_replaced(world, branch, receive
     world.pulls = [pull(DRAWN[0], headRefName=branch)]
     assert world.start()["sent_to"] == receiver
     assert [name for name, _ in world.messages] == [receiver]
+
+
+def test_nn_leader_is_replaced_also_when_the_config_does_not_name_it(world):
+    world.configure("test_systems_manager", "coordination_manager")
+    world.pulls = [pull(DRAWN[0], headRefName="nn-leader/task")]
+    assert world.start()["sent_to"] == "coordination_manager"
 
 
 @pytest.mark.parametrize("handed_in", [[], [finding("fault")]])
@@ -325,3 +336,4 @@ def test_a_pull_request_is_not_tested_again_when_codex_or_a_proof_breaks_off(wor
 def test_a_contract_that_cannot_be_read_is_left_out(world):
     world.broken = "nn-gdocs"
     assert world.states(1) == ["tested"]
+    assert world.docs_read
