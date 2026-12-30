@@ -499,7 +499,7 @@ class RandomEditsReport:
     episodes: int = 0
     seconds: float = 0
     failures: list[dict] = field(default_factory=list)  # each has episode, reason and steps
-    unavailable: str = ""  # why Google couldn't be used, if so
+    unavailable: str = ""  # why the run wasn't done to its end, if so: then it says nothing about nn-gdocs
 
 
 def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], seed: str, episodes: Sequence[int], limit_s: float) -> RandomEditsReport:
@@ -538,6 +538,8 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
                 lane.result()
             except GoogleUnavailableError as error:
                 report.unavailable = str(error)
+    if report.episodes < len(episodes) and not report.unavailable:
+        report.unavailable = f"only {report.episodes} of {len(episodes)} episodes were done in {limit_s} seconds"
     report.failures.sort(key=lambda failure: failure["episode"])
     report.seconds = round(time.monotonic() - began, 1)
     return report
