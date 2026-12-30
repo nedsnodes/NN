@@ -254,7 +254,7 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     advice = advice_by_kind(text)  # about work that goes on after this turn
     assert re.search(r"\bwork\b[^.;]*\bafter (this|the) turn\b", text), text
     assert re.search(r"\bcancel\b", advice["park"]) and not re.search(NOT + r"\bcancel\b", advice["park"]) and cancels(advice["park"], helper), text
-    assert re.search(NOT + r"\bcancel\b", advice["hand-off"]) and re.search(r"\bwrite\b[^.;]*\bnote\b", advice["hand-off"]), text
+    assert re.search(NOT + r"\bcancel\b", advice["hand-off"]) and re.search(r"(?<!don't )(?<!not )\bwrite\b[^.;]*\bnote\b", advice["hand-off"]), text
     assert not cancels(advice["hand-off"], helper), text
     after_the_cancel = text.split(f"={helper}", 1)[1]
     # It names the park and not only the tmux command, and a hand-off stays one.

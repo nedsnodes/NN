@@ -78,6 +78,7 @@ def assert_says_to_leave_it_to_the_running_helper(output, helper):
     advice = advice_by_kind(reason)
     assert re.search(r"\bcancel\b", advice["park"]) and re.search(r"\bwork\b", advice["park"]), reason
     assert re.search(r"\bwork\b", advice["hand-off"]) and re.search(r"\bnote\b", advice["hand-off"]), reason
+    assert not ends_session(advice["hand-off"], helper) and not re.search(r"(?<!don't )(?<!not )\bcancel\b", advice["hand-off"]), reason
     said = output["next"].lower()
     assert re.search(r"\bdo what\b[^.]*\b(says?|reasons?)\b", said), said
     again = [part for part in re.split(r"(?<=[.;:])\s+", said) if re.search(r"\bagain\b", part)]
@@ -444,6 +445,7 @@ def test_a_note_on_standard_input_is_never_lost(ready, park, give_stdin, helper,
         assert str(file) in said and any(re.search(r"\bcorrect\b", part) and re.search(r"\bchang", part) for part in sentences(said)), said
         assert not asks_for_a_note(said), said
         assert_says_how_to_end_the_turn(said, PARK if options else QUIET)
+        assert_says_what_to_do_with_unfinished_work(said, "hand-off" if options else "park")
     elif PARK not in ready.tmux:  # the park fixture checks what next says while NAME-park runs
         again = [part for part in sentences(said) if re.search(r"\bagain\b", part) and "without --note" in part]
         assert any(re.search(r"\bunless\b[^.]*\bnote\b", part) for part in again), said
