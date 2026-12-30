@@ -55,6 +55,10 @@ def build_page_text(markdown: str, title: str, owner: str | None, titles: Mappin
     return f"{COPY_NOTICE.format(title=title, quoted_title=shlex.quote(title), readers=readers and ' ' + readers)}\n\n{text.strip()}\n"
 
 
+def remove_copy_notice(page_text: str) -> str:
+    return page_text.partition("\n\n")[2]
+
+
 if __name__ == "__main__":
     sys.stderr.write("page_text: Run the package instead: uv run python -m nn.pinfo.docs_system.pages_folder_update\n")
     sys.exit(2)

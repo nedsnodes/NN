@@ -97,7 +97,16 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
         *([f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []),
         *shown,
         *([f"{left_out} more changed passages aren't shown: read the page."] if left_out else []),
-        *(["Some of these words can be an agent's, because it changed the same lines meanwhile."] if typing.may_hold_agents_words else []),
+        *(
+            [
+                (
+                    "Some of these words can be an agent's, because it changed the page at the same time. So first find out which are the user's, from the agent that works on the page "
+                    "or else by a question to the user in a comment, and carry only those on."
+                )
+            ]
+            if typing.may_hold_agents_words
+            else []
+        ),
         (
             "What to do, within minutes, because the user may still be in the page:\n"
             "- Take each change as the user's decision, and carry it on where it follows: the same thing elsewhere in this page or in others, a contradiction that it makes, a "

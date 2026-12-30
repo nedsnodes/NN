@@ -21,7 +21,7 @@ from nn import log_unusual_event
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
-from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     LEFT_OUT_TITLES,
     AgentsVersion,
@@ -31,6 +31,7 @@ from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     list_passages,
     note_version,
 )
+from nn.pinfo.session_end_page_corrections.corrections__common import may_read_test_plans
 
 TOOL_NAME = "pages_folder_update"
 MESSAGES_RECIPIENT = "docs_manager"
@@ -262,13 +263,18 @@ class PagesFolderUpdate:
         changed_at = datetime.fromisoformat(page.changed_at).timestamp()
         typing, agents = state.user_typing.get(doc_id), state.agents_versions.get(doc_id)
         if not page.is_changed_by_user:
-            if typing and self._marks.get(doc_id, 0) / 1e9 < changed_at - CLOCKS_DIFFER_S:
+            if typing and self._is_unmarked_change_by_agent(doc_id, page):
                 typing.may_hold_agents_words = True  # the agent wrote without a mark, and its words were taken for the user's
         elif agents and -CLOCKS_DIFFER_S <= agents.mark / 1e9 - changed_at <= MARK_COMES_WITHIN_S:
             # The version that was taken for an agent's holds words of the user too.
             now = format_time(self._now())
             state.user_typing[doc_id] = UserTyping(agents.text_before, typing.started_at if typing else now, now, may_hold_agents_words=True)
             del state.agents_versions[doc_id]
+
+    def _is_unmarked_change_by_agent(self, doc_id: str, page: Page) -> bool:
+        """Whether the newest change is by an agent and nn-gdocs on this machine left no mark of it, so that its words can have been taken for the user's."""
+        changed_at = datetime.fromisoformat(page.changed_at).timestamp()
+        return not page.is_changed_by_user and self._marks.get(doc_id, 0) / 1e9 < changed_at - CLOCKS_DIFFER_S
 
     def _has_new_doc(self) -> bool:
         """Whether nn-gdocs wrote to a doc that isn't known here. Tests make many docs outside the folder, so this counts at most once a minute."""
@@ -332,8 +338,9 @@ class PagesFolderUpdate:
             )
             if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
                 page.written_version, page.linked_docs, page.written_mark = old.written_version, old.linked_docs, old.written_mark
-            if old and old.changed_at == page.changed_at:
-                page.is_changed_by_user = old.is_changed_by_user
+            if old:
+                is_same = old.changed_at == page.changed_at
+                page.is_changed_by_user = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
             pages[file["id"]] = page
         old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
@@ -341,6 +348,16 @@ class PagesFolderUpdate:
             if not retitled.isdisjoint(page.linked_docs):
                 page.written_version = ""  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
+
+    def _was_changed_by_user(self, doc_id: str) -> bool:
+        """For a change that the listing of the folder shows before list-changes names who made it."""
+        if not self._user_permission_ids:
+            return False
+        try:
+            user = self._run_gdocs(["probe-doc", doc_id]).get("last_modifying_user") or {}
+        except NnGdocsError:
+            return False  # the pages matter more than this message
+        return user.get("permission_id") in self._user_permission_ids
 
     def _find_due_pages(self) -> list[str]:
         """The IDs of the docs whose file is missing or old."""
@@ -399,12 +416,13 @@ class PagesFolderUpdate:
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
         is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
-        before, typing = path.read_text(encoding="utf-8"), state.user_typing.get(doc_id)
+        before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
+        typing = state.user_typing.get(doc_id)
         if is_marked and not is_users and doc_id in state.user_active_at:
             state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, self._marks[doc_id])
         typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
         if typing:
-            typing.may_hold_agents_words |= is_users and is_marked
+            typing.may_hold_agents_words |= is_users and (is_marked or (is_reported and self._is_unmarked_change_by_agent(doc_id, page)))
             state.user_typing[doc_id] = typing
         if is_users:
             state.user_active_at[doc_id] = now
@@ -416,9 +434,10 @@ class PagesFolderUpdate:
             page = self._state.pages.get(doc_id)
             if page and (page.changed_at != page.written_version or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
-            passages = list_passages(typing.text_without_it, self.path_of(page.title).read_text(encoding="utf-8")) if page else []
-            if page and passages:
-                recipient = self._find_recipient(page.owner or "")
+            passages = list_passages(typing.text_without_it, remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8"))) if page else []
+            recipient = self._find_recipient(page.owner or "") if page and passages else ""
+            may_read = bool(recipient) and (not page.title.endswith("__test_plan") or may_read_test_plans(recipient))
+            if page and may_read:
                 if not self._send(build_typing_message(page.title, doc_id, passages, typing, owner=page.owner or "", recipient=recipient), recipient=recipient):
                     typing.not_before = format_time(now + RETRY_MESSAGE_AFTER)
                     continue
@@ -470,7 +489,7 @@ class PagesFolderUpdate:
             self._send_message(recipient, f"{TOOL_NAME}: {text}", can_wait)
         except RuntimeError as error:
             log_unusual_event("3e1a6803f11078f6863c3e3f72f8fab9", "program_failed", "A message to an agent wasn't delivered", error)
-            print(f"{TOOL_NAME}: couldn't tell {recipient}: {error}. The message was: {text}", file=sys.stderr, flush=True)
+            print(f"{TOOL_NAME}: couldn't tell {recipient}: {error}", file=sys.stderr, flush=True)
             return False
         return True
 

@@ -142,7 +142,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         parts.append(
             "The agent whose question or suggestion the user's words are about does what they ask and answers in the thread; for any other thread, the doc's "
             "Owner does. If the answer is new wording, suggest it at its place right away, without asking first, and reply in one line: Suggested, and the "
-            "suggestion's ID. Start the answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open."
+            "ID of each suggestion that you made for it. Start the answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open."
         )
     listed = [normalize_agent_name(name) for name in doc["notified_agents"]]
     named = "you" if recipient in listed else LEADER
