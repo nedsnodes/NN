@@ -163,7 +163,7 @@ class Sweep:
         agents = {name: {} for name in ("pinfo_manager", "second_manager", "writer_manager")}
         config = {"folder_id": "F", "agents_roster_id": "id-agents_roster", "agents": agents}
         self.paths["agents_config"].write_text(json.dumps(config))
-        export = {"account": "claude", "doc_export_map": {"id-README": "README.md", "id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
+        export = {"account": "claude", "doc_export_map": {"id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
         self.paths["export_config"].write_text(json.dumps(export))
         self.waits: list[float] = []
         self.messages: list[str] = []
@@ -250,7 +250,9 @@ def fields_that_differ(output: dict[str, Any], title: str = "a__HLD") -> dict[st
 
 def test_docs_that_are_left_out(sweep: Sweep) -> None:
     assert sweep.run()[1]["docs_read"] == 4
-    for title, folder in [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("README", "")]:
+    export_config = sweep.paths["export_config"]
+    export_config.write_text(json.dumps(json.loads(export_config.read_text()) | {"manifesto_doc_id": "id-manifesto"}))
+    for title, folder in [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("manifesto", "")]:
         sweep.drive.add(title, "No header.\n", folder)
     code, output = sweep.run()
     assert (code, output["output_state"], output["docs_read"], output["differences"]) == (0, "clean", 4, [])
@@ -850,11 +852,11 @@ def test_a_pending_suggestion_is_marked_if_it_would_settle_the_difference(sweep:
 
 
 def test_an_unreadable_doc_does_not_stop_the_others(sweep: Sweep) -> None:
-    sweep.drive.add("b__HLD", page("tools-manager"))
+    sweep.drive.add("b__HLD", page("tools-manager").replace("#not_user_approved", "#live"))
     sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
     code, output = sweep.run()
-    assert code == 2
-    assert fields_that_differ(output, "b__HLD") == {"owner": "fix"}
+    assert (code, "next_step" in output) == (2, False)
+    assert fields_that_differ(output, "b__HLD") == {"owner": "fix", "user_approval": "needs_decision"}
     assert any("a__HLD" in reason for reason in output["reasons"])
 
 

@@ -9,7 +9,7 @@ documentation_expert_ask does the same refresh itself, before a question that ne
 Steps (design: NN Documentation Expert__hld, section 6):
   1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
   2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
-     (AGENTS.md, README.md, the merge skill and every doc in docs_export's manifest);
+     (AGENTS.md, the merge skill and every doc in docs_export's manifest);
   3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt, schema
      or reading list changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus),
      the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS, or the corpus changed

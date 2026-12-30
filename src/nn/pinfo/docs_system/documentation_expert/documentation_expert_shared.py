@@ -106,8 +106,9 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     manager="docs_manager",
     source="the docs",
     search_yourself="Search the docs yourself instead (grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
-    corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",
-    corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
+    corpus_description="the whole NN documentation corpus: AGENTS.md, the merge skill and every doc exported from Google Docs to origin/main",
+    # Not README.md: it is a symbolic link to NN__AA.md, which is in the manifest, and git shows only the name that it leads to.
+    corpus_files=("AGENTS.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
     # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.

@@ -5,7 +5,7 @@ Usage, on ned-box or the Mac (ask_docs.sh is the short command; it runs this mod
         [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
-The expert is a warm Claude session that has read AGENTS.md, README.md, the merge skill and every exported doc on origin/main. Each ask
+The expert is a warm Claude session that has read AGENTS.md, the merge skill and every exported doc on origin/main. Each ask
 runs in a discarded fork of it (design: NN Documentation Expert__hld). If the docs changed since the expert read them, or if the
 provider's cache of the session has expired, the ask first refreshes the expert, which takes about 10 seconds. Asks that arrive
 meanwhile wait for that refresh instead of each paying for the whole context. The tool checks every citation against the

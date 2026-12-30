@@ -99,6 +99,7 @@ class ExportConfig:
     hand_exported_files: frozenset[str] = field(default_factory=lambda: frozenset({"AGENTS.md"}))
     never_overwrite_files: frozenset[str] = field(default_factory=lambda: frozenset({"README.md"}))
     forbidden_substrings: tuple[str, ...] = ()
+    manifesto_doc_id: str = ""  # What is NedsNodes (NN): not exported, and doc_header_sweep leaves it out
 
 
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
@@ -129,6 +130,7 @@ def load_export_config(path: Path) -> ExportConfig:
         hand_exported_files=frozenset(raw.get("hand_exported_files", ("AGENTS.md",))),
         never_overwrite_files=frozenset(raw.get("never_overwrite_files", ("README.md",))),
         forbidden_substrings=tuple(forbidden_substrings),
+        manifesto_doc_id=raw.get("manifesto_doc_id", ""),
     )
 
 
