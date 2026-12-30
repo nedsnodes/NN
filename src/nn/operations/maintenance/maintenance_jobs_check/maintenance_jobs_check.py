@@ -196,7 +196,7 @@ class Check:
         signs = pace.find_last_signs_search()
         if signs is None or self.now - signs > SIGNS_WAIT + LATE_DIGEST:
             when = f"was at {signs.isoformat(timespec='minutes')}" if signs else "wasn't found"
-            yield Problem("search for signs", f"The digest's last search for recurrence patterns {when} ({log}). It should come once a day.")
+            yield Problem("search for signs", f"The digest's last search for signs of recurring problems {when} ({log}). It should come once a day.")
 
     def find_untested_main(self) -> Iterator[Problem]:
         last = read_last_record(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")
