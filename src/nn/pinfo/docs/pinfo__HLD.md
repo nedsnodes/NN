@@ -1,3 +1,5 @@
+Owner: pinfo_manager
+
 Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
 Read to change: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
