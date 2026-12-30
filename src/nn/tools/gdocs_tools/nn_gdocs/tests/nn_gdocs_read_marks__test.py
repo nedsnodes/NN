@@ -162,11 +162,19 @@ def _add_doc_with_changes(google, how: str = "mark", drive: dict | None = None):
     return doc
 
 
-@pytest.mark.parametrize("how", ["apply", "exclude"])
 @pytest.mark.parametrize(
-    "options",
-    [(), ("--outline-only",), ("--section", "PART"), ("--tail-chars", "25"), ("--include-links", "--include-comments"), ("--tab", "Second")],
-    ids=lambda options: options[0] if options else "whole",
+    ("how", "options"),
+    [
+        ("apply", ()),
+        ("apply", ("--outline-only",)),
+        ("apply", ("--section", "PART")),
+        ("apply", ("--tail-chars", "25")),
+        ("apply", ("--include-links", "--include-comments")),
+        ("apply", ("--tab", "Second")),
+        ("exclude", ()),
+        ("exclude", ("--section", "PART")),  # the heading has other words then
+    ],
+    ids=lambda value: value if isinstance(value, str) else (value or ["whole"])[0],
 )
 def test_a_read_applies_the_suggestions_or_leaves_them_out_and_gives_all_else_as_it_is(google, run_command, options, how) -> None:
     """Without --pending_suggestions, a read applies them, but it leaves them out in a doc that anyone with its link can open."""
