@@ -232,7 +232,7 @@ def create_named_agent(
         roster_id = config.get(AGENTS_ROSTER_CONFIG_KEY)
         if not isinstance(roster_id, str) or not roster_id.strip():
             raise NamedAgentCreateError(f"{paths.config} lacks {AGENTS_ROSTER_CONFIG_KEY!r}, the doc ID of agents_roster, so the roster row can't be checked")
-        if not roster_has_row(nn_gdocs(paths, docs_account, ["read", roster_id.strip()], run).get("text", ""), name):
+        if not roster_has_row(nn_gdocs(paths, docs_account, ["read", roster_id.strip(), "--pending_suggestions", "mark"], run).get("text", ""), name):
             raise NamedAgentNotInRosterError(
                 f"{name} has no row in agents_roster, so nothing was created. The Roster takes Suggested Edits: suggest the row "
                 f"(| {name} | AREA OF RESPONSIBILITY |), get it accepted, then run this again."

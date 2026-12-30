@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, main, run_due_agent_messages_send
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 
 NOW = datetime(2027, 1, 3, 18, 0, tzinfo=UTC)  # 10:00 in Pacific time
 COME = "2027-01-02"
@@ -122,7 +123,7 @@ class Machine:
         def run(command, **options):
             command = [str(part) for part in command]
             program = Path(command[0]).name
-            if program == "nn-gdocs" and command[1:] == ["--account", "claude", "read", "DOC", "--link_addresses"]:
+            if program == "nn-gdocs" and without_mark_option(command[1:]) == ["--account", "claude", "read", "DOC", "--link_addresses"]:
                 return self._answer(command, self.read_failure or (0, json.dumps({"text": self._text()}), ""))
             if program == "gh" and command[1] == "api" and (pull := re.fullmatch(r"repos/nedsnodes/NN/pulls/(\d+)", command[2])) and len(command) == 3:
                 asked.append(pull[1])

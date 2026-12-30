@@ -182,7 +182,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
         entry = {"file": f"{title.replace('/', '_')}.md", "modified_time": file["modifiedTime"]}
         if old_index.get(doc_id) != entry:
             try:
-                write_file_atomically(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id)["text"], 0o600)
+                write_file_atomically(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id, "--pending_suggestions", "mark")["text"], 0o600)
             except NnGdocsError as error:
                 warnings.append(f"{title} can't be read, so its old copy, if there is one, was used: {error}")
                 entry = old_index.get(doc_id)

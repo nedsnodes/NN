@@ -16,6 +16,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     parse_agent_tasks_table,
     run_agent_tasks_next_unblocked_find_cli,
 )
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 
 COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
 PRICED_STATES = ("$agent_task_priced", "$agent_task_researched", "$agent_task_tested", "$agent_task_vetted")
@@ -443,7 +444,8 @@ def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
 def test_it_reads_the_doc_once_with_nn_gdocs(find, monkeypatch, options, in_environment, account, doc):
     if in_environment is not None:
         monkeypatch.setenv("NN_GDOCS_ACCOUNT", in_environment)
-    assert find(header() + row("a"), *options).commands == [["/bin/fake", "--account", account, "read", doc, "--link_addresses"]]
+    [command] = find(header() + row("a"), *options).commands
+    assert without_mark_option(command) == ["/bin/fake", "--account", account, "read", doc, "--link_addresses"]
 
 
 def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):

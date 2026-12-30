@@ -199,7 +199,7 @@ def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, 
 
     The body below the doc's horizontal rule is replaced on every run, so the doc doesn't grow.
     """
-    revision = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id], run).get("revision_id")
+    revision = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id, "--pending_suggestions", "mark"], run).get("revision_id")
     if not isinstance(revision, str) or not revision:
         raise OutsideDependencyFailed(f"nn-gdocs read {doc_id} returned no revision_id")
     texts = {
@@ -210,7 +210,7 @@ def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, 
         nn_gdocs, account, ["edit-replace-all", doc_id, "--text", texts["baseline"], "--expected-revision-id", revision], run
     )
     run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["edit-append", doc_id, "--text", texts["append"]], run)
-    text = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id], run).get("text")
+    text = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id, "--pending_suggestions", "mark"], run).get("text")
     if not isinstance(text, str):
         raise OutsideDependencyFailed(f"nn-gdocs read {doc_id} returned no text")
     missing = [name for name, expected in texts.items() if expected not in text]

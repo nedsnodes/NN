@@ -6,7 +6,9 @@ import subprocess
 from pathlib import Path
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-GLOSSARY_CALL = ["read", "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA", "--link_addresses"]
+MARKS = ["--pending_suggestions", "mark"]  # without it, nn-gdocs read gives a text as if its pending suggestions were accepted
+LINKS_AND_MARKS = ["--link_addresses", *MARKS]
+GLOSSARY_CALL = ["read", "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA", *LINKS_AND_MARKS]
 # nn-gdocs gives a line break inside a cell as \x0b.
 ROWS = {
     "__HLD": "Live: how a thing is built.",

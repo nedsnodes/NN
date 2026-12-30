@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
+
 NAME = "trial"
 ACCOUNT = "test-account"
 TOKEN = "github_pat_test_secret"
@@ -345,7 +347,7 @@ class Machine:
             return 0, json.dumps({"accounts": [{"account": "claude", "status": "ok"}]})
         if verb == "list-folder" and arguments[1] == FOLDER_ID:
             return 0, json.dumps({"files": self.files})
-        if arguments == ["read", TASKS_ID, "--link_addresses"]:
+        if without_mark_option(arguments) == ["read", TASKS_ID, "--link_addresses"]:
             return 0, json.dumps({"text": self.docs[TASKS_ID]})
         if verb == "export":
             assert arguments[2:5] == ["--pending-suggestions", "apply", "-o"] and len(arguments) == 6, arguments

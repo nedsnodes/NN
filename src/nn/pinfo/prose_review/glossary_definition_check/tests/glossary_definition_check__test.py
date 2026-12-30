@@ -16,7 +16,7 @@ import pytest
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
 from nn.pinfo.prose_review.tests.glossaries_list__common import small_glossary, tables
-from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import LINKS_AND_MARKS, MARKS, nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 GLOSSARY_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
@@ -121,9 +121,9 @@ class Tool:
         assert [str(word) for word in cmd[:4]] == [str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "read"]
         assert kwargs["timeout"] == 120
         if cmd[4] in self.more_glossaries:
-            assert cmd[5:] == ["--link_addresses"]
+            assert cmd[5:] == LINKS_AND_MARKS
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
-        assert cmd[4:] == [GLOSSARY_ID]
+        assert cmd[4:] == [GLOSSARY_ID, *MARKS]
         if isinstance(self.nn_gdocs_answer, Exception):
             raise self.nn_gdocs_answer
         return self.nn_gdocs_answer or subprocess.CompletedProcess(cmd, 0, json.dumps({"text": self.text, "title": "NN Glossary"}), "")

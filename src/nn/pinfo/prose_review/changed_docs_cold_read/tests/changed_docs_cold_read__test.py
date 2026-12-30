@@ -16,6 +16,7 @@ import pytest
 
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_cold_read import main
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.tests.live_glossary__common import MARKS
 
 NOW = datetime(2026, 12, 20, 13, tzinfo=UTC)
 FIRST_READ = "2026-12-01T00:00:00+00:00"
@@ -149,6 +150,7 @@ class World:
         if words[0] == "read" and name in self.unreadable:
             return 2, {"output_state": "error", "reasons": ["Google doesn't answer"]}
         if words[0] == "read":
+            assert " ".join(MARKS) in " ".join(words), "without the marks, nobody can tell which words are only suggested"
             marked = self.marked_texts.get(name, text)
             if "--link_addresses" not in words:  # then a link to an NN doc by its title shows only the title
                 marked = re.sub(r"\[(\w+)\]\(https://docs\.google\.com/[^)]*\)", r"[[\1]]", marked)

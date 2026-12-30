@@ -69,6 +69,13 @@ def _say_that_lines_are_plain_text(args: argparse.Namespace) -> None:
         print(f"{_TOOL_NAME}: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
 
 
+def _print_notes_on_text(read: dict[str, Any]) -> None:
+    """Say on stderr what a reader of only the text must know: what became of the pending suggestions, and the warnings."""
+    for note in (read.get("pending_suggestions_note"), *read.get("warnings", ())):
+        if note:
+            print(f"{_TOOL_NAME}: {note}", file=sys.stderr)
+
+
 def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
     """Print only the text of a read, and on stderr what an agent must not miss from the rest."""
     trimmed = trim_doc_read(read, section=args.section, outline_only=args.outline_only, tail_chars=args.tail_chars)
@@ -76,7 +83,8 @@ def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
         print(trimmed["text"], flush=True)
     elif trimmed["outline"]:
         print("\n".join(trimmed["outline"]), flush=True)
-    for warning in (*trimmed.get("warnings", ()), *filter(None, [trimmed.get("threads_awaiting_agent_warning")])):
+    _print_notes_on_text(trimmed)
+    if warning := trimmed.get("threads_awaiting_agent_warning"):
         print(f"{_TOOL_NAME}: {warning}", file=sys.stderr)
     tag = read["how_to_change"].split()[0]
     waiting = len(trimmed["threads_awaiting_agent"])
@@ -142,8 +150,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif (args.command == "read" and args.format == "text") and any((args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
         parser.error("--format text gives only the doc's text, so it doesn't go with an --include option.")
 
-    if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
-        parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
+    if args.command == "read" and args.pending_suggestions in ("apply", "exclude") and args.include_suggestions:
+        parser.error(
+            f"--include-suggestions lists the marked suggestions, and --pending_suggestions {args.pending_suggestions} leaves no marks. Use one of them."
+        )
 
     if args.command not in ("doc_change_list_apply", "read"):  # they find their docs themselves
         _replace_titles_by_ids(args)
@@ -170,20 +180,23 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 short_links=short_links,
                 drive_values=not args.lines_with and args.format != "text",
-                pending_suggestions=args.pending_suggestions,
+                pending_suggestions=args.pending_suggestions or ("mark" if args.include_suggestions else None),
             )
             if args.lines_with:
                 found, shown = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
                 if not found:
                     in_section = f"section {args.section!r} of " if args.section else ""
                     words = " or ".join(map(repr, args.lines_with))
-                    raise TargetNotFoundError(f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}.")
+                    raise TargetNotFoundError(
+                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {result.get('pending_suggestions_note', '')}".rstrip()
+                    )
+                _say_that_lines_are_plain_text(args)
+                _print_notes_on_text(result)
                 if args.format == "json":
                     of_doc = {key: result[key] for key in ("document_id", "title", "tab_id")}
                     section = {"section": args.section} if args.section else {}
                     _print_json({"output_state": "ok", **of_doc, **section, "lines": found, "text": "\n".join(shown)})
                 else:
-                    _say_that_lines_are_plain_text(args)
                     print("\n".join(shown))
                 print_writing_guide(args, result)
                 return 0

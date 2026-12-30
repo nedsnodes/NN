@@ -1299,7 +1299,8 @@ def read(google, run_command):
     """Read the doc."""
 
     def run(**options) -> dict:
-        argv = [part for name, value in options.items() for part in (f"--{name.replace('_', '-')}", *([] if value is True else [str(value)]))]
+        names = {name: name if name == "pending_suggestions" else name.replace("_", "-") for name in options}
+        argv = [part for name, value in options.items() for part in (f"--{names[name]}", *([] if value is True else [str(value)]))]
         return run_command("read", google.doc_id, *argv).out
 
     return run
@@ -1697,7 +1698,7 @@ def test_a_failed_write_of_link_doc_names_says_whether_it_may_have_landed(google
 
 def test_a_read_shows_only_the_words_of_a_linked_name_that_is_pending_deletion(google, titles, read) -> None:
     google.add(google.text("See "), google.text("tools__contract", link=CONTRACT_URL, deleted_by="suggest.a"), google.text(" now.\n"), title=OWN_TITLE)
-    out = read(include_links=True)
+    out = read(include_links=True, pending_suggestions="mark")
     assert "tools__contract" in out["text"] and "[[" not in out["text"] and CONTRACT_URL not in out["text"], out
     assert CONTRACT_URL in json.dumps(out["links"])
 
@@ -1707,9 +1708,9 @@ def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(googl
     for token in doc.tokens[5:9]:
         token["style_changes"] = {"suggest.a": {"link": {"url": OTHER}}}
     doc.add_thread("suggestion", "suggest.a", "The user")
-    out = run_ok("read")
+    out = run_ok("read", "--pending_suggestions", "mark")
     assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
-    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == out["text"]
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")["text"] == out["text"]
     assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
 
 

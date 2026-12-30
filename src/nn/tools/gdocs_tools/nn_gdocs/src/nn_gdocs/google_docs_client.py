@@ -104,6 +104,7 @@ DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
 DRIVE_VALUES_TIMEOUT_S = 3.0  # Drive answered in 0.14 s in the median (2026-12-27)
 _PROPERTIES_ONLY = {"fields": "properties", "supportsAllDrives": "true"}
+_PROPERTIES_AND_SHARING = {"fields": "properties,permissionIds", "supportsAllDrives": "true"}
 DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
 USERINFO_API = "https://www.googleapis.com/oauth2/v2/userinfo"
 # Inside the NN folder, trash accepts only docs whose titles mark them as an agent's throwaway.
@@ -277,15 +278,56 @@ def _titles_change() -> Iterator[None]:
                 delete_kept_titles(extract_folder_id(folder))
 
 
-def _warn_of_unverified_revision(accepted: dict[str, Any], inline: dict[str, Any]) -> list[str]:
+def _warn_of_unverified_revision(preview: dict[str, Any], inline: dict[str, Any]) -> list[str]:
     """A warning if Google didn't say which version of a doc two reads gave, as it does for an account that may only comment."""
-    if accepted.get("revisionId") and inline.get("revisionId"):
+    if preview.get("revisionId") and inline.get("revisionId"):
         return []
     warning = (
         "Google gave no revisionId, because this account can't edit the doc. If someone edited the doc during this read, "
-        "applied_suggestion_ids may not fit the text."
+        "the text may not fit the rest of the result, such as applied_suggestion_ids."
     )
     return [warning]
+
+
+def _is_open_to_anyone(file: dict[str, Any]) -> bool | None:
+    """Whether anyone with its link can open a Drive file that was asked for permissionIds. None if Drive doesn't tell this account who can."""
+    permission_ids = file.get("permissionIds")
+    return None if permission_ids is None else not PERMISSION_IDS_OF_ANYONE.isdisjoint(permission_ids)
+
+
+PendingSuggestions = Literal["mark", "apply", "exclude"]
+SettledSuggestions = Literal["apply", "exclude"]
+_PREVIEWS: dict[SettledSuggestions, str] = {"apply": "PREVIEW_SUGGESTIONS_ACCEPTED", "exclude": "PREVIEW_WITHOUT_SUGGESTIONS"}
+TEXT_HAS_MARKS = (
+    "The doc changed twice while it was read, so its text comes with its pending suggestions marked, as with --pending_suggestions mark "
+    '(MCP: pending_suggestions="mark"): [+SUGGESTED_INS:...] is text that is only suggested, and [-SUGGESTED_DEL:...] is text that a suggestion deletes. '
+    "To get the text without marks, read it again in a few minutes."
+)
+
+
+class _SettledDoc(NamedTuple):
+    """What _get_raw_doc_with_suggestions_settled gives: one version of a doc twice."""
+
+    inline: dict[str, Any]
+    shown: dict[str, Any] | None  # with the tab's suggestions accepted or rejected; None if the doc changed twice during the read
+    pending_ids: list[str]  # the tab's
+    warnings: list[str]
+    settled_as: SettledSuggestions | None = None  # None if nothing was pending
+
+
+def _changed_twice(doc_id: str) -> RevisionConflictError:
+    return RevisionConflictError(
+        f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted or left out and its list of suggestions don't fit together. "
+        "Run the same command again once. If it fails the same way, someone may be editing the doc: try once more after some minutes."
+    )
+
+
+def _pending_suggestions_note(count: int, settled_as: SettledSuggestions) -> str:
+    how = {"apply": "The text has them applied, as if they were accepted.", "exclude": "The text leaves them out, as if they were rejected."}[settled_as]
+    return (
+        f"This tab has {count} pending suggestion{'' if count == 1 else 's'}. {how} "
+        'Before you change the page, read it with --pending_suggestions mark (MCP: pending_suggestions="mark"), which shows them.'
+    )
 
 
 class GoogleDocsClient:
@@ -411,9 +453,12 @@ class GoogleDocsClient:
         applied_suggestion_ids: list[str] | None = None
         warnings: list[str] = []
         if pending_suggestions == "apply":
-            raw, raw_inline = self._get_raw_doc_with_suggestions_accepted(doc_id, include_comments=False)
-            warnings += _warn_of_unverified_revision(raw, raw_inline)
-            applied_suggestion_ids = collect_tab_suggestion_ids(raw_inline, tab_id=effective_tab, tab_id_only=tab_id_only)
+            settled = self._get_raw_doc_with_suggestions_settled(doc_id, effective_tab, tab_id_only, lambda: "apply", include_comments=False)
+            if settled.shown is None:
+                raise _changed_twice(doc_id)
+            raw = settled.shown
+            warnings += settled.warnings
+            applied_suggestion_ids = settled.pending_ids
         else:
             raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
         drop_notified_entry(raw)
@@ -628,8 +673,8 @@ class GoogleDocsClient:
                         )
                         item.pop("properties", None)
                         if open_to_anyone:
-                            permission_ids = item.pop("permissionIds", None)
-                            values["open_to_anyone"] = None if permission_ids is None else not PERMISSION_IDS_OF_ANYONE.isdisjoint(permission_ids)
+                            values["open_to_anyone"] = _is_open_to_anyone(item)
+                            item.pop("permissionIds", None)
                         files.append({**item, "folder": paths[parent], **values})
                     elif item["id"] not in paths:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
@@ -707,20 +752,24 @@ class GoogleDocsClient:
             params["commentsViewMode"] = "COMMENTS_VIEW_MODE_INCLUDED"
         return self._request("GET", f"{DOCS_API}/{doc_id}", operation="docs.documents.get", params=params)
 
-    def _get_raw_doc_with_suggestions_accepted(self, doc_id: str, *, include_comments: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-        """The same version of a doc twice: with every pending suggestion accepted, and as it is, with the suggestions inline.
+    def _get_raw_doc_with_suggestions_settled(
+        self, doc_id: str, tab_id: str | None, tab_id_only: bool, choose: Callable[[], SettledSuggestions], *, include_comments: bool
+    ) -> _SettledDoc:
+        """The same version of a doc twice: as it is, with the suggestions inline, and with every pending suggestion accepted or rejected, as ``choose`` says.
 
-        Only the second can have the comments: Google refuses to give them with a preview (HTTP 400).
+        The second is asked for only if the tab has pending suggestions. Only the first can have the comments: Google refuses to give them
+        with a preview (HTTP 400).
         """
         for _ in range(2):  # once more if someone edited the doc between the two reads
-            accepted = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_SUGGESTIONS_ACCEPTED")
             inline = self.get_raw_doc(doc_id, include_comments=include_comments)
-            if accepted.get("revisionId") == inline.get("revisionId"):
-                return accepted, inline
-        raise RevisionConflictError(
-            f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted and its list of suggestions don't fit together. "
-            "Run the same command again once. If it fails the same way, someone may be editing the doc: try once more after some minutes."
-        )
+            pending_ids = collect_tab_suggestion_ids(inline, tab_id=tab_id, tab_id_only=tab_id_only)
+            if not pending_ids:
+                return _SettledDoc(inline, inline, [], [])
+            settled_as = choose()
+            preview = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode=_PREVIEWS[settled_as])
+            if preview.get("revisionId") == inline.get("revisionId"):
+                return _SettledDoc(inline, preview, pending_ids, _warn_of_unverified_revision(preview, inline), settled_as)
+        return _SettledDoc(inline, None, pending_ids, [])
 
     def read_doc(
         self,
@@ -729,39 +778,57 @@ class GoogleDocsClient:
         tab_id: str | None = None,
         short_links: bool = False,
         drive_values: bool = False,
-        pending_suggestions: Literal["mark", "apply"] = "mark",
+        pending_suggestions: PendingSuggestions | None = None,
     ) -> dict[str, Any]:
-        """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
+        """Read a Google Doc and return text, links, comments, threads, and what became of its pending suggestions.
 
         With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out. With ``drive_values``, the
         result also has the doc's owner, last full review, approval and notified agents, which Drive is asked for while Google Docs gives the text.
-        With ``pending_suggestions="apply"``, the text and all that is taken from it are as if every pending suggestion were accepted, without marks, and
-        ``applied_suggestion_ids`` lists those of the tab. The comments and threads are the same in both.
+
+        ``pending_suggestions`` says how the text, and all that is taken from it, shows the tab's pending suggestions: "mark" with marks, "apply" as if
+        they were accepted, and "exclude" as if they were rejected. The comments and threads are the same in all three. None is the default: "exclude"
+        for a doc that anyone with its link can open, or when Drive doesn't say who can, and otherwise "apply", also when Drive doesn't answer.
+        Only then does a doc that keeps changing during the read give its text with marks and a warning; otherwise that is a conflict.
         """
+        if pending_suggestions not in (None, "mark", "apply", "exclude"):
+            raise ValueError(f"Invalid pending_suggestions {pending_suggestions!r}; expected 'mark', 'apply' or 'exclude'.")
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        values: dict[str, Any] = {}
+        self._headers()  # renews an old sign-in once, before two threads need it
+        with ThreadPoolExecutor(1) as pool:
+            ask_drive = functools.cache(lambda: pool.submit(self._try_drive_file, doc_id))
+            if drive_values:
+                ask_drive()
 
-        def get_shown_and_raw() -> tuple[dict[str, Any], dict[str, Any]]:
-            if pending_suggestions == "apply":
-                return self._get_raw_doc_with_suggestions_accepted(doc_id, include_comments=True)
-            raw = self.get_raw_doc(doc_id, include_comments=True)
-            return raw, raw
+            def choose() -> SettledSuggestions:
+                if pending_suggestions in ("apply", "exclude"):
+                    return pending_suggestions
+                file, _ = ask_drive().result()
+                return "apply" if file is None or _is_open_to_anyone(file) is False else "exclude"
 
-        if drive_values:
-            self._headers()  # renews an old sign-in once, before two threads need it
-            with ThreadPoolExecutor(1) as pool:
-                asked = pool.submit(self._try_drive_values, doc_id)
-                shown, raw = get_shown_and_raw()
-                values = shown_doc_values(raw, *asked.result())
-        else:
-            shown, raw = get_shown_and_raw()
+            if pending_suggestions == "mark":
+                raw = self.get_raw_doc(doc_id, include_comments=True)
+                settled = _SettledDoc(raw, None, [], [])
+            else:
+                settled = self._get_raw_doc_with_suggestions_settled(doc_id, effective_tab, tab_id_only, choose, include_comments=True)
+                raw = settled.inline
+                if settled.shown is None and pending_suggestions is not None:
+                    raise _changed_twice(doc_id)
+            values: dict[str, Any] = {}
+            if drive_values:
+                file, why_not = ask_drive().result()
+                values = shown_doc_values(raw, None if file is None else parse_drive_values(file), why_not)
         short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
+        shown = raw if settled.shown is None else settled.shown
         out = render_document_markdown(shown, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
-        if shown is not raw:
-            out["applied_suggestion_ids"] = collect_tab_suggestion_ids(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        if settled.settled_as:
+            out = {"pending_suggestions_note": _pending_suggestions_note(len(settled.pending_ids), settled.settled_as), **out}
+        if settled.shown is not None:
+            out["applied_suggestion_ids"] = settled.pending_ids if settled.settled_as == "apply" else []
             out["suggestion_threads"] = raw.get("suggestions", [])
-            if warnings := _warn_of_unverified_revision(shown, raw):
-                out["warnings"] = warnings
+            if settled.warnings:
+                out["warnings"] = settled.warnings
+        elif pending_suggestions is None:
+            out["warnings"] = [TEXT_HAS_MARKS]
         out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
@@ -773,12 +840,12 @@ class GoogleDocsClient:
         """What Drive's file properties hold of the doc (see doc_drive_values)."""
         return parse_drive_values(self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(properties)", params=_PROPERTIES_ONLY))
 
-    def _try_drive_values(self, doc_id: str) -> tuple[DriveValues | None, str | None]:
-        """The same, or None and why not. It is only an extra to a read, so it is asked once, and not for long."""
+    def _try_drive_file(self, doc_id: str) -> tuple[dict[str, Any] | None, str | None]:
+        """The doc's file in Drive, with its properties and permissionIds, or None and why not. It is only an extra to a read, so it is asked once, and not for long."""
         try:
-            resp = self._http.request("GET", f"{DRIVE_API}/{doc_id}", headers=self._headers(), params=_PROPERTIES_ONLY, timeout=DRIVE_VALUES_TIMEOUT_S)
+            resp = self._http.request("GET", f"{DRIVE_API}/{doc_id}", headers=self._headers(), params=_PROPERTIES_AND_SHARING, timeout=DRIVE_VALUES_TIMEOUT_S)
             if resp.status_code == 200:
-                return parse_drive_values(resp.json()), None
+                return resp.json(), None
             why = f"HTTP {resp.status_code}"
         except (httpx.HTTPError, ValueError) as exc:
             why = type(exc).__name__
@@ -1427,7 +1494,7 @@ class GoogleDocsClient:
             "GET",
             f"{DRIVE_API}/{doc_id}",
             operation="drive.files.get(rename check)",
-            params={"fields": "id,name,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
+            params={"fields": "id,name,mimeType,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
         )
         old = meta.get("name")
         result = {
@@ -1451,7 +1518,8 @@ class GoogleDocsClient:
                 f"Refusing rename of {doc_id} ({old!r}): Drive says the calling account cannot rename it. Ask its owner (or the user) to rename it or give this account edit access."
             )
         if not dry_run:
-            with _titles_change(), marks_doc_write(doc_id):
+            is_doc = meta.get("mimeType") == GOOGLE_DOC_MIME_TYPE  # and not a folder, which rename takes too
+            with _titles_change(), marks_doc_write(doc_id) if is_doc else contextlib.nullcontext():
                 self._request(
                     "PATCH",
                     f"{DRIVE_API}/{doc_id}",

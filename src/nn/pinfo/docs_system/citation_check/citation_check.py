@@ -208,7 +208,7 @@ def search_comments(doc: dict[str, Any], quote: str, link: str) -> list[Spot]:
 
 
 def read_google_doc(doc_id: str, tab_id: str | None, nn_gdocs: list[str], run: Runner) -> dict[str, Any]:
-    done = run_reader([*nn_gdocs, "read", doc_id, "--include-closed", *(["--tab", tab_id] if tab_id else [])], run, text=True)
+    done = run_reader([*nn_gdocs, "read", doc_id, "--include-closed", "--pending_suggestions", "mark", *(["--tab", tab_id] if tab_id else [])], run, text=True)
     try:
         doc = json.loads(done.stdout) if done.returncode == 0 else None
     except json.JSONDecodeError:
