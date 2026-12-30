@@ -823,11 +823,8 @@ def run_comment_thread_sweep_cli(
             old_idle_since, idle_since = {}, {}
             if not args.doc_ids:  # an error about a thread has a comment_id, and its doc was read
                 unread = [error["doc_id"] for error in result["errors"] if "comment_id" not in error]
-                try:
-                    old_idle_since = read_idle_since(args.notified_state)
-                    idle_since = update_idle_since(old_idle_since, result["docs_with_entry"], unread, run_time)
-                except (OSError, SweepError) as exc:  # the rest of the run doesn't need this file, and the owners must still be told
-                    problems.append(str(exc))
+                old_idle_since = read_idle_since(args.notified_state)
+                idle_since = update_idle_since(old_idle_since, result["docs_with_entry"], unread, run_time)
             problems += remove_finished_entries(
                 result["docs_with_entry"],
                 idle_since,
@@ -841,10 +838,7 @@ def run_comment_thread_sweep_cli(
             )
             result["entries_removed"] = entries_removed
             if idle_since != old_idle_since and not dry_run:
-                try:
-                    write_idle_since(args.notified_state, idle_since)
-                except OSError as exc:
-                    problems.append(f"couldn't write {args.notified_state}: {exc}")
+                write_idle_since(args.notified_state, idle_since)
         if args.tell_owners:
             result["told"], more_problems = tell_owners_of_unanswered_threads(
                 result["unanswered"] + result["questions_on_gone_text"], agents_config, args.unanswered_state, run_time, run_message, dry_run=dry_run

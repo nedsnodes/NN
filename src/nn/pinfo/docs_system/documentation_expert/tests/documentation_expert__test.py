@@ -740,7 +740,7 @@ def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, 
     else:
         (warning,) = output["warnings"]
         assert all(words in warning for words in ("unverified citation", citation["doc"], why_not))
-        assert why_not != "does not contain the quote" or "The rest of the answer stands" in warning
+        assert why_not != "does not contain the quote" or "Look in that doc" in warning
 
 
 def test_a_citation_of_a_file_that_is_no_md_file_needs_its_exact_words(expert: World) -> None:

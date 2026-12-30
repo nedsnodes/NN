@@ -2393,55 +2393,42 @@ def test_without_a_notified_state_the_7_days_start_again(command: Command) -> No
     assert command.tell_decisions(after=7 * A_DAY + AN_HOUR)[1]["entries_removed"] == REMOVED
 
 
-def errors_about(output: dict[str, Any], path: Path) -> int:
-    """How many errors name the file, in an output that is the full one."""
-    assert "reasons" not in output and output["counts"]["errors"] == len(output["errors"])
-    return sum(str(path) in entry["error"] for entry in output["errors"])
-
-
-@pytest.mark.parametrize("content, mode", [("{", ("--apply",)), ("[]", ("--apply",)), ("{", ())])
-def test_a_damaged_notified_state_is_an_error_and_the_run_goes_on(command: Command, content: str, mode: tuple[str, ...]) -> None:
-    """DOC has a decision to tell, and DOC_2 a thread that waits for an answer. With a good file, the dry run shows what a real run tells."""
-    set_doc(command, accepted(command))
-    add_waiting(command.drive, "DOC_2", "tools_manager", waiting("AAAA", hours=50, now=command.now))  # too old to be told as new
-    options = ("--tell_decisions", "--tell_owners")
-    code, good = command.run_telling(*options, mode=())
-    assert (code, thread_ids(good["told"]), set(told_to(good))) == (0, ["AAAA"], {"tools_manager", "efficiency_manager"})
+@pytest.mark.parametrize("content, mode", [("{", ("--apply",)), ("[]", ())])
+def test_a_damaged_notified_state_ends_the_run_after_the_messages(command: Command, content: str, mode: tuple[str, ...]) -> None:
     command.notified_state.write_text(content)
-    code, output = command.run_telling(*options, mode=mode)
-    assert (code, output["output_state"], errors_about(output, command.notified_state), len(output["errors"])) == (2, "error", 1, 1)
-    assert all(output[name] == good[name] for name in ("told", "decisions_told", "unanswered", "decided_suggestions", "entries_removed", "changed"))
-    assert sorted(command.order()) == (["efficiency_manager", "tools_manager", "tools_manager"] if mode else [])
+    set_doc(command, accepted(command))
+    code, output = command.tell_decisions(mode=mode)
+    assert (code, output["output_state"], bool(output["reasons"]), len(command.messages)) == (2, "error", True, 2 if mode else 0)
+    if mode:
+        assert (set(told_to(output)), output["changed"]) == ({"tools_manager", "efficiency_manager"}, True)
     assert command.notified_state.read_text() == content
     assert command.tell_decisions("--doc", "DOC", mode=mode)[0] == 0  # such a run doesn't read the file
 
 
-def test_with_a_damaged_notified_state_no_entry_is_removed_for_its_7_days(command: Command) -> None:
-    set_doc(command)
-    command.tell_decisions()
-    command.notified_state.write_text("{")
-    code, output = command.tell_decisions(after=8 * A_DAY)
-    assert (code, errors_about(output, command.notified_state), output["entries_removed"], removals(command)) == (2, 1, [], 0)
+@pytest.mark.parametrize("content", ["{", "[]"])
+def test_a_damaged_notified_state_ends_the_run_though_no_doc_has_the_entry(command: Command, content: str) -> None:
+    command.notified_state.write_text(content)
+    set_doc(command, notified=())
+    code, output = command.tell_decisions()
+    assert (code, output["output_state"], bool(output["reasons"]), command.notified_state.read_text()) == (2, "error", True, content)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
-def test_a_notified_state_that_cannot_be_written_is_an_error_and_the_run_goes_on(command: Command, tmp_path: Path) -> None:
+def test_a_notified_state_that_cannot_be_written_ends_the_run_after_the_messages_and_the_removal(command: Command, tmp_path: Path) -> None:
     folder = tmp_path / "read_only"
     folder.mkdir()
     command.notified_state = folder / "idle.json"
     set_doc(command)
     assert command.tell_decisions()[0] == 0
     set_doc(command, accepted(command))
-    add_waiting(command.drive, "DOC_2", "tools_manager", waiting("AAAA", hours=50, now=command.now))  # too old to be told as new
     command.notified_state.chmod(0o400)
     folder.chmod(0o500)
     try:
-        code, output = command.run_telling("--tell_decisions", "--tell_owners", after=A_MINUTE)
+        code, output = command.tell_decisions(after=A_MINUTE)
     finally:
         folder.chmod(0o700)
-    assert (code, output["output_state"], len(command.messages), removals(command)) == (2, "error", 3, 1)
-    assert (output["entries_removed"], output["changed"], thread_ids(output["told"])) == (REMOVED, True, ["AAAA"])
-    assert (errors_about(output, command.notified_state), len(output["errors"])) == (1, 1)
+    assert (code, output["output_state"], len(command.messages), removals(command)) == (2, "error", 2, 1)
+    assert (output["entries_removed"], output["changed"]) == (REMOVED, True)
 
 
 @pytest.mark.parametrize("instead", [None, *NO_ANSWER_ON_WHO_IS_NOTIFIED], ids=["the read fails", "null", "missing"])
