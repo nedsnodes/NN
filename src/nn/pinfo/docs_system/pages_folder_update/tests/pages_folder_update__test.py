@@ -84,11 +84,12 @@ class Pages:
         change["last_modifying_user"] = {"permission_id": doc["by"]}
         self.changes.append(change | more)
 
-    def mark(self, doc_id: str) -> None:
+    def mark(self, doc_id: str, seconds_ago: float = 0) -> None:
         """What nn-gdocs does after a write on this machine."""
         self.marks.mkdir(exist_ok=True)
         (self.marks / doc_id).touch()
-        os.utime(self.marks / doc_id, (self.now.timestamp(), self.now.timestamp()))
+        moment = self.now.timestamp() - seconds_ago
+        os.utime(self.marks / doc_id, (moment, moment))
 
     def trash(self, doc_id: str) -> None:
         self.name_change(doc_id, trashed=True)
@@ -909,29 +910,41 @@ def test_words_of_both_that_a_look_at_the_whole_folder_finds_first_are_told(page
     assert "can be an agent's" in message
 
 
-def test_nobody_is_told_while_the_pages_last_export_failed(pages: Pages) -> None:
+@pytest.mark.parametrize(
+    "failing, file_is_gone",
+    [({"A"}, False), ({"list-changes", "list-folder"}, False), ({"list-changes", "list-folder"}, True)],
+    ids=["the export", "the question to Google", "the question to Google, without a file"],
+)
+def test_the_owner_is_not_told_while_something_fails_but_afterwards(pages: Pages, failing: set[str], file_is_gone: bool) -> None:
     page(pages)
     sent = []
 
-    def type_while_exports_fail() -> None:
-        pages.failing = {"A"}
+    def type_while_it_fails() -> None:
+        pages.failing = failing
+        if file_is_gone:
+            (pages.folder / "a__AA.md").unlink()
         pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
 
     def recover() -> None:
-        sent.extend(pages.messages)
+        sent.extend(to_the_owner())
         pages.failing = set()
 
-    pages.follow({30: change(pages, "short words", "plain words"), 60: type_while_exports_fail, 400: recover}, until=800)
-    ((_, message),) = pages.messages
-    assert sent == [] and "Write plain words." in message and "Test every rule." in message
+    def to_the_owner() -> list[str]:
+        return [message for recipient, message in pages.messages if recipient == "a_manager"]  # docs_manager hears of a file that is gone
+
+    code, _ = pages.follow({30: change(pages, "short words", "plain words"), 60: type_while_it_fails, 400: recover}, until=800)
+    (message,) = to_the_owner()
+    assert code == 0 and sent == [] and "Write plain words." in message and "Test every rule." in message
 
 
-def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages) -> None:
+@pytest.mark.parametrize("seconds", [0, 10])
+def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages, seconds: int) -> None:
+    """The user's words come this many seconds after the agent's mark."""
     page(pages)
 
     def both() -> None:
         pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)  # Google names only the last account
-        pages.mark("A")
+        pages.mark("A", seconds_ago=seconds)
         change(pages, "short words", "plain words")()
 
     pages.follow({30: change(pages, "each rule", "every rule"), 100: both}, until=400)
