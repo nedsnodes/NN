@@ -24,15 +24,12 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     Settings,
     crosses_sides,
     find_owner,
-    find_sentence,
     has_known_owner,
-    is_change_in_page,
     is_test_side,
     read_page,
     refuse_direct_run,
-    write_as_searched,
-    write_new_text,
 )
+from nn.pinfo.session_end_page_corrections.page_text import find_sentence, is_change_in_page, plan_plain_change
 from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
 
 READER_SETUP_FILE = Path(__file__).with_name("page_corrections_second_reader__mini_agent_setup.json")
@@ -169,7 +166,7 @@ class Proposing:
         verdict = self._judge(proposal, page)
         if verdict.word != "right":
             return Outcome(verdict.word, page, verdict, failure=verdict.failure)
-        word, write_problem, failure = self._apply(proposal, page, places[0])
+        word, write_problem, failure = self._apply(proposal, page)
         return Outcome(word, page, verdict, write_problem, failure)
 
     def _is_repeated(self, proposal: dict[str, str]) -> bool:
@@ -213,20 +210,18 @@ class Proposing:
         failure = "; ".join(record.get("reasons") or ["the second reader's answer has no verdict with a reason"])
         return Verdict("unknown", None, record.get("cost_usd"), failure)
 
-    def _apply(self, proposal: dict[str, str], page: Page, old_text: str) -> tuple[str, str | None, str | None]:
+    def _apply(self, proposal: dict[str, str], page: Page) -> tuple[str, str | None, str | None]:
         """(the outcome, what the owner must know about a write that may have landed, why the write failed)."""
         title, op = proposal["page"], proposal["op"]
         is_owners = title in self.settings.held_pages or op == "add" or title == "AGENTS" or title.endswith(ONLY_FOR_OWNER_ENDINGS)
         if is_owners or not has_known_owner(page, self.settings.agents) or crosses_sides(self.agent, find_owner(page, self.settings.agents)):
             return "for_owner", None, None
         done = "suggested" if page.is_suggest else "changed"
-        # A number that is typed text must go with the sentence. If it is a list's own number, nn-gdocs refuses, and the owner decides.
-        changes = json.dumps(
-            [{"op": "replace", "find": write_as_searched(old_text, keeps_number=op == "delete"), "text": write_new_text(proposal["new_text"], old_text)}]
-        )
-        # The version that the second reader saw: an edit since then can have changed what the sentence means there.
-        if not page.revision_id:
+        change = plan_plain_change(proposal["sentence"], proposal["new_text"], page.text)
+        if change is None or not page.revision_id:
             return "for_owner", None, None
+        changes = json.dumps([{"op": "replace", "find": change.old_text, "text": change.new_text}])
+        # The version that the second reader saw: an edit since then can have changed what the sentence means there.
         try:
             written = run_nn_gdocs(
                 ["doc_change_list_apply", title, "--changes", "-", "--expected-revision-id", page.revision_id],
@@ -247,6 +242,8 @@ class Proposing:
                 )
             is_done = now is not None and is_change_in_page(op, proposal["sentence"], proposal["new_text"], now.text)
             return done if is_done else "for_owner", None, None if is_done else str(write_error)
+        if written.get("changed") is False:
+            return "for_owner", None, "nn-gdocs found nothing to change"
         # In a #suggest page, nn-gdocs changes a line of the header directly.
         return {"EDIT": "changed", "SUGGEST": "suggested"}.get(written.get("write_mode"), done), None, None
 

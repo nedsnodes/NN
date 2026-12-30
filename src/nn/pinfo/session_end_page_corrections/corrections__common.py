@@ -1,9 +1,8 @@
-"""What both commands of session_end_page_corrections use: the settings, the log, who is on which side, and how a sentence is found in a page."""
+"""What both commands of session_end_page_corrections use: the settings, the log, a page, and who is on which side."""
 
 from __future__ import annotations
 
 import json
-import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -132,85 +131,6 @@ def crosses_sides(agent: str, owner: str) -> bool:
 
 def is_test_side(agent: str) -> bool:
     return agent.endswith(TEST_SIDE_ENDINGS)
-
-
-# Agents quote a page from its export or from nn-gdocs, which mark links, names and bold words in different ways. Single brackets, as in [--dry-run], are text.
-_MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[\\*`]|\s+")
-_LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
-_LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
-_LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a read shows a heading or a list item
-_EXPORT_ESCAPE = re.compile(r"\\([\\`*_\[\]<>~|#.()+!-])")
-_WEB_ADDRESS = re.compile(r"https?://")
-
-
-def _plain(text: str) -> tuple[str, list[int]]:
-    """text without marks and with single spaces, and for each character left its place in text."""
-    kept: list[str] = []
-    places: list[int] = []
-    position = 0
-    for mark in [*_MARKS.finditer(text), None]:
-        end = mark.start() if mark else len(text)
-        kept += text[position:end]
-        places += range(position, end)
-        if mark and mark.group().isspace() and kept and kept[-1] != " ":
-            kept.append(" ")
-            places.append(mark.start())
-        position = mark.end() if mark else end
-    return "".join(kept), places
-
-
-def find_sentence(sentence: str, text: str) -> list[str]:
-    """Each place in text where sentence stands, as text spells it: letter for letter, or else apart from the marks."""
-    if sentence.strip() and sentence in text:
-        return [_with_whole_links(text, *found.span()) for found in re.finditer(re.escape(sentence), text)]
-    wanted = _plain(sentence)[0].strip()
-    if not wanted:
-        return []
-    plain, places = _plain(text)
-    return [_with_whole_links(text, places[found.start()], places[found.end() - 1] + 1) for found in re.finditer(re.escape(wanted), plain)]
-
-
-def _with_whole_links(text: str, start: int, end: int) -> str:
-    """text from start to end, and the marks of a link whose words begin or end there."""
-    for link in _LINK_OR_NAME.finditer(text):
-        start = link.start() if start == link.start("words") else start
-        end = link.end() if end == link.end("words") else end
-    return text[start:end]
-
-
-def write_as_searched(text: str, *, keeps_number: bool = False) -> str:
-    """text as nn-gdocs looks for it in a page: without the mark of a heading or list item, and a link with an address is only its words."""
-    start = _LINE_START.match(text)
-    if start and not (keeps_number and start.group()[0].isdigit()):
-        text = text[start.end() :]
-    return _LINK.sub(r"\1", text).replace("\\|", "|")
-
-
-def write_new_text(new_text: str, old_text: str) -> str:
-    """new_text without the marks of an export, and with the web links that old_text has on the same words."""
-    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text)
-    # nn-gdocs writes these as they stand, so a mark that only an export has would become text in the page.
-    if "\\" not in old_text.replace("\\|", ""):
-        new_text = _EXPORT_ESCAPE.sub(r"\1", new_text)
-    for mark in ("**", "`"):
-        new_text = new_text if mark in old_text else new_text.replace(mark, "")
-    start = _LINE_START.match(old_text)
-    if start and new_text.startswith(start.group()):
-        new_text = new_text[start.end() :]
-    for words, address in _LINK.findall(old_text):
-        if _WEB_ADDRESS.match(address) and words.strip() and f"[{words}](" not in new_text:
-            new_text = new_text.replace(words, f"[{words}]({address})", 1)
-    return new_text
-
-
-def is_change_in_page(op: str, sentence: str, new_text: str, text: str) -> bool:
-    is_old_there = bool(find_sentence(sentence, text))
-    if op == "delete":
-        return not is_old_there
-    if _plain(sentence)[0].strip() == _plain(new_text)[0].strip():  # only a mark differs, such as the address of a link
-        return new_text in text
-    is_part_of_old = bool(find_sentence(new_text, sentence))  # as when a sentence was only shortened: then it is in the page before the change too
-    return bool(find_sentence(new_text, text)) and not (is_part_of_old and is_old_there)
 
 
 def refuse_direct_run() -> None:
