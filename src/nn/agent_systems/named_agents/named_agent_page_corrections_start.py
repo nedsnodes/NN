@@ -20,8 +20,8 @@ from nn.agent_systems.named_agents.named_agent_last_agent_messages import read_r
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NAMED_AGENT_PARK_COMMAND
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
-if TYPE_CHECKING:  # named_agent_park imports this module
-    from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths
+if TYPE_CHECKING:  # named_agent_park_helper imports this module
+    from nn.agent_systems.named_agents.named_agent_park_helper import NamedAgentParkPaths
 
 PAGE_CORRECTIONS_MODULE = "nn.pinfo.session_end_page_corrections"
 PAGE_CORRECTIONS_ON_CONFIG_KEY = "session_end_page_corrections_on"
