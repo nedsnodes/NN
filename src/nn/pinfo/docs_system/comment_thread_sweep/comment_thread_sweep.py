@@ -564,7 +564,7 @@ def sweep_comment_threads(
             continue
 
         try:
-            doc = run_gdocs(["read", doc_id, "--include-closed"])
+            doc = run_gdocs(["read", doc_id, "--include-closed", "--pending_suggestions", "mark"])
         except SweepError as exc:
             errors.append({"doc_id": doc_id, "doc_title": doc_title, "error": str(exc)})
             continue

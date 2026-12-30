@@ -11,7 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nn.pinfo.prose_review.reader_report.reader_report import run_reader_report_cli
-from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import LINKS_AND_MARKS, nn_gdocs_result
 
 START = datetime(2027, 1, 4, 8, tzinfo=ZoneInfo("America/Los_Angeles"))
 END = START + timedelta(days=7)
@@ -108,7 +108,7 @@ class Trial:
 
     def runner(self, cmd, **kwargs):
         if str(cmd[0]) == str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"):
-            assert cmd[1:4] == ["--account", "claude", "read"] and cmd[5:] == ["--link_addresses"]
+            assert cmd[1:4] == ["--account", "claude", "read"] and cmd[5:] == LINKS_AND_MARKS
             self.on_lookup()
             if any("docs.google.com/document/u/" in item for item in cmd[4:]):  # the real one can't read such an address
                 return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Invalid Google Doc ID or URL"]}, 2)

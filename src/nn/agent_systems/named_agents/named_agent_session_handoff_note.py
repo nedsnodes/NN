@@ -265,7 +265,9 @@ def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, st
 
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:
-    text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", read_agent_tasks_doc_id(config), "--link_addresses"], run, environment)["text"]
+    text = run_named_agent_start_context_nn_gdocs(
+        nn_gdocs, ["read", read_agent_tasks_doc_id(config), "--link_addresses", "--pending_suggestions", "mark"], run, environment
+    )["text"]
     table = read_agent_tasks_table(text)
     by_id = {task.task_id: task for task in table.tasks}
     rows = [

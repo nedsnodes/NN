@@ -260,7 +260,7 @@ def test_text_suggested_in_a_row_that_is_pending_deletion_is_not_found(google, r
     doc = google.add(google.text(HEADER), table, google.text("Live beta.\n"))
     for name in ("a", "b"):
         doc.add_thread("suggestion", f"suggest.{name}", "The user")
-    out = run_command("read", google.doc_id).out
+    out = run_command("read", google.doc_id, "--pending_suggestions", "mark").out
     found = json.dumps(out["suggestions"])
     assert "suggest.a" in found and "suggest.b" in found, found
     assert "[-SUGGESTED_DEL:beta]" in out["text"] and "[+SUGGESTED_INS:beta" not in out["text"], out["text"]

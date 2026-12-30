@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
-from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, REPO, live_glossary, nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LINKS_AND_MARKS, REPO, live_glossary, nn_gdocs_result
 
 STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "page_reader", "glossary_conflict_check", "new_names"}
@@ -179,14 +179,14 @@ class Tool:
             return subprocess.run(cmd, check=check, **kwargs)
         if cmd[3] == "check_cold_read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--with_text"]:
             return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
-        if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--link_addresses"]:
+        if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == LINKS_AND_MARKS:
             text = self.read_text or self.doc["text"]
             start = text.index(self.code_block) if self.code_block else 0
             read = {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner}
             return nn_gdocs_result(cmd, read | {"code_blocks": [[start, start + len(self.code_block)]] if self.code_block else []})
         assert kwargs["timeout"] == 5
         if cmd[4] in self.more_glossaries:
-            assert cmd[1:] == ["--account", self.account, "read", cmd[4], "--link_addresses"]
+            assert cmd[1:] == ["--account", self.account, "read", cmd[4], *LINKS_AND_MARKS]
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         assert cmd[1:] == ["--account", self.account, *GLOSSARY_CALL]
         glossary = live_glossary()

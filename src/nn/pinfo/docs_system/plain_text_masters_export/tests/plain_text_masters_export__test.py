@@ -57,7 +57,7 @@ class Setup:
             return self.instead[command](argv)
         path = next((path for path in FILES if IDS[path] == argument), argument)
         output: dict[str, Any] = {"files": self.folder} if command == "list-folder" else self.docs[path]
-        if "--pending_suggestions" in argv:
+        if command == "read" and argv[argv.index("--pending_suggestions") + 1] == "apply":
             ids = [i for suggestion in output["suggestions"] for i in suggestion["ids"]]
             output = {**self.accepted.get(path, output), "suggestions": [], "applied_suggestion_ids": ids}
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(output), stderr="")
@@ -434,7 +434,7 @@ def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments:
     start = [str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", account]
     assert setup.calls[0] == [*start, "list-folder", "FOLDER", "--open_to_anyone"]
     assert all(call[:4] == [*start, "read"] for call in setup.calls[1:])
-    options = {path: [] if path in (ONE, TWO) else ["--pending_suggestions", "apply"] for path in FILES}
+    options = {path: ["--pending_suggestions", "mark" if path in (ONE, TWO) else "apply"] for path in FILES}
     # The contract gives no order for the options
     assert sorted((call[4], sorted(call[5:])) for call in setup.calls[1:]) == sorted(
         (IDS[path], sorted(["--link_addresses", *options[path]])) for path in FILES

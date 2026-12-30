@@ -71,7 +71,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         text, title = args.file.read_text(encoding="utf-8"), args.title or args.file.name.removesuffix(".md")
         sections = split_into_sections(text, find_message_headings(text)) if is_file_of_messages(title) else ()
         return ColdReadTarget(text=text, doc=None, title=title, revision_id=None, owner=find_text_owner(text, os.environ), sections=sections)
-    data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    data = _run_nn_gdocs(["read", args.doc, "--link_addresses", "--pending_suggestions", "mark"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     title = str(data.get("title") or args.doc)
     if is_file_of_messages(title):
         text, suggested, sections = split_google_doc(data["text"], data.get("suggestions"), data.get("code_blocks") or [])
