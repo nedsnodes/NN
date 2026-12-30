@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -774,7 +775,7 @@ def test_a_folder_problem_in_a_job_never_loses_its_answer_or_raises(tmp_path: Pa
             result = run_in_empty_folder()
             [reason] = result["reasons"]
             assert (result["output_state"], result["state"]) == ("error", "step_malfunctioned") and isinstance(reason, str)
-            assert case != "OSError" or "the disk is full" in reason
+            assert ("the disk is full" if case == "OSError" else os.strerror(errno.ENOENT)) in reason
     finally:
         if temporary_folder.exists():
             temporary_folder.chmod(0o700)
