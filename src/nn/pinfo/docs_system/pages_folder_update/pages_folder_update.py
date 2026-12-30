@@ -1,0 +1,356 @@
+"""Keep ~/NN-pages, a folder with the text of every NN page as TITLE.md, the same as the Google Docs.
+
+docs_system__contract, section 13, has the rules, and docs_system__HLD, section 4, the reasons. One round asks Drive's change
+feed what changed and writes those pages. At the start, every hour, when a doc is new or has a new title, and after a failed
+question it compares the whole Drive folder instead, so that nothing missed stays missed. Git keeps every version.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn import log_unusual_event
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.json_file__common import append_json_line
+from nn.common.nn_gdocs_run__common import NnGdocsError
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs
+
+TOOL_NAME = "pages_folder_update"
+MESSAGES_RECIPIENT = "docs_manager"
+TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
+RETRY_AFTER = timedelta(minutes=1)
+BEHIND_FOR = timedelta(minutes=15)
+TIME_BETWEEN_MESSAGES = timedelta(hours=24)
+RETRY_MESSAGE_AFTER = timedelta(hours=1)
+EXPORTS_AT_ONCE = 2  # more would use up the quota that all agents of the account share
+_GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
+_TEST_DOC_PREFIXES = ("NN Test —", "trial_")
+_LEFT_OUT_FOLDERS = ("archived", "temp")
+
+RunGdocs = Callable[[list[str]], dict[str, Any]]  # raises NnGdocsError
+RunGit = Callable[[list[str], Path], str]  # in this folder; raises CalledProcessError
+
+
+@dataclass(frozen=True)
+class ClosedKind:
+    """Pages that some agents may not read, so a search in the folder of all pages must not show them."""
+
+    title_ending: str
+    subfolder: str
+    readers: str
+
+
+CLOSED_KINDS = (
+    ClosedKind("__test_plan", "test_plans", "Only for test_managers and test_coders: the subsystem's manager and coder never read it."),
+    ClosedKind("_risky_cases__list", "risky_cases", "A test_manager reads it only after working out its own cases."),
+)
+
+
+@dataclass
+class Page:
+    title: str
+    changed_at: str  # Drive's time of the newest change that is known
+    written_version: str = ""  # changed_at of the version in the file; empty until the first one is written
+    owner: str | None = None
+    linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the version in the file links to
+    open_to_anyone: bool = True  # then its pending suggestions stay out, because someone outside NN could have made them
+
+
+@dataclass
+class UpdateState:
+    page_token: str = ""
+    full_look_at: str = ""  # empty: look at the whole folder in the next round
+    pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
+    left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
+    not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
+    export_errors: dict[str, str] = field(default_factory=dict)  # by doc ID, for those in not_before
+    is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
+    behind_since: str = ""  # since when each round had a failure
+    told_behind_at: str = ""
+
+
+@dataclass
+class Round:
+    written: list[str] = field(default_factory=list)  # titles
+    removed: list[str] = field(default_factory=list)
+    restored: list[str] = field(default_factory=list)  # paths that someone else had changed
+    reasons: list[str] = field(default_factory=list)
+    knows_changes: bool = False  # whether Google said what changed
+
+
+def load_update_state(path: Path) -> UpdateState:
+    """An empty state, which makes the next round a full look, if there is no usable file: every page can be exported again."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return UpdateState(**{**saved, "pages": {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}})
+    except FileNotFoundError:
+        return UpdateState()
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        log_unusual_event("cdd0cfe345d3af9cc5f6e1063461cc22", "file_unusable", "The state file can't be used, so all pages are exported again", error)
+        print(f"{TOOL_NAME}: {path} can't be used ({type(error).__name__}: {error}), so all pages are exported again.", file=sys.stderr, flush=True)
+        return UpdateState()
+
+
+def format_time(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def is_page(file: Mapping[str, Any]) -> bool:
+    """Whether a file in the listed Drive folder gets a file here."""
+    folder = (file.get("folder") or "").split("/")[0]
+    return file["mimeType"] == _GOOGLE_DOC_MIME_TYPE and folder not in _LEFT_OUT_FOLDERS and not file["name"].startswith(_TEST_DOC_PREFIXES)
+
+
+class PagesFolderUpdate:
+    def __init__(
+        self,
+        pages_folder: Path,
+        closed_folder: Path,
+        state_path: Path,
+        log_path: Path,
+        *,
+        run_gdocs: RunGdocs,
+        run_git: RunGit,
+        now: Callable[[], datetime],
+        send_message: Callable[[str, str, bool], None],
+    ) -> None:
+        self._pages_folder = pages_folder
+        self._closed_folder = closed_folder
+        self._state_path = state_path
+        self._log_path = log_path
+        self._run_gdocs = run_gdocs
+        self._run_git = run_git
+        self._now = now
+        self._send_message = send_message
+        self._state = load_update_state(state_path)
+        self._saved_text = ""
+        self._has_looked_at_whole_folder = False
+
+    def save(self) -> None:
+        text = json.dumps(asdict(self._state), indent=1, ensure_ascii=False) + "\n"
+        if text != self._saved_text:
+            write_file_atomically(self._state_path, text, 0o600)
+            self._saved_text = text
+
+    def run_round(self) -> Round:
+        """Raises OSError if the folders can't be written; a failure of Google or Git is in the round's reasons."""
+        done = Round()
+        try:
+            for folder in (self._pages_folder, self._closed_folder):
+                self._prepare_folder(folder, done)
+            self._state.is_writing = False  # what an unfinished round left is committed
+            self._note_changes()
+            done.knows_changes = True
+            due, old_files = self._find_due_pages(), self._find_old_files()
+            if due or old_files:
+                self._state.is_writing = True
+                self.save()
+                self._write_pages(due, done)
+                for path in old_files:  # Git keeps their text
+                    path.unlink()
+                    done.removed.append(path.stem)
+                self._commit()
+                self._state.is_writing = False
+            done.reasons += [
+                f"{self._state.pages[doc_id].title}: {self._state.export_errors.get(doc_id, 'its last export failed')} (next try after {time})"
+                for doc_id, time in self._state.not_before.items()
+                if doc_id not in due
+            ]
+        except NnGdocsError as error:
+            self._state.page_token = self._state.full_look_at = ""  # the token may be what is wrong, and a full look needs none
+            done.reasons.append(str(error))
+        except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
+            done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
+        self._note_if_behind(done)
+        done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
+        self.save()
+        return done
+
+    def path_of(self, title: str) -> Path:
+        name = f"{title.replace('/', '_')}.md"
+        kind = find_closed_kind(title)
+        return self._closed_folder / kind.subfolder / name if kind else self._pages_folder / name
+
+    def _prepare_folder(self, folder: Path, done: Round) -> None:
+        if not (folder / ".git").is_dir():
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._run_git(["init", "--quiet"], folder)
+            self._run_git(["commit", "--quiet", "--allow-empty", "--message", "Start"], folder)
+            (folder / ".git" / "info" / "exclude").write_text(".*\n", encoding="utf-8")  # such as the .DS_Store of a Mac that has the folder open
+        if self._state.is_writing:
+            self._commit()
+        else:
+            self._undo_changes_by_others(folder, done)
+
+    def _undo_changes_by_others(self, folder: Path, done: Round) -> None:
+        """Only this program may write here. Keep what someone changed as a commit on a branch of its own, put the page back, and tell docs_manager."""
+        if not self._run_git(["status", "--porcelain"], folder).strip():
+            return
+        # HEAD stays, so if a step fails, the next round finds the change again.
+        self._run_git(["add", "--all"], folder)
+        changed = self._run_git(["diff", "--cached", "--name-only", "--no-renames", "-z"], folder).split("\0")
+        tree = self._run_git(["write-tree"], folder).strip()
+        commit = self._run_git(["commit-tree", tree, "-p", "HEAD", "-m", "Changed by someone else, and undone"], folder).strip()
+        self._run_git(["update-ref", f"refs/heads/undone/{commit}", commit], folder)  # so that Git never deletes it
+        self._run_git(["reset", "--quiet", "--hard", "HEAD"], folder)
+        paths = [str(folder / name) for name in changed if name]
+        for path in map(Path, paths):
+            if path.is_file():
+                path.chmod(0o444)  # Git keeps no such right
+        done.restored += paths
+        self._send(
+            can_wait=True,
+            text=f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
+            f"git -C {folder} show {commit}. Files: {', '.join(paths[:10])}. If the change is wanted, make it in the Google Doc, or ask the agent that made it to.",
+        )
+
+    def _note_changes(self) -> None:
+        """Ask Google what changed, and note it in the state."""
+        state = self._state
+        changes = self._run_gdocs(["list-changes", *(["--since", state.page_token] if state.page_token else [])])
+        needs_full_look = (
+            not self._has_looked_at_whole_folder
+            or not state.full_look_at
+            or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
+        )
+        for change in changes["changes"]:
+            page = state.pages.get(change["doc_id"])
+            if page is None:
+                is_doc = not (change.get("removed") or change["trashed"]) and change["mime_type"] == _GOOGLE_DOC_MIME_TYPE
+                needs_full_look |= is_doc and not change["title"].startswith(_TEST_DOC_PREFIXES)
+            elif change.get("removed") or change["trashed"] or change["title"] != page.title:
+                needs_full_look = True
+            elif change["modified_time"] == page.changed_at:
+                needs_full_look = True  # its text is the same, so it was moved, or shared with others
+            else:
+                page.changed_at = change["modified_time"]
+        if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
+            self._look_at_whole_folder()
+            state.full_look_at = format_time(self._now())
+            self._has_looked_at_whole_folder = True
+        state.page_token = changes["next_token"]
+
+    def _look_at_whole_folder(self) -> None:
+        files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
+        pages: dict[str, Page] = {}
+        file_names: set[str] = set()
+        self._state.left_out = []
+        for file in sorted(files, key=lambda file: file["id"] not in self._state.pages):  # of two docs with one title, the one that has the file keeps it
+            file_name = self.path_of(file["name"]).name.casefold()
+            if file_name in file_names:
+                self._state.left_out.append(
+                    f"the doc {file['id']} gets no file, because another doc has its title, {file['name']!r}: give one of them a new title"
+                )
+                continue
+            file_names.add(file_name)
+            old = self._state.pages.get(file["id"])
+            page = Page(
+                title=file["name"],
+                changed_at=file["modifiedTime"],
+                owner=(file.get("drive_values") or {}).get("owner"),
+                open_to_anyone=file.get("open_to_anyone") is not False,  # null: Drive doesn't say
+            )
+            if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
+                page.written_version, page.linked_docs = old.written_version, old.linked_docs
+            pages[file["id"]] = page
+        old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
+        retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
+        for page in pages.values():
+            if not retitled.isdisjoint(page.linked_docs):
+                page.written_version = ""  # a [[TITLE]] in it is no longer right
+        self._state.pages = pages
+
+    def _find_due_pages(self) -> list[str]:
+        """The IDs of the docs whose file is missing or old."""
+        now = self._now()
+        state = self._state
+        state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
+        return [
+            doc_id
+            for doc_id, page in state.pages.items()
+            if doc_id not in state.not_before and (page.changed_at != page.written_version or not self.path_of(page.title).is_file())
+        ]
+
+    def _write_pages(self, due: list[str], done: Round) -> None:
+        state = self._state
+        titles = {doc_id: page.title for doc_id, page in state.pages.items()}
+        with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
+            for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
+                page = state.pages[doc_id]
+                if isinstance(exported, str):
+                    done.reasons.append(f"{page.title}: {exported}")
+                    state.export_errors[doc_id] = exported
+                    state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
+                    continue
+                kind = find_closed_kind(page.title)
+                text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
+                write_file_atomically(self.path_of(page.title), text, 0o444)
+                page.written_version = page.changed_at
+                page.linked_docs = list_linked_docs(exported["markdown"])
+                done.written.append(page.title)
+                append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
+
+    def _export(self, doc_id: str) -> dict[str, Any] | str:
+        """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
+        command = ["export", doc_id, "--pending-suggestions", "exclude" if self._state.pages[doc_id].open_to_anyone else "apply"]
+        try:
+            exported = self._run_gdocs(command)
+            other_tabs = [self._run_gdocs([*command, "--tab", tab["tab_id"]])["markdown"] for tab in exported.get("skipped_tabs") or []]
+            return {**exported, "markdown": "\n\n".join([exported["markdown"], *other_tabs])}
+        except NnGdocsError as error:
+            return str(error)
+
+    def _find_old_files(self) -> list[Path]:
+        """The files whose doc is gone or has another title."""
+        current = {self.path_of(page.title) for page in self._state.pages.values()}
+        subfolders = [self._pages_folder, *(self._closed_folder / kind.subfolder for kind in CLOSED_KINDS)]
+        return sorted(path for folder in subfolders for path in folder.glob("*.md") if path not in current)
+
+    def _commit(self) -> None:
+        for folder in (self._pages_folder, self._closed_folder):
+            if (folder / ".git").is_dir() and self._run_git(["status", "--porcelain"], folder).strip():
+                self._run_git(["add", "--all"], folder)
+                names = self._run_git(["diff", "--cached", "--name-only"], folder).split("\n")
+                stems = [Path(name).stem for name in names if name]
+                self._run_git(["commit", "--quiet", "--message", f"From Google: {', '.join(stems[:5])}{' and others' if len(stems) > 5 else ''}"], folder)
+
+    def _note_if_behind(self, done: Round) -> None:
+        if not done.reasons:
+            self._state.behind_since = ""
+            return
+        self._state.behind_since = self._state.behind_since or format_time(self._now())
+        told_at = self._state.told_behind_at
+        is_told = told_at and self._now() - datetime.fromisoformat(told_at) < TIME_BETWEEN_MESSAGES
+        if self._now() - datetime.fromisoformat(self._state.behind_since) >= BEHIND_FOR and not is_told:
+            was_sent = self._send(
+                f"since {self._state.behind_since}, at least one page in {self._pages_folder} or {self._closed_folder} can be older than its Google Doc. It goes on trying, and "
+                f"catches up by itself. The last errors: {'; '.join(done.reasons[:3])}. If they name the sign-in, run nn-gdocs auth status on ned-box and do what it says.",
+            )
+            # A message that failed is tried again after an hour, not each round, because each try can start a program and cost money.
+            self._state.told_behind_at = format_time(self._now() - (timedelta(0) if was_sent else TIME_BETWEEN_MESSAGES - RETRY_MESSAGE_AFTER))
+
+    def _send(self, text: str, *, can_wait: bool = False) -> bool:
+        try:
+            self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}", can_wait)
+        except RuntimeError as error:
+            log_unusual_event("3e1a6803f11078f6863c3e3f72f8fab9", "program_failed", "A message to an agent wasn't delivered", error)
+            print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
+            return False
+        return True
+
+
+def find_closed_kind(title: str) -> ClosedKind | None:
+    return next((kind for kind in CLOSED_KINDS if title.endswith(kind.title_ending)), None)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.pinfo.docs_system.pages_folder_update\n")
+    sys.exit(2)
