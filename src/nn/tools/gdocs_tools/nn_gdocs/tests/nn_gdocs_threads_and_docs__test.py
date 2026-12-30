@@ -925,7 +925,10 @@ def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_
     doc.tokens[-1:-1] = google.text(" A link", link="https://example.com/")
     google.add_tab(doc, google.text("Other tab.\n"))
     waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
-    narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
+    narrowed = [
+        run_command("read", google.doc_id, "--tail-chars", "3", "--pending_suggestions", "mark").out,
+        run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark"),
+    ]
     for out in narrowed:
         assert out["counts"] == {"open_comments": 4, "open_suggestion_threads": 3, "inline_suggestion_ranges": 2}, out
         assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
@@ -1014,7 +1017,8 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
 
 def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command, run_mcp_tool) -> None:
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
-    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+    marked = run_command("read", google.doc_id, "--pending_suggestions", "mark").out
+    for out in (marked, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")):
         assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in out["text"], out
 
 

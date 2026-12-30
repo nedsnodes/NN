@@ -43,7 +43,7 @@ def _is_read_by_an_agent_of_the_trial(args: argparse.Namespace) -> bool:
     """Whether the read counts: not one by a program, or by an agent that never writes such pages."""
     if not os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("NN_AGENT_NAME", "").endswith(("_coder", "_test_manager")):
         return False
-    if args.link_addresses or args.include_closed or args.pending_suggestions == "apply":
+    if args.link_addresses or args.include_closed or args.pending_suggestions:
         return False
     with contextlib.suppress(OSError, ValueError):  # a stderr that is no file isn't /dev/null either
         return not os.path.samestat(os.fstat(sys.stderr.fileno()), os.stat(os.devnull))

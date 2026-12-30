@@ -73,8 +73,10 @@ class Pages:
             if isinstance(failure, Exception):
                 raise failure
             return subprocess.CompletedProcess(command, failure[0], failure[1], "")
-        page = command[-1]
-        assert command == [NN_GDOCS, "--account", self.account, "read", page] and page in (TASKS, QUESTIONS)
+        page = next(word for word in command if word in (TASKS, QUESTIONS))
+        marks = ["--pending_suggestions", "mark"]  # before or after the page
+        reads = [[NN_GDOCS, "--account", self.account, "read", *words] for words in ([page, *marks], [*marks, page])]
+        assert command in reads, "without the option, pending suggestions would be read as if they were accepted"
         answer = self.answers.get(page, json.dumps({"text": self.tasks if page == TASKS else self.questions}))
         if isinstance(answer, Exception):
             raise answer

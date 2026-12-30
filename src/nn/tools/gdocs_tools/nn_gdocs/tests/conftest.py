@@ -331,6 +331,7 @@ def table_of_contents(*lines: list[Token]) -> list[Token]:
     return [{"kind": "contents"}, *(token for line in lines for token in line), {"kind": "contents_end"}]
 
 
+PERSON_WITH_ACCESS = "01234567890123456789"  # who can open a doc, as Drive's permissionIds gives it: a person, or anyoneWithLink or anyone
 GREY = {"color": {"rgbColor": {"red": 0.9, "green": 0.9, "blue": 0.9}}}
 
 
@@ -1275,6 +1276,7 @@ class FakeDoc:
         mine = {"emailAddress": "agent@example.com", "displayName": AGENT, "me": True}
         capabilities = {"canTrash": True, "canRename": True, "canEdit": True}
         base = {"id": self.doc_id, "name": self.title, "mimeType": DOC_MIME_TYPE, "ownedByMe": True, "owners": [mine], "parents": ["root"], "trashed": False}
+        base["permissionIds"] = [PERSON_WITH_ACCESS]
         file = base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
         return {key: value for key, value in file.items() if value is not None}  # Drive leaves out what the account may not see
 
@@ -1471,7 +1473,7 @@ class FakeGoogle:
             self.after_wait()
 
     def answer(self, request: httpx.Request) -> httpx.Response:
-        is_for_properties = request.method == "GET" and request.url.params.get("fields") == "properties"
+        is_for_properties = request.method == "GET" and _field_mask(request.url.params.get("fields", "*")).keys() <= {"properties", "permissionIds"}
         self.requests_received += not is_for_properties
         self.properties_read += is_for_properties
         self.timeouts.append(request.extensions["timeout"])
@@ -1514,12 +1516,13 @@ class FakeGoogle:
         return self._fail(failure, request)
 
     def _answer_properties(self, request: httpx.Request) -> httpx.Response:
-        """A read of a doc's Drive properties. It comes at the same time as the read of its text, so next_read_failures leaves it out, and is for the text."""
+        """A read of a doc's Drive properties, and of who can open it. It comes at the same time as the read of its text, so next_read_failures leaves it out, and is for the text."""
         if failure := self.properties_failure or self.read_failure:
             return self._fail(failure, request)
         doc = self.docs.get(request.url.path.rsplit("/", 1)[-1])
-        found = {name: value for name, value in doc.drive_file().items() if name == "properties"} if doc else None
-        return _error(404, "File not found.", "NOT_FOUND") if found is None else httpx.Response(200, json=found)
+        if not doc:
+            return _error(404, "File not found.", "NOT_FOUND")
+        return httpx.Response(200, json=_masked(doc.drive_file(), _field_mask(request.url.params["fields"])))
 
     def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if isinstance(failure, bytes):
@@ -1616,12 +1619,18 @@ class FakeGoogle:
         if host == "www.googleapis.com" and path == "/drive/v3/changes":
             return self._answer_changes(request)
         if host == "www.googleapis.com" and path == "/drive/v3/files":
-            self.lists_received += 1
+            query = request.url.params.get("q", "")
+            by_name = re.match(r"name = '((?:[^'\\]|\\.)*)'", query)
+            self.lists_received += not by_name
             if self.list_failure:
                 return self._fail(self.list_failure, request)
-            query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
-            files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
+            files = [*(d.drive_file() for d in self.docs.values()), *folders]
+            if by_name:  # Drive looks everywhere, not only in the NN folder, and ignores the letter case
+                name, kind = re.sub(r"\\(.)", r"\1", by_name[1]), re.search(r"mimeType\s*=\s*'([^']*)'", query)
+                files = [f for f in files if f["name"].lower() == name.lower() and (not kind or f["mimeType"] == kind[1])]
+            else:
+                files = [f for f in files if any(f"'{p}' in parents" in query for p in f["parents"])]
             files = [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]
             return self._drive_list(request, "files", files, "nextPageToken,files(id,name,mimeType)", 100)
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
@@ -1645,7 +1654,8 @@ class FakeGoogle:
                     return _error(400, "The 'fields' parameter is required for this method.", "INVALID_ARGUMENT")
                 return self._drive_list(request, "comments", doc.drive_comments(), "", 20)
             if len(parts) == 1:
-                return httpx.Response(200, json=doc.drive_file())
+                fields = request.url.params.get("fields", "kind,id,name,mimeType")
+                return httpx.Response(200, json=_masked(doc.drive_file(), _field_mask(fields)))
         return self._unexpected(request)
 
     def _carry_out(self, request: httpx.Request) -> httpx.Response:

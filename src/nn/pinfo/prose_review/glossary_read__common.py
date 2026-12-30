@@ -107,7 +107,7 @@ def find_live_read(name: str, reads: Sequence[LiveRead], problem: str | None) ->
 
 def read_live_glossary_doc(doc_id: str, account: str, nn_gdocs: Path, runner: Runner, timeout_s: float = LIVE_READ_TIMEOUT_S) -> LiveRead:
     # Without --link_addresses, nn-gdocs now and then lists the whole NN folder first, for the links' titles, which takes 4 seconds.
-    command = ["read", doc_id, "--link_addresses"]
+    command = ["read", doc_id, "--link_addresses", "--pending_suggestions", "mark"]
     try:
         output = run_nn_gdocs(command, account=account, nn_gdocs=nn_gdocs, timeout_s=timeout_s, run=runner)
     except NnGdocsError as error:

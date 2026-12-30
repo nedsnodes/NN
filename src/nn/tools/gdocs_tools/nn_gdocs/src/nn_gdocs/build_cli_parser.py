@@ -273,13 +273,13 @@ def build_parser() -> argparse.ArgumentParser:
     # read
     rd = sub.add_parser(
         "read",
-        help="Read doc text, inline suggestions, links, and open threads.",
-        description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
+        help="Read doc text (pending suggestions applied), links, and open threads.",
+        description="Read a Google Doc, by default with its pending suggestions applied, as if they were accepted; pending_suggestions_note then says how many there are. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
         "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
         "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text unless --format json is given. Plain text is empty if nothing is found or on an error. "
-        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply (conflict), 2 on error.",
+        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply or exclude (conflict), 2 on error.",
     )
     rd.add_argument("doc", help=DOC_HELP)
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -309,11 +309,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rd.add_argument(
         "--pending_suggestions",
-        choices=["mark", "apply"],
-        default="mark",
-        help="'mark' (default) shows pending suggestions in the text as [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. 'apply' gives the text, header and links as if all were accepted, "
-        "without marks, and lists their IDs in applied_suggestion_ids. It doesn't go with --include-suggestions. "
-        "Agents follow a page with its pending suggestions in it, unless anyone with its link can open it (list-folder --open_to_anyone).",
+        choices=["mark", "apply", "exclude"],
+        help="'apply' gives the text, header and links as if all pending suggestions were accepted, without marks, and lists their IDs in applied_suggestion_ids. "
+        "'exclude' gives them as if all were rejected. 'mark' shows them in the text as [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]: use it before you change the page. "
+        "Default: apply, because agents follow a page with its pending suggestions in it, but exclude for a doc that anyone with its link can open, or if Drive doesn't say who can. "
+        "Without this option, a doc that keeps changing during the read is given as with mark, and warnings says so. "
+        "apply and exclude don't go with --include-suggestions, which alone means mark.",
     )
     trim = rd.add_argument_group(
         "trimmed read",
@@ -325,7 +326,9 @@ def build_parser() -> argparse.ArgumentParser:
     narrow.add_argument("--tail-chars", type=int, help="Only the last N characters of the text.")
     narrow.add_argument("--outline-only", action="store_true", help="Only the headings.")
     trim.add_argument("--include-comments", action="store_true", help="Add the open comment threads.")
-    trim.add_argument("--include-suggestions", action="store_true", help="Add the open suggestion threads.")
+    trim.add_argument(
+        "--include-suggestions", action="store_true", help="Add the open suggestion threads and the suggestions in the text, which then has their marks."
+    )
     trim.add_argument("--include-links", action="store_true", help="Add the links with their addresses, and show every address in the text too.")
 
     # probe-doc
@@ -342,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
         "list-changes",
         help="List the files in the account's Drive that changed since an earlier call.",
         description=(
-            "List the files that changed after TOKEN, with their modified_time, and give the token for the next call as next_token. "
+            "List the files that changed after TOKEN, with their modified_time and last_modifying_user, and give the token for the next call as next_token. "
             "A rename or a move is listed too, and one change can be listed twice: compare modified_time. Exit 0 if listed, 2 on error."
         ),
     )

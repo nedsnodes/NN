@@ -5,13 +5,12 @@ A round is a run that asked the model. The rounds are in a record of their own (
 
 from __future__ import annotations
 
-import json
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
+from nn.common.json_file__common import read_JSON_lines
 from nn.common.reviewed_items__common import ReviewedItems
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
@@ -54,22 +53,11 @@ class DigestPaths:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
-def read_runs_log(path: Path) -> list[dict[str, Any]]:
-    runs = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n") if path.exists() else [], start=1):
-        if line:
-            try:
-                runs.append(json.loads(line))
-            except ValueError as error:
-                raise ValueError(f"{path}, line {number}, isn't JSON ({error}); correct or delete that line") from error
-    return runs
-
-
 class DigestPace:
     """What the log of runs and the record of rounds say, as they were when this object was made."""
 
     def __init__(self, paths: DigestPaths) -> None:
-        self.runs = read_runs_log(paths.runs_log)
+        self.runs = read_JSON_lines(paths.runs_log)
         self.rounds = ReviewedItems(paths.rounds_file)
 
     def find_last_search(self) -> datetime | None:

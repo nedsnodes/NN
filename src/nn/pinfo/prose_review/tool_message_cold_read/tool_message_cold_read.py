@@ -39,9 +39,9 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.file_lock__common import hold_lock
 from nn.common.page_owner_find__common import find_owner
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.pinfo.prose_review.job_pace__common import JobPace, RunningRound, start_round
 from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
     FAILURES_BEFORE_SET_ASIDE,

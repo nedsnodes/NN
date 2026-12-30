@@ -243,7 +243,7 @@ def _check_names(case: TermCase) -> None:
 
 def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> tuple[GlossaryPage, set[str]]:
     """(all glossaries as one page, in which a line "# NAME" stands above each but NN_glossary; the names in their rows as they are without the pending suggestions)."""
-    text = run_nn_gdocs(["read", GLOSSARY_DOC_ID], account="claude", nn_gdocs=home / NN_GDOCS, run=runner).get("text")
+    text = run_nn_gdocs(["read", GLOSSARY_DOC_ID, "--pending_suggestions", "mark"], account="claude", nn_gdocs=home / NN_GDOCS, run=runner).get("text")
     page = parse_glossary_page(accept_suggestions(text)) if isinstance(text, str) else []
     if not any(isinstance(line, GlossaryRow) for line in page):
         raise DefinitionCheckError(f"nn-gdocs read gave no row of a term for NN_glossary (doc {GLOSSARY_DOC_ID}). Look whether its tables have changed.")

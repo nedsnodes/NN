@@ -118,7 +118,7 @@ def count_words_added(change: dict[str, Any]) -> int:
 def read_doc(doc: str, account: str, nn_gdocs: Path, runner: Runner) -> tuple[str, str]:
     """The doc's ID, and its text as if every pending suggestion were accepted, as cold readers get it."""
     # The addresses add no word. They show nn-gdocs that a program reads, so that it doesn't count the read in the trial of the writing guides.
-    answer = run_nn_gdocs(["read", doc, "--link_addresses"], account=account, nn_gdocs=nn_gdocs, run=runner)
+    answer = run_nn_gdocs(["read", doc, "--link_addresses", "--pending_suggestions", "mark"], account=account, nn_gdocs=nn_gdocs, run=runner)
     document_id, text = answer.get("document_id"), answer.get("text")
     if not isinstance(document_id, str) or not isinstance(text, str):
         raise NnGdocsError(f"nn-gdocs read {doc} gave no document_id or no text")

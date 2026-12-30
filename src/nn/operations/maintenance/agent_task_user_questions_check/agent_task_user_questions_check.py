@@ -22,7 +22,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import SEEN_KEEP
@@ -101,7 +101,9 @@ def build_message(tasks: list[AgentTask]) -> str:
 def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
     state = home / ".local" / "state" / "nn-agents"
     told_file = state / "maintenance_manager" / "agent_task_user_questions_told.json"
-    tasks_text, user_tasks_text = (run_nn_gdocs(["read", title], account=docs_account, run=run)["text"] for title in (AGENT_TASKS_TITLE, USER_TASKS_TITLE))
+    tasks_text, user_tasks_text = (
+        run_nn_gdocs(["read", title, "--pending_suggestions", "mark"], account=docs_account, run=run)["text"] for title in (AGENT_TASKS_TITLE, USER_TASKS_TITLE)
+    )
     found = find_tasks_without_question(parse_agent_tasks_table(tasks_text), user_tasks_text)
     found_ids = {task.task_id for task in found}
     told_before = read_reported_items(told_file, now, SEEN_KEEP)  # without the rows told more than SEEN_KEEP ago
@@ -153,11 +155,12 @@ def run_agent_task_user_questions_check_cli(
     parser.add_argument("--dry-run", action="store_true", help="only show what it finds and whom it would tell; send and write nothing")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     args = parser.parse_args(argv)
-    try:
-        result = run_agent_task_user_questions_check(home or Path.home(), args.docs_account, run, now(), args.dry_run)
-    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        result = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(_TOOL_NAME, result, EXIT_CODES)
+    return run_and_print_tool_output(
+        _TOOL_NAME,
+        lambda: run_agent_task_user_questions_check(home or Path.home(), args.docs_account, run, now(), args.dry_run),
+        EXIT_CODES,
+        error_fields={"dry_run": args.dry_run, "changed": False},
+    )
 
 
 if __name__ == "__main__":

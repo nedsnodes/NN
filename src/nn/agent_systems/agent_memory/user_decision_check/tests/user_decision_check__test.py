@@ -16,6 +16,7 @@ import pytest
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
 from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, type_line_to_go_on
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.common.tests.claude_output__common import claude_output
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
@@ -43,6 +44,13 @@ def session(number):
 def types(text, at, **fields):
     record = {"type": "user", "entrypoint": "cli", "origin": {"kind": "human"}, "timestamp": stamp(at), "message": {"role": "user", "content": text}}
     return {**record, **fields}
+
+
+def desktop_app_puts_in(text, at, **marks):
+    """A text that the desktop app put into the session. Only the marks tell it from what a user typed."""
+    record = {**types(text, at), "promptSource": "sdk", **marks}
+    del record["origin"]
+    return record
 
 
 def queues(text, at):
@@ -165,7 +173,7 @@ class World:
             verb, target, *more = command[3:]
             if verb == "list-folder" and target == FOLDER_ID and more == ["--drive_values"]:
                 return self.breaking("list-folder", target) or done(command, json.dumps({"files": self.files}))
-            if verb == "read" and target in self.texts and not more:
+            if target in self.texts and without_mark_option(command[3:]) == ["read", target]:
                 with self.lock:
                     self.read.append(target)
                 return self.breaking("read", target) or done(command, json.dumps({"text": self.texts[target]}))
@@ -397,7 +405,14 @@ def peer_message(text):
 
 REPORT = '<agent-message from="a23f83e57847a7d42">\nNOT TYPED\n</agent-message>'
 SUBAGENT = {"kind": "peer", "from": "a23f83e57847a7d42", "senderTaskId": "a23f83e57847a7d42", "name": "Explore"}
+NOT_TYPED_MARK, HOST_ORIGIN = {"hostSaysNotTyped": True}, {"turnOrigin": "host_synthetic"}
+OF_DESKTOP_APP = {
+    "a text of the desktop app": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK, **HOST_ORIGIN),
+    "a text of the desktop app, with only hostSaysNotTyped": desktop_app_puts_in("NOT TYPED", OLD, **NOT_TYPED_MARK),
+    "a text of the desktop app, with only its turnOrigin": desktop_app_puts_in("NOT TYPED", OLD, **HOST_ORIGIN),
+}
 NOT_TYPED = {
+    **OF_DESKTOP_APP,
     "a subagent's report": types("<task-notification>\nNOT TYPED\n</task-notification>", OLD, origin={"kind": "task-notification"}),
     "a subagent's report as another agent's message": types(f"Another Claude session sent a message:\n{REPORT}", OLD, origin=SUBAGENT, isMeta=True),
     "an interruption": types([{"type": "text", "text": "[Request interrupted by user for tool use] NOT TYPED"}], OLD),
@@ -411,6 +426,14 @@ def test_only_what_the_user_typed_counts(world, record):
     world.chat(record, types("I typed this.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
     assert "I typed this." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
+def test_with_only_texts_of_the_desktop_app_there_is_nothing_to_check(world):
+    whole, some_lines = "NOT TYPED, QUEUED", "NOT TYPED, LINE TWO\nNOT TYPED, LINE THREE"
+    texts = whole, f"LINE ONE\n{some_lines}\nLINE FOUR"
+    queued_first = queues(whole, OLD), queues(some_lines, OLD), *(desktop_app_puts_in(text, OLD, **NOT_TYPED_MARK, **HOST_ORIGIN) for text in texts)
+    world.chat(*queued_first, *OF_DESKTOP_APP.values())
+    assert world.check()["output_state"] == "nothing_to_check"
 
 
 @pytest.mark.parametrize("line_above", ["Another Claude session sent a message:\n", ""], ids=["with the line above it", "without it"])

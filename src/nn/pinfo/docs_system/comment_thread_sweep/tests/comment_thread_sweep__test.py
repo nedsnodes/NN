@@ -101,6 +101,7 @@ class Drive:
                 ]
             }
         if command == "read":
+            assert arguments[arguments.index("--pending_suggestions") + 1] == "mark", arguments
             doc = self.docs[target]
             return doc if "--include-closed" in arguments else without_closed(doc)
         assert command == "comment_thread_sweep_resolve"
@@ -633,9 +634,13 @@ def test_the_command_resolves_a_young_thread_only_if_its_text_is_gone(drive: Dri
 END_ARGUMENT, END_CALL = "\x1f", "\x1e\n"
 FAKE_DRIVE = """#!/bin/sh
 here=${0%/*}
-call=${0##*/}@ command= change= last= before=
+call=${0##*/}@ command= change= last= before= option=
 for argument; do
-    call=$call$argument@ before=$last last=$argument
+    call=$call$argument@
+    # --pending_suggestions and its value don't count for before and last
+    [ "$argument" = --pending_suggestions ] && option=yes && continue
+    [ "$option" ] && option= && continue
+    before=$last last=$argument
     [ "$argument" = read ] && command=read
     [ "$argument" = notified_agents_change ] && change=yes
 done
@@ -655,6 +660,9 @@ if [ "$command" ]; then
     case $call in *@DOC@*) [ "$reads" -ge "$failing_from" ] && fail "$failing_exit" ;; esac
 fi
 case $call in *@BROKEN@*) fail 1 ;; esac
+if [ "$command" ]; then
+    case $call in *@--pending_suggestions@mark@*) ;; *) echo "read without --pending_suggestions mark" >&2; exit 1 ;; esac
+fi
 if [ "$1" = -m ]; then
     [ "$resolve_fails" = 0 ] || fail 1
     echo '{}'

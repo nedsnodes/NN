@@ -120,6 +120,7 @@ class Drive:
                 skipped = [{"tab_id": tab, "title": f"Title of {tab}"} for tab in other_tabs]
                 markdown = pending if "apply" in arguments else self.texts[title]
                 return {"export_mode": "x", "markdown": markdown, "applied_suggestion_ids": [], "skipped_tabs": skipped}
+            assert arguments[arguments.index("--pending_suggestions") + 1] == "mark", "without it, a suggestion looks as if it were accepted"
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
             header, line, _ = text.partition("\n---\n")
             return {"title": title, "text": text, "header_before_first_hr": header if line else "", "links": [], "suggestions": [], "comments": []}
@@ -2496,7 +2497,7 @@ def write_fake_program(program: Path, drive: Drive) -> None:
     """An nn-gdocs that shows the drive as it is now, and refuses every change."""
     outputs = {"list-folder": drive(["list-folder", "F", "--drive_values"])}
     for title in drive.texts:
-        calls = (["read", f"id-{title}", "--link_addresses"], ["export", f"id-{title}", "--pending-suggestions", "apply"])
+        calls = (["read", f"id-{title}", "--link_addresses", "--pending_suggestions", "mark"], ["export", f"id-{title}", "--pending-suggestions", "apply"])
         outputs[f"id-{title}"] = {name: value for call in calls for name, value in drive(call).items()}
     program.parent.mkdir(parents=True, exist_ok=True)
     program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, outputs=outputs))
