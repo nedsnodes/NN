@@ -7,11 +7,11 @@ import sys
 
 _ARGUMENT = r"(?:[^(),\n]|\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\))*"  # with calls inside it, up to three deep
 _WRITE_MODE = r"(?:mode\s*=\s*)?[\"'][wa][bt+]*[\"']"
-# Each has one group: the text that names the file written. (?<!...) lets a match begin only where such a text does: tried at every letter, a long line takes seconds.
+# Each has one group: the text that names the file written. (?<!...) lets a match begin only where such a text does, or after a bracket, for a second write in the same statement: tried at every letter, a long line takes seconds.
 _WRITES = (
     re.compile(rf"\bopen\(({_ARGUMENT}),\s*{_WRITE_MODE}"),
-    re.compile(rf"(?<![^;=\n])([^;=\n]*)\.open\(\s*{_WRITE_MODE}"),
-    re.compile(r"(?<![^;=\n])([^;=\n]*)\.write_text\("),
+    re.compile(rf"(?<![^;=\n)])([^;=\n]*)\.open\(\s*{_WRITE_MODE}"),
+    re.compile(r"(?<![^;=\n)])([^;=\n]*)\.write_text\("),
     re.compile(rf"\bjson\.dump\({_ARGUMENT},({_ARGUMENT})"),
 )
 # NAME = VALUE, in Python or the shell, for NAME in VALUE, and open(VALUE) as NAME.

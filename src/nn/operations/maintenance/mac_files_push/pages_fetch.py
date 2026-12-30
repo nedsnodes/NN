@@ -3,6 +3,7 @@
 The Mac only fetches, so nothing here can change ned-box. The Mac's copy follows ned-box, but loses nothing with it: a branch that
 ned-box no longer has stays, and before a branch is set to a version that lacks some of its commits, all branches are kept
 as kept/TIME/BRANCH. Every command may be run again after a run that stopped partway.
+--no-prune, because with git's own setting fetch.prune a fetch would delete the branches that ned-box doesn't have, also the kept ones.
 """
 
 from __future__ import annotations
@@ -31,10 +32,10 @@ def _fetch_folder(folder: Path, source: str, ssh: str, run: Runner, now: datetim
     git("-c", f"init.defaultBranch={BRANCH}", "init", "--quiet")
     # BRANCH by its name too, so that the fetch fails if ned-box has lost it.
     branches = (f"+refs/heads/{name}:refs/remotes/ned-box/{name}" for name in (BRANCH, "*"))
-    git("-c", f"core.sshCommand={ssh}", "fetch", "--quiet", source, *branches)
-    if git("rev-list", "--max-count=1", "--exclude=kept/*", "--branches", "--not", "--remotes=ned-box"):
-        git("fetch", "--quiet", ".", f"refs/heads/*:refs/heads/kept/{now:%Y-%m-%dT%H%M%S}/*", "^refs/heads/kept/*")
-    git("fetch", "--quiet", "--update-head-ok", ".", "+refs/remotes/ned-box/*:refs/heads/*")
+    git("-c", f"core.sshCommand={ssh}", "fetch", "--quiet", "--no-prune", source, *branches)
+    if git("rev-list", "--max-count=1", "--exclude=kept/*", "--branches", "--not", "--remotes=ned-box", "--branches=kept/*"):
+        git("fetch", "--quiet", "--no-prune", ".", f"refs/heads/*:refs/heads/kept/{now:%Y-%m-%dT%H%M%S}/*", "^refs/heads/kept/*")
+    git("fetch", "--quiet", "--no-prune", "--update-head-ok", ".", "+refs/remotes/ned-box/*:refs/heads/*")
     git("checkout", "--quiet", "--force", BRANCH)
 
 
