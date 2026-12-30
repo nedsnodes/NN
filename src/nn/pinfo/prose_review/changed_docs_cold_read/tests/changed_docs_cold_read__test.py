@@ -1070,6 +1070,23 @@ def test_after_a_full_read_without_any_defect_hunt_the_starts_make_no_full_read_
     assert world.start(4)[0] == 0 and world.docs_read("full") == names
 
 
+def test_a_round_that_left_the_full_reads_out_for_want_of_a_defect_hunt_is_not_empty(world):
+    """The full read of the first of two docs failed, in a run that was no round. A doc for a fast read is due only at the next start."""
+    names = [add_doc_due_for_full_only(world, f"only_full_{number}__HLD") for number in range(2)]
+    world.failing = {(name, "full"): HUNTS for name in names}
+    world.start()
+    add_docs_of_round(world, 0, "fast")
+    world.start(5)
+    assert world.start(18)[0] == 2 and len(world.docs_read("full")) == len(world.reads) == 1
+    world.failing = {}
+    code, output = world.start(4)
+    end = world.now
+    assert code == 0 and world.reads == [("round_0__notes", "fast")] and hours_until_next_round(output, end) == 20
+    assert world.start(19)[1]["reads_left_out_because"] == "wait" and world.reads == []
+    code, output = world.start(2)
+    assert code == 0 and world.docs_read("full") == names and hours_until_next_round(output, world.now) == 40
+
+
 def test_without_a_readable_file_of_rounds_no_read_is_made_and_the_numbers_are_still_saved(world):
     add_docs_of_round(world, 0, "fast")
     world.start()
