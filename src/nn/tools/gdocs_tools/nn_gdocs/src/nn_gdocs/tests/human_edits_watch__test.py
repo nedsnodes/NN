@@ -134,6 +134,7 @@ def _run_timeline(
     *,
     init_doc: dict[str, Any],
     init_user: dict[str, Any] | None = None,
+    init_version: str = "1",
     init_comments: list[dict[str, Any]] | None = None,
     interval: float = 10.0,
     quiet_seconds: float = 60.0,
@@ -149,7 +150,7 @@ def _run_timeline(
     step_idx = [-1]
     reads = [0]
     current_state: dict[str, Any] = {
-        "version": "1",
+        "version": init_version,
         "user": init_user or _agent_user(),
         "doc": init_doc,
         "comments": list(init_comments or []),
@@ -638,23 +639,25 @@ def test_a_reply_while_the_watcher_was_down_is_reported_without_its_comment(tmp_
     assert _comments_and_replies(events) == [("reply", "comment.a", "Not yet", False)]
 
 
+LINE = {"paragraph": {"elements": [{"horizontalRule": {}}, {"textRun": {"content": "\n"}}]}}
+
+
 @pytest.mark.parametrize(
     ("words", "below", "item_title"),
     [
-        ("Don't join R&D if a < b", ["Recommendation: nn-leader"], "Question: OK to draft the merge process HLD?"),
-        ("Do join them", ["Recommendation: nn-leader"], "Question: OK to draft the merge process HLD?"),
-        ("Do join them", ["Index: NN Working Docs"], None),
+        ("Don't join R&D if a < b", ["PRs 20, 22, 21"], "Task: merge three approved PRs"),
+        ("Do join them", ["PRs 20, 22, 21"], "Task: merge three approved PRs"),
+        ("Do join them", [LINE], None),
         ("Do join them", ["PRs 20, 22, 21", "Recommendation: nn-leader"], None),
     ],
     ids=["special_characters", "plain_words", "in_no_item", "in_two_items"],
 )
-def test_a_comment_on_words_in_the_doc_names_their_item_if_there_is_only_one(words: str, below: list[str], item_title: str | None) -> None:
-    doc = _user_tasks_doc()
+def test_a_comment_on_words_in_the_doc_names_their_item_if_there_is_only_one(words: str, below: list[Any], item_title: str | None) -> None:
+    doc = _user_tasks_doc(extra_elements=[LINE] if LINE in below else None)  # a horizontal line ends the last item
     content = doc["tabs"][0]["documentTab"]["body"]["content"]
-    for start in below:  # a new paragraph with the words goes below the one that starts like this
-        (place,) = [
-            number for number, element in enumerate(content) if element["paragraph"]["elements"][0].get("textRun", {}).get("content", "").startswith(start)
-        ]
+    for above in below:  # a new paragraph with the words goes below this line, or below the paragraph that starts like this
+        starts = [element["paragraph"]["elements"][0].get("textRun", {}).get("content", "") for element in content]
+        place = len(content) - 1 if above is LINE else next(number for number, start in enumerate(starts) if start.startswith(above))
         content.insert(place + 1, _para(f"Note: {words}, please."))
     _rc, events, _ = _run_timeline([{"at": 10.0, "comments": [_comment(words)]}, {"at": 20.0}], init_doc=doc)
     assert _comments_and_replies(events) == [("comment", "comment.a", "Is this right?", False)]
@@ -993,6 +996,20 @@ def _suggested_replacement(new: str) -> dict[str, Any]:
     return _user_tasks_doc(extra_elements=[paragraph], suggestion_threads=[thread])
 
 
+def _suggestions(events: list[dict[str, Any]]) -> list[tuple[str, str, str, bool]]:
+    return [(e["suggestion_id"], e["deleted_text"], e["inserted_text"], bool(e.get("updated"))) for e in events if e["kind"] == "suggestion"]
+
+
+def test_a_suggestion_that_the_watcher_read_just_before_it_stopped_is_reported_once_after_the_restart(tmp_path: Path) -> None:
+    state_file, suggested = tmp_path / "state.json", _suggested_replacement("new path")
+    steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": suggested}, {"at": 20.0}]  # it stops before the 60 quiet seconds are over
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), state_file=state_file)
+    assert _suggestions(events) == []
+    steps = [{"at": 100.0}, {"at": 200.0}, {"at": 300.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=suggested, init_user=_human_user(), init_version="2", state_file=state_file)
+    assert _suggestions(events) == [("suggest.human1", "old road", "new path", False)]
+
+
 def test_a_suggestion_is_reported_with_its_words_and_again_when_they_change() -> None:
     steps = [
         {"at": 10.0, "version": "2", "user": _human_user(), "doc": _suggested_replacement("new path")},
@@ -1002,7 +1019,7 @@ def test_a_suggestion_is_reported_with_its_words_and_again_when_they_change() ->
         {"at": 300.0},
     ]
     _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
-    assert [(e["suggestion_id"], e["deleted_text"], e["inserted_text"], bool(e.get("updated"))) for e in events if e["kind"] == "suggestion"] == [
+    assert _suggestions(events) == [
         ("suggest.human1", "old road", "new path", False),
         ("suggest.human1", "old road", "new long path", True),
     ]

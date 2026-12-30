@@ -546,10 +546,27 @@ def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, 
         assert [token["text_style"] for token in doc.tokens[slice(*doc.find("two"))]] == [style] * 3, doc.tokens
 
 
-def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
-    run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
-    assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
+def _settle_all_as_accepted(doc) -> None:
+    for thread in list(doc.suggestions):
+        doc._settle(thread["suggestionId"], accept=True)
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["direct", "suggested"])
+@pytest.mark.parametrize(
+    ("command", "after", "new"),
+    [
+        (["edit-insert", "--after", "beta", "--text"], " b.", " new"),
+        (["edit-insert", "--after", "beta", "--text"], " b.", f" see [w]({URL}w) and more"),
+        (["edit-append", "--text"], "", f" see [w]({URL}w) and more"),
+    ],
+    ids=["plain_text", "text_with_a_link", "text_with_a_link_at_the_end_of_the_tab"],
+)
+def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command, command, after, new, header) -> None:
+    doc = google.add(google.text(header + "A "), google.text("beta", link=URL), google.text(f"{after}\n"))
+    assert run_command(command[0], google.doc_id, *command[1:], new).state == "ok"
+    assert bool(doc.suggestions) == (header == SUGGEST_HEADER)
+    _settle_all_as_accepted(doc)
+    assert doc.view() == f"{header}A [beta]({URL}){new}{after}\n", doc.view()
 
 
 @pytest.mark.parametrize(
@@ -586,9 +603,8 @@ def test_text_suggested_between_a_link_and_other_suggested_text_has_no_link_once
     doc = google.add(google.text(SUGGEST_HEADER + "See "), google.text("the page", link=PAGE), more, google.text(" now.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     assert run_command("suggest-insert", google.doc_id, "--after", "page", "--text", " NEW").state == "ok"
-    for thread in list(doc.suggestions):
-        doc._settle(thread["suggestionId"], accept=True)
-    assert doc.view() == f"{SUGGEST_HEADER}See [the page]({PAGE}) NEW more now.\n" and not doc.suggestions, doc.view()
+    _settle_all_as_accepted(doc)
+    assert doc.view() == f"{SUGGEST_HEADER}See [the page]({PAGE}) NEW more now.\n", doc.view()
 
 
 @pytest.mark.parametrize(

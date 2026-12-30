@@ -841,6 +841,9 @@ class FakeDoc:
         for token in new:
             if token["unit"] == "\n":
                 token["text_style"].pop("link", None)
+            elif suggestion and _link(left) and "link" not in style:  # until it is accepted, it is a part of the link that it follows
+                token["style_changes"] = {suggestion: token["text_style"]}
+                token["text_style"] = token["text_style"] | {"link": _link(left)}
             paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
             if token["unit"] == "\n" and id(paragraph_end) in self.items_ended:
