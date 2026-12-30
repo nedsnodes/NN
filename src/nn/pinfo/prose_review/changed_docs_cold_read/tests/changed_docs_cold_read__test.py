@@ -16,6 +16,7 @@ import pytest
 
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_cold_read import main
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.tests.live_glossary__common import MARKS
 
 NOW = datetime(2026, 12, 20, 13, tzinfo=UTC)
 FIRST_READ = "2026-12-01T00:00:00+00:00"
@@ -153,6 +154,9 @@ class World:
             if "--link_addresses" not in words:  # then a link to an NN doc by its title shows only the title
                 marked = re.sub(r"\[(\w+)\]\(https://docs\.google\.com/[^)]*\)", r"[[\1]]", marked)
             answer = {"output_state": "ok", "title": name, "text": marked, "owner": self.owners.get(name, "tools_manager")}
+            if " ".join(MARKS) not in " ".join(words):  # then it gives the text as if they were accepted
+                accepted = re.sub(r"\[-SUGGESTED_DEL:[^]]*\]", "", marked)
+                return 0, answer | {"text": re.sub(r"\[\+SUGGESTED_INS:(\[[^]]*\]\([^)]*\)|[^]]*)\]", r"\1", accepted), "suggestions": []}
             kinds = {text: "deletion" if f"[-SUGGESTED_DEL:{text}]" in marked else "insertion" for text in self.suggestions.get(name, [])}
             return 0, answer | {"suggestions": [{"type": kind, "text": text} for text, kind in kinds.items()]}
         options = dict(zip(words[2::2], words[3::2], strict=False))
