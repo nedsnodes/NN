@@ -159,7 +159,12 @@ def test_stdin_is_passed_on_only_if_an_argument_is_a_hyphen(machine: Machine, ar
     [
         ("tools_manager", "NN-worktrees/docs_manager", "tools_manager"),
         (None, "NN-worktrees/docs_manager", "docs_manager"),
-        ("", "NN-worktrees/docs-manager2/src/nn", "docs-manager2"),
+        ("tools_manager-2", "NN-worktrees/docs_manager", "tools_manager-2"),
+        ("", "NN-worktrees/docs-manager2/src/nn", "docs"),
+        (None, "NN-worktrees/tools_manager-fix-x/src", "tools_manager"),
+        (None, "NN-worktrees/nn-leader", "nn-leader"),
+        (None, "NN-worktrees/nn-leader-merge-skill", "nn-leader"),
+        (None, "NN-worktrees/nn-leader2", "nn"),
         (None, "NN-worktrees", ""),
         (None, "NN-worktrees-old/docs_manager", ""),
         (None, "Projects/NN-worktrees/docs_manager", ""),
