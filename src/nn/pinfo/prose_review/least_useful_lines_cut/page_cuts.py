@@ -18,7 +18,7 @@ _THING = r"(?:%|(?:percent|words?|lines?|minutes?|hours?|days?|weeks?|months?|se
 EXACT_FACTS = (
     re.compile(r"\[\[([^\]]+)\]\]"),
     re.compile(r"`([^`]+)`"),
-    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*)"),  # an option
+    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*(?:=[^\s`]+)?)"),  # an option, with its value if it has one
     re.compile(r"([\w$#~./-]*[A-Za-z]\w*_\w[\w./-]*)"),  # a name with _
     re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
     re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
@@ -153,7 +153,9 @@ def cut_text(page: Page, cuts: Sequence[Cut]) -> str:
 
 
 def list_facts(text: str) -> set[str]:
-    facts = {match.strip(".,:;()\" '-") if not match.startswith("-") else match for pattern in EXACT_FACTS for match in pattern.findall(text)}
+    facts = {
+        match.strip(".,:;()\" '-") if not match.startswith("-") else match.rstrip(".,:;()\"'") for pattern in EXACT_FACTS for match in pattern.findall(text)
+    }
     return {" ".join(fact.split()) for fact in facts if len(fact) > 1}
 
 

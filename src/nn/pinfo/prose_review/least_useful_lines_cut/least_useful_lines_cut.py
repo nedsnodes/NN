@@ -357,10 +357,12 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json
         for cut in place.cuts
         if change["status"] == "applied" or (change["status"] == "unverified" and is_gone(cut))
     ]
-    if text_now is None and any(change["status"] == "unverified" for change in changes):
+    is_unclear = any(change["status"] == "unverified" for change in changes)
+    if text_now is None and is_unclear:
         raise PageFailedError(f"nn-gdocs may have made cuts that are in no log, because the doc couldn't be read after the write: {problem}")
-    if not made and not result.get("changes"):
-        raise PageFailedError(f"nn-gdocs made no cut, as far as the doc shows: {problem or result.get('output_state')}")
+    if not made and is_unclear:
+        problem = problem or "; ".join([*(result.get("reasons") or []), *(result.get("warnings") or [])]) or result.get("output_state")
+        raise PageFailedError(f"nn-gdocs made no cut, as far as the doc shows: {problem}")
     text_after = cut_text(page, [cut for cut, _ in made])
     # What somebody else wrote meanwhile isn't in it, so that the next pass takes that for new.
     return made, text_now if text_now is not None and compare_form(text_now) == compare_form(text_after) else text_after
