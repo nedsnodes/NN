@@ -3380,11 +3380,13 @@ def is_heard_at_work(text, sender):
     ]
 
 
-def sends(text, to, *, is_sent=True, **result):
-    """A SendMessage and its result."""
+def sends(text, to, *, is_sent=True, error=None, **result):
+    """A SendMessage and its result: a JSON object, or an error in plain text."""
     call = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "SendMessage", "input": {"to": to, "summary": "A summary", "message": text}}
     result = {"success": is_sent, "message": "in that session's inbox" if is_sent else "Failed to send", **result}
     block = {"type": "tool_result", "tool_use_id": call["id"], "content": [{"type": "text", "text": json.dumps(result)}]}
+    if error:
+        block, result = {**block, "content": error, "is_error": True}, f"Error: {error}"
     return [says([call]), {"type": "user", "message": {"role": "user", "content": [block]}, "toolUseResult": result}]
 
 
@@ -3455,8 +3457,10 @@ def ask_to_read_what_is_due(box, moment, *rows):
     return request
 
 
-def deliver_at_a_prompt(box, name):
-    """What named_agent_context_handoff_hook adds to the next prompt of this agent: the messages that waited for it."""
+def deliver_at_a_prompt(box, name, *, a_park_waits=False):
+    """What named_agent_context_handoff_hook adds to the next prompt of this agent: the messages that waited for it.
+
+    If a park waits, the hook also adds a reminder of it."""
     home, record = box.folder / "home", box.start_paths.state_folder / name / "session_record.json"
     if not home.exists():
         for link, target in {".local/state/nn-agents": box.start_paths.state_folder, ".config/nn-agents/nn-agents.json": box.config}.items():
@@ -3467,15 +3471,17 @@ def deliver_at_a_prompt(box, name):
     box.write_state(record, json.dumps({"session_id": OLD_ID, "resumed_at": None}))
     hook_input = json.dumps({"session_id": OLD_ID, "transcript_path": str(home / "none.jsonl"), "cwd": str(worktree)})
     environment, printed = {"NN_AGENT_NAME": name, "CLAUDE_PROJECT_DIR": str(worktree)}, io.StringIO()
-    no_tmux_session = lambda command, **options: subprocess.CompletedProcess(command, 1, "", "")
-    assert named_agent_context_handoff_hook.main(io.StringIO(hook_input), printed, environment, home, no_tmux_session, platform="linux") == 0
+    tmux = lambda command, **options: subprocess.CompletedProcess(command, 0 if a_park_waits else 1, "", "")
+    assert named_agent_context_handoff_hook.main(io.StringIO(hook_input), printed, environment, home, tmux, platform="linux") == 0
     record.unlink()
-    return json.loads(printed.getvalue())["hookSpecificOutput"]["additionalContext"]
+    text = json.loads(printed.getvalue())["hookSpecificOutput"]["additionalContext"]
+    assert ("quiet-park" in text) is a_park_waits
+    return text
 
 
-def hears_what_waited(box):
-    """The record of a prompt with which the agent gets all messages that waited for it."""
-    added = {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, box.name)], "hookEvent": "UserPromptSubmit"}
+def hears_what_waited(box, **options):
+    """The record of a prompt with which the agent gets the messages that waited for it."""
+    added = {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, box.name, **options)], "hookEvent": "UserPromptSubmit"}
     return {"type": "attachment", "attachment": added}
 
 
@@ -3483,8 +3489,8 @@ def read_last_messages(box):
     """Time, FROM or TO, name, whether it says NOT SENT, and text of each message in the file."""
     messages = []
     for line in (box.record.parent / LAST_MESSAGES).read_text().splitlines():
-        if head := re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T)\W+(?:NOT SENT\W+)?(FROM|TO) (\S+)", line):
-            messages.append([head[1], head[2], head[3].rstrip(":,.)"), "NOT SENT" in line, ""])
+        if head := re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T)\W+(?:NOT SENT\W+)?(FROM|TO) (.+?)(?:\W+NOT SENT)?\W*$", line):
+            messages.append([head[1], head[2], head[3], "NOT SENT" in line, ""])
         elif messages and ".jsonl" not in line:
             messages[-1][-1] += line + "\n"
     return [(*head, text.strip()) for *head, text in messages]
@@ -3503,12 +3509,13 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     assert "a-row" in about_rows
     waited_a_day = "WAITED A DAY\n\nwith a second paragraph\n".ljust(900, "é")
     keep(box, "other_manager", NAME, waited_a_day, at(4 - 25 * 60))
+    keep(box, "user_decision_check", NAME, "GONE", at(4 - 90))
     keep(box, "third_manager", NAME, "WAITED AN HOUR", at(4 - 60))
     request_after_a_day, _ = ask_to_read_what_is_due(box, at(4))
     keep(box, "other_manager", NAME, "WAITED ONE", at(2))
     keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
     keep(box, "due_agent_messages_send", NAME, about_rows, at(4))
-    waited = hears_what_waited(box)
+    waited = hears_what_waited(box, a_park_waits=True)
     keep(box, "other_manager", NAME, "GONE, it still waits", at(16))
     keep(box, NAME, "other_manager", "KEPT AND DELIVERED", at(14))
     assert "KEPT AND DELIVERED" in deliver_at_a_prompt(box, "other_manager")
@@ -3530,8 +3537,11 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             *of_time(at(5), *is_heard_at_work("CAME AT WORK", "third_manager")),
             *of_time(at(6), *sends("SENT", "other_manager")),
             *of_time(at(7), *sends("FAILED", "third_manager", is_sent=False)),
+            *of_time(at(7), *sends("REFUSED", "other_manager", error="Message not sent. other_manager can't be reached.")),
+            *of_time(at(7), *sends("TO AN ADDRESS", "uds:/tmp/3.sock")),
             *of_time(at(8), {**hears("STARTED A TURN", "other_manager"), "sentAtMs": int(at(1).timestamp() * 1000)}),
             *of_time(at(9), hears("FROM AN ADDRESS", None, "uds:/tmp/2.sock")),
+            *of_time(at(9), hears("FROM A SESSION WITH A TITLE", "Compare the two drafts", "uds:/tmp/4.sock")),
             *of_time(at(10), hears(request, "message_from_other_manager")),
             *of_time(at(11), hears(request_without_file, "message_from_third_manager")),
             *of_time(at(12), hears(request_of_program, "message_from_due_agent_messages_send")),
@@ -3560,7 +3570,10 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             (shows(at(5)), "FROM", "third_manager", False, "CAME AT WORK"),
             (shows(at(6)), "TO", "other_manager", False, "SENT"),
             (shows(at(7)), "TO", "third_manager", True, "FAILED"),
+            (shows(at(7)), "TO", "other_manager", True, "REFUSED"),
+            (shows(at(7)), "TO", "uds:/tmp/3.sock", False, "TO AN ADDRESS"),
             (shows(at(9)), "FROM", "uds:/tmp/2.sock", False, "FROM AN ADDRESS"),
+            (shows(at(9)), "FROM", "Compare the two drafts", False, "FROM A SESSION WITH A TITLE"),
             (shows(at(10)), "FROM", "other_manager", False, "THE TEXT OF THE FILE"),
             (shows(at(11)), "FROM", "third_manager", False, request_without_file),
             (shows(at(14)), "TO", "other_manager", False, "KEPT AND DELIVERED"),
@@ -3621,9 +3634,12 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     box.write_transcript(B).unlink()
     assert list_after({A: older, B: missing, C: last}) == ["23 HOURS", "NEWEST"]
     assert list_after({C: {before(30): "FIRST", **last}}) == ["FIRST", "NEWEST"]
+    received = "R ".ljust(9500, "é")  # too long for the hook, which gives only its first line and its path
+    keep(box, "other_manager", NAME, "LONG ".ljust(8350, "é"), before(2.1))
     keep(box, "other_manager", NAME, "KEPT EARLY", before(2))
+    keep(box, "other_manager", NAME, received, before(1.9))  # still waits after the next prompt, which has no room left even for its path
     sessions = {A: {before(3): "OF A", before(1): "LAST OF A"}, C: {before(0.5): hears_what_waited(box), **last}}
-    assert list_after(sessions) == ["OF A", "LAST OF A", "KEPT EARLY", "NEWEST"]  # by time only within a session
+    assert [text.split(" é")[0] for text in list_after(sessions)] == ["OF A", "LAST OF A", "LONG", "KEPT EARLY", "NEWEST"]  # by time only within a session
     names_c = ["--previous_transcript", str(box.write_transcript(C))]
     assert list_after({A: older, C: last, D: {before(-1): "LATER"}}, *names_c, unlisted=[C]) == ["23 HOURS", "NEWEST"]
     write_message_sessions(box, {A: older, C: last})
@@ -3633,12 +3649,11 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     assert [text for *_, text in read_last_messages(box)] == ["NEWEST"]
 
     box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager")})
-    received, sent, in_a_file, in_transcript = (f"{start} ".ljust(length, "é") for start, length in (("R", 9500), ("S", 900), ("F", 900), ("T", 900)))
-    keep(box, "other_manager", NAME, received, before(3))  # too long for the hook, which gives only its first line and its path
+    sent, in_a_file, in_transcript = (f"{start} ".ljust(900, "é") for start in "SFT")
     keep(box, NAME, "other_manager", sent, before(1.5))
     deliver_at_a_prompt(box, "other_manager")
     request, _ = ask_to_read(box, "other_manager", in_a_file, before(1))
-    with_a_path = {before(2): hears_what_waited(box), before(1): hears(request, "message_from_other_manager")}
+    with_a_path = {before(1.7): hears_what_waited(box), before(1): hears(request, "message_from_other_manager")}
     *cut, last_text = list_after({C: {**with_a_path, NOON: in_transcript}})
     assert last_text.startswith(in_transcript[:800]) and "CUT" in last_text and "/" not in last_text
     assert all(text.startswith(whole[:800]) for text, whole in zip(cut[1:], (sent, in_a_file), strict=True))
