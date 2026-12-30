@@ -12,12 +12,13 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import context_tokens_or_none, is_coder
 from nn.agent_systems.named_agents.named_agent_last_agent_messages import read_record
-from nn.common.nn_agents_config__common import read_nn_agents_config
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NAMED_AGENT_PARK_COMMAND
+from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
 if TYPE_CHECKING:  # named_agent_park imports this module
     from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths
@@ -38,8 +39,8 @@ def start_page_corrections_if_due(
 ) -> None:
     """Start the check if it is due for NAME's running session, whose transcript find_transcript finds. Never raises, but logs why it couldn't start."""
     try:
-        min_context_tokens = read_min_context_tokens(paths.config)
-        if min_context_tokens is None or is_coder(name):
+        min_context_tokens = find_smallest_checked_context(name, read_nn_agents_config(paths.config))
+        if min_context_tokens is None:
             return
         transcript = find_transcript()
         context_tokens = context_tokens_or_none(transcript)
@@ -51,12 +52,24 @@ def start_page_corrections_if_due(
         log(f"started the check of Pinfo pages for session {transcript.stem}")
     except Exception as error:  # noqa: BLE001 - the park goes on without the check
         log(f"warning: the check of Pinfo pages didn't start: {' '.join(f'{type(error).__name__}: {error}'.split())}")
-        log_unusual_event("67df27f447001f428188bc0b353a3ce3", "unexpected", "The check of Pinfo pages at the end of a session didn't start", error, agent=name)
+        if isinstance(error, OSError | NnAgentsConfigError):
+            log_unusual_event(
+                "df20602721ec7397fa76672712d5a873",
+                "file_unusable",
+                "A file that the check of Pinfo pages needs can't be used, so it didn't start",
+                error,
+                agent=name,
+            )
+        else:
+            log_unusual_event(
+                "67df27f447001f428188bc0b353a3ce3", "unexpected", "The check of Pinfo pages at the end of a session didn't start", error, agent=name
+            )
 
 
-def read_min_context_tokens(config_file: Path) -> int | None:
-    """The smallest context of a session that is checked; None if the config doesn't switch the check on."""
-    config = read_nn_agents_config(config_file)
+def find_smallest_checked_context(name: str, config: dict[str, Any]) -> int | None:
+    """How many tokens a session of NAME's must hold to be checked; None if none of its sessions is, or if the config doesn't switch the check on."""
+    if is_coder(name):
+        return None
     tokens = config.get(PAGE_CORRECTIONS_MIN_CONTEXT_CONFIG_KEY)
     is_on = config.get(PAGE_CORRECTIONS_ON_CONFIG_KEY) is True and type(tokens) is int and tokens >= 0  # not isinstance: true is an int in Python
     return tokens if is_on else None
@@ -80,5 +93,5 @@ def start_page_corrections(name: str, transcript: Path, paths: NamedAgentParkPat
 
 
 if __name__ == "__main__":
-    print("named_agent_page_corrections_start: a library module. named_agent_park's helper uses it.", file=sys.stderr)
+    print(f"named_agent_page_corrections_start: this module is a helper; run the tool instead: {NAMED_AGENT_PARK_COMMAND} NAME GITHUB_ACCOUNT", file=sys.stderr)
     sys.exit(2)

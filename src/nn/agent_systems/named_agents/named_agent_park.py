@@ -83,11 +83,15 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
 )
 from nn.agent_systems.named_agents.named_agent_hand_off_chime import play_hand_off_chime
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
-from nn.agent_systems.named_agents.named_agent_page_corrections_start import ProgramStarter, start_page_corrections_if_due
+from nn.agent_systems.named_agents.named_agent_page_corrections_start import (
+    ProgramStarter,
+    find_smallest_checked_context,
+    start_page_corrections_if_due,
+)
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
+    NAMED_AGENT_PARK_COMMAND,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_FLAG,
-    NAMED_AGENT_PARK_MODULE,
     NamedAgentParkError,
     Runner,
     build_named_agent_park_helper_command,
@@ -118,7 +122,6 @@ from nn.common.nn_agents_config__common import nn_agents_config_path
 from nn.common.prompt_file__common import read_prompt_file
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
-NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NEXT_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next__prompt.md")
 NEXT_NOTE_SAVED_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next_note_saved__prompt.md")
 NEXT_HAND_OFF_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next_hand_off__prompt.md")
@@ -566,7 +569,9 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(
         tool_name=NAMED_AGENT_PARK_TOOL_NAME,
         prog=NAMED_AGENT_PARK_COMMAND,
-        description="Exit 0 if parking or handing off started (with --dry-run: if it would), 1 if a check found it not ready to park, 2 if it could not tell. Parks a named agent, or hands it off with --hand-off.",
+        description="Exit 0 if parking or handing off started (with --dry-run: if it would), 1 if a check found it not ready to park, 2 if it could not tell. Parks a named agent, or hands it off with --hand-off. "
+        "If nn-agents.json switches it on, this also starts the check of Pinfo pages in the background, once the turn has ended: a copy of the session says "
+        "which sentences on NN's pages are wrong. It goes on after the session has ended, and doesn't check coders and test_coders.",
     )
     parser.add_argument("name", metavar="NAME", type=build_argparse_type(check_named_agent_park_name))
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=build_argparse_type(check_named_agent_start_argument))
@@ -650,7 +655,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             output.update(changed=saved_note is not None, warnings=[warning] if warning else [], note_file=str(note_file) if note_file else None)
         if not args.dry_run:
             end_waiting_park_helpers(args.name, run)
-        read_named_agent_park_config(paths.config)  # a hand-off needs a usable config too, for the helper's alerts
+        config = read_named_agent_park_config(paths.config)  # a hand-off needs a usable config too, for the helper's alerts
         quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths.config)
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
         if reasons:
@@ -680,6 +685,12 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 + (f", plays a chime and watches for {NAMED_AGENT_PARK_HELPER_DELAY_S}s more before that," if plays_chime else "")
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
+            smallest_context = find_smallest_checked_context(args.name, config)
+            if smallest_context is not None:
+                output["planned_actions"].append(
+                    "once the turn that parks has ended, start the check of Pinfo pages in the background, "
+                    f"if the session's context has at least {smallest_context:,} tokens and the session wasn't resumed"
+                )
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         note = saved_note or find_running_session_note(args.name, paths)
         next_step = build_named_agent_park_next_step(args.name, note, is_note_saved=saved_note is not None, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
