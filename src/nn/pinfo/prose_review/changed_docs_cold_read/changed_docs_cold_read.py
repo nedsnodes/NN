@@ -1,7 +1,7 @@
-"""Once a day, have the docs cold-read that changed and that nobody had read, and send each doc's owner the findings.
+"""Have the docs cold-read that changed and that nobody had read, and send each doc's owner the findings.
 
 Usage:
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--dry_run]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--if_due] [--dry_run]
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_changed_paragraphs_cold_reads [--count_only]
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_findings_taken DOC_ID --taken N --real_faults N
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read findings_taken_report [--days N]
@@ -13,7 +13,11 @@ already due at a run at least 20 hours earlier and has had no read since.
 This job also makes the full reads of docs that have settled. That is so for the kinds in FULL_READ_KINDS. A doc has settled if no more than
 100 of its words have changed since a run at least 20 hours earlier, whose text the job keeps in kept_texts.json. It is then due for a full read
 if more than 100 of its words changed since its last one, or if it had none, unless Drive says that the present text has had one. A doc that is
-due for both reads gets only the full one, or the fast one if the full one failed or had no place.
+due for both reads gets only the full one, or the fast one if the full one failed or had no place. After a change that lets full reads find more
+(FULL_READ_CHECK_VERSION), each settled doc is due for one again.
+
+A timer starts run --if_due every four hours. That makes reads only if the wait since the last round is over (job_pace__common). During the wait it
+still looks at all docs, because it must see a doc several times to know that it has settled, and sends what is left to send.
 
 In 20 hours, run makes at most MAX_FULL_READS full reads, one after another, and then at most MAX_FAST_READS fast ones. Full reads go first to
 the docs that agents read most often (read_use_counts), and fast reads to those with the most changed words.
@@ -41,7 +45,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -77,12 +81,14 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
     count_changed_paragraphs_cold_reads,
     run_changed_paragraphs_cold_reads,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
+from nn.pinfo.prose_review.job_pace__common import JobPace, start_round
 
 USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")  # in the home folder
-MAX_FAST_READS = 10  # a day: about $2.50
-MAX_FULL_READS = 10  # a day: about $10
+MAX_FAST_READS = 10  # in A_DAY: about $2.50
+MAX_FULL_READS = 10  # in A_DAY: about $10
 MAX_READS = {"fast": MAX_FAST_READS, "full": MAX_FULL_READS}
 MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = ("__AA", "__best_practices", "__contract", "__glossary", "__HLD", "__runbook", "__test_plan")
@@ -109,7 +115,7 @@ class DueDoc:
     kind: str
     last_read_at: str | None
     text: str
-    old_text: str  # as the last read of any kind left it, or for a full read the last full one; empty if that isn't known
+    old_text: str  # as the last read of any kind left it, or for a full read the last full one; empty if that isn't known or if all text counts as changed
     words_changed: int
 
 
@@ -138,9 +144,13 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         kept = KeptText(text, now.isoformat())
     if now - datetime.fromisoformat(kept.since) >= A_DAY:
         in_drive = ((file.get("drive_values") or {}).get("last_full_review") or {}).get("fingerprint")
-        old_text = find_last_full_read(snapshot).get("full_read_text")
+        last_full = find_last_full_read(snapshot)
+        old_text = last_full.get("full_read_text")
         full = due_for("full", old_text or "")
-        if (old_text is None or full.words_changed > MAX_WORDS_CHANGED) and (in_drive is None or in_drive != check["fingerprint"]):
+        # Through the module, so that a test can replace the version.
+        if old_text is not None and last_full.get("full_read_check_version", 1) < run_cold_read.FULL_READ_CHECK_VERSION:
+            due.append(replace(full, old_text=""))
+        elif (old_text is None or full.words_changed > MAX_WORDS_CHANGED) and (in_drive is None or in_drive != check["fingerprint"]):
             due.append(full)
     return kept, due
 
@@ -175,16 +185,19 @@ def read_use_counts(outside: Outside) -> dict[str, int]:
     return counts
 
 
-def choose_docs(records: Records, due: Sequence[DueDoc], kind: str, now: datetime, *, left_out: Collection[str], uses: Mapping[str, int]) -> list[DueDoc]:
-    """The docs whose turn it is for a read of this kind, within what is left of its limit. left_out: the IDs of docs to pass over."""
+def choose_docs(
+    records: Records, due: Sequence[DueDoc], kind: str, now: datetime, *, left_out: Collection[str], uses: Mapping[str, int], is_paused: bool = False
+) -> tuple[list[DueDoc], bool]:
+    """The docs whose turn it is for a read of this kind, within what is left of its limit, and whether that leaves out any that could be read.
+    left_out: the IDs of docs to pass over. is_paused: as if nothing were left of the limit."""
 
     def has_waited(doc: DueDoc) -> bool:  # a doc that is due for a full read has already waited until it settled
         return kind == "full" or now - datetime.fromisoformat(str(records.due_since[doc.doc_id][0])) >= A_DAY
 
     ready = [doc for doc in due if doc.kind == kind and doc.doc_id not in left_out and has_waited(doc)]
     times = [read.at for read in records.reads if read.kind == kind] + (records.failed_full_reads if kind == "full" else [])
-    places = MAX_READS[kind] - sum(now - datetime.fromisoformat(time) < A_DAY for time in times)
-    return sorted(ready, key=lambda doc: (-uses.get(doc.name, 0), -doc.words_changed, doc.name))[: max(0, places)]
+    places = 0 if is_paused else max(0, MAX_READS[kind] - sum(now - datetime.fromisoformat(time) < A_DAY for time in times))
+    return sorted(ready, key=lambda doc: (-uses.get(doc.name, 0), -doc.words_changed, doc.name))[:places], len(ready) > places
 
 
 # --- Reading one ---
@@ -299,9 +312,30 @@ def list_reads_for_drive(records: Records) -> list[DocRead]:
 # --- The commands ---
 
 
-def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
+def write_round_results(outside: Outside) -> None:
+    """Write down what the reads and the owners' numbers now say of each round. Under the lock, so that a run and record_findings_taken don't write an older result."""
+
+    def write(records: Records) -> None:
+        found = {read.round_id for read in records.reads if read.real_faults}
+        undecided = {read.round_id for read in records.reads if read.is_open}
+        JobPace(outside.home / STATE_FOLDER).write_results(found=found, undecided=undecided, now=outside.now())
+
+    outside.change_records(write)
+
+
+def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
     output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
     kept_before, now = outside.read_kept_texts(), outside.now()
+    pace = JobPace(outside.home / STATE_FOLDER)
+    running_round = start_round(now, was_early=not pace.is_wait_over(now))
+    must_wait = if_due and running_round.was_early
+    problems: list[tuple[str, str]] = []  # what failed, such as a doc's ID, and the text about it
+
+    def report_problems() -> None:
+        reported = pace.choose_failures_to_report({failure for failure, _ in problems}, now, once_a_day=if_due, save=not dry_run)
+        for failure, text in problems:
+            output["reasons" if failure in reported else "warnings"].append(text)
+
     # An owner can record while this runs. What the doc is due for, which is found out below, doesn't hold any more then, so the doc waits for the next run.
     open_docs = {read.doc_id for read in outside.read_records().reads if read.is_open}
     due: list[DueDoc] = []
@@ -312,7 +346,7 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
             try:
                 kept, due_for = future.result()
             except Exception as error:  # noqa: BLE001 - one doc that can't be checked doesn't stop the others
-                output["reasons"].append(f"{file['name']} couldn't be checked: {error}. The next run tries it again.")
+                problems.append((file["id"], f"{file['name']} couldn't be checked: {error}. The next run tries it again."))
                 unchecked.add(file["id"])
                 kept, due_for = kept_before.get(file["id"]), []
             due += due_for
@@ -323,12 +357,27 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         uses = read_use_counts(outside)
     except ChangedDocsColdReadError as error:
         output["warnings"].append(f"how often agents read each doc isn't known: {error}. So full reads go first to the docs with the most changed words.")
+
+    def choose(records: Records, kind: str, already_read: Collection[str] = ()) -> tuple[list[DueDoc], bool]:
+        if must_wait:
+            return [], False
+        failed_at = records.both_defect_hunts_failed_at
+        is_paused = kind == "full" and if_due and failed_at is not None and now - datetime.fromisoformat(failed_at) < A_DAY
+        return choose_docs(records, due, kind, now, left_out={*open_docs, *already_read}, uses=uses if kind == "full" else {}, is_paused=is_paused)
+
+    def plan_reads(records: Records) -> list[DueDoc]:
+        """The docs to read now, if no read fails."""
+        full_docs, _ = choose(records, "full")
+        planned = [*full_docs, *choose(records, "fast", [doc.doc_id for doc in full_docs])[0]]
+        output["reads_left_out_because"] = "wait" if must_wait else None if planned else "nothing_to_read"
+        return planned
+
     if dry_run:
         records = outside.read_records()
         before = copy.deepcopy(records)
         note_due(records, due, unchecked, now)
-        full_docs = choose_docs(records, due, "full", now, left_out=open_docs, uses=uses)
-        chosen = [*full_docs, *choose_docs(records, due, "fast", now, left_out={*open_docs, *(doc.doc_id for doc in full_docs)}, uses={})]
+        chosen = plan_reads(records)
+        report_problems()
         docs = [{"doc": doc.name, "read": doc.kind, "words_changed": doc.words_changed} for doc in chosen]
         waiting = [read.name for read in records.reads if read.is_open and not read.notice_sent]
         to_record = [read.name for read in list_reads_for_drive(records)]
@@ -342,13 +391,21 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
             "to_read": docs,
             "to_send": waiting,
             "to_record_in_drive": to_record,
+            "reads_left_out_because": output["reads_left_out_because"],
+            "next_round_at": pace.show_next_round_time(),
         }
     output["changed"] = outside.change_records(lambda records: note_due(records, due, unchecked, now))
     if kept_texts != kept_before:
         outside.save_kept_texts(kept_texts)
         output["changed"] = True
 
+    plan_reads(outside.read_records())
+    has_failed_read = False
+
     def note_read(doc: DueDoc, read: DocRead, warnings: list[str]) -> None:
+        running_round.has_read = True
+        read.round_id = running_round.id
+
         def add(records: Records) -> None:
             records.reads.append(read)
             records.due_since.pop(doc.doc_id, None)
@@ -359,25 +416,32 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
 
     def note_failure(doc: DueDoc, error: Exception) -> None:
-        output["reasons"].append(f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due.")
+        nonlocal has_failed_read
+        has_failed_read = True
+        text = f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due."
+        problems.append((doc.doc_id, text))
 
-    def note_failed_full_read(records: Records) -> None:
+    def note_failed_full_read(records: Records, both_defect_hunts_failed: bool) -> None:
         records.failed_full_reads = [time for time in records.failed_full_reads if now - datetime.fromisoformat(time) < A_DAY]
         records.failed_full_reads.append(outside.now().isoformat())
+        if both_defect_hunts_failed:
+            records.both_defect_hunts_failed_at = records.failed_full_reads[-1]
 
     fully_read = set()
-    for doc in choose_docs(outside.read_records(), due, "full", now, left_out=open_docs, uses=uses):
+    full_docs, has_more_full = choose(outside.read_records(), "full")
+    for doc in full_docs:
         try:
             result = read_doc(outside, doc)
         except Exception as error:  # noqa: BLE001 - one failed read doesn't stop the others
             note_failure(doc, error)
-            output["changed"] |= outside.change_records(note_failed_full_read)
-            if isinstance(error, BothDefectHuntsFailedError):
+            both_failed = isinstance(error, BothDefectHuntsFailedError)
+            output["changed"] |= outside.change_records(lambda records, both_failed=both_failed: note_failed_full_read(records, both_failed))
+            if both_failed:
                 break
         else:
             note_read(doc, *result)
             fully_read.add(doc.doc_id)
-    fast_docs = choose_docs(outside.read_records(), due, "fast", now, left_out=open_docs | fully_read, uses={})
+    fast_docs, has_more_fast = choose(outside.read_records(), "fast", fully_read)
     with ThreadPoolExecutor(READS_AT_ONCE) as pool:
         docs_by_future = {pool.submit(read_doc, outside, doc): doc for doc in fast_docs}
         for future in as_completed(docs_by_future):
@@ -387,13 +451,26 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
                 note_failure(docs_by_future[future], error)
             else:
                 note_read(docs_by_future[future], *result)
-    send_notices(outside, output)
-    for read in list_reads_for_drive(outside.read_records()):
-        try:
-            record_in_drive(outside, read)
-            output["changed"] = True
-        except NnGdocsError as error:
-            output["reasons"].append(f"the full read of {read.name} couldn't be recorded in Drive: {error}. The next run tries it again.")
+    running_round.left_rest = has_more_full or has_more_fast or has_failed_read
+    try:
+        problems += [(f"notice to {owner}", problem) for owner, problem in send_notices(outside, output).items()]
+        for read in list_reads_for_drive(outside.read_records()):
+            try:
+                record_in_drive(outside, read)
+                output["changed"] = True
+            except NnGdocsError as error:
+                text = f"the full read of {read.name} couldn't be recorded in Drive: {error}. The next run tries it again."
+                problems.append((f"record in Drive of {read.doc_id}", text))
+    except Exception as error:  # noqa: BLE001 - so that the round counts, and the output still tells what was read and what it cost
+        output["reasons"].append(f"{type(error).__name__}: {error}")
+    try:
+        report_problems()
+        if running_round.has_read:
+            pace.end_round(running_round, outside.now())
+        write_round_results(outside)
+    except (OSError, ValueError) as error:
+        output["reasons"].append(f"when the next round may start couldn't be saved: {error}")
+    output["next_round_at"] = JobPace(outside.home / STATE_FOLDER).show_next_round_time()
     output["output_state"] = "error" if output["reasons"] else "findings_sent" if output["sent"] else "nothing_sent"
     return output
 
@@ -441,6 +518,12 @@ def record_findings_taken(outside: Outside, doc_id: str, taken: int, real_faults
     if read.taken is None and taken:
         move_texts_on(outside, read)
     changed = outside.change_read(read, taken=taken, real_faults=real_faults)
+    try:
+        write_round_results(outside)
+    except (OSError, ValueError) as error:
+        raise ChangedDocsColdReadError(
+            f"the numbers are saved, but not yet what they say about the pace of the job: {error}. Run the same command once more."
+        ) from error
     if read.kind == "full" and not read.is_in_drive:
         try:
             record_in_drive(outside, read)
@@ -489,9 +572,15 @@ def build_parser() -> ToolArgumentParser:
     run = commands.add_parser(
         "run",
         help="read the docs that are next, and send the findings",
-        description=f"Exit 0 if no findings were sent, 1 if some were, 2 if anything failed. If another reader stood in for one that failed, that is only a warning. Makes at most {MAX_FAST_READS} fast reads a day, of docs that have been due for a day, "
-        f"and at most {MAX_FULL_READS} full reads, of docs that have settled: their text has hardly changed for a day. "
+        description=f"Exit 0 if no findings were sent, 1 if some were, 2 if anything failed. If another reader stood in for one that failed, that is only a warning. Makes at most {MAX_FAST_READS} fast reads in 20 hours, of docs that have been due for as long, "
+        f"and at most {MAX_FULL_READS} full reads, of docs that have settled: their text has hardly changed for 20 hours. "
         "With --dry_run: exit 0 if no findings of an earlier run wait to be sent, 1 if some do, 2 if anything failed.",
+    )
+    run.add_argument(
+        "--if_due",
+        action="store_true",
+        help="for the timer: read only if the wait since the last round is over, which grows while no owner finds a real fault. "
+        "The rest is done all the same. If another run is going, do nothing and exit 0",
     )
     run.add_argument("--dry_run", action="store_true", help="list the docs that a run would read now; read, save and send nothing")
     changed_paragraphs_parser = commands.add_parser(
@@ -532,10 +621,12 @@ def build_parser() -> ToolArgumentParser:
     return parser
 
 
-def run_alone(outside: Outside) -> dict[str, Any]:
+def run_alone(outside: Outside, if_due: bool) -> dict[str, Any]:
     """run, while no other run and no run_changed_paragraphs_cold_reads is going."""
     folder = outside.home / STATE_FOLDER
     with hold_lock(folder / "lock") as is_only_run:
+        if not is_only_run and if_due:  # the timer starts it again soon
+            return build_other_run_output()
         if not is_only_run:
             raise ChangedDocsColdReadError("another run is still going, and makes the reads that are next. This one did nothing, and needn't be repeated.")
         with hold_lock(folder / CHANGED_PARAGRAPHS_LOCK, CHANGED_PARAGRAPHS_WAIT_S) as is_held:
@@ -544,14 +635,18 @@ def run_alone(outside: Outside) -> dict[str, Any]:
                     f"run_changed_paragraphs_cold_reads was still going after {CHANGED_PARAGRAPHS_WAIT_S // 60} minutes, so this run did nothing. Run this again in an hour. "
                     "If it fails the same way, tell prose_review_system_manager."
                 )
-            return run_reads(outside, dry_run=False)
+            return run_reads(outside, dry_run=False, if_due=if_due)
+
+
+def build_other_run_output() -> dict[str, Any]:
+    return {"output_state": "nothing_sent", "changed": False, "other_run_is_going": True, "docs_read": [], "sent": [], "cost_usd": 0.0}
 
 
 def run_changed_paragraphs_cold_reads_alone(outside: Outside, count_only: bool) -> dict[str, Any]:
     """run_changed_paragraphs_cold_reads, or nothing if run, which holds the same lock, or another run_changed_paragraphs_cold_reads is going: the next timer starts it again soon."""
     with hold_lock(outside.home / STATE_FOLDER / CHANGED_PARAGRAPHS_LOCK) as is_held:
         if not is_held:
-            return {"output_state": "nothing_sent", "changed": False, "other_run_is_going": True, "docs_read": [], "sent": [], "cost_usd": 0.0}
+            return build_other_run_output()
         return count_changed_paragraphs_cold_reads(outside) if count_only else run_changed_paragraphs_cold_reads(outside)
 
 
@@ -577,9 +672,9 @@ def main(
         elif args.command == "run_changed_paragraphs_cold_reads":
             output = run_changed_paragraphs_cold_reads_alone(outside, args.count_only)
         elif args.dry_run:
-            output = run_reads(outside, dry_run=True)
+            output = run_reads(outside, dry_run=True, if_due=args.if_due)
         else:
-            output = run_alone(outside)
+            output = run_alone(outside, args.if_due)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)

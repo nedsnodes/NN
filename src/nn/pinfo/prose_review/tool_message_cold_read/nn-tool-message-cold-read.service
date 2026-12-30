@@ -9,11 +9,12 @@ OnFailure=nn-job-failure-alert@%N.service
 Type=oneshot
 # Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read --help >/dev/null || exit 2'
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read run
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet --help >/dev/null || exit 2'
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read run --if_due
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
-# Far more than a run needs: at most 10 batches of about 30 model calls each, 10 calls at a time, and a call usually takes under a minute.
+# Up to 2 hours of waiting until ned-box is quiet, and then far more than a run needs: at most 10 batches of about 30 model calls each, 10 calls at a time, and a call usually takes under a minute.
 # The batches that a stopped run has finished are saved, and the next run reads the rest.
-TimeoutStartSec=4h
+TimeoutStartSec=6h
 Nice=10
 IOSchedulingClass=idle
