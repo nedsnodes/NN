@@ -1,0 +1,423 @@
+"""propose and daily, called through main with a made-up home, clock and outside programs."""
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.pinfo.session_end_page_corrections.tests.session_end_page_corrections__common import (
+    CONFIG,
+    NEW_TEXT,
+    SENTENCE,
+    ProgramStopped,
+    Proposal,
+    World,
+    copy_answer,
+    proposal,
+    session_id,
+    verdict,
+)
+
+NOTES = "demo__notes"
+OTHER_NOTES = "other__notes"
+ON, HELD_PAGES, LIMIT, SHARE = (f"session_end_page_corrections_{name}" for name in ("on", "held_pages", "max_usd_a_day", "share"))
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    world = World(tmp_path)
+    world.set_config()
+    return world
+
+
+def test_a_change_is_made_and_its_owner_told_once(world: World) -> None:
+    page = world.add_page(NOTES, owner="other_manager")
+    before = page.text
+
+    exit_code, output = world.propose(proposal(NOTES))
+
+    assert (exit_code, output["output_state"], output["outcomes"]) == (0, "done", {"changed": 1})
+    assert page.text == before.replace(SENTENCE, NEW_TEXT)
+    assert [len(world.log(kind)) for kind in ("copy", "proposal", "session_done")] == [2, 1, 1]
+    assert world.messages == []
+
+    exit_code, output = world.daily()
+
+    assert (exit_code, output["output_state"], output["owners"]) == (0, "sent", ["other_manager"])
+    [(owner, text)] = world.messages
+    assert owner == "other_manager"
+    assert all(part in text for part in (NOTES, SENTENCE, NEW_TEXT, "demo_manager"))
+
+    exit_code, output = world.daily()
+    assert (exit_code, output["output_state"], len(world.messages)) == (0, "nothing_to_send", 1)
+
+
+@pytest.mark.parametrize(("command", "switch"), [("propose", None), ("propose", "true"), ("daily", None), ("daily", False)])
+def test_switched_off_does_nothing(world: World, command: str, switch: Any) -> None:
+    world.add_page(NOTES)
+    world.propose(proposal(NOTES))
+    world.write_config({name: value for name, value in (CONFIG | {ON: switch}).items() if value is not None})
+    transcript = world.home / ".claude/projects/demo" / f"{session_id(2)}.jsonl"
+    transcript.write_text("{}\n")
+    files = {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()}
+    world.calls.clear()
+
+    exit_code, output = world.daily() if command == "daily" else world.main("propose", "--agent", "demo_manager", "--transcript", str(transcript))
+
+    assert (exit_code, output["output_state"], world.calls) == (0, "switched_off", [])
+    assert {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files
+
+
+@pytest.mark.parametrize(
+    ("command", "config"),
+    [
+        ("propose", None),
+        ("daily", None),
+        ("propose", [CONFIG]),
+        ("daily", [CONFIG]),
+        ("propose", CONFIG | {HELD_PAGES: NOTES}),
+        ("daily", CONFIG | {HELD_PAGES: NOTES}),
+        ("propose", {name: value for name, value in CONFIG.items() if name != LIMIT}),
+        ("propose", CONFIG | {LIMIT: 0}),
+        ("propose", CONFIG | {LIMIT: "50"}),
+        ("propose", CONFIG | {SHARE: 0}),
+        ("propose", CONFIG | {SHARE: 1.5}),
+        ("propose", CONFIG | {SHARE: "0.5"}),
+    ],
+)
+def test_broken_settings_are_an_error(world: World, command: str, config: Any) -> None:
+    world.write_config(config)
+    if config is None:
+        (world.home / ".config/nn-agents/nn-agents.json").unlink()
+
+    exit_code, output = world.daily() if command == "daily" else world.propose(proposal(NOTES))
+
+    assert (exit_code, output["output_state"], world.calls) == (2, "error", [])
+
+
+def test_a_handled_session_is_not_handled_again(world: World) -> None:
+    world.propose()
+    exit_code, output = world.propose()
+    assert (exit_code, output["output_state"], world.copies_made) == (0, "already_handled", 2)
+
+
+@pytest.mark.parametrize(
+    ("first_at", "second_at", "exit_code", "output_state", "copies_made"),
+    [
+        # One day in Pacific time, two in UTC.
+        (datetime(2026, 1, 10, 8, 1, tzinfo=UTC), datetime(2026, 1, 11, 7, 0, tzinfo=UTC), 1, "over_daily_limit", 2),
+        # The other way round: midnight, Pacific time, is between them.
+        (datetime(2026, 1, 10, 7, 59, tzinfo=UTC), datetime(2026, 1, 10, 8, 1, tzinfo=UTC), 0, "done", 4),
+    ],
+)
+def test_the_daily_limit(world: World, first_at: datetime, second_at: datetime, exit_code: int, output_state: str, copies_made: int) -> None:
+    world.set_config(max_usd_a_day=2.5)  # two copies without a known price, and a second reader for 0.5
+    world.add_page(NOTES)
+    world.now = first_at
+    world.propose(proposal(NOTES))
+    assert [line["cost_usd"] for line in world.log("copy") + world.log("proposal")] == [None, None, 0.5]
+
+    world.now = second_at
+    second_exit_code, output = world.propose(session=session_id(2))
+
+    assert (second_exit_code, output["output_state"], world.copies_made) == (exit_code, output_state, copies_made)
+
+
+def test_only_a_drawn_session_is_handled(world: World) -> None:
+    def is_drawn(session: str) -> bool:
+        digest = hashlib.sha256(f"session_end_page_corrections:{session}".encode()).hexdigest()
+        return int(digest[:8], 16) / 2**32 < 0.5
+
+    sessions = [session_id(number) for number in range(1, 50)]
+    drawn = next(session for session in sessions if is_drawn(session))
+    not_drawn, handled_before = [session for session in sessions if not is_drawn(session)][:2]
+    page = world.add_page(NOTES)
+    world.propose(session=handled_before)
+    world.set_config(share=0.5)
+    world.calls.clear()
+
+    for _ in range(2):
+        exit_code, output = world.propose(proposal(NOTES), session=not_drawn)
+        assert (exit_code, output["output_state"], world.calls) == (0, "not_drawn", [])
+        assert [line["session_id"] for line in world.log("session_not_drawn")] == [not_drawn]
+
+    exit_code, output = world.propose(session=handled_before)
+    assert (exit_code, output["output_state"], world.calls) == (0, "already_handled", [])
+
+    exit_code, output = world.propose(proposal(NOTES), session=drawn)
+    assert (exit_code, output["output_state"], output["outcomes"]) == (0, "done", {"changed": 1})
+    assert NEW_TEXT in page.text
+
+
+@pytest.mark.parametrize(
+    ("agent", "proposed", "outcome"),
+    [
+        ("demo_manager", {name: value for name, value in proposal(NOTES).items() if name != "problem"}, "unusable"),
+        ("demo_manager", proposal(NOTES, new_text=SENTENCE), "unusable"),
+        ("demo_manager", proposal(NOTES, new_text=" "), "unusable"),
+        ("demo_coder", proposal("demo__test_plan"), "not_for_this_agent"),
+        ("demo_manager", proposal("demo__missing"), "page_not_found"),
+        ("demo_manager", proposal("Demo__notes"), "page_not_found"),  # also a held page, in another letter case
+        ("demo_manager", proposal(NOTES, sentence="Nobody wrote this."), "sentence_not_found"),
+        ("demo_manager", proposal(OTHER_NOTES), "sentence_not_found"),
+    ],
+)
+def test_not_written_and_the_second_reader_not_asked(world: World, agent: str, proposed: Proposal, outcome: str) -> None:
+    world.set_config(held_pages=[NOTES] if proposed["page"] == "Demo__notes" else [])
+    world.add_page(NOTES)
+    world.add_page("demo__test_plan")
+    world.add_page(OTHER_NOTES, body=f"{SENTENCE} Then lock it. {SENTENCE}")
+
+    exit_code, _ = world.propose(proposed, agent=agent)
+
+    assert (exit_code, world.outcomes(), world.writes, world.briefs) == (0, [outcome], [], [])
+
+
+@pytest.mark.parametrize(
+    ("owner", "reader_answer", "outcome"),
+    [
+        ("demo_manager", verdict("needless"), "needless"),
+        ("demo_manager", verdict("wrong"), "wrong"),
+        ("demo_manager", verdict("unknown"), "unknown"),
+        ("demo_manager", "It looks right to me.", "unknown"),
+        ("demo_manager", verdict("tells_other_side"), "unknown"),
+        ("demo_test_manager", verdict("tells_other_side"), "tells_other_side"),
+    ],
+)
+def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_answer: str, outcome: str) -> None:
+    world.add_page(NOTES, owner=owner)
+    world.reader_answer = reader_answer
+
+    world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), world.writes) == ([outcome], [])
+    _, output = world.daily()
+    assert (output["output_state"], world.messages) == ("nothing_to_send", [])
+
+
+@pytest.mark.parametrize(
+    ("agent", "title", "owner", "op"),
+    [
+        ("demo_manager", "held__notes", "demo_manager", "change"),
+        ("demo_manager", NOTES, "demo_manager", "add"),
+        ("demo_manager", "AGENTS", "demo_manager", "change"),
+        ("demo_manager", "demo__prompt", "demo_manager", "change"),
+        ("demo_manager", "demo__instructions", "demo_manager", "change"),
+        ("demo_manager", "demo__contract", "demo_manager", "change"),
+        ("demo_test_manager", "demo__test_plan", "demo_test_manager", "change"),
+        ("demo_manager", "demo__list", "demo_manager", "change"),
+        ("demo_manager", NOTES, None, "change"),
+        ("demo_manager", NOTES, "someone_else", "change"),
+        ("demo_manager", NOTES, "demo_test_manager", "change"),
+        ("demo_test_coder", NOTES, "demo_manager", "change"),
+        ("test_systems_manager", NOTES, "demo_manager", "change"),
+    ],
+)
+def test_kept_for_the_owner(world: World, agent: str, title: str, owner: str | None, op: str) -> None:
+    world.set_config(held_pages=["held__notes"])
+    world.add_page(title, owner=owner)
+
+    world.propose(proposal(title, op=op), agent=agent)
+
+    assert (world.outcomes(), world.writes) == (["for_owner"], [])
+
+
+@pytest.mark.parametrize(("held_pages", "outcome"), [([], "suggested"), ([NOTES], "for_owner")])
+def test_a_suggest_page_is_never_changed_directly(world: World, held_pages: list[str], outcome: str) -> None:
+    world.set_config(held_pages=held_pages)
+    page = world.add_page(NOTES, tag="#suggest")
+    before = page.text
+
+    world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), page.text) == ([outcome], before)
+    assert page.suggested_text == (before.replace(SENTENCE, NEW_TEXT) if outcome == "suggested" else None)
+    assert len(world.writes) == (1 if outcome == "suggested" else 0)
+
+
+def test_the_page_spells_the_sentence_differently(world: World) -> None:
+    spelling = "See [Rules](http://address) and stop at a_b."
+    page = world.add_page(NOTES, body=spelling)
+    before = page.text
+
+    world.propose(proposal(NOTES, sentence="See Rules and stop at a_b.", new_text="See Rules and stop at c_d."))
+
+    assert world.outcomes() == ["changed"]
+    assert [change["find"] for change in world.writes[0]] == [spelling]
+    assert page.text == before.replace(spelling, "See Rules and stop at c_d.")
+
+
+def test_the_same_proposal_is_not_handled_twice(world: World) -> None:
+    world.set_config(held_pages=[OTHER_NOTES])
+    page = world.add_page(NOTES)
+    before = page.text
+    world.add_page(OTHER_NOTES)
+    same = copy_answer(proposal(NOTES), proposal(OTHER_NOTES))
+
+    world.propose(answers=[same, same])
+    page.text = before  # the owner undoes the change
+    world.propose(proposal(NOTES), proposal(OTHER_NOTES, op="delete", new_text=""), session=session_id(2))
+
+    assert world.outcomes() == ["changed", "for_owner", "repeated", "repeated", "repeated", "repeated"]
+    assert (len(world.writes), page.text) == (1, before)
+
+
+def test_what_only_looks_repeated_or_forbidden_reaches_the_owner(world: World) -> None:
+    world.add_page(NOTES)
+    world.add_page("demo__test_plan", owner="demo_test_manager")
+
+    world.propose(proposal(NOTES, op="add", new_text="Lock it."), proposal(NOTES, op="add", new_text="Then leave."))
+    world.propose(proposal("demo__test_plan"), agent="test_systems_manager", session=session_id(2))
+
+    assert world.outcomes() == ["for_owner", "for_owner", "for_owner"]
+
+
+@pytest.mark.parametrize(
+    ("write_fault", "reads_fail", "new_text", "outcome"),
+    [
+        ("after_writing", False, NEW_TEXT, "changed"),
+        ("before_writing", False, NEW_TEXT, "for_owner"),
+        ("before_writing", True, NEW_TEXT, "for_owner"),
+        ("before_writing", False, "Keep the list", "for_owner"),  # the page holds this already, as a part of the sentence
+    ],
+)
+def test_the_write_fails(world: World, write_fault: Any, reads_fail: bool, new_text: str, outcome: str) -> None:
+    page = world.add_page(NOTES)
+    before = page.text
+    world.write_fault = write_fault
+    world.reads_fail_after_write = reads_fail
+
+    world.propose(proposal(NOTES, new_text=new_text))
+
+    assert world.outcomes() == [outcome]
+    assert page.text == (before.replace(SENTENCE, new_text) if outcome == "changed" else before)
+    if reads_fail:
+        write_problem = world.log("proposal")[0]["write_problem"]
+        world.daily()
+        [(_, text)] = world.messages
+        assert write_problem and write_problem in text
+
+
+@pytest.mark.parametrize("failed_answer", [None, "I have nothing to say."])
+def test_one_copy_fails(world: World, failed_answer: str | None) -> None:
+    page = world.add_page(NOTES)
+
+    exit_code, output = world.propose(answers=[failed_answer, f"Here it is:\n{copy_answer(proposal(NOTES))}\nThat is all."])
+
+    assert (exit_code, output["output_state"], output["failed_copies"], output["outcomes"]) == (0, "done", 1, {"changed": 1})
+    assert NEW_TEXT in page.text
+
+
+def test_both_copies_fail(world: World) -> None:
+    world.add_page(NOTES)
+
+    exit_code, output = world.propose(answers=[None, "I have nothing to say."])
+    assert (exit_code, output["output_state"], world.log("session_done")) == (2, "error", [])
+
+    exit_code, output = world.propose(proposal(NOTES))
+    assert (exit_code, output["outcomes"], world.copies_made) == (0, {"changed": 1}, 4)
+
+
+def test_stopped_halfway(world: World) -> None:
+    pages = [world.add_page(NOTES), world.add_page(OTHER_NOTES, body="Close the door.")]
+    proposals = [proposal(NOTES), proposal(OTHER_NOTES, sentence="Close the door.", new_text="Close the gate.")]
+    world.stop_at = "Close the gate."
+    with pytest.raises(ProgramStopped):
+        world.propose(*proposals)
+    assert len(world.writes) == 1
+
+    world.stop_at = None
+    exit_code, output = world.propose(*proposals)
+
+    assert (exit_code, output["outcomes"], world.copies_made) == (0, {"repeated": 1, "changed": 1}, 4)
+    assert len(world.writes) == 2
+    assert NEW_TEXT in pages[0].text and "Close the gate." in pages[1].text
+
+
+def test_the_other_side_is_not_told_the_evidence(world: World) -> None:
+    world.add_page("demo__contract")
+    world.reader_answer = verdict("right", why="It is so, says reasonword.")
+    world.propose(proposal("demo__contract", problem="The place is wrong.", evidence="It is so, says evidenceword."), agent="demo_test_coder")
+
+    _, dry_output = world.daily("--dry_run")
+    _, output = world.daily()
+
+    [(owner, text)] = world.messages
+    assert owner == "demo_manager"
+    assert "The place is wrong." in text and "The evidence is left out; ask demo_test_coder" in text
+    everything_told = text + json.dumps([dry_output, output])
+    assert "evidenceword" not in everything_told and "reasonword" not in everything_told
+
+
+def test_a_secret_is_neither_written_told_nor_logged(world: World) -> None:
+    token = "ghp_" + "a1B2" * 9
+    world.set_config(held_pages=[OTHER_NOTES])
+    world.add_page(NOTES)
+    world.add_page(OTHER_NOTES)
+
+    world.propose(proposal(NOTES, new_text=f"Log in with {token}."), proposal(OTHER_NOTES, evidence=f"I saw {token} there."))
+    world.daily()
+
+    assert (world.outcomes(), world.writes, len(world.briefs)) == (["secret", "for_owner"], [], 1)
+    [(_, text)] = world.messages
+    assert OTHER_NOTES in text and token not in text
+    assert token not in world.log_path.read_text()
+
+
+@pytest.mark.parametrize(("refusing", "other"), [("demo_manager", "other_manager"), ("other_manager", "demo_manager")])
+def test_one_message_fails(world: World, refusing: str, other: str) -> None:
+    world.add_page(NOTES, owner="demo_manager")
+    world.add_page(OTHER_NOTES, owner="other_manager")
+    world.propose(proposal(NOTES), proposal(OTHER_NOTES))
+    world.refusing_owner = refusing
+
+    exit_code, output = world.daily()
+
+    assert (exit_code, output["output_state"], output["owners"]) == (2, "error", [other])
+    assert [owner for owner, _ in world.messages] == [other]
+
+    world.refusing_owner = None
+    exit_code, output = world.daily()
+
+    assert (exit_code, output["owners"]) == (0, [refusing])
+    assert [owner for owner, _ in world.messages] == [other, refusing]
+
+
+def test_a_dry_run_sends_and_logs_nothing(world: World) -> None:
+    world.add_page(NOTES, owner="demo_manager")
+    world.add_page(OTHER_NOTES, owner="other_manager")
+    world.propose(proposal(NOTES), proposal(OTHER_NOTES))
+    log = world.log_path.read_bytes()
+
+    exit_code, output = world.daily("--dry_run")
+
+    assert (exit_code, output["output_state"], output["dry_run"]) == (0, "sent", True)
+    assert sorted(output["owners"]) == ["demo_manager", "other_manager"]
+    assert (world.messages, world.log_path.read_bytes()) == ([], log)
+
+    world.daily()
+    assert dict(world.messages) == output["messages"]
+
+
+def test_whether_the_changes_of_the_last_week_are_still_there(world: World) -> None:
+    pages = {title: world.add_page(title) for title in ("old__notes", "standing__notes", "undone__notes", "gone__notes")}
+    undone_before = pages["undone__notes"].text
+    evening = world.now
+    world.now = evening - timedelta(days=7, minutes=1)
+    world.propose(proposal("old__notes"))
+    world.now = evening - timedelta(days=6)
+    world.propose(*(proposal(title) for title in ("standing__notes", "undone__notes", "gone__notes")), session=session_id(2))
+    assert world.outcomes() == ["changed"] * 4
+    pages["undone__notes"].text = undone_before
+    del world.pages["gone__notes"]
+    world.now = evening
+
+    exit_code, _ = world.daily()
+
+    page_of = {line["id"]: line["page"] for line in world.log("proposal")}
+    still_there = {page_of[line["proposal_id"]]: line["still_there"] for line in world.log("still_there")}
+    assert (exit_code, still_there) == (0, {"standing__notes": True, "undone__notes": False, "gone__notes": None})
+    assert len(world.writes) == 4

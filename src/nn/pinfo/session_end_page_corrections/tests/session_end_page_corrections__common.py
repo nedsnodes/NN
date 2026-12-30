@@ -1,0 +1,188 @@
+"""A made-up home, Google Docs, claude and message sender for the tests of session_end_page_corrections."""
+
+import contextlib
+import io
+import json
+import subprocess
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.session_end_page_corrections.session_end_page_corrections import main
+
+AGENTS = ["demo_manager", "demo_coder", "other_manager", "demo_test_manager", "demo_test_coder", "test_systems_manager", "pinfo_manager"]
+CONFIG: dict[str, Any] = {
+    "agents": {name: {} for name in AGENTS},
+    "session_end_page_corrections_on": True,
+    "session_end_page_corrections_max_usd_a_day": 1000,
+}
+SENTENCE = "Keep the list in the drawer."
+NEW_TEXT = "Keep the list in the cabinet."
+Proposal = dict[str, str]
+
+
+class ProgramStopped(BaseException):
+    """Stands for whatever ends the program halfway. Not an Exception, so that it can't pass for a second reader that failed."""
+
+
+@dataclass
+class Page:
+    title: str
+    owner: str | None
+    tag: str
+    text: str
+    suggested_text: str | None = None
+
+
+def session_id(number: int) -> str:
+    return f"00000000-0000-4000-8000-{number:012d}"
+
+
+def proposal(page: str, sentence: str = SENTENCE, new_text: str = NEW_TEXT, **fields: str) -> Proposal:
+    return {"op": "change", "page": page, "sentence": sentence, "new_text": new_text, "problem": "The list has moved.", "evidence": "I looked."} | fields
+
+
+def copy_answer(*proposals: Proposal) -> str:
+    return json.dumps({"proposals": proposals, "stumbles": [], "not_followed": []})
+
+
+def verdict(word: str, why: str = "I checked it.") -> str:
+    return json.dumps({"output_state": "judged", "verdict": word, "why": why})
+
+
+@dataclass
+class World:
+    home: Path
+    now: datetime = datetime(2026, 1, 10, 20, 0, tzinfo=UTC)
+    pages: dict[str, Page] = field(default_factory=dict)
+    copy_answers: list[str | None] = field(default_factory=list)  # None: this copy's claude exits 1
+    reader_answer: str = verdict("right")
+    stop_at: str | None = None  # the second reader's brief that holds this ends the program
+    write_fault: Literal["after_writing", "before_writing"] | None = None
+    reads_fail_after_write: bool = False
+    refusing_owner: str | None = None
+    calls: list[list[str]] = field(default_factory=list)
+    copies_made: int = 0
+    briefs: list[str] = field(default_factory=list)
+    writes: list[list[dict[str, Any]]] = field(default_factory=list)
+    messages: list[tuple[str, str]] = field(default_factory=list)  # owner and text
+
+    def set_config(self, **settings: Any) -> None:
+        self.write_config(CONFIG | {f"session_end_page_corrections_{name}": value for name, value in settings.items()})
+
+    def write_config(self, config: Any) -> None:
+        path = self.home / ".config/nn-agents/nn-agents.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config))
+
+    def add_page(self, title: str, owner: str | None = "demo_manager", tag: str = "#edit", body: str = SENTENCE) -> Page:
+        text = f"Parent: [[demo__AA]] · {tag}\n\n\n# How it works\n\nThis line stays.\n{body}\nThis one stays too.\n"
+        self.pages[title] = Page(title, owner, tag, text)
+        return self.pages[title]
+
+    def propose(
+        self, *proposals: Proposal, agent: str = "demo_manager", session: str = session_id(1), answers: list[str | None] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        """The first copy gives the proposals and the second none, unless answers gives the answer of each copy."""
+        self.copy_answers = [copy_answer(*proposals), copy_answer()] if answers is None else list(answers)
+        transcript = self.home / ".claude/projects/demo" / f"{session}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        record = {"type": "user", "sessionId": session, "cwd": str(self.home), "message": {"role": "user", "content": "Do the work."}}
+        transcript.write_text(json.dumps(record) + "\n")
+        return self.main("propose", "--agent", agent, "--transcript", str(transcript))
+
+    def daily(self, *options: str) -> tuple[int, dict[str, Any]]:
+        return self.main("daily", *options)
+
+    def main(self, *arguments: str) -> tuple[int, dict[str, Any]]:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            exit_code = main(list(arguments), home=self.home, run=self.run, now=lambda: self.now)
+        return exit_code, json.loads(stdout.getvalue())
+
+    @property
+    def log_path(self) -> Path:
+        return self.home / ".local/state/NN_logs/pinfo/session_end_page_corrections/corrections.jsonl"
+
+    def log(self, kind: str) -> list[dict[str, Any]]:
+        lines = [json.loads(line) for line in self.log_path.read_text().splitlines()] if self.log_path.exists() else []
+        return [line for line in lines if line["kind"] == kind]
+
+    def outcomes(self) -> list[str]:
+        return [line["outcome"] for line in self.log("proposal")]
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        """Called like subprocess.run, in text mode."""
+        self.calls.append(command)
+        exit_code, stdout = self._answer(command, options.get("input") or "")
+        if options.get("check") and exit_code:
+            raise subprocess.CalledProcessError(exit_code, command, stdout, "")
+        return subprocess.CompletedProcess(command, exit_code, stdout, "")
+
+    def _answer(self, command: list[str], text: str) -> tuple[int, str]:
+        if "--fork-session" in command:
+            assert "--resume" in command
+            return self._copy()
+        if "--system-prompt-file" in command:
+            self.briefs.append(text)
+            if self.stop_at and self.stop_at in text:
+                raise ProgramStopped
+            return 0, claude_output(self.reader_answer, session_id="reader", total_cost_usd=0.5)
+        if any("send_named_agent_message" in part for part in command):
+            assert "--can_wait" in command
+            owner = command[command.index("--to") + 1]
+            if owner == self.refusing_owner:
+                return 2, json.dumps({"output_state": "error", "reasons": ["The message can't be kept."]})
+            self.messages.append((owner, text))
+            return 0, json.dumps({"output_state": "kept"})
+        if "doc_change_list_apply" in command:
+            return self._write(command, json.loads(text))
+        assert "read" in command, f"unknown program: {command}"
+        return self._read(command)
+
+    def _copy(self) -> tuple[int, str]:
+        self.copies_made += 1
+        answer = self.copy_answers.pop(0)
+        if answer is None:
+            return 1, ""
+        # No transcript has this session ID, so the copy's price isn't known.
+        return 0, claude_output(answer, session_id=f"copy-{self.copies_made}")
+
+    def _find_page(self, command: list[str]) -> Page | None:
+        """Like nn-gdocs, by title or ID, but in any letter case."""
+        words = {word.lower() for word in command}
+        return next((page for page in self.pages.values() if words & {page.title.lower(), f"id-{page.title}".lower()}), None)
+
+    def _read(self, command: list[str]) -> tuple[int, str]:
+        if self.reads_fail_after_write and self.writes:
+            return 2, json.dumps({"output_state": "error", "reasons": ["Google gave no answer."]})
+        page = self._find_page(command)
+        if page is None:
+            return 1, json.dumps({"output_state": "not_found", "reasons": ["No Google Doc has that title."]})
+        text = page.suggested_text if page.suggested_text and "apply" in command else page.text
+        header = page.text.split("# How it works")[0]
+        result = {"output_state": "ok", "title": page.title, "document_id": f"id-{page.title}", "revision_id": "r1", "owner": page.owner, "text": text}
+        return 0, json.dumps(result | {"how_to_change": f"{page.tag} doc: the rules.", "header_before_first_hr": header})
+
+    def _write(self, command: list[str], changes: list[dict[str, Any]]) -> tuple[int, str]:
+        self.writes.append(changes)
+        page = self._find_page(command)
+        assert page is not None
+        text = page.suggested_text or page.text
+        if any(text.count(change["find"]) != 1 for change in changes):
+            return 1, json.dumps({"output_state": "refused", "changed": False, "changes": [{"index": 0, "op": "replace", "status": "not_found"}]})
+        for change in changes:
+            assert change["op"] == "replace"
+            text = text.replace(change["find"], change["text"])
+        suggests = page.tag == "#suggest" and "edit" not in command
+        if self.write_fault != "before_writing":
+            if suggests:
+                page.suggested_text = text
+            else:
+                page.text = text
+        if self.write_fault:
+            return 2, json.dumps({"output_state": "error", "reasons": ["Google gave no clear answer. The change may have been made."]})
+        applied = [{"index": index, "op": "replace", "status": "applied"} for index in range(len(changes))]
+        return 0, json.dumps({"output_state": "applied", "changed": True, "write_mode": "SUGGEST" if suggests else "EDIT", "changes": applied})
