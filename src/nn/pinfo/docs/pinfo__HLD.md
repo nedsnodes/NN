@@ -2,26 +2,28 @@ Owner: pinfo_manager
 
 Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
-Read to change: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
+Read to change: pinfo\_\_contract (Drive only) · session\_end\_page\_corrections\_\_HLD (Drive only) · [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
 ## Summary
 
 Pinfo is the prose half of the prose and code harness that’s `NN`. Code and prose are complements. Code is fast and precise, but inflexible and fragile. Prose that powers AIs is very flexible and robust, but not fast or precise. NN tries to harness the strength of both to power a novel code and prose harness.
 
-1. We use our design\_to\_main meta-skill to turn our design into code.
-2. Once the code is reviewed and merged, we use our `code_to_design` to turn our code back into the updated design in Pinfo.
+1. We use our `design_to_main` workflow to turn our design into code.
+2. Once the code is reviewed and merged, we use our `code_to_design` to turn our code back into the updated design in `Pinfo`. `#aspirational`: for now, code\_to\_design\_manager writes such a design by hand when asked.
 
 This enables prose and code to stay in sync, otherwise one is drifting or wrong, and to test all changes, and measure their exact performance or token impact, both on code and the agents who read the prose that writes the code. To use the `Pinfo system`, read [pinfo\_\_AA](../pinfo__AA.md).
 
-## Prose\_writers, Prose\_reviewers and prose\_testers
+## How prose is written, reviewed and tested
 
 - A prose writer writes the prose, based on its source material like the dialog with the user, research, docs and Pinfo, both general guidance about how to write as clearly as possible, and instructions specific to their task or what type of document they are writing, including that the best prose is crisp and to the point, to use pseudo code or state machines to clarify and formalize designs, and to disambiguate words, phrases, sentences and paragraphs. They ask the user for clarifications or corrections when necessary.
 - A prose reviewer reviews prose without access to the source materials besides the glossary, unless the review needs them, such as whether a doc matches the code.
 - Where we can we also test the prose by using AB tests, and measuring its impact.
 - The prose writer reads the reviews and tests, and then writes a new pass, addressing as many issues as possible. They are told not to patch, but to rewrite and restructure to get the best, clear, crisp and direct prose.
-- A judge reads the reviews, test report, second pass, and the report to it, and determines if another pass is necessary, adding whatever pointers it thinks are appropriate. `#aspirational`
-- If the judge is satisfied, the prose is ready for now. If not, we do a second round of review, testing and rewriting, but not a third. What the judge still finds missing then goes to the `user`.
-- For documents with repeated use, as time permits, a more intense process follows later, of up to 3 rounds, with more reviewers and tests .
+- A judge reads the reviews, the test results and the new pass, and determines if another pass is necessary, adding whatever pointers it thinks are appropriate. `#aspirational`
+- If the judge is satisfied, the prose is ready for now. If not, we do a second round of review, testing and rewriting, but not a third. What the judge still finds missing then goes to the `user`. `#aspirational`
+- For documents with repeated use, as time permits, a more intense process follows later, of up to 3 rounds, with more reviewers and tests. `#aspirational`
+
+Today the review is the cold read: the writer starts it, daily jobs read changed docs that nobody has read, and the writer alone decides which findings to act on ([prose\_review\_\_AA](../prose_review/prose_review__AA.md)).
 
 | **Level** | **What its prose\_reviewers ask** | **What NN has** | **What is missing** |
 | --- | --- | --- | --- |
@@ -43,12 +45,12 @@ A prose\_reviewer that lacks any of these will quietly stop mattering.
 - **One question.** A prose\_reviewer with many questions misses more.
 - **A trigger.** It starts without anyone having to remember: when the text changes in meaning, and when something the text depends on changes, such as the code it describes or a definition it uses. Logs and other docs that change constantly are left out.
 - **An owner for its findings.** The agent that owns the doc fixes each finding, declines it with a reason, or asks the user. A declined finding is recorded, so that it isn't raised again until the text, or something it depends on, changes.
-- **A score.** What it caught, what it got wrong, and what it missed that was found later. A prose\_reviewer that has caught nothing for a long time gets a test with planted mistakes. If it passes, writers may have stopped making that mistake, and it can run less often. If it fails, it is broken.
-- A stopping point. The goal is clarity, not polish, so stop when a fresh reader isn't confused. Asking "what is unclear?" never reaches that point, because a reader can always find something. Ask pointed questions instead, and stop when the answers match the ones the writer wrote down beforehand. A prose\_reviewer that checks facts, such as a broken link or a conflict, stops when nothing is left to fix.
+- **A score.** What it caught, what it got wrong, and what it missed that was found later. A prose\_reviewer that has caught nothing for a long time gets a test with planted mistakes. If it passes, writers may have stopped making that mistake, and it can run less often. If it fails, it is broken, so fix it.
+- A stopping point. The goal is clarity, not polish, so stop when a fresh reader isn't confused. Asking "what is unclear?" hardly ever reaches that point, because a reader can nearly always find something. Ask pointed questions instead, and stop when the answers match the ones the writer wrote down beforehand. A prose\_reviewer that checks facts, such as a broken link or a conflict, stops when nothing is left to fix.
 
 ## One Stage at a Time
 
-This section is a plan, and no code carries it out yet. Too many questions at once are bad for prose, and for whoever checks it. So a doc moves through stages. Each stage has one question and runs the prose\_reviewers named in brackets, and the doc moves on only when that question is settled:
+This section is a plan, and no code carries it out yet. Too many questions at once are bad for prose, and for whoever checks it. So a doc moves through stages. Each stage has one question and runs the prose\_reviewers named in brackets, and the doc moves on only when all of them are satisfied:
 
 1. Words: are its terms and names fixed, and used correctly? (Words, Names)
 2. Clear: does a fresh reader answer pointed questions the way the writer meant, and can a fresh agent do the job from it? (Sentences, Sections, Whole doc)
@@ -58,7 +60,7 @@ This section is a plan, and no code carries it out yet. Too many questions at on
 
 Upkeep isn't a stage: its prose\_reviewers run for as long as the doc is in use. A fix for a finding repeats only the stage it was found in. Any other change of meaning sends the doc back to its first stage. If a doc goes back three times before it is approved, it gets a `three_round_rewrite`. The user makes the judgment in the last stage and an agent in the others, and code keeps track of which stage each doc is in.
 
-The doc's kind chooses the path, as [prose\_review\_\_AA](../prose_review/prose_review__AA.md) already says for cold reads, and a `cold_read_frequency` line in a doc's header makes an exception for that one doc. Tags tell a reviewer what to keep in mind. A point nobody can settle yet is tagged `#deferred`, with what we are waiting for. That doesn't hold up the doc, and it doesn't mean the question is closed. It means that this is good enough until we know more. Anything that may go out of date says so, with the date someone last checked it. The date of the last edit isn't enough, because fixing a comma makes an old text look new.
+The doc's kind chooses the path, as [prose\_review\_\_AA](../prose_review/prose_review__AA.md) already says for cold reads, and a `cold_read_frequency` line in a doc's header exempts that one doc from cold reads. Tags tell a reviewer what to keep in mind. A point nobody can settle yet is tagged `#deferred`, with what we are waiting for. That doesn't hold up the doc, and it doesn't mean the question is closed. It means that this is good enough until we know more. Anything that may go out of date says so, with the date someone last checked it. The date of the last edit isn't enough, because fixing a comma makes an old text look new.
 
 ## What the prose\_reviewers Rely On
 
@@ -66,7 +68,7 @@ The doc's kind chooses the path, as [prose\_review\_\_AA](../prose_review/prose_
 | --- | --- | --- |
 | Fixed words | Two docs can't be compared reliably until their words have fixed meanings | [NN\_glossary](../glossaries/docs/NN_glossary.md), which doesn't yet list the other words people use for each term |
 | One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [pinfo\_\_AA](../pinfo__AA.md). The hard part is making the right place obvious to the agent that is about to write |
-| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `block_and_retry` guard |
+| Delivery | A fact in its `canonical_location` is useless to an agent that never sees it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `block_and_retry` guard |
 | A list of what depends on what | Before changing a term or a doc, an agent needs to see what uses it | Nothing |
 | Reviews and approvals tied to a version | A review of an older text doesn't cover what has changed since | Dates only |
 | run\_prose\_reviewers | It starts the right prose\_reviewers, sends each finding to its owner and keeps the scores | changed\_docs\_cold\_read, which reads changed docs by itself and sends the findings to each doc's owner, but keeps only simple counts of how many were taken |
@@ -76,8 +78,8 @@ The doc's kind chooses the path, as [prose\_review\_\_AA](../prose_review/prose_
 Steps 1 and 2 can start together.
 
 1. **Try two word prose\_reviewers by hand on one doc,** and score what they find: does the doc use glossary terms where it should, and does it use them correctly?
-2. Run the closed loop once, by hand, on one small part of `NN` that already has good tests. The closed loop turns a design into code and the code back into a design, or starts from the code, and compares the result with what it started from. We know what we meant by our own code, so we can see where the design got it wrong. A small outside project comes next. Use a first, simple version of the `code_to_design` prompt. One run can't prove which pieces matter most, but it shows where to look first. The run on our own code was done on 2026-12-27, on bare\_citation\_rewrite; the outside project is still to come. The three rebuilds passed 345, 350 and 350 of 352 tests. Agents with the design got two of three changes right, and so did agents without it. Three changes are too few to show whether a design helps. The result is on ned-box, in \~/.local/state/nn-agents/code\_to\_design\_manager/closed\_loop\_run\_1/RESULT.md.
-3. **Make the loop run by itself,** with the comparison rebuild and several runs of each.
+2. Run the closed loop once, by hand, on one small part of `NN` that already has good tests. In the closed loop, `code_to_design` writes a project's design from its code, and fresh agents who see only that design, not the code or its tests, build the project again. Two scores show how good the design is: how many of the project's own tests the new code passes, and how many more changes to the code fresh agents get right with the design than without it. We know what we meant by our own code, so we can see where the design got it wrong. A small outside project comes next. Use a first, simple version of the `code_to_design` prompt. One run can't prove which pieces matter most, but it shows where to look first. The run on our own code was done on 2026-12-27, on bare\_citation\_rewrite; the outside project is still to come. The three rebuilds passed 345, 350 and 350 of 352 tests. Agents with the design got two of three changes right, and so did agents without it. Three changes are too few to show whether a design helps. The result is on ned-box, in \~/.local/state/nn-agents/code\_to\_design\_manager/closed\_loop\_run\_1/RESULT.md.
+3. Make the loop run by itself, several times for each version of the `Pinfo system`. Also rebuild, with the same budget, from a design that the same model writes without the `Pinfo system`: comparing the scores shows what the `Pinfo system` adds.
 4. Build run\_prose\_reviewers, and let it start the cold read and the two prose\_reviewers from step 1.
-5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the prose\_reviewer for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because it skips approval, and each run writes one design for one project that then stays the same. So those don't wait for the loop: we build each one as soon as its `NN_value` is clearly more than it costs to build, and drop it otherwise.
+5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the prose\_reviewer for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because no person approves anything in it, and each run writes one design for one project that then stays the same. So those don't wait for the loop: we build each one as soon as its `NN_value` is clearly more than it costs to build, and drop it otherwise.
 6. Run the loop on a public benchmark, and publish what helped and what didn't.

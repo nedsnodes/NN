@@ -24,7 +24,7 @@ Done when: the export's pull requests are merged as the merge skill says, and wh
 ## Run the Export
 
 1. Work in your own worktree on ned-box, never in \~/NN, on a new branch from the newest main.
-2. Run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . there. It exports every doc listed in \~/.config/nedsnodes/docs-export.json on ned-box, except AGENTS.md, rewrites the links between them, and runs the export gate. It takes about a minute and reads every doc once or twice, so start no other bulk Google Docs reads beside it.
+2. Run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . there. It exports every doc listed in \~/.config/nedsnodes/docs-export.json on ned-box, except AGENTS.md, rewrites the links between them, and runs the export gate. It takes about two minutes and reads every doc once or twice, so start no other bulk Google Docs reads beside it.
 3. The gate fails (exit 1) on broken links between the exported files, leftover Google Drive links, email addresses, local paths, forbidden texts and leftover suggestion marks. It doesn't check web links or links to a section. If it fails, fix the Google Doc, not the exported file, or the page's path in doc\_export\_map if that is wrong, and export again. To run the gate alone, use --verify-gate instead of --export.
 4. The export lists the suggestions that it included in the manifest (src/nn/pinfo/docs\_system/docs\_export/docs\_export\_manifest.json), and reports which were added or removed since the last export. Comment threads are never exported.
 5. Read the changes for private content. If you find some, take it out of the Google Doc or leave the page out of this export, before you push anything.
