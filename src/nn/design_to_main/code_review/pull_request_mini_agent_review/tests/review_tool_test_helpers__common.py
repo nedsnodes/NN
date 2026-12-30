@@ -98,12 +98,14 @@ class World:
             git(clone, "update-index", "--refresh")  # as after a real clone, git knows that no file has changed
         self.head = (self.origin / f".git/refs/pull/{NUMBER}/head").read_text().strip()
 
-    def commit(self, files: dict[str, str | bytes | Path], message: str) -> str:
-        """Commit files on origin's current branch and return the commit. A Path makes a link to it."""
+    def commit(self, files: dict[str, str | bytes | Path | None], message: str) -> str:
+        """Commit files on origin's current branch and return the commit. A Path makes a link to it, and None deletes the file."""
         for name, content in files.items():
             path = self.origin / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(content, Path):
+            if content is None:
+                path.unlink()
+            elif isinstance(content, Path):
                 path.symlink_to(content)
             else:
                 path.write_bytes(content.encode() if isinstance(content, str) else content)
@@ -111,13 +113,17 @@ class World:
         git(self.origin, "commit", "--quiet", "--allow-empty", f"--message={message}")
         return git(self.origin, "rev-parse", "HEAD")
 
-    def push_to_pr(self, files: dict[str, str | bytes | Path]) -> str:
+    def push_to_pr(self, files: dict[str, str | bytes | Path | None]) -> str:
         """Add a commit to the PR, as its author would, and return the new head."""
         git(self.origin, "switch", "--quiet", "--detach", self.head)
         self.head = self.github.head = self.commit(files, "More")
         git(self.origin, "update-ref", f"refs/pull/{NUMBER}/head", self.head)
         git(self.origin, "switch", "--quiet", "main")
         return self.head
+
+    def replace_pr(self, files: dict[str, str | bytes | Path | None]) -> str:
+        """Make the PR change only these files, no longer x.py."""
+        return self.push_to_pr({"x.py": "x = 0\n"} | files)
 
     def renumber(self, number: int) -> None:
         """Give the PR another number."""

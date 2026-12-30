@@ -24,6 +24,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     finding,
     make_codex_environ,
+    read_fake_codex_version,
     run_command,
     write_nn_files,
 )
@@ -76,7 +77,7 @@ class Setting:
         """agy, or codex with family gpt, reviews the head and gives this answer."""
         reviewers = [next(reviewer for reviewer in REVIEWERS if reviewer.family == family)]
         fakes = {"gh": FakeGitHub(head=head), "runner": FakeReviewers(**{family: given}), "environ": self.environ, "log_path": self.review_log}
-        review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, timeout_s=60, **fakes)
+        review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, timeout_s=60, read_codex_version=read_fake_codex_version, **fakes)
 
     def send(self, command: list[str], **options) -> subprocess.CompletedProcess[str]:
         """Stands in for the send_named_agent_message command."""

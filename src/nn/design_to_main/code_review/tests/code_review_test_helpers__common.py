@@ -24,6 +24,7 @@ OTHER_SHA = "b" * 40
 REVIEW_URL = f"https://github.com/{REPO}/pull/{NUMBER}#pullrequestreview-1"
 DIFF_LIMIT_BYTES = 200_000
 SMALL_DIFF = b"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x = 0\n+x = 1\n"
+DOCS_DIFF, PROMPT_DIFF = (SMALL_DIFF.replace(b"x.py", name) for name in (b"docs/a.md", b"docs/a__prompt.md"))
 SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
 RULES_PATH = "src/nn/rules.md"
 RULES = "Rule of this test: every name says what it holds.\n"
@@ -76,6 +77,11 @@ def finding(severity: str = "minor", file: str = "x.py", line: int | None = 1, s
     """A finding of a kind that needs no evidence, unless more names another kind, evidence_file or evidence_quote."""
     kind = {"kind": "over_engineering", "evidence_file": None, "evidence_quote": None}
     return {"severity": severity, "file": file, "line": line, "summary": summary, **kind, **more}
+
+
+def as_the_second_run_gets(*findings: dict) -> list[dict]:
+    """What the second run is given to check: every field but the severity."""
+    return [{name: value for name, value in found.items() if name != "severity"} for found in findings]
 
 
 def failure(quote: str | None, file: str | None = "x.py", severity: str = "important", summary: str = "It breaks.", kind: str = "failure") -> dict:
@@ -267,6 +273,14 @@ class FakeReviewers:
 def codex_login_copy(call: ReviewerCall) -> Path:
     """The auth.json codex works on: bwrap's one --bind is for codex's login folder."""
     return Path(call.argv[call.argv.index("--bind") + 1]) / "auth.json"
+
+
+CODEX_VERSION = "codex-cli 0.200.0"
+
+
+def read_fake_codex_version() -> str:
+    """In place of read_codex_version, which starts the real codex."""
+    return CODEX_VERSION
 
 
 def make_codex_environ(tmp_path: Path) -> dict[str, str]:
