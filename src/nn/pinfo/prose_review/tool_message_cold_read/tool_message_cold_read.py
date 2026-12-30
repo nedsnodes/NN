@@ -582,7 +582,11 @@ def build_parser() -> ToolArgumentParser:
         "Findings that wait are sent all the same. If another run is going, do nothing and exit 0",
     )
     which.add_argument(
-        "--program", action="append", default=[], metavar="PATH", help="a trial of this program, from the top of the repo: send and save nothing. Repeatable"
+        "--program",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="a trial of this program, from the top of the repo: it sends nothing and marks nothing as read. Repeatable",
     )
     run.add_argument("--dry_run", action="store_true", help="list the batches that a run would take; run no model, write and send nothing")
     decide = commands.add_parser(
