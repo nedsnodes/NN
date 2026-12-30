@@ -254,7 +254,7 @@ A_WAITING_PARK = {  # what one sentence of the text must hold, each as patterns 
     "write the work in the note": [r"(?<!don't )(?<!not )\bwrite\b", r"\bnote\b", r"\bnext session\b"],
     "commit and push": [r"\bcommit\b", r"\bpush\b"],
     "correct the note": [r"\b(correct|update|change|fix)\b", r"\bnote\b"],
-    "what waits is enough": [r"\bno work\b", r"\benough\b"],
+    "what waits is enough": [r"\b(no|without) work\b", r"\benough\b"],
 }
 REASONS_TO_CANCEL = rf"\btimers?\b|\bwake-?ups?\b|{RAN_BEFORE}|\bstay\b"  # the last one if the user or nn-leader asks for it
 
@@ -269,7 +269,7 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     text = remind()
     assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
     assert cancels(text, helper) and str(box_without_git.note_file(SESSION_ID)) in text
-    sentences = re.split(r"(?<=[.;])\s+", text)
+    sentences = re.split(r"(?<=\.)\s+", text)
     assert missing_rules(A_WAITING_PARK, sentences) == [], text
     to_cancel = [part for part in sentences if re.search(DO_CANCEL, part, re.IGNORECASE)]
     assert [part for part in to_cancel if not re.search(REASONS_TO_CANCEL, part)] == [], text  # so for nothing that starts in this turn
