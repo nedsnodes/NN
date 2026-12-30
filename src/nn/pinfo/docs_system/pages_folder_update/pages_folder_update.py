@@ -76,6 +76,8 @@ class Page:
     title: str
     changed_at: str  # Drive's time of the newest change that is known
     written_version: str = ""  # changed_at of the version in the file; empty until the first one is written
+    written_title: str = ""  # the title of that file
+    needs_rewrite: bool = False  # whether the file is out of date for another reason than a change of the doc's text: its title, owner, sharing or a link
     written_mark: int = 0  # the time of nn-gdocs' newest mark on this doc before the version in the file was read
     is_changed_by_user: bool = False  # whether the user made the newest change that is known
     owner: str | None = None
@@ -342,9 +344,10 @@ class PagesFolderUpdate:
                 owner=(file.get("drive_values") or {}).get("owner"),
                 open_to_anyone=file.get("open_to_anyone") is not False,  # null: Drive doesn't say
             )
-            if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
-                page.written_version, page.linked_docs, page.written_mark = old.written_version, old.linked_docs, old.written_mark
             if old:
+                page.written_version, page.linked_docs, page.written_mark = old.written_version, old.linked_docs, old.written_mark
+                page.written_title = old.written_title or old.title
+                page.needs_rewrite = old.needs_rewrite or (old.title, old.owner, old.open_to_anyone) != (page.title, page.owner, page.open_to_anyone)
                 is_same = old.changed_at == page.changed_at
                 page.is_changed_by_user = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
             pages[file["id"]] = page
@@ -352,7 +355,7 @@ class PagesFolderUpdate:
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
         for page in pages.values():
             if not retitled.isdisjoint(page.linked_docs):
-                page.written_version = ""  # a [[TITLE]] in it is no longer right
+                page.needs_rewrite = True  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
 
     def _was_changed_by_user(self, doc_id: str) -> bool:
@@ -378,6 +381,7 @@ class PagesFolderUpdate:
             if doc_id not in state.not_before
             and (
                 page.changed_at != page.written_version
+                or page.needs_rewrite
                 or self._marks.get(doc_id, 0) > page.written_mark
                 or (doc_id in state.user_active_at and now - self._read_at.get(doc_id, now - TIME_BETWEEN_WATCHES) >= TIME_BETWEEN_WATCHES)
                 or not self.path_of(page.title).is_file()
@@ -407,30 +411,25 @@ class PagesFolderUpdate:
                     mark = self._marks.get(doc_id, 0)
                     changed_at = format_time(datetime.fromtimestamp(mark / 1e9, UTC)) if mark > page.written_mark else page.changed_at
                     append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": changed_at})
-                page.written_version = page.changed_at
+                page.written_version, page.written_title, page.needs_rewrite = page.changed_at, page.title, False
                 page.written_mark = max(self._marks.get(doc_id, 0), page.written_mark)  # read before the export
                 page.linked_docs = list_linked_docs(exported["markdown"])
 
     def _note_typing(self, doc_id: str, page: Page, text: str) -> None:
         """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
         has just been in, is theirs too."""
-        path = self.path_of(page.title)
+        path = self.path_of(page.written_title or page.title)
         state = self._state
-        if page.title in LEFT_OUT_TITLES or page.open_to_anyone or not path.is_file():
-            state.user_typing.pop(doc_id, None)
-            return
-        if not page.written_version:  # it is new here, or written again because of a link or an owner, which nobody typed
-            if doc_id in state.user_typing:
-                before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
-                note_version(state.user_typing[doc_id], before, text, is_users=False, changed_at="")
-            return
+        if not page.written_version or not path.is_file() or page.title in LEFT_OUT_TITLES or page.open_to_anyone:
+            return  # it is new here, or nobody is told about it
         is_marked = self._marks.get(doc_id, 0) > page.written_mark
-        if not is_marked and doc_id in state.user_active_at:  # an agent's text can be there a moment before its mark
+        is_reported = page.changed_at != page.written_version
+        is_only_rewritten = page.needs_rewrite and not is_reported and not is_marked
+        if not is_marked and not is_only_rewritten and doc_id in state.user_active_at:  # an agent's text can be there a moment before its mark
             self._pause(MARK_IS_LATE_S)
             is_marked = self._read_marks().get(doc_id, 0) > page.written_mark
-        is_reported = page.changed_at != page.written_version
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
-        is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
+        is_users = (is_reported and page.is_changed_by_user) or (not is_marked and not is_only_rewritten and doc_id in state.user_active_at)
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
         before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
         typing = state.user_typing.get(doc_id)
@@ -448,7 +447,9 @@ class PagesFolderUpdate:
         now = self._now()
         for doc_id, typing in list(self._state.user_typing.items()):
             page = self._state.pages.get(doc_id)
-            if page and (page.changed_at != page.written_version or not is_quiet(typing, now) or typing.not_before > format_time(now)):
+            if page and (page.title in LEFT_OUT_TITLES or page.open_to_anyone):
+                page = None
+            if page and (page.changed_at != page.written_version or page.needs_rewrite or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
             passages = list_passages(typing.text_without_it, remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8"))) if page else []
             recipient = self._find_recipient(page.owner or "") if page and passages else ""
