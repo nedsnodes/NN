@@ -161,6 +161,7 @@ SPECIAL = [
     "Fill the tub. Start the pump with --water=cold on Mondays. Wait for it.",
     "Take --water=hot in the winter.",
     "Watch the clock. Allow at most 4 long runs a day. Bring them back.",
+    "Keep it short. Send at most 3 messages a day. Sign them all.",
 ]
 
 
@@ -195,6 +196,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(cut("The plan is in /srv/herd/plan.txt as always."), {}, False, id="anyway, with a path"),
         pytest.param(elsewhere("Wait 45 minutes before you feed them again."), {}, False, id="elsewhere, with an amount"),
         pytest.param(cut("Allow at most 4 long runs a day."), {}, False, id="anyway, with an amount that has a word before its unit"),
+        pytest.param(cut("Send at most 3 messages a day."), {}, False, id="anyway, with a limit"),
         pytest.param(cut("Pay $20 for the fish at the market."), {}, False, id="anyway, with an amount of money"),
         pytest.param(cut("Set the wash to `bubbles` at noon."), {}, False, id="anyway, with text in backticks"),
         pytest.param(elsewhere("The way to feed them is in [[Swimming plan]] for now."), {}, False, id="elsewhere, with a doc link"),
