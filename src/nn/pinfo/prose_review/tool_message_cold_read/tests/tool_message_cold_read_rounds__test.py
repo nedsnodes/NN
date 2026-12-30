@@ -118,7 +118,7 @@ def test_a_later_finding_or_decision_changes_the_result_of_its_round(world):
     end = world.now
     assert ran.code == 0 and ran["pieces_read"] == 1 and hours_until_next_round(ran, end) == 40
     world.now += timedelta(hours=4)
-    world.transcripts.see(piece, 1, days_ago=0)
+    world.transcripts.see(piece, 1, days_ago=1 / 24)
     ran = world.start()
     assert ran.code == 1 and world.calls == [] and hours_until_next_round(ran, end) == 20
     [finding] = ran["findings"]

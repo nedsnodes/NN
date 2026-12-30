@@ -329,6 +329,9 @@ def test_without_a_fake_send_the_notice_is_kept_for_the_owner_and_no_claude_star
     (programs / "claude").write_text(f"#!/bin/bash\necho started >> {programs}/calls\n")
     (programs / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
+    agents = Path.home() / ".config/nn-agents/nn-agents.json"
+    agents.parent.mkdir(parents=True)
+    agents.write_text(json.dumps({"agents": {"made_up_manager": {}}}))
     world.with_real_sender = True
     world.commit({TOOLS_PAGE: "Owner: made_up_manager\n"})  # so that a mistake can't reach a real agent
     world.add(a=1)
