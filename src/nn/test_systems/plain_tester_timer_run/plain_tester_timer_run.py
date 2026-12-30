@@ -215,7 +215,10 @@ def run_plain_tester(run: Runner, home: Path, pull_request: dict, case: Path, br
     line["output_state"] = "tested"
     if shown := [finding for finding in line["findings"] if finding["fails_with_change"]]:
         recipient = find_recipient(pull_request["headRefName"], home)
-        outcome = run_send_named_agent_message(PLAIN_TESTER_TOOL_NAME, recipient, build_message(pull_request, shown, case / "handin"), run)
+        message = build_message(pull_request, shown, case / "handin")
+        outcome = run_send_named_agent_message(PLAIN_TESTER_TOOL_NAME, recipient, message, run)
+        if outcome.refused:  # as while the author's session changes over: the message then waits for its next prompt
+            outcome = run_send_named_agent_message(PLAIN_TESTER_TOOL_NAME, recipient, message, run, can_wait=True)
         if outcome.reached:
             line["sent_to"] = recipient
         else:

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    RESOLVER_FOLDER,
     build_reviewer_jail,
     find_codex_auth_file,
     parse_codex_usage,
@@ -39,6 +40,7 @@ LAUNCH_ENVIRONMENT = {"PATH": "/usr/local/bin:/usr/bin:/bin"}  # a jail can read
 COULD_NOT_RUN = 2
 MERGE_GATE_LOGS = "/var/lib/nn-merge-gate"  # everybody can read them, and a program under test would take them for its own
 TESTING_PAGES = "src/nn/test_systems/docs"  # a plain tester gets none of our pages on testing
+CUT_OFF_NETWORK = ("--unshare-net", "--tmpfs", str(RESOLVER_FOLDER))  # through the resolver's socket, a program could still look up names outside
 JAIL_VARIABLES = {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
 JAIL_PATH = "/tmp/bin:/usr/local/bin:/usr/bin:/bin"  # /tmp/bin holds uv
 BRIDGE_TO_PROXY = 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/proxy.sock & sleep 0.5; exec "$@"'
@@ -73,7 +75,7 @@ def sync_project(project: Path, checkout: Path) -> int:
 
 
 def build_codex_command(case: Path, handin: Path, codex_home: Path, socket: Path) -> list[str]:
-    mounts = [*mount_for_every_jail(), "--unshare-net"]
+    mounts = [*mount_for_every_jail(), *CUT_OFF_NETWORK]
     for checkout in (case / "before", case / "after"):
         mounts += mount_checkout(checkout)
         if (checkout / TESTING_PAGES).is_dir():
@@ -146,7 +148,7 @@ def run_proof(proof: Path, checkout: Path) -> int:
     if project is None or not project.is_relative_to(checkout):
         return COULD_NOT_RUN
     place = str(folder / proof.name)
-    mounts = [*mount_for_every_jail(), *mount_checkout(checkout), "--ro-bind", str(proof), place, "--unshare-net"]
+    mounts = [*mount_for_every_jail(), *mount_checkout(checkout), "--ro-bind", str(proof), place, *CUT_OFF_NETWORK]
     command = [str(project / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "0", "-p", "no:cacheprovider", "--tb=no", place]
     try:
         done = subprocess.run(
