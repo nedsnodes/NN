@@ -414,7 +414,7 @@ def read_github_account(config_path: Path, name: str) -> str | None:
 
 def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str, run: Runner) -> str:
     """Read the doc's text with `nn-gdocs read`; raise AgentTasksError if the read fails."""
-    command = [nn_gdocs_bin, "--account", account, "read", doc_id, "--link_addresses"]
+    command = [nn_gdocs_bin, "--account", account, "read", doc_id, "--link_addresses", "--pending_suggestions", "mark"]
     try:
         completed = run(command)
     except (OSError, subprocess.SubprocessError) as error:

@@ -238,7 +238,7 @@ def _sweep_doc(
         run.skipped_docs.append({"doc_id": doc_id, "doc_title": title, "reason": "protected_doc"})
         return
     try:
-        doc = run_gdocs(["read", doc_id, "--include-closed", "--link_addresses"])
+        doc = run_gdocs(["read", doc_id, "--include-closed", "--link_addresses", "--pending_suggestions", "mark"])
     except SweepError as exc:
         run.errors.append({"doc_id": doc_id, "doc_title": title, "error": str(exc)})
         return
