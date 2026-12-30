@@ -11,7 +11,7 @@ checks then find. It checks, in plain code, and refuses unless every check passe
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
 It then tells the agent to write its session handoff note to a file, unless --note saved it, and to end its turn; the next session gets the note
-(named_agent_session_handoff_note.py) and the agent's talk with the user, but not its messages with other agents. It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
+(named_agent_session_handoff_note.py), the agent's talk with the user, and the beginnings of its last messages with other agents. It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park).
