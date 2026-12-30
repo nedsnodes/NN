@@ -43,13 +43,22 @@ FIND = "pull_request_mini_agent_review_find__prompt.md"
 CHECK = "pull_request_mini_agent_review_check__prompt.md"
 CHECK_ROLE = "pull_request_mini_agent_review_check_role__prompt.md"
 PROMPT_FILES = [MAIN_PROMPT, OPENING, FIND, CHECK, CHECK_ROLE]
-AGENT_TEXT = [f"pull_request_mini_agent_review_agent_text_{name}__prompt.md" for name in ("find", "check", "check_role", "rules")]
+AGENT_TEXT_FIND = "pull_request_mini_agent_review_agent_text_find__prompt.md"
+AGENT_TEXT_CHECK = "pull_request_mini_agent_review_agent_text_check__prompt.md"
+AGENT_TEXT_CHECK_ROLE = "pull_request_mini_agent_review_agent_text_check_role__prompt.md"
+AGENT_TEXT_RULES = "pull_request_mini_agent_review_agent_text_rules__prompt.md"
 PRIVATE_DATA_RULES = "pull_request_mini_agent_review_private_data_rules__prompt.md"
+PRIVATE_DATA_CHECK_ROLE = "pull_request_mini_agent_review_private_data_check_role__prompt.md"
 # For each focus: the files of a PR that has it, and the prompts that only the first pass gets, only the second, and both. The main prompt isn't listed.
 FOCUSES = {
     "code": ({"x.py": "x = 2\n"}, {OPENING, FIND}, {CHECK, CHECK_ROLE}, set()),
-    "agent_text": ({"x.py": "x = 0\n", "AGENTS.md": "Do it.\n"}, {OPENING, AGENT_TEXT[0]}, set(AGENT_TEXT[1:]), set()),
-    "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {CHECK, AGENT_TEXT[2]}, {PRIVATE_DATA_RULES}),
+    "agent_text": (
+        {"x.py": "x = 0\n", "AGENTS.md": "Do it.\n"},
+        {OPENING, AGENT_TEXT_FIND},
+        {AGENT_TEXT_CHECK, AGENT_TEXT_CHECK_ROLE, AGENT_TEXT_RULES},
+        set(),
+    ),
+    "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {CHECK, PRIVATE_DATA_CHECK_ROLE}, {PRIVATE_DATA_RULES}),
 }
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)

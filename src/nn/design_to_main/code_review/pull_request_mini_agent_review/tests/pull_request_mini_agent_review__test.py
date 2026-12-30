@@ -284,14 +284,20 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
 
 LISTED = next(name for name in json.loads((Path(__file__).resolve().parents[6] / SETUP_PATH).read_text())["files"] if name.endswith("_rules.md"))
 DOC = {"docs/a.md": "B.\n"}
+EXPORT_LIST = {"src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": "{}\n"}
 FOCUSES = {
     "a doc": ("private_data", DOC),
     "a doc that quotes a diff": ("private_data", {"docs/a.md": "--- a/x.py\n+++ b/x.py\ndiff --git a/x.py b/x.py\n"}),
-    "an export list": ("private_data", DOC | {"src/nn/docs_export_manifest.json": "{}\n", "src/nn/plain_text_masters_export_manifest.json": "{}\n"}),
+    "a doc and the export list": ("private_data", DOC | EXPORT_LIST),
     "a file that only another setup lists": ("private_data", {RULES_PATH: "A rule.\n"}),
     "a doc and code": ("code", DOC | {"x.py": "x = 1\n"}),
     "an agent text and code": ("code", {"AGENTS.md": "Do it.\n", "x.py": "x = 1\n"}),
-    "a doc and another JSON file": ("code", DOC | {"settings.json": "{}\n"}),
+    "the export list without a doc": ("code", EXPORT_LIST),
+    "a doc and an export list in another folder": ("code", DOC | {"src/nn/docs_export_manifest.json": "{}\n"}),
+    "a doc and the export list of the plain-text masters": (
+        "code",
+        DOC | {"src/nn/pinfo/docs_system/docs_export/plain_text_masters_export_manifest.json": "{}\n"},
+    ),
     "a doc and an empty new file": ("code", DOC | {"pkg/__init__.py": ""}),
     "a doc and a binary file": ("code", DOC | {"image.png": b"\x89PNG\x00\xff"}),
     "a doc and a deleted file": ("code", DOC | {"x.py": None}),
