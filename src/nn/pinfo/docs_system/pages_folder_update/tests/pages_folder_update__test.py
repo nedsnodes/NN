@@ -46,6 +46,8 @@ class Pages:
         self.calls: list[list[str]] = []
         self.during_export: Step | None = None  # called once, after an export has taken its text
         self.messages: list[tuple[str, str]] = []
+        self.fake_git = False  # whether run_git below stands in for the program's own
+        self.git_calls, self.failing_git_call, self.git_failed = 0, 0, False
         self.undelivered = 0  # how many of the next messages don't arrive
         self.lock = threading.RLock()
 
@@ -115,6 +117,15 @@ class Pages:
 
     # The program
 
+    def run_git(self, arguments: list[str], folder: Path) -> str:
+        self.git_calls += 1
+        if self.git_calls == self.failing_git_call:
+            self.git_failed = True
+            raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
+        return subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
+        ).stdout
+
     def send(self, recipient: str, text: str) -> None:
         if self.undelivered:
             self.undelivered -= 1
@@ -137,6 +148,7 @@ class Pages:
         code = run_pages_folder_update_cli(
             [*arguments, "--interval_s", str(interval), *(["--once"] if once else [])],
             run_gdocs=self.run_gdocs,
+            **({"run_git": self.run_git} if self.fake_git else {}),
             now=lambda: self.now,
             sleep=sleep,
             send_message=self.send,
@@ -391,52 +403,82 @@ def test_once_says_in_its_exit_code_that_a_page_is_missing(pages: Pages) -> None
     assert (code, output["output_state"], output["written"]) == (1, "incomplete", [])
 
 
-def test_an_agents_edits_are_undone_and_kept_in_git_and_docs_manager_hears_of_them(pages: Pages) -> None:
+def edit(pages: Pages, words: str) -> None:
+    path = pages.folder / "a__AA.md"
+    path.unlink()
+    path.write_text(words)
+
+
+def undone(pages: Pages, name: str = "a__AA.md") -> dict[str, str]:
+    """The file's text in the commit that each undone/COMMIT branch stands for, by commit."""
+    commits = git(pages.folder, "for-each-ref", "--format=%(objectname)", "refs/heads/undone").split()
+    texts = {
+        commit: subprocess.run(["git", "-C", str(pages.folder), "show", f"{commit}:{name}"], capture_output=True, text=True, check=False) for commit in commits
+    }
+    return {commit: done.stdout for commit, done in texts.items() if done.returncode == 0}
+
+
+def test_an_agents_edits_are_undone_and_kept_in_git_and_docs_manager_hears_of_each(pages: Pages) -> None:
     for name in ("a", "b"):
         pages.put(name.upper(), f"{name}__AA", f"Text of {name}.\n")
 
-    def edit(words: str) -> None:
-        path = pages.folder / "a__AA.md"
-        path.unlink()
-        path.write_text(words)
-
     def meddle() -> None:
-        edit("An agent's work.\n")
+        edit(pages, "An agent's work.\n")
         (pages.folder / "b__AA.md").unlink()
         (pages.folder / "mine.md").write_text("An agent's own file.\n")
+        (pages.folder / ".DS_Store").write_text("A Mac's file, which doesn't count.\n")
 
     def meddle_again() -> None:
-        assert pages.files() == {"a__AA.md", "b__AA.md"} and len(pages.messages) == 1
-        edit("More work.\n")
+        assert pages.files() == {"a__AA.md", "b__AA.md", ".DS_Store"} and len(pages.messages) == 1
+        edit(pages, "More work.\n")
 
     _, outputs = pages.run(meddle, meddle_again, nothing)
-    assert "Text of a." in pages.read("a__AA.md") and "Text of b." in pages.read("b__AA.md")
-    assert {"An agent's work.\n", "More work.\n"} <= set(pages.versions("a__AA.md"))
-    assert "An agent's own file.\n" in pages.versions("mine.md")
-    assert len(outputs[1]["restored"]) == 3
-    ((recipient, message),) = pages.messages
-    kept = next(commit for commit in git(pages.folder, "log", "--format=%H").split() if "An agent's work." in show(pages.folder, commit, "a__AA.md"))
-    assert recipient == "docs_manager" and kept[:7] in message
-    assert all(name in message for name in ("a__AA.md", "b__AA.md", "mine.md"))
-    edit("Work while the program was stopped.\n")
+    edit(pages, "Work while the program was stopped.\n")
     pages.run(once=True)
-    assert "Text of a." in pages.read("a__AA.md") and "Work while the program was stopped.\n" in pages.versions("a__AA.md")
+    assert "Text of a." in pages.read("a__AA.md") and "Text of b." in pages.read("b__AA.md")
+    assert len(outputs[1]["restored"]) == 3
+    kept = undone(pages)
+    assert "An agent's own file.\n" in undone(pages, "mine.md").values()
+    assert [recipient for recipient, _ in pages.messages] == ["docs_manager"] * 3
+    for words, (_, message) in zip(("An agent's work.\n", "More work.\n", "Work while the program was stopped.\n"), pages.messages, strict=True):
+        assert any(text == words and commit[:7] in message for commit, text in kept.items())
+        assert words not in pages.versions("a__AA.md")  # the older versions of a page are only the program's own
+        assert "a__AA.md" in message and "DS_Store" not in message
+    assert "b__AA.md" in pages.messages[0][1] and "mine.md" in pages.messages[0][1]
 
 
-def test_a_message_on_edits_that_did_not_arrive_does_not_silence_the_next_one(pages: Pages) -> None:
-    pages.put("A", "a__AA", "A.\n")
-    pages.undelivered = 1
+def edit_while_git_fails(pages: Pages, failing_call: int) -> bool:
+    """In one round, an agent edits a page and another page changes in Google, and one Git command fails. False if the round has fewer commands."""
+    pages.fake_git = True
+    pages.put("A", "a__AA", "Text of a.\n")
+    pages.put("B", "b__AA", "Old b.\n")
+    calls_in_round = 0
 
-    def add_file(name: str) -> Step:
-        return lambda: (pages.folder / name).write_text("An agent's own file.\n")
+    def change() -> None:
+        edit(pages, "An agent's work.\n")
+        pages.put("B", text="New b.\n")
+        pages.git_calls, pages.failing_git_call = 0, failing_call
 
-    code, _ = pages.run(add_file("first.md"), add_file("second.md"), add_file("third.md"))
-    ((recipient, message),) = pages.messages
-    assert (code, recipient) == (0, "docs_manager") and "second.md" in message
+    def git_works_again() -> None:
+        nonlocal calls_in_round
+        calls_in_round, pages.failing_git_call = pages.git_calls, 0
+
+    code, outputs = pages.run(change, git_works_again, nothing)
+    assert (code, bool(outputs[1]["reasons"])) == (0, pages.git_failed)
+    assert "Text of a." in pages.read("a__AA.md") and "New b." in pages.read("b__AA.md")
+    assert "An agent's work.\n" in undone(pages).values()
+    assert git(pages.folder, "status", "--porcelain") == ""
+    assert "New b." in pages.versions("b__AA.md")[0]
+    assert pages.messages and all("a__AA.md" in message and "b__AA.md" not in message for _, message in pages.messages)
+    return calls_in_round >= failing_call
 
 
-def show(folder: Path, commit: str, name: str) -> str:
-    return subprocess.run(["git", "-C", str(folder), "show", f"{commit}:{name}"], capture_output=True, text=True, check=False).stdout
+def test_when_a_git_command_fails_an_edit_is_still_kept_and_the_programs_own_page_is_no_edit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    failing_call = 1
+    while edit_while_git_fails(Pages(tmp_path / str(failing_call), capsys), failing_call):
+        failing_call += 1
+        assert failing_call < 60, "the program calls Git without end"
+    assert failing_call > 1
 
 
 @pytest.mark.parametrize("undelivered, expected", [(0, [0, 0, 1, 1]), (1, [0, 0, 0, 1])])
