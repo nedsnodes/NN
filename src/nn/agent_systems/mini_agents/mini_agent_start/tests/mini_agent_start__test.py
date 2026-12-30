@@ -409,7 +409,8 @@ RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", 
 
 @pytest.fixture
 def run_log_home(tmp_path: Path, monkeypatch) -> Path:
-    """An empty HOME, with the log of the runs turned on."""
+    """An empty HOME, with the log of the runs turned on, on Linux, because on a Mac no request is saved."""
+    monkeypatch.setattr(sys, "platform", "linux")
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -630,12 +631,29 @@ def test_a_run_that_cannot_be_saved_whole_returns_the_same_result(tmp_path: Path
         assert logged["saved_request"] is None
 
 
+def test_on_a_mac_no_request_is_saved(tmp_path: Path, run_log_home: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    brief = "Review this, on a Mac."
+    answered = _run_job(tmp_path, FakeClaude('{"output_state": "approve", "findings": []}'), brief=brief)
+    failed = _run_job(tmp_path, FakeClaude(stdout="not json", returncode=1, stderr="boom"), brief=brief)
+    assert (answered["state"], answered["output_state"], answered["answer"]) == ("pass", "answered", {"output_state": "approve", "findings": []})
+    assert (failed["state"], failed["output_state"], failed.get("answer")) == ("step_malfunctioned", "error", None)
+    assert capsys.readouterr().err == ""
+    lines = [line for _, line in _logged(run_log_home)]
+    assert [(set(line), line["output_state"], line["saved_request"]) for line in lines] == [(RUN_LOG_FIELDS, "answered", None), (RUN_LOG_FIELDS, "error", None)]
+    paths = list(run_log_home.rglob("*"))
+    assert not any(path.name == SAVED_REQUESTS.name for path in paths)
+    files = [path.read_bytes() for path in paths if path.is_file()]
+    assert not any(brief.encode() in (gzip.decompress(file) if file.startswith(b"\x1f\x8b") else file) for file in files)
+
+
 FIVE_RUNS = """
 import json, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
 
+sys.platform = "linux"
 folder, briefs = Path(sys.argv[1]), sys.argv[2:]
 setup = read_mini_agent_setup(folder / "x__mini_agent_setup.json")
 pack = build_mini_agent_context_pack(setup, folder)
