@@ -5,8 +5,8 @@ import json
 import re
 
 import pytest
-from nn.pinfo.prose_review.page_growth_check.page_growth_check import main
 
+from nn.pinfo.prose_review.page_growth_check.page_growth_check import main
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five words"}
