@@ -1,18 +1,16 @@
 """Tests of what tool_message_cold_read takes from the transcripts of Claude sessions: how often a piece was seen, what that decides, and that nothing
 secret gets out (prose_review__contract, section 3)."""
 
-import itertools
 import json
-import os
 import re
 from datetime import timedelta
 
 import pytest
 
-from nn.common.transcript_read__common import default_roots
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     COMPARE,
     LIST,
+    NN_COMMAND,
     NOW,
     READ,
     read_tree,
@@ -21,7 +19,6 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     tool_path,
 )
 
-NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
 NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
 FIRST, SECOND = "The first piece of it here", "The second piece of it here"
@@ -48,49 +45,9 @@ def gap(length):
     return (" word" * length)[: length - 1] + " "
 
 
-class Transcripts:
-    """Writes transcripts in the form that transcript_read__common describes, where it looks for them under the temporary home."""
-
-    def __init__(self, home):
-        self.folders = {root.machine: root.path / f"{root.folder_glob[:-1]}-worktrees-trial".replace("*", "x") for root in default_roots(home)}
-        self.numbers = itertools.count(1)
-
-    def write(self, *records, machine="ned-box", days_ago=1.0, session=None):
-        """Writes records into a transcript, a new one unless it is given a session's name."""
-        when = NOW - timedelta(days=days_ago)
-        path = self.folders[machine] / f"{session or f'session{next(self.numbers)}'}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as file:
-            for record in records:
-                file.write(json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "uuid": f"uuid{next(self.numbers)}"} | record) + "\n")
-        os.utime(path, (when.timestamp(), when.timestamp()))
-
-    def result(self, text, command=NN_COMMAND, failed=False, tool=None):
-        """The records of a command and its result, or of a call of another tool than Bash."""
-        call = f"call{next(self.numbers)}"
-        asked = {"type": "tool_use", "id": call, "name": tool or "Bash", "input": {"doc": "DOC-OF-THE-TOOL"} if tool else {"command": command}}
-        got = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
-        return [
-            {"type": "assistant", "message": {"role": "assistant", "content": [asked]}},
-            {"type": "user", "message": {"role": "user", "content": [got]}},
-        ]
-
-    def parallel_results(self, *results):
-        """One record with the calls of several commands, and one with all their results."""
-        calls, answers = zip(*(self.result(text, command) for text, command in results), strict=True)
-        for records in (calls, answers):
-            for record in records[1:]:
-                records[0]["message"]["content"] += record["message"]["content"]
-        return [calls[0], answers[0]]
-
-    def see(self, text, times, **where):
-        for _ in range(times):
-            self.write(*self.result(text), **where)
-
-
 @pytest.fixture
 def transcripts(fresh):
-    made = Transcripts(fresh.home)
+    made = fresh.transcripts
     for machine in made.folders:
         made.write(*made.result("nothing that a program says"), machine=machine)
     return made
@@ -259,14 +216,13 @@ def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
 
 @pytest.mark.parametrize("machines", [(), ("ned-box",), ("mac",), ("ned-box", "mac")], ids=lambda machines: " and ".join(machines) or "none")
 def test_missing_transcripts_are_a_warning(world, machines):
-    transcripts = Transcripts(world.home)
     [piece] = texts("a", 1)
     for machine in machines:
-        transcripts.see(piece, 1, machine=machine)
+        world.transcripts.see(piece, 1, machine=machine)
     world.add(a=1)
-    world.verdicts[piece] = "misled"
+    world.verdicts[piece] = "misled"  # so it is sent once it came
     ran = world.run()
-    assert ran.code == 1 and ran["findings"][0]["times_seen_at_most"] == len(machines)
+    assert ran.code == bool(machines) and [found["times_seen_at_most"] for found in ran["findings"]] == [len(machines)] * bool(machines)
     assert bool(ran["warnings"]) == (len(machines) < 2)
 
 
@@ -299,6 +255,8 @@ def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, trans
         pytest.param({NOT_COUNTED: 9, "The second piece of it": 5}, "guessed", 5, True, id="one that isn't counted and 5"),
         pytest.param({NOT_COUNTED: 9}, "guessed", 0, False, id="none that is counted"),
         pytest.param({NOT_COUNTED: 9}, "misled", 0, True, id="misled, none that is counted"),
+        pytest.param({"The first piece of it": 0}, "misled", 0, False, id="misled, 0"),
+        pytest.param({"The first piece of it": 1}, "misled", 1, True, id="misled, 1"),
     ],
 )
 def test_a_message_was_seen_as_often_as_its_rarest_counted_piece(world, transcripts, counts, verdict, times_seen_at_most, sent):
@@ -348,7 +306,7 @@ SAME_MESSAGE = [  # its second piece, and its text as each of two batches gives 
 def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(world, second, wholes, sent_again):
     """Each of two batches has one piece of the message, and its first call gives the whole text. The second batch fails on the first day."""
     world.commit({tool_path("a"): source([FIRST, *texts("a", 39), second])})
-    world.verdicts = dict.fromkeys(wholes, "misled")
+    world.mislead(*wholes)
 
     def show_the_whole_message(answer):
         [message, *others] = answer["messages"]
@@ -373,7 +331,7 @@ def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(w
 def test_a_message_that_two_batches_of_one_run_give_is_sent_once(world, second, wholes):
     """Each batch is a program of its own with one piece of the message, so the two findings share none."""
     world.commit({tool_path("a"): source([FIRST, *texts("a", 39)]), tool_path("b"): source([second, *texts("b", 39)])})
-    world.verdicts = dict.fromkeys(wholes, "misled")
+    world.mislead(*wholes)
     world.spoil(LIST, "it", lambda answer: answer["messages"][0].update(text=wholes[answer["messages"][0]["text"] != FIRST]))
     ran = world.run()
     assert sorted(text for call in world.calls if call.kind == COMPARE for text in call.given.values() if text in wholes) == sorted(wholes)
@@ -393,7 +351,7 @@ def test_a_message_that_was_sent_is_not_sent_again_when_its_second_piece_comes_l
         world.commit({tool_path("a"): source(pieces)})
         world.spoiled.clear()
         world.spoil(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))
-        world.verdicts = {whole: "misled"}
+        world.mislead(whole)
         ran = world.run()
         assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [[whole]] and len(world.notices) == len(ran["findings"])
         sent += [found["message"] for found in ran["findings"]]

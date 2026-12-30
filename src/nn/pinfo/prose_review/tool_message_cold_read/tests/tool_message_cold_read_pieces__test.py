@@ -134,7 +134,7 @@ def test_a_symbolic_link_is_no_program_of_its_own(world):
     link.symlink_to("../tools/a.py")  # Git stores this path as the link's text, and Python can't parse it
     world.add(a=1)
     [piece] = texts("a", 1)
-    world.verdicts[piece] = "misled"
+    world.mislead(piece)
     ran = world.run()
     assert ran.code == 1 and ran["pieces_read"] == 1 and world.batches() == [[piece]]
     assert "link.py" not in json.dumps([ran["warnings"], ran["findings"]])
@@ -285,14 +285,14 @@ def test_which_pieces_share_a_batch(world, programs, batches):
 )
 def test_the_owner_is_on_the_nearest_page(world, pages, owner):
     world.commit({"src/nn/area/part/a.py": source(texts("a", 1))} | {name: f"{text}\n---\n\nText.\n" for name, text in pages.items()})
-    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    world.mislead(*texts("a", 1))
     assert world.run().code == 1 and [name for name, _ in world.notices] == [owner]
 
 
 def test_the_page_on_main_counts_and_not_the_one_in_the_clone(world):
     (world.repo / TOOLS_PAGE).write_text("Owner: someone\\_manager\n\n---\n")
     world.add(a=1)
-    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    world.mislead(*texts("a", 1))
     world.run()
     assert [name for name, _ in world.notices] == ["tools_manager"]
 
@@ -304,7 +304,7 @@ def test_the_fields_of_a_finding_whose_piece_is_in_two_programs_of_the_batch(wor
     )
     whole = f"{first} {last}"
     world.messages = [(first, last)]
-    world.verdicts[whole] = "misled"
+    world.mislead(whole)
     [finding] = world.run()["findings"]
     assert finding.pop("id")
     assert finding == {
@@ -319,7 +319,7 @@ def test_the_fields_of_a_finding_whose_piece_is_in_two_programs_of_the_batch(wor
         "verdict": "misled",
         "reason": f"REASON {whole}",
         "better_wording": f"BETTER {whole}",
-        "times_seen_at_most": 0,
+        "times_seen_at_most": 1,
     }
     assert [name for name, _ in world.notices] == ["area_manager"]
 
@@ -329,7 +329,7 @@ def test_the_line_is_the_first_in_the_program_with_a_piece_of_the_message(world)
     _, second, last = texts("a", 3)
     world.add(a=3)
     world.messages = [(last, second)]
-    world.verdicts[f"{last} {second}"] = "misled"
+    world.mislead(f"{last} {second}")
     [finding] = world.run()["findings"]
     assert finding["line"] == 3
 
@@ -340,7 +340,7 @@ def test_the_line_is_not_that_of_a_shorter_piece_with_which_the_messages_piece_s
     world.commit({tool_path("a"): source([short.replace("{..}", "{doc}")])})
     assert world.run()["pieces_read"] == 1
     world.commit({tool_path("a"): source([text.replace("{..}", "{doc}") for text in (short, longer)])})
-    world.verdicts[longer] = "misled"
+    world.mislead(longer)
     [finding] = world.run()["findings"]
     assert finding["line"] == 3
 
@@ -349,7 +349,7 @@ def test_the_line_is_in_the_findings_program_although_another_one_has_the_first_
     other, first, last = texts("a", 3)
     world.commit({"src/nn/area/z.py": source([other, last]), tool_path("a"): source([first, last])})
     world.messages = [(first, last)]
-    world.verdicts[f"{first} {last}"] = "misled"
+    world.mislead(f"{first} {last}")
     [finding] = world.run()["findings"]
     assert (finding["program"], finding["other_programs"], finding["line"]) == ("src/nn/area/z.py", [tool_path("a")], 3)
 
@@ -357,6 +357,6 @@ def test_the_line_is_in_the_findings_program_although_another_one_has_the_first_
 def test_a_program_outside_the_batch_is_only_among_the_other_programs(world):
     other, shared = texts("b", 2)
     world.commit({tool_path("a"): source([shared]), tool_path("b"): source([other, shared])})
-    world.verdicts[shared] = "misled"
+    world.mislead(shared)
     [finding] = world.run("--program", tool_path("b"))["findings"]
     assert (finding["program"], finding["other_programs"], finding["line"]) == (tool_path("b"), [tool_path("a")], 3)
