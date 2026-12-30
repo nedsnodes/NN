@@ -1,12 +1,12 @@
-"""Run NN's outside_dependency_tests once and record the result: the job ned-box's daily systemd user timer runs.
+"""Run NN's outside_dependency_tests once and record the result: the job ned-box's hourly systemd user timer runs, with --if_due.
 
-Usage (the timer runs it daily; run it by hand the same way):
-    uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no_record]
+Usage (the timer adds --if_due; by hand, leave it out):
+    uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--if_due | --dry-run | --no_record]
 
 outside_dependency_tests (*__outside_dependency_test.py; test_systems__HLD, section 3) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
 src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyStepMalfunctioned couldn't reach a verdict; any
-other failure is a verdict. A check that needn't run every day skips with a reason that starts with "not due: ", which counts as not_due
+other failure is a verdict. A check that needn't run each time skips with a reason that starts with "not due: ", which counts as not_due
 and changes no verdict; any other skip counts as a failure.
 
 Every run appends a results line to ~/.local/state/nn-tests/outside_dependency_tests.jsonl. On fail, step_malfunctioned or error it also
@@ -16,6 +16,8 @@ Output is one JSON object on stdout. output_state: "pass" (every check passed or
 "step_malfunctioned" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
 outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for step_malfunctioned and error.
 
+--if_due runs the tests only when find_due_reason says that they are due; otherwise output_state is "not_due", with exit 0, and
+nothing is recorded.
 --dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0,
 or "error" if there is no outside_dependency_test to run. --no_record runs
 the outside_dependency_tests and reports the verdict, but records no result and sends no alert. The tests themselves
@@ -47,10 +49,14 @@ from nn.test_systems.test_run_record__common import (
 OUTSIDE_DEPENDENCY_TOOL_NAME = "outside_dependency_tests_run"
 OUTSIDE_DEPENDENCY_SUITE = "outside_dependency_tests"
 OUTSIDE_DEPENDENCY_SENDER = "outside-dependency-tests-run"
-OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "fail": 1}
+OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "not_due": 0, "fail": 1}
 OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 20 * 60
 OUTSIDE_DEPENDENCY_STEP_MALFUNCTIONED_EXCEPTION = "OutsideDependencyStepMalfunctioned"
 OUTSIDE_DEPENDENCY_LASTING_OUTAGE = timedelta(hours=12)
+# An hour over 7 days, because a paid check inside the run skips itself for 7 days after its own pass, which comes later than the run's start.
+OUTSIDE_DEPENDENCY_WAIT_AFTER_PASS = timedelta(days=7, hours=1)
+OUTSIDE_DEPENDENCY_WAIT_AFTER_OTHER = timedelta(days=1)  # so that a failure that lasts is reported each day
+OUTSIDE_DEPENDENCY_PROGRAMS = ("claude", "codex", "agy", "gh")  # each is updated without NN's doing, so a new version makes the tests due
 OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX = "not due: "
 OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[3]  # src/nn
 OUTSIDE_DEPENDENCY_TEST_PATTERN = "*__outside_dependency_test.py"
@@ -130,6 +136,36 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 
 
+def read_program_versions(run: Runner) -> dict[str, str]:
+    """What each program prints for --version, or "" if it can't say: the tests themselves then find out why."""
+    versions = {}
+    for program in OUTSIDE_DEPENDENCY_PROGRAMS:
+        try:
+            completed = run([program, "--version"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            versions[program] = ""
+            continue
+        versions[program] = completed.stdout.strip().partition("\n")[0] if completed.returncode == 0 else ""
+    return versions
+
+
+def find_due_reason(results: Path, versions: dict[str, str], now: datetime) -> str:
+    """Why the tests should run now, or "" if they shouldn't. Results that can't be read are a reason, because a run is cheap."""
+    try:
+        last = json.loads(results.read_text(encoding="utf-8").splitlines()[-1])
+        started_at, passed, before = datetime.fromisoformat(last["started_at"]), last["output_state"] == "pass", last["versions"]
+    except (OSError, ValueError, LookupError, TypeError) as error:
+        return f"the last run can't be read from {results} ({type(error).__name__})"
+    # A program that can't say its version for a moment, as while it is being updated, isn't a new version.
+    changed = [f"{program} is now {version}" for program, version in versions.items() if version and version != before.get(program)]
+    if changed:
+        return ", ".join(changed)
+    wait = OUTSIDE_DEPENDENCY_WAIT_AFTER_PASS if passed else OUTSIDE_DEPENDENCY_WAIT_AFTER_OTHER
+    if now - started_at >= wait:
+        return f"the last run was {wait.days} or more days ago" if passed else "the last run didn't pass, and was a day or more ago"
+    return ""
+
+
 def has_malfunctioned_for_12_hours(results: Path, started_at: str) -> bool:
     """Whether every recorded run back to one that started at least 12 hours before started_at ended as step_malfunctioned.
 
@@ -175,12 +211,15 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
         tool_name=OUTSIDE_DEPENDENCY_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}",
         description=(
-            "Exit 0 if every outside_dependency_test check passed or wasn't due, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
+            "Exit 0 if every outside_dependency_test check passed or none was due, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
             f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
         ),
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="list the planned actions; run nothing, write nothing")
+    mode.add_argument(
+        "--if_due", action="store_true", help="run them only after a new version of a program, a week after a pass, or a day after any other result"
+    )
     mode.add_argument("--no_record", action="store_true", help="run the outside_dependency_tests and report; record no result, send no alert")
     return parser
 
@@ -210,6 +249,13 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
         return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
+    output["versions"] = read_program_versions(run)
+    if args.if_due:
+        reason = find_due_reason(results_file, output["versions"], datetime.fromisoformat(output["started_at"]))
+        if not reason:
+            output.update({"output_state": "not_due", "changed": False})
+            return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
+        output["due_reason"] = reason
     try:
         output.update(run_outside_dependency_tests(paths, run, python))
     except OutsideDependencyRunError as error:
