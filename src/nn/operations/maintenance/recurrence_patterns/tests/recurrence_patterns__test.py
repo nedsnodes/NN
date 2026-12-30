@@ -8,7 +8,7 @@ import pytest
 from nn.operations.maintenance.recurrence_patterns import recurrence_patterns
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, run_recurrence_patterns_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
-from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
+from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_part_read.transcript_part_read import run_transcript_part_read_cli
 from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 
@@ -51,13 +51,13 @@ def _write(home: Path, records, agent="a", separators=(",", ":")):
     os.utime(path, (NOW.timestamp(), NOW.timestamp()))
 
 
-def _run(home, capsys, signs, *argv):
+def _run(home, capsys, signs, *argv, judge=None):
     paths = SignPaths(home=home, signs_file=write_signs(home / "signs.json", *signs))
-    return _run_paths(paths, capsys, *argv)
+    return _run_paths(paths, capsys, *argv, judge=judge)
 
 
-def _run_paths(paths, capsys, *argv):
-    code = run_recurrence_patterns_cli(list(argv), paths=paths, now=NOW)
+def _run_paths(paths, capsys, *argv, judge=None):
+    code = run_recurrence_patterns_cli(list(argv), paths=paths, now=NOW, job_runner=judge or Judge())
     return code, read_command_output("recurrence_patterns", code, *capsys.readouterr())
 
 
@@ -273,6 +273,75 @@ def test_a_message_that_waited_for_a_working_agent_hits(tmp_path, capsys, prompt
     assert _hits(tmp_path, capsys, kinds=["USER"]) == 1
 
 
+# --- a sign with a question ---
+
+ASKED = make_sign("asked_sign", question="Did the boiler burst?")
+
+
+def _not_a_drill(hit):
+    return "no" if "drill" in hit["text"] else "yes"
+
+
+def test_only_a_yes_of_the_model_counts_and_only_the_match_is_shown(tmp_path, capsys):
+    texts = ["PASSWORD=hunter2 boom PASSWORD=hunter2", "boom in a drill"]
+    _write(tmp_path, [record for number, text in enumerate(texts) for record in _call(RECENT, text, number)])
+    judge = Judge(_not_a_drill)
+    code, out = _run(tmp_path, capsys, [ASKED, make_sign()], judge=judge)
+    assert (code, out["hits"]) == (1, {"asked_sign": 1, "boom_sign": 2})
+    ((first, second),) = judge.calls
+    assert {name: first[name] for name in ("problem", "question", "kind")} == {"problem": ASKED["problem"], "question": ASKED["question"], "kind": "FAIL"}
+    assert first["number"] != second["number"] and first["agent"].endswith("a")
+    assert sorted(hit["text"] for hit in (first, second)) == [">>>boom<<< in a drill", "PASSWORD=hunter2 >>>boom<<< PASSWORD=hunter2"]
+    assert not any(hidden in out["entry"] for hidden in ("hunter2", "drill", "the judge's reason"))
+    code, out = _run(tmp_path, capsys, [ASKED], judge=Judge(lambda hit: "no"))
+    assert (code, out["output_state"], out["hits"], out.get("entry", "")) == (0, "nothing_new", {}, "")
+
+
+@pytest.mark.parametrize(
+    ("judge", "unanswered"),
+    [
+        (Judge(lambda hit: "yes", failed_calls=(0,)), 3),
+        (Judge(lambda hit: None if "first" in hit["text"] else "no"), 1),
+        (Judge(lambda hit: "maybe" if "first" in hit["text"] else "no"), 1),
+        (Judge(lambda hit: ["yes"] if "first" in hit["text"] else "no"), 1),
+    ],
+    ids=["no answer", "a hit left out", "another word", "a list"],
+)
+def test_a_hit_without_a_usable_answer_counts_and_the_entry_says_so(tmp_path, capsys, judge, unanswered):
+    _write(tmp_path, [record for number, text in enumerate(("first", "second", "third")) for record in _call(RECENT, f"boom {text}", number)])
+    code, out = _run(tmp_path, capsys, [ASKED], judge=judge)
+    assert (code, out["output_state"], out["hits"]) == (1, "found", {"asked_sign": unanswered})
+    first_line = out["entry"].splitlines()[0]
+    assert str(unanswered) in first_line and "3" in first_line and "no usable answer" in first_line
+    assert unanswered == 1 or "claude exited 1" in first_line
+    assert "--judged asked_sign" in out["entry"]
+
+
+def test_missing_answers_are_told_also_when_the_sign_is_quiet_since_a_judgment(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    assert _run(tmp_path, capsys, [ASKED], "--judged", "asked_sign", "right")[0] == 0
+    code, out = _run(tmp_path, capsys, [ASKED], judge=Judge(failed_calls=(0,)))
+    (line,) = out["entry"].strip().splitlines()
+    assert code == 1 and "no usable answer" in line and "--judged" not in line
+
+
+def test_more_than_100_hits_make_a_second_call_that_can_fail_alone(tmp_path, capsys):
+    _write(tmp_path, [record for number in range(101) for record in _call(RECENT, f"boom <{number}>", number)])
+    judge = Judge(lambda hit: "yes" if "<7>" in hit["text"] else "no")
+    code, out = _run(tmp_path, capsys, [ASKED], judge=judge)
+    assert (code, out["hits"], [len(call) for call in judge.calls]) == (1, {"asked_sign": 1}, [100, 1])
+    code, out = _run(tmp_path, capsys, [ASKED], judge=Judge(lambda hit: "no", failed_calls=(1,)))
+    assert (code, out["hits"]) == (1, {"asked_sign": 1}) and "no usable answer" in out["entry"].splitlines()[0]
+
+
+def test_no_model_is_asked_without_a_hit_of_a_sign_with_a_question(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    judge = Judge()
+    signs = [make_sign(), make_sign("empty_question", question=""), make_sign("quiet_sign", pattern="never seen", question="Is it?")]
+    assert _run(tmp_path, capsys, signs, judge=judge)[1]["hits"] == {"boom_sign": 1, "empty_question": 1}
+    assert judge.calls == []
+
+
 # --- --check ---
 
 
@@ -288,6 +357,26 @@ def test_check_searches_a_second_around_each_known_case(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, signs, "--check", "too_late")
     assert (code, out["output_state"], out["missed"]) == (1, "sign_missed_its_case", ["too_late"])
     assert not (tmp_path / COUNTS_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("judge", "code", "state"),
+    [
+        (Judge(), 0, "checked"),
+        (Judge(lambda hit: "no"), 1, "sign_missed_its_case"),
+        (Judge(lambda hit: "maybe"), 2, "error"),
+        (Judge(failed_calls=(0,)), 2, "error"),
+    ],
+    ids=["yes", "no", "another word", "no answer"],
+)
+def test_check_needs_a_yes_for_the_known_case_of_a_sign_with_a_question(tmp_path, capsys, judge, code, state):
+    _write(tmp_path, _call(datetime.fromisoformat(ASKED["known_case"])))
+    got, out = _run(tmp_path, capsys, [ASKED], "--check", "asked_sign", judge=judge)
+    assert (got, out["output_state"]) == (code, state)
+    if code == 2:
+        assert "again" in out["reasons"][0]
+    else:
+        assert out["missed"] == ["asked_sign"][:code]
 
 
 # --- --judged ---
@@ -352,6 +441,7 @@ BAD_SIGNS = [
     make_sign(but_not="[boom"),
     make_sign(but_not=None),
     make_sign(owner=7),
+    make_sign(question=7),
 ]
 
 

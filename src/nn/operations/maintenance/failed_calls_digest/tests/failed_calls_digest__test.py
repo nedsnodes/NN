@@ -30,7 +30,7 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
 )
 from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
-from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
+from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_sign, read_brief_items, read_counts, write_signs
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import FailedCall
 
 NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
@@ -472,6 +472,10 @@ def _json_alone(state: str, *reasons: str) -> str:
     return "Exit code 1\n" + json.dumps({"output_state": state, "changes": [{"index": 0, "status": "refused"}], "reasons": reasons, "warnings": []}, indent=2)
 
 
+# A tool's JSON object, and then what a later command of the same call printed
+_THEN_FAILED = _json_alone("partly_applied", "the text is gone").replace("{", "{{").replace("}", "}}") + "\n{}"
+
+
 @pytest.mark.parametrize(
     ("errors", "kind", "repeats"),
     [
@@ -482,6 +486,8 @@ def _json_alone(state: str, *reasons: str) -> str:
         ((_json_alone("partly_applied", "the text is gone"), _json_alone("conflict", "the text is gone")), EXIT_STATUS, 0),
         ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the table is locked")), EXIT_STATUS, 0),
         ((_json_alone("partly_applied", "the text is gone"), _json_alone("partly_applied", "the text is gone", "the table is locked")), EXIT_STATUS, 1),
+        ((_THEN_FAILED.format("the boiler is cold"), _THEN_FAILED.format("the door is open")), EXIT_STATUS, 0),
+        ((_THEN_FAILED.format("the boiler is cold"), _json_alone("conflict", "the page is gone") + "\nthe boiler is cold"), EXIT_STATUS, 1),
         (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe calendar search timed out\nbye"), "timeout", 0),
         (("Exit code 1\nthe upload timed out\nbye", "Exit code 1\nthe upload timed out\nsee the log"), "timeout", 1),
     ],
@@ -493,6 +499,8 @@ def _json_alone(state: str, *reasons: str) -> str:
         "other state in JSON alone",
         "other first reason in JSON alone",
         "same state and first reason in JSON alone",
+        "other last words after the JSON",
+        "same last words after other JSON",
         "other timeout",
         "same timeout",
     ],
@@ -808,21 +816,9 @@ class _JoinAll:
 
     def __call__(self, setup, pack, brief, *, cwd, pack_dir):
         self.briefs.append(brief)
-        signatures = [item["signature"] for item in _items(brief)]
+        signatures = [item["signature"] for item in read_brief_items(brief)]
         repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_place": self.fix_place, "fix": "f", "owner": "o"}
         return {"output_state": "answered", "model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
-
-
-def _items(brief):
-    """The JSON list that a brief ends with."""
-    for start in (i for i, character in enumerate(brief) if character == "["):
-        try:
-            items = json.loads(brief[start:])
-        except json.JSONDecodeError:
-            continue
-        if items and all(isinstance(item, dict) for item in items):
-            return items
-    raise AssertionError("the brief doesn't end with a JSON list")
 
 
 def _replace_failures(home, failures, now=NOW):
@@ -857,7 +853,7 @@ def test_the_model_gets_no_call_that_matches_a_judged_mistake(tmp_path, capsys):
     model = _JoinAll()
     code, result = _digest(paths, capsys, model=model)
     assert (code, [(r["count"], r["new"]) for r in result["repeats"]]) == (1, [(2, True)])
-    assert [item["signature"].split()[0] for item in _items(model.briefs[0])] == ["cp"]
+    assert [item["signature"].split()[0] for item in read_brief_items(model.briefs[0])] == ["cp"]
 
 
 @pytest.mark.parametrize(
@@ -987,7 +983,7 @@ def test_the_model_gets_every_signature_but_routine_ones_and_no_token(tmp_path, 
     failures.append(("rm x", "Permission for this action was denied"))
     model, runner = _JoinAll(), _Runner()
     _digest(_home(tmp_path, failures), capsys, model=model, runner=runner)
-    assert sorted(item["count"] for item in _items(model.briefs[0])) == [1, 1, 2]
+    assert sorted(item["count"] for item in read_brief_items(model.briefs[0])) == [1, 1, 2]
     log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
     assert token not in model.briefs[0] + runner.calls[0][-1] + log
 
@@ -1116,7 +1112,7 @@ def test_a_mistake_made_once_is_given_to_the_model_only_if_it_is_newer_than_the_
     os.utime(transcript.with_name("earlier.jsonl"), (NOW.timestamp(),) * 2)
     _, result = _pace(paths, capsys, NOW + 2 * HOUR, model=model)
     assert result["failed_calls"] == 4
-    assert sorted(item["signature"].split()[0] for item in _items(model.briefs[0])) == ["after", "twice"]
+    assert sorted(item["signature"].split()[0] for item in read_brief_items(model.briefs[0])) == ["after", "twice"]
 
 
 def test_a_run_without_a_due_search_sends_what_an_earlier_one_could_not(tmp_path, capsys):
@@ -1185,6 +1181,16 @@ def test_a_fixed_problem_that_is_back_is_sent_even_with_no_repeat(tmp_path, caps
         assert part in message[-1], part
     assert "quiet_sign" not in message[-1]
     assert json.loads(paths.runs_log.read_text())["sign_hits"] == {"back_sign": 1}
+
+
+@pytest.mark.parametrize(("judge", "hits"), [(Judge(), 1), (Judge(lambda hit: "no"), 0), (Judge(failed_calls=(0,)), 1)], ids=["yes", "no", "no answer"])
+def test_the_digest_asks_the_model_about_the_hits_of_a_sign_with_a_question(tmp_path, capsys, judge, hits):
+    paths, runner = _with_signs(tmp_path, ONE_FAILURE, {**BACK, "question": "Is it back?"}), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=judge)
+    assert (code, result["sign_hits"], len(judge.calls)) == (hits, {"back_sign": 1} if hits else {}, 1)
+    assert read_counts(tmp_path)["back_sign"]["hits"] == hits
+    assert ["back_sign" in message[-1] for message in runner.calls] == [True] * hits
+    assert not judge.failed_calls or "no usable answer" in runner.calls[0][-1]
 
 
 def _sign_search(paths, capsys, days, *argv, **fakes):
