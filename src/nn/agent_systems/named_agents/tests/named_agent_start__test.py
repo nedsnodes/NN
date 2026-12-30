@@ -3549,13 +3549,17 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
         *of_time(at(8), writes(wrote)),
     ]
 
-    def assert_holds(expected):
+    def assert_holds(expected, *, whatever_it_sent=False):
         dialog = read_dialog(*records)
         lines = [line for line in dialog.splitlines() if line]
         writers = [re.search(r"\b(USER|MESSAGE FROM \w+|AGENT( TO \w+)?)\b", above) for above in lines]
         starts = {text.splitlines()[0] for _, text in said}
         found = [(writer and writer[0], line) for writer, line in zip(writers, lines[1:], strict=False) if line in starts]
-        assert found == [(writer, text.splitlines()[0]) for writer, text in expected], dialog[:3_000]
+        if whatever_it_sent:
+            found = [(writer, line) for writer, line in found if "AGENT TO" not in writer]
+        wanted = [(writer, text.splitlines()[0]) for writer, text in expected]
+        assert [line for _, line in found] == [line for _, line in wanted], dialog[:3_000]
+        assert set(found) == set(wanted)  # which of two recipients of one message comes first isn't promised
         assert all(dialog.count(text) == [each for _, each in expected].count(text) for _, text in expected) and "GONE" not in dialog
 
     assert_holds(said)
@@ -3564,7 +3568,7 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
     assert typed_before in with_a_note and not re.search("WAITED|KEPT FOR TWO|AT WORK|GONE", with_a_note)
     box.note_file(OLD_ID).unlink()
     (box.start_paths.state_folder / "waiting_messages_log.jsonl").unlink()
-    assert_holds([each for each in said if "AGENT TO" not in each[0]])
+    assert_holds([each for each in said if "AGENT TO" not in each[0]], whatever_it_sent=True)
 
 
 def shows(moment):
