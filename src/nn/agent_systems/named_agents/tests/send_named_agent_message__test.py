@@ -149,11 +149,18 @@ def test_an_unwritable_folder_is_an_error(tmp_path, capsys):
     assert (code, output["output_state"]) == (2, "error")
 
 
-@pytest.mark.parametrize("arguments", [["--to", "a", "hi"], ["--from", "t", "--to", "a b", "hi"], ["--from", "t", "--to", "a", "  "]])
-def test_bad_arguments_exit_2_with_nothing_on_stdout(arguments, capsys):
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--to", "a", "hi"], ["--from", "t", "--to", "a b", "hi"], ["--from", "t", "--to", "a", "  "],
+        ["--from", "t", "--to", "a", "--never_keep", "--can_wait", "hi"],
+    ],
+)  # fmt: skip
+def test_bad_arguments_exit_2_with_nothing_on_stdout(arguments, tmp_path, capsys):
+    commands = []
     with pytest.raises(SystemExit) as stopped:
-        main(arguments)
-    assert stopped.value.code == 2
+        main(arguments, folder=tmp_path / "messages", state_folder=tmp_path, run=lambda command, **options: commands.append(command))
+    assert stopped.value.code == 2 and commands == [] and list(tmp_path.iterdir()) == []
     printed = capsys.readouterr()
     assert printed.out == ""
     assert "\nsend_named_agent_message: error: " in printed.err
@@ -203,8 +210,36 @@ def test_a_program_learns_for_whom_a_message_that_can_wait_was_kept(code, state,
     outcome = run_send_named_agent_message("timer", "a,b", "hi", run_tool, can_wait=True)
     assert (outcome.sent, outcome.reached) == (tuple(kept), bool(kept))
     assert reason in outcome.problem if code else outcome.problem is None
-    run_send_named_agent_message("timer", "a,b", "hi", run_tool)
-    assert ["--can_wait" in command for command in commands] == [True, False]
+    assert ["--can_wait" in command for command in commands] == [True]
+
+
+@pytest.mark.parametrize(
+    ("code", "fields", "sent", "claude_failed"),
+    [
+        (0, {"output_state": "kept", "sent": ["b"], "kept": ["a"], "claude_failed": ["a"]}, {"a", "b"}, True),
+        (1, {"output_state": "not_sent", "sent": ["a"], "refused": {"b": "THE REASON"}, "claude_failed": ["b"]}, {"a"}, True),
+        (2, {"output_state": "error", "sent": ["a"], "unknown": {"b": "THE REASON"}}, {"a"}, False),
+        (1, None, set(), False),
+    ],
+    ids=["one kept", "one refused", "one unknown", "no JSON"],
+)
+def test_a_program_learns_whether_claude_failed_and_that_a_kept_message_needs_no_repeat(code, fields, sent, claude_failed):
+    commands = []
+
+    def run_tool(command, **options):
+        commands.append(command)
+        output = {"message_file": "/a/file", "sent": [], "kept": [], "refused": {}, "unknown": {}, "claude_failed": [], "reasons": ["THE REASON"] * bool(code)}
+        stdout = json.dumps(output | fields) if fields else "no JSON"
+        return subprocess.CompletedProcess(command, code, stdout, "send_named_agent_message: THE REASON\n" if code else "")
+
+    for options in ({}, {"never_keep": True}):
+        outcome = run_send_named_agent_message("timer", "a,b", "hi", run_tool, **options)
+        assert (set(outcome.sent), outcome.refused, outcome.claude_failed) == (sent, code == 1, claude_failed)
+        assert "THE REASON" in outcome.problem if code else outcome.problem is None
+    assert [("--can_wait" in command, "--never_keep" in command) for command in commands] == [(False, False), (False, True)]
+    with pytest.raises(ValueError):
+        run_send_named_agent_message("timer", "a,b", "hi", run_tool, can_wait=True, never_keep=True)
+    assert len(commands) == 2
 
 
 def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys, monkeypatch):
