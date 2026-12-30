@@ -151,6 +151,7 @@ class Tool:
         self.code_block = ""  # the text of the doc's one Google code block, whose place nn-gdocs read gives
         self.owner: str | None = None  # of the Google Doc, as nn-gdocs read gives it
         self.doc_argument = "DOC9"
+        self.account = "claude"  # as which nn-gdocs reads
         self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
         self.more_glossaries: dict[str, object] = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
@@ -185,9 +186,9 @@ class Tool:
             return nn_gdocs_result(cmd, read | {"code_blocks": [[start, start + len(self.code_block)]] if self.code_block else []})
         assert kwargs["timeout"] == 5
         if cmd[4] in self.more_glossaries:
-            assert cmd[1:] == ["--account", "claude", "read", cmd[4], "--link_addresses"]
+            assert cmd[1:] == ["--account", self.account, "read", cmd[4], "--link_addresses"]
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
-        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL]
+        assert cmd[1:] == ["--account", self.account, *GLOSSARY_CALL]
         glossary = live_glossary()
         glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
         return nn_gdocs_result(cmd, self.glossary_failure or glossary)

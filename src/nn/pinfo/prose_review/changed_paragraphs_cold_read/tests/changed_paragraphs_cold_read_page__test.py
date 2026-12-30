@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import NO_ANSWER, answered, finding, join, paragraph
+from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import UNUSED_MEANING
 
 # The page reader
@@ -306,3 +307,42 @@ def test_a_changed_message_of_a_doc_is_read_whole(tool, changed, message):
     [brief] = ran.calls
     assert [number for number, text in enumerate(plain) if text in brief] == message
     assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text_at_changed_paragraphs_cold_read"] == join(plain)
+
+
+# Kept cases
+
+
+def test_the_reminder_to_try_a_text_on_its_kept_cases(tool):
+    """The file is mended after the read. In the doc, a paragraph was only deleted, which can be the one that mended the text."""
+    title = "Walrus's skill__instructions"
+    of_file, of_doc = keep_cases(tool.home, title, "Sea page")
+    tool.answer = lambda brief, start: answered(finding("p01w1"))
+    ran = tool.run(join(FIRST), join(BASE), "--title", title)
+    mended = join(BOTH)
+    tool.write("new.md", mended)
+    lines = saving_lines(ran["steps_after_the_read"], tool.folder / "file")
+    assert ran.code == 1 and [*lines.values()] == [(mended, None), (NEW_TEXT, read_of(title, "claude"))]
+    assert max(lines) < trying_line(ran["steps_after_the_read"], of_file)
+
+    save_snapshot(tool)
+    tool.doc["text"], tool.account = join(BASE[1:]), "codex"
+    tool.doc_argument = "https://docs.google.com/document/d/DOC9/edit?tab=t.second"
+    ran = tool.run_doc("--account", "codex")
+    [(place, saved)] = saving_lines(ran["steps_after_the_read"], tool.folder / "doc").items()
+    assert ran.code == ran["readers"] == 0 and len(ran.page_calls) == 1 and saved == (NEW_TEXT, read_of(tool.doc_argument, "codex"))
+    assert place < trying_line(ran["steps_after_the_read"], of_doc)
+
+    tool.answer, tool.account = lambda brief, start: answered(), "claude"
+    ran = tool.start("--file", "-", "--title", title, stdin=join(BASE))
+    assert ran.code == 0 and "temp/tried_text.md" in ran["steps_after_the_read"]
+    trying_line(ran["steps_after_the_read"], of_file)
+
+    for name, new, options, answer, code in (
+        ("Walrus's skill", FIRST, [], answered(), 0),  # the title of the kept cases begins with it
+        (title, FIRST, ["--dry_run"], answered(), 0),
+        (title, FIRST, [], NO_ANSWER, 2),
+        (title, [*BASE[1:], BASE[0]], [], answered(), 0),  # only moved, so no reader runs
+    ):
+        tool.answer = lambda brief, start, record=answer: record
+        ran = tool.run(join(new), join(BASE), "--title", name, *options)
+        assert ran.code == code and "steps_after_the_read" not in ran.result

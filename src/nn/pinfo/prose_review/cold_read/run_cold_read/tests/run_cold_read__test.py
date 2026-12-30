@@ -20,6 +20,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
 from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
+from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import (
     DELETED_ROW,
     GLOSSARY_CALL,
@@ -94,7 +95,7 @@ class Tool:
         self.refused = []  # calls that the contract doesn't give
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
-        self.while_reading = self.at_check_cold_read = lambda: None
+        self.while_reading = lambda: None
         self.models = {}
         self.expects_warnings = False  # besides those about the live glossary
         self.lock = threading.Lock()
@@ -113,7 +114,6 @@ class Tool:
             assert cmd[3:] == ["read", cmd[4], "--link_addresses"] and kwargs["timeout"] == 5
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
-            self.at_check_cold_read()
             return nn_gdocs_result(cmd, self.check, self.check_exit)
         if self.contract and cmd[3:] == ["read", "walrus__contract", "--link_addresses"] and kwargs["timeout"] == 60:
             return nn_gdocs_result(cmd, self.contract)
@@ -488,17 +488,18 @@ def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(too
     [
         (BOTH, {"sentence_restater": FAILED, "defect_hunt": FAILED}, True),
         ((), {"sentence_restater": answered(finding("Alpha beta", ""), finding("Kappa", ""))}, True),
-        (BOTH, {"sentence_restater": answered(finding("Alpha beta")), "defect_hunt": answered(finding("nowhere"))}, False),
+        ((*BOTH, "--zero_context"), {"sentence_restater": answered(finding("Alpha beta")), "defect_hunt": answered(finding("nowhere"))}, False),
     ],
     ids=["no reply", "one reader without usable findings", "no reader's folder can be made"],
 )
 def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, monkeypatch, argv, records, has_folders):
+    """Without --zero_context, the glossary needs a temporary folder too, and the run stops before any reader starts."""
     if not has_folders:
-        # The glossary needs a temporary folder too, so there are none only from check_cold_read on. The contract doesn't promise that the readers'
-        # folders are made after that call and the glossary's before it: if that changes, correct this test, not the code.
-        tool.snapshots.mkdir()
-        tool.at_check_cold_read = lambda: monkeypatch.setattr(tempfile, "tempdir", str(tool.tmp_path / "missing"))
-    code, result = (tool.file if has_folders else tool.doc)(*argv, records=records)
+        monkeypatch.setattr(tempfile, "tempdir", str(tool.tmp_path / "missing"))
+    code, result = tool.file(*argv, records=records)
+    if not has_folders:
+        reasons = [reason for reason in result["reasons"] if "No such file or directory" in reason]
+        assert all(any(names(reader, reason) for reason in reasons) for reader in ("defect_hunt", "sentence_restater"))
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 
@@ -599,6 +600,58 @@ def test_steps_after_the_read_for_a_file_says_to_change_the_file_or_the_google_d
 def test_steps_after_the_read_says_to_triage_the_unplaced_findings_too(tool, source, findings):
     _, result = getattr(tool, source)(records={"sentence_restater": answered(*findings)})
     assert re.search(r"triage[^.:]*doc_change_list[^.:]*unplaced", result["steps_after_the_read"])
+
+
+# Kept cases
+
+
+def test_after_a_read_of_a_text_with_kept_cases_the_commands_save_the_whole_new_text_and_try_it(tool, monkeypatch):
+    """The file is mended after the read. Its folder and its title have what a shell would change without quotation marks."""
+    monkeypatch.chdir(tool.tmp_path)
+    title = "Walrus's skill__instructions"
+    of_doc, of_file = keep_cases(tool.tmp_path / "home", "a__nonsuch", title)
+    url = "https://docs.google.com/document/d/DOC9/edit?tab=t.second"
+    code, result = tool.run("--doc", url, "--account", "codex", records={"sentence_restater": answered(finding("Kappa lambda"))})
+    steps = result["steps_after_the_read"]
+    [(place, saved)] = saving_lines(steps, tool.tmp_path / "doc").items()
+    apply = next(number for number, line in enumerate(steps.splitlines()) if "doc_change_list_apply" in line)
+    assert code == 1 and saved == (NEW_TEXT, read_of(url, "codex")) and apply < place < trying_line(steps, of_doc)
+    file = Path("the walrus's folder/SKILL.md")
+    file.parent.mkdir()
+    file.write_text(TEXT, encoding="utf-8")
+    code, result = tool.run("--file", str(file), "--title", title)
+    mended = f"{TEXT}\nMu nu.\n"
+    file.write_text(mended, encoding="utf-8")
+    steps = result["steps_after_the_read"]
+    lines = saving_lines(steps, tool.tmp_path / "file")
+    assert code == 0 and [*lines.values()] == [(mended, None), (NEW_TEXT, read_of(title, "claude"))]
+    assert max(lines) < trying_line(steps, of_file)
+
+
+WALRUS_PROMPT = ["--title", "walrus__prompt"]
+
+
+@pytest.mark.parametrize(
+    ("kept", "options", "records", "code"),
+    [
+        pytest.param(["walrus__instructions", "walrus", "walrus__prompt_old", "old_walrus__prompt"], WALRUS_PROMPT, {}, 0, id="those of other titles"),
+        pytest.param(["walrus_skill__instructions"], [], {}, 0, id="an export without --title"),
+        pytest.param(None, WALRUS_PROMPT, {}, 0, id="no folder"),
+        pytest.param(["walrus__prompt"], [*WALRUS_PROMPT, "--dry_run"], {}, 0, id="a dry run"),
+        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": FAILED}, 2, id="the only reader fails"),
+        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": answered(finding("Kappa lambda"))}, 1, id="a folder without permissions"),
+    ],
+)
+def test_nothing_is_said_about_kept_cases(tool, request, kept, options, records, code):
+    above = tool.tmp_path / "home/.local/state/nn-agents/prose_review_system_manager"
+    if kept is not None:
+        keep_cases(tool.tmp_path / "home", *kept)
+    if code == 1:
+        request.addfinalizer(lambda: above.chmod(0o755))
+        above.chmod(0)
+    got, result = tool.file(*options, name="SKILL.md", records=records)
+    assert got == code and not [word for word in ("misled_text_cases", "agent_eval_run") if word in json.dumps(result)]
+    assert "--dry_run" in options or [change["find"] for change in tool.changes()] == ["Kappa lambda"][: code % 2]
 
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
