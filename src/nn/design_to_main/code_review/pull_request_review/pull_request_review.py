@@ -54,6 +54,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PullRequestMiniAgentReviewError,
+    build_candidates,
     build_check_brief,
     build_review_briefs,
 )
@@ -385,6 +386,7 @@ def review_pull_request(
     log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
     environ: dict[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    read_program_version: Callable[[Reviewer, dict[str, str]], str | None] = read_reviewer_program_version,
 ) -> PullRequestReviewResult:
     """Run every reviewer on the PR's head commit in parallel and report what each found."""
     result = PullRequestReviewResult(output_state="error", repo=repo, number=number)
@@ -419,9 +421,11 @@ def review_pull_request(
             (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
+        # Before the reviews, because codex_update can switch codex to a new version while they run.
+        versions = [read_program_version(reviewer, environ if environ is not None else dict(os.environ)) for reviewer in reviewers]
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
-    for reviewer, outcome in zip(reviewers, outcomes, strict=True):
-        outcome.program_version = read_reviewer_program_version(reviewer, environ if environ is not None else dict(os.environ))
+    for outcome, version in zip(outcomes, versions, strict=True):
+        outcome.program_version = version
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -487,7 +491,7 @@ def run_reviewers_in_parallel(
             outcome.output_state = "approve"
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
-        outcome.candidates, outcome.suspected = len(candidates), candidates
+        outcome.candidates, outcome.suspected = len(candidates), build_candidates(candidates)
         check_brief = build_reviewer_check_brief(brief, candidates)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
