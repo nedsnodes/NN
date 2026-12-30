@@ -122,6 +122,7 @@ class Terminal:
         self.ignored_enters = 0.0
         self.connects_after: float | None = 0.0  # seconds from the Enter of /remote-control, or None if it fails
         self.asks_after: float | None = None  # seconds from the next Enter, which then brings up the account question
+        self.asks_after_typing: float | None = None  # the same, but from the next text that is typed, before any Enter
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
         self.after_first_look: Callable[[], object] | None = None  # happens a second after the program first looks at the screen
         self.typed: list[str] = []
@@ -200,6 +201,9 @@ class Terminal:
         self.typed.append(text)
         self.prompt += text
         self.is_the_programs = True
+        if self.asks_after_typing is not None:
+            self.trial.after(self.asks_after_typing, self.ask_which_account)
+            self.asks_after_typing = None
 
     def enter(self) -> None:
         if self.ignored_enters > 0:
@@ -397,7 +401,8 @@ class ClaudeTerminals:
         typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
         if not dry_run:
             assert result["changed"] is typed and (result["output_state"] in ("error", "acted" if typed else "nothing_to_do")), result
-        assert [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt] == []  # the program left nothing there
+        left_behind = [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt and terminal.menu is not QUESTION]
+        assert left_behind == []  # but at the question, the program can't delete what it typed
         assert [terminal.name for terminal in self.terminals if terminal.enlarged_at is not None] == []  # each window has its size back
         return result
 

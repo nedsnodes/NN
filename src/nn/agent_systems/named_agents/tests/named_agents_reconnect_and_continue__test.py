@@ -323,6 +323,11 @@ def is_connected_and_asks_half_a_second_after_the_first_enter(terminal):
     terminal.asks_after = 0.5
 
 
+def is_connected_and_asks_before_the_first_enter(terminal):
+    terminal.connect()
+    terminal.asks_after_typing = 0.25
+
+
 THE_TITLE_IN_A_MESSAGE = ["● The other agent's screen says:", f"  {QUESTION_TITLE}", "  Only the user may choose.", ""]
 
 
@@ -359,6 +364,7 @@ QUESTIONS = {  # what the terminal does, what it gets, and whether that is the q
     "at the Enter of the reconnect": (asks_at_the_first_enter, ["reconnect"], True),
     "at the Enter of the line to go on": (is_connected_and_asks_at_the_first_enter, ["go_on"], True),
     "half a second after that Enter": (is_connected_and_asks_half_a_second_after_the_first_enter, ["go_on"], True),
+    "after the line to go on is typed, before its Enter": (is_connected_and_asks_before_the_first_enter, [], True),
     "only quoted": (quotes_the_title, ["reconnect", "go_on"], False),
     "answered": (was_answered, ["reconnect", "go_on"], False),
     "answered in a small window": (was_answered_in_a_small_window, ["reconnect", "go_on"], False),
