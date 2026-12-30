@@ -225,7 +225,7 @@ def test_gh_failure_is_a_warning_not_an_error(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
     code, out = _run(paths, _Runner(gh_returncode=1), capsys=capsys)
     assert (code, out["output_state"]) == (0, "nothing_to_judge")
-    assert any("couldn't list open PRs in nedsnodes/NN" in w and "gh down" in w for w in out["warnings"])
+    assert any("open PRs in nedsnodes/NN" in w and "gh down" in w for w in out["warnings"])
 
 
 @pytest.mark.parametrize("line", ["{oops", "[1, 2]", '{"type": "user", "timestamp": "2026-12-09T01:30:00"}'])

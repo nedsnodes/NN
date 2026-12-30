@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
 _TOOL_NAME = "agent_temp_files_delete"
@@ -262,11 +262,7 @@ def run_agent_temp_files_delete_cli(
     )
     parser.add_argument("--dry-run", action="store_true", help="say what would be deleted, but delete and write nothing")
     args = parser.parse_args(argv)
-    try:
-        result = run_agent_temp_files_delete(paths or AgentTempFilesPaths(), run, now(), args.dry_run)
-    except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
+    return run_and_print_tool_output(_TOOL_NAME, lambda: run_agent_temp_files_delete(paths or AgentTempFilesPaths(), run, now(), args.dry_run), _EXIT_CODES)
 
 
 if __name__ == "__main__":

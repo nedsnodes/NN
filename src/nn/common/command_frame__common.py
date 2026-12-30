@@ -1,9 +1,10 @@
 """The frame of an NN command: its usage errors, its JSON output, its failure line and its exit code.
 
 Section 3 of tool_and_meta_tool_writing__AA has the rules. A command builds its parser with ToolArgumentParser and ends
-with `return print_tool_output(...)`. Its catch of every Exception stays in the command, because only the command knows
-which fields its error output needs, such as whether something was changed. A hook, or a program that must run without
-the rest of NN, can't import this module.
+with `return run_and_print_tool_output(...)`, which catches every Exception. A command whose error output depends on how
+far it got, or that does more after an error, such as writing a log line or sending a message, catches every Exception
+itself and ends with `return print_tool_output(...)`. A hook, or a program that must run without the rest of NN, can't
+import this module.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any, NoReturn
 
@@ -54,3 +55,18 @@ def print_tool_output(
     print(json.dumps(output, indent=None if one_line else 2, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8"))
     log_output_state(state)
     return exit_code
+
+
+def run_and_print_tool_output(
+    tool_name: str, work: Callable[[], Mapping[str, Any]], exit_codes: Mapping[str, int], *, error_fields: Mapping[str, Any] | None = None, **print_options: Any
+) -> int:
+    """Do the command's work, which returns its output, and print that as print_tool_output does; return the exit code.
+
+    Any Exception gives an output with the state "error", the Exception as its reason, and error_fields, such as {"changed": False}.
+    print_options: state_field and one_line of print_tool_output.
+    """
+    try:
+        output = work()
+    except Exception as error:  # noqa: BLE001 - whatever goes wrong, the caller gets JSON and exit code 2
+        output = {print_options.get("state_field", "output_state"): "error", **(error_fields or {}), "reasons": [f"{type(error).__name__}: {error}"]}
+    return print_tool_output(tool_name, output, exit_codes, **print_options)
