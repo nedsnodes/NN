@@ -205,6 +205,33 @@ def test_a_page_that_outsiders_can_open_is_neither_read_nor_told(world: World, o
     assert NOTES in text and page not in text
 
 
+@pytest.mark.parametrize(
+    ("owner", "told", "outcome"),
+    [("nn-leader", "nn-leader", "changed"), (None, "pinfo_manager", "for_owner"), ("someone_else", "pinfo_manager", "for_owner")],
+)
+def test_who_is_told_when_no_listed_agent_owns_the_page(world: World, owner: str | None, told: str, outcome: str) -> None:
+    world.add_page(NOTES, owner=owner)
+
+    world.propose(proposal(NOTES))
+    world.daily()
+
+    assert world.outcomes() == [outcome]
+    [(receiver, text)] = world.messages
+    assert receiver == told and NEW_TEXT in text
+
+
+def test_the_same_proposal_has_the_same_id_in_every_session(world: World) -> None:
+    world.add_page(NOTES)
+    world.add_page(OTHER_NOTES)
+
+    world.propose(proposal(NOTES), proposal(NOTES, new_text="Keep it."), proposal(OTHER_NOTES))
+    world.propose(proposal(NOTES, problem="It moved.", evidence="I read it."), session=session_id(2))
+
+    ids = [line["id"] for line in world.log("proposal")]
+    assert ids[3] == ids[0]
+    assert len(set(ids)) == 3
+
+
 def test_no_page_is_read_when_the_folder_cannot_be_listed(world: World) -> None:
     world.add_page(NOTES)
     world.list_folder_fails = True
@@ -338,6 +365,9 @@ def test_the_marks_of_an_export_are_not_written(world: World) -> None:
     [
         ("See [Rules](http://address) and stop.", "See Rules and stop.", "See Rules and go."),
         (SENTENCE, SENTENCE, "Keep the list in [the cabinet](http://address)."),
+        ("See [[AGENTS]] and stop.", "See [[AGENTS]] and stop.", "See [[AGENTS]] and go."),
+        (SENTENCE, SENTENCE, "Keep the list in [[AGENTS]]."),
+        (SENTENCE, SENTENCE, "Keep the list in /swap/** and nowhere else."),
         (SENTENCE, SENTENCE, "Keep the list as the [naming rules](src/nn/pinfo/naming__AA.md) say."),
         ("Run `it` twice.", "Run it twice.", "Run them twice."),
         (SENTENCE, SENTENCE, "Keep the *whole* list in the drawer."),
@@ -364,15 +394,23 @@ def test_what_is_not_plain_is_left_to_the_owner(world: World, body: str, sentenc
     assert (world.outcomes(), world.writes) == (["for_owner"], [])
 
 
-def test_a_deletion_is_made_and_its_owner_told(world: World) -> None:
-    page = world.add_page(NOTES, owner="other_manager", body=f"3. Open it. {SENTENCE} Then lock it.")
+@pytest.mark.parametrize(
+    ("line", "left"),
+    [
+        (f"3. Open it. {SENTENCE} Then lock it.", "3. Open it. Then lock it."),
+        (f"{SENTENCE} Then lock it.", "Then lock it."),
+        (f"Open it. {SENTENCE}", "Open it."),
+    ],
+)
+def test_a_deletion_is_made_and_its_owner_told(world: World, line: str, left: str) -> None:
+    page = world.add_page(NOTES, owner="other_manager", body=line)
     before = page.text
 
     world.propose(proposal(NOTES, op="delete", new_text=""))
     world.daily()
 
     assert world.outcomes() == ["changed"]
-    assert page.text.replace("  ", " ") == before.replace(f" {SENTENCE}", "")
+    assert page.text == before.replace(line, left)
     [(owner, text)] = world.messages
     assert owner == "other_manager" and SENTENCE in text
 
