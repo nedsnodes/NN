@@ -59,6 +59,10 @@ def ask_session_copy(transcript: Path, home: Path, run: Runner) -> CopyAnswer:
         )
     except AgentSessionForkError as error:
         return CopyAnswer(None, None, problem=str(error))
+    finally:  # each is as long as the session, and nobody reads them again
+        for copy in (paths.project_dir(folder) / transcript.name, output.get("fork_transcript")):
+            if copy:
+                Path(copy).unlink(missing_ok=True)
     usage = output.get("fork_own_usage") or {}
     has_price = bool(usage.get("requests")) and not output["warnings"]
     cost = usage["cost_usd"] if has_price else None

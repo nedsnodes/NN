@@ -178,9 +178,12 @@ def _with_whole_links(text: str, start: int, end: int) -> str:
     return text[start:end]
 
 
-def write_as_searched(text: str) -> str:
+def write_as_searched(text: str, *, keeps_number: bool = False) -> str:
     """text as nn-gdocs looks for it in a page: without the mark of a heading or list item, and a link with an address is only its words."""
-    return _LINK.sub(r"\1", _LINE_START.sub("", text, count=1) if _LINE_START.match(text) else text).replace("\\|", "|")
+    start = _LINE_START.match(text)
+    if start and not (keeps_number and start.group()[0].isdigit()):
+        text = text[start.end() :]
+    return _LINK.sub(r"\1", text).replace("\\|", "|")
 
 
 def write_new_text(new_text: str, old_text: str) -> str:

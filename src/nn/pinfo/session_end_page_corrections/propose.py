@@ -63,7 +63,7 @@ class Outcome:
     page: Page | None = None
     verdict: Verdict = field(default_factory=lambda: Verdict(""))
     write_problem: str | None = None  # what the owner must know about a write that may have landed
-    failure: str | None = None  # why a read or the second reader gave nothing
+    failure: str | None = None  # why a read, the second reader or a write failed
 
 
 @dataclass(frozen=True)
@@ -169,8 +169,8 @@ class Proposing:
         verdict = self._judge(proposal, page)
         if verdict.word != "right":
             return Outcome(verdict.word, page, verdict, failure=verdict.failure)
-        word, write_problem = self._apply(proposal, page, places[0])
-        return Outcome(word, page, verdict, write_problem)
+        word, write_problem, failure = self._apply(proposal, page, places[0])
+        return Outcome(word, page, verdict, write_problem, failure)
 
     def _is_repeated(self, proposal: dict[str, str]) -> bool:
         is_add = proposal["op"] == "add"
@@ -213,17 +213,20 @@ class Proposing:
         failure = "; ".join(record.get("reasons") or ["the second reader's answer has no verdict with a reason"])
         return Verdict("unknown", None, record.get("cost_usd"), failure)
 
-    def _apply(self, proposal: dict[str, str], page: Page, old_text: str) -> tuple[str, str | None]:
-        """(the outcome, what the owner must know about a write that may have landed)."""
+    def _apply(self, proposal: dict[str, str], page: Page, old_text: str) -> tuple[str, str | None, str | None]:
+        """(the outcome, what the owner must know about a write that may have landed, why the write failed)."""
         title, op = proposal["page"], proposal["op"]
         is_owners = title in self.settings.held_pages or op == "add" or title == "AGENTS" or title.endswith(ONLY_FOR_OWNER_ENDINGS)
         if is_owners or not has_known_owner(page, self.settings.agents) or crosses_sides(self.agent, find_owner(page, self.settings.agents)):
-            return "for_owner", None
+            return "for_owner", None, None
         done = "suggested" if page.is_suggest else "changed"
-        changes = json.dumps([{"op": "replace", "find": write_as_searched(old_text), "text": write_new_text(proposal["new_text"], old_text)}])
+        # A number that is typed text must go with the sentence. If it is a list's own number, nn-gdocs refuses, and the owner decides.
+        changes = json.dumps(
+            [{"op": "replace", "find": write_as_searched(old_text, keeps_number=op == "delete"), "text": write_new_text(proposal["new_text"], old_text)}]
+        )
         # The version that the second reader saw: an edit since then can have changed what the sentence means there.
         if not page.revision_id:
-            return "for_owner", None
+            return "for_owner", None, None
         try:
             written = run_nn_gdocs(
                 ["doc_change_list_apply", title, "--changes", "-", "--expected-revision-id", page.revision_id],
@@ -233,18 +236,19 @@ class Proposing:
             )
         except NnGdocsError as write_error:
             if (write_error.output or {}).get("changed") is False:  # nothing was written, even if someone else has made the same change
-                return "for_owner", None
+                return "for_owner", None, str(write_error)
             try:
                 now = read_page(title, self.home, self.run, needs_owner=False)
             except NnGdocsError as read_error:
                 return (
                     "for_owner",
                     f"The change may be in the page already: writing it failed ({write_error}), and so did reading the page again ({read_error}).",
+                    str(write_error),
                 )
             is_done = now is not None and is_change_in_page(op, proposal["sentence"], proposal["new_text"], now.text)
-            return done if is_done else "for_owner", None
+            return done if is_done else "for_owner", None, None if is_done else str(write_error)
         # In a #suggest page, nn-gdocs changes a line of the header directly.
-        return {"EDIT": "changed", "SUGGEST": "suggested"}.get(written.get("write_mode"), done), None
+        return {"EDIT": "changed", "SUGGEST": "suggested"}.get(written.get("write_mode"), done), None, None
 
 
 def is_drawn(session_id: str, share: float) -> bool:
