@@ -28,6 +28,7 @@ TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
 RETRY_AFTER = timedelta(minutes=1)
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
+RETRY_MESSAGE_AFTER = timedelta(hours=1)
 EXPORTS_AT_ONCE = 4
 _GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 _TEST_DOC_PREFIXES = ("NN Test —", "trial_")
@@ -263,7 +264,7 @@ class PagesFolderUpdate:
                 page = state.pages[doc_id]
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
-                    state.not_before[doc_id] = format_time(now + RETRY_AFTER)
+                    state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
                     continue
                 kind = find_closed_kind(page.title)
                 text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
@@ -311,8 +312,8 @@ class PagesFolderUpdate:
                 f"since {self._state.behind_since}, at least one page in {self._pages_folder} or {self._closed_folder} can be older than its Google Doc. It goes on trying, and "
                 f"catches up by itself. The last errors: {'; '.join(done.reasons[:3])}. If they name the sign-in, run nn-gdocs auth status on ned-box and do what it says.",
             )
-            if was_sent:
-                self._state.told_behind_at = format_time(self._now())
+            # A message that failed is tried again after an hour, not each round, because each try can start a program and cost money.
+            self._state.told_behind_at = format_time(self._now() - (timedelta(0) if was_sent else TIME_BETWEEN_MESSAGES - RETRY_MESSAGE_AFTER))
 
     def _send(self, text: str) -> bool:
         try:
