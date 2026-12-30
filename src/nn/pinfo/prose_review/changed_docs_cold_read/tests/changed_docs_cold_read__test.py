@@ -1010,6 +1010,47 @@ def test_a_doc_that_goes_on_failing_is_an_error_of_the_starts_once_a_day(world, 
     fail(*world.start(4), is_error=True)
 
 
+@pytest.mark.parametrize("refused", ["notice", "record in Drive"])
+def test_what_is_refused_again_and_again_is_an_error_of_the_starts_once_a_day(world, refused: str):
+    """Each owner whose notice can't be sent, and each doc whose full read can't be recorded, counts apart."""
+    of_notice = refused == "notice"
+    first, second, third = (f"{name}__{'notes' if of_notice else 'HLD'}" for name in ("first", "second", "third"))
+    names = ["tools_manager", "docs_manager"] if of_notice else [first, second]
+
+    def add(name: str, owner: str) -> None:
+        world.add_doc(name, 120, full_read_text=OLD_LINE)
+        world.owners[name] = owner
+        if of_notice:
+            world.findings[name] = ([comment(f"New line {name} 1.", "Who?")], [])
+
+    def start(hours_later: float, reads: list[str], *, error: str | None, warned: list[str]) -> None:
+        code, output = world.start(hours_later)
+        assert sorted(name for name, _ in world.reads) == reads and (code, output["output_state"]) == ((2, "error") if error else (0, "nothing_sent"))
+        said = {field: " ".join(output.get(field) or []) for field in ("reasons", "warnings")}
+        assert [name for name in names if name in said["reasons"]] == ([error] if error else [])
+        assert [name for name in names if name in said["warnings"]] == warned
+
+    add(first, "tools_manager")
+    if not of_notice:  # a read whose findings aren't recorded, so that the wait stays 20 hours
+        add_docs_of_round(world, 0, "not recorded")
+    world.start()
+    add(second, "docs_manager")
+    world.send_problem, world.drive_problem = ("no session", None) if of_notice else (None, "Drive is down")
+    start(23, [first] if of_notice else [first, "round_0__notes"], error=names[0], warned=[])
+    start(4, [], error=None, warned=names[:1])
+    if of_notice:
+        add(third, "tools_manager")
+    start(17, [second], error=names[1], warned=names[:1])
+    start(4, [], error=names[0], warned=names[1:])
+    if not of_notice:
+        return
+    world.send_problem = None
+    code, output = world.start(4)
+    assert (code, output["output_state"]) == (1, "findings_sent") and len(world.notices) == 2
+    world.send_problem = "no session"
+    start(13, [third], error=names[0], warned=[])  # 17 hours after it was last named
+
+
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_after_a_full_read_without_any_defect_hunt_the_starts_make_no_full_read_for_20_hours(world, by_hand: bool):
     """Of the two docs, only the first is tried. A run by hand may make full reads before that."""
