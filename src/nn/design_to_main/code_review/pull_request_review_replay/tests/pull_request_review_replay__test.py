@@ -58,7 +58,7 @@ FOCUSES = {
         {AGENT_TEXT_CHECK, AGENT_TEXT_CHECK_ROLE, AGENT_TEXT_RULES},
         set(),
     ),
-    "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {CHECK, PRIVATE_DATA_CHECK_ROLE}, {PRIVATE_DATA_RULES}),
+    "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {AGENT_TEXT_CHECK, PRIVATE_DATA_CHECK_ROLE}, {PRIVATE_DATA_RULES}),
 }
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)

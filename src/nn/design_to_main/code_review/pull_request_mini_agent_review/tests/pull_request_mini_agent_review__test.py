@@ -296,7 +296,7 @@ FOCUSES = {
     "a doc and an export list in another folder": ("code", DOC | {"src/nn/docs_export_manifest.json": "{}\n"}),
     "a doc and the export list of the plain-text masters": (
         "code",
-        DOC | {"src/nn/pinfo/docs_system/docs_export/plain_text_masters_export_manifest.json": "{}\n"},
+        DOC | {"src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json": "{}\n"},
     ),
     "a doc and an empty new file": ("code", DOC | {"pkg/__init__.py": ""}),
     "a doc and a binary file": ("code", DOC | {"image.png": b"\x89PNG\x00\xff"}),
