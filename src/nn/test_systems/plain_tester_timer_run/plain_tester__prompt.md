@@ -1,7 +1,7 @@
 
 A change to a program is finished and is about to go into use. Test it, and report what is broken.
 
-{case}/in/description.md: what the change is. {case}/in/change.diff: the change. The other files there, if any: contracts, which say what the programs promise.
+{case}/in/description.md: what the change is. {case}/in/change.diff: the change. The other files there, if any: contracts, which say what the programs promise. They are long: search them for the program's name.
 
 {case}/after: the code with the change. {case}/before: the code without it. You may read all of it, run it, and change it as you like.
 
