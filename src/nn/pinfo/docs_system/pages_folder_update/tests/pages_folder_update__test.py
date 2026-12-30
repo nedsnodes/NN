@@ -52,6 +52,7 @@ class Pages:
         self.failing: set[str] = set()  # commands, and IDs of docs whose export fails
         self.calls: list[list[str]] = []
         self.during_export: Step | None = None  # called once, after an export has taken its text
+        self.before_second_look: Step | None = None  # called once, in the 2 seconds before the program looks for a mark again
         self.messages: list[tuple[str, str]] = []
         self.can_wait: list[bool] = []  # one for each of messages
         self.fake_git = False  # whether run_git below stands in for the program's own
@@ -185,6 +186,9 @@ class Pages:
         def sleep(seconds: float) -> None:
             assert 0 < seconds <= (5 if self.marks.is_dir() else interval)
             self.now += timedelta(seconds=seconds)
+            if seconds == 2 and self.before_second_look:
+                step, self.before_second_look = self.before_second_look, None
+                step()
             passed = (self.now - begin).total_seconds()
             while waiting and waiting[0][0] <= passed:
                 waiting.pop(0)[1]()
@@ -856,6 +860,10 @@ SILENT: dict[str, dict[int, Callable[[Pages], object]]] = {
     "the user puts everything back": {30: lambda p: change(p, "short", "plain")(), 80: lambda p: change(p, "plain", "short")()},
     "the user accepts a suggestion": {30: lambda p: p.put("A", text=PAGE, by=USER)},
     "a doc that is open to anyone": {10: lambda p: p.put("A", open=True), 340: lambda p: p.name_change("A"), 380: lambda p: change(p, "short", "plain")()},
+    "a doc that is opened to anyone before the message goes out": {
+        30: lambda p: change(p, "short", "plain")(),
+        90: lambda p: (p.put("A", named=False, open=True), p.put("B", "b__AA", "B.\n", named=False), p.mark("B")),
+    },
     "the user gives the page a new title": {30: lambda p: p.put("A", "new__AA", by=USER)},
     "a new page of the user's": {30: lambda p: p.put("B", "b__AA", "B.\n", by=USER)},
 }
@@ -886,6 +894,41 @@ def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pag
     pages.follow({30: change(pages, "each rule", "every rule"), 100: both}, until=400)
     ((_, message),) = pages.messages
     assert "plain words" in message and "can be an agent's" in message
+
+
+def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: Pages) -> None:
+    page(pages)
+
+    def write() -> None:
+        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)
+        pages.before_second_look = lambda: pages.mark("A")
+
+    pages.follow({30: change(pages, "short words", "plain words"), 60: write}, until=400)
+    ((_, message),) = pages.messages
+    assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
+    assert "plain words" in message and "a saw" not in message and "can be an agent's" not in message
+
+
+def test_words_that_the_owner_was_told_of_are_not_told_again_when_google_reports_a_later_version(pages: Pages) -> None:
+    page(pages)
+
+    def both() -> None:
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("each rule", "every rule")
+        pages.put("A", text=text, by=USER, named=False)
+        pages.mark("A")
+
+    pages.follow({30: change(pages, "short words", "plain words"), 100: both, 280: lambda: pages.name_change("A")}, until=600)
+    first, second = [message for _, message in pages.messages]
+    assert "plain words" in first and "every rule" in second and "can be an agent's" in second
+    assert "plain words" not in second and "short words" not in second
+
+
+def test_a_new_title_of_a_linked_page_is_no_typing_while_a_message_waits(pages: Pages) -> None:
+    pages.put("B", "b__AA", "B.\n")
+    pages.put("A", "a__AA", PAGE + f"\nSee {link('B', 'b__AA')}.\n", owner="a_manager")
+    pages.follow({30: change(pages, "short words", "plain words"), 60: lambda: pages.put("B", "new__AA")}, until=400)
+    ((_, message),) = pages.messages
+    assert "new__AA" in pages.read("a__AA.md") and "plain words" in message and "new__AA" not in message
 
 
 def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
