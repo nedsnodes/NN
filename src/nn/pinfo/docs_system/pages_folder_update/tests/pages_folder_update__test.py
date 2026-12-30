@@ -272,6 +272,7 @@ CHANGES: dict[str, tuple[Callable[[Pages], object], set[str]]] = {
     "a title that differs in capitals": (lambda p: p.put("B", "B__AA"), {"a__AA.md", "B__AA.md"}),
     "a page becomes a test plan": (lambda p: p.put("B", "b__test_plan"), {"a__AA.md", "closed/test_plans/b__test_plan.md"}),
     "a page moved to archived, without another change": (lambda p: p.put("B", folder="archived"), {"a__AA.md"}),
+    "a page moved out of the NN folder": (lambda p: (p.name_change("B"), p.docs.pop("B")), {"a__AA.md"}),
     "a page in the trash": (lambda p: p.trash("B"), {"a__AA.md"}),
     "a page that is gone": (lambda p: p.remove("B"), {"a__AA.md"}),
 }
