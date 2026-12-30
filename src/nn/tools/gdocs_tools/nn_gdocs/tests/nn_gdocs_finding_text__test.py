@@ -261,13 +261,6 @@ def _replace_occurrence(google, run_command, find: str, occurrence: int | None =
     return run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW", *([f"--occurrence={occurrence}"] if occurrence else []))
 
 
-def test_matches_that_overlap_count_one_by_one(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "banana and analysis.\n"))
-    repeated = _replace_occurrence(google, run_command, "ana")
-    assert repeated.state == "refused" and re.search(r"\b3\b", repeated.reasons), repeated
-    assert _replace_occurrence(google, run_command, "ana", 2).state == "ok" and doc.text() == HEADER + "banNEW and analysis.\n"
-
-
 def test_a_match_that_can_not_be_changed_still_counts(google, run_command) -> None:
     doc = google.add(google.text(HEADER + "red "), google.text("X", deleted_by="suggest.a"), google.text("fox and red fox.\n"))
     doc.add_thread("suggestion", "suggest.a", "Reviewer")

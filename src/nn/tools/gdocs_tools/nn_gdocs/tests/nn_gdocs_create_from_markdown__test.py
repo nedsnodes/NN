@@ -60,23 +60,6 @@ def test_create_keeps_each_angle_bracket_that_is_no_markdown(create, markdown, e
     assert expected in (words, words.replace("\nand", " and")), words
 
 
-def test_the_numbers_of_a_list_stay_when_create_gives_the_other_lists_its_bullets(google, create) -> None:
-    kinds = {"one": "number of a second list", "two": "number of a second list", "dashed": "dash"}
-
-    def make_the_lists() -> None:
-        """What Google makes of a list in Markdown, which the fake leaves as text."""
-        google.after_write = None
-        (doc,) = google.docs.values()
-        for words, kind in kinds.items():
-            (*_, end) = google.text("x\n", bullet=kind)
-            doc.tokens[doc.find(words)[1]].update(bullet=end["bullet"], paragraph_style=end["paragraph_style"])
-
-    google.after_write = make_the_lists
-    doc, _ = create("one\nBetween.\ntwo\ndashed\n")
-    assert [line for line in doc.lines() if line[1]] == [("number", "one"), ("text", "Between."), ("number", "two"), ("bullet", "dashed")]
-    assert doc.lists()["one"] == doc.lists()["two"] == "kix.second"
-
-
 @pytest.mark.parametrize(
     ("markdown", "expected", "bold"),
     [

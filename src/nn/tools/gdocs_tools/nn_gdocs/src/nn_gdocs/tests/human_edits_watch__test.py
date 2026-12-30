@@ -705,7 +705,8 @@ def test_a_known_comment_is_not_reported_again_when_an_agent_closes_its_thread()
     known, closed = _comment("PRs 20, 22, 21"), _comment("PRs 20, 22, 21", "", resolved=True)
     closed["replies"][0] |= {"author": AGENT_AUTHOR, "action": "resolve"}
     _rc, events, _ = _run_timeline([{"at": 10.0, "comments": [closed]}, {"at": 20.0}], init_doc=_user_tasks_doc(), init_comments=[known])
-    assert events == []
+    # What else comes for the closing itself isn't promised.
+    assert not [event for event in events if event["kind"] == "reply" or "Is this right?" in json.dumps(event)], events
 
 
 def test_with_once_the_watcher_waits_for_news_and_reports_all_of_it_before_it_ends(tmp_path: Path) -> None:

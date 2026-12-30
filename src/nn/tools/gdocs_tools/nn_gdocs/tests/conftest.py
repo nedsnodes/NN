@@ -105,7 +105,6 @@ OTHER_LIST_ITEMS = {
     "number with a bracket": {"listId": "kix.bracket"},
     "letter": {"listId": "kix.letters"},
     "roman number": {"listId": "kix.roman"},
-    "dash": {"listId": "kix.dashes"},
 }
 
 # The other lists weren't made by a preset of KIND_OF_PRESET, so nothing that a write makes joins them by itself. Each has a name for lines().
@@ -116,7 +115,6 @@ KIND_OF_OTHER_LIST = {
     "kix.bracket": "number",
     "kix.letters": "letter",
     "kix.roman": "roman number",
-    "kix.dashes": "dash",
 }
 
 
@@ -132,7 +130,6 @@ OTHER_LISTS = {
     "kix.bracket": _numbered_levels(mark=")"),
     "kix.letters": _numbered_levels("ALPHA"),
     "kix.roman": _numbered_levels("UPPER_ROMAN"),
-    "kix.dashes": {"listProperties": {"nestingLevels": [{"glyphSymbol": "-", "glyphFormat": "%0"}]}},
 }
 
 
