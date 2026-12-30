@@ -32,7 +32,7 @@ def error(text: str) -> str:
 
 
 def test_every_row_is_returned_in_the_tables_order_with_all_its_fields():
-    """The prices of the rows can hold anything."""
+    """The rows have each of the seven states, and prices that can hold anything."""
     next_step = "Ask **agy**, as [its page](https://example.com/agy) says"
     table = [
         header(),
@@ -40,6 +40,9 @@ def test_every_row_is_returned_in_the_tables_order_with_all_its_fields():
         row("open", blocked_by="", savings="lots", cost="lots"),
         row("finished", state="$agent_task_done", savings="-1", cost="-1"),
         row("dropped", state="$agent_task_dropped"),
+        line(["blank", "", "agy", "$agent_task_proposed", "", "", "", ""]),
+        row("researched", state="$agent_task_researched"),
+        row("tested", state="$agent_task_tested"),
     ]
     tasks = parse_agent_tasks_table("Before it.\n\n" + "".join(table) + "\nAfter it.\n")
     assert [(task.task_id, task.title, task.owner, task.state, task.blocked_by, task.next_step) for task in tasks] == [
@@ -47,6 +50,9 @@ def test_every_row_is_returned_in_the_tables_order_with_all_its_fields():
         ("open", "Title of open", "agy", "agent_task_priced", (), "Next for open"),
         ("finished", "Title of finished", "agy", "agent_task_done", (), "Next for finished"),
         ("dropped", "Title of dropped", "agy", "agent_task_dropped", (), "Next for dropped"),
+        ("blank", "", "agy", "agent_task_proposed", (), ""),
+        ("researched", "Title of researched", "agy", "agent_task_researched", (), "Next for researched"),
+        ("tested", "Title of tested", "agy", "agent_task_tested", (), "Next for tested"),
     ]
 
 
