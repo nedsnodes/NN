@@ -11,7 +11,7 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.session_end_page_corrections.corrections__common import CorrectionsLog, read_page, refuse_direct_run
-from nn.pinfo.session_end_page_corrections.page_text import is_change_in_page
+from nn.pinfo.session_end_page_corrections.page_text__common import is_change_in_page
 
 MESSAGE_FILE = Path(__file__).with_name("page_corrections_owner_message__prompt.md")
 SENDER = "session_end_page_corrections"

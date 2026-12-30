@@ -21,7 +21,6 @@ LOG_FILE = Path(".local/state/NN_logs/pinfo/session_end_page_corrections/correct
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 SWITCH_KEY = "session_end_page_corrections_on"
 HELD_PAGES_KEY = "session_end_page_corrections_held_pages"
-ALWAYS_HELD_PAGES = frozenset({"What is NedsNodes (NN)"})  # the user's own text, and open to anyone, who could have made its pending suggestions
 MAX_USD_KEY = "session_end_page_corrections_max_usd_a_day"
 SHARE_KEY = "session_end_page_corrections_share"
 UNKNOWN_PRICE_COUNTS_AS_USD = 1.0
@@ -57,9 +56,7 @@ def read_settings(home: Path) -> Settings:
         raise SettingsError(f"{HELD_PAGES_KEY} in {path} isn't a list of page titles; correct it there")
     limit = _read_number_above_0(config.get(MAX_USD_KEY))
     share = _read_number_above_0(config.get(SHARE_KEY, 1))
-    return Settings(
-        True, frozenset(config.get("agents") or ()), frozenset(held) | ALWAYS_HELD_PAGES, limit, share if share is not None and share <= 1 else None
-    )
+    return Settings(True, frozenset(config.get("agents") or ()), frozenset(held), limit, share if share is not None and share <= 1 else None)
 
 
 def _read_number_above_0(value: Any) -> float | None:
@@ -113,6 +110,12 @@ def read_page(title: str, home: Path, run: Runner, *, needs_owner: bool = True) 
         raise NnGdocsError(f"nn-gdocs doesn't know the owner of {title}: {doc['drive_values_error']}")
     is_suggest = "#suggest" in (doc.get("header_before_first_hr") or "")
     return Page(doc.get("title") or "", doc.get("owner") or "", doc.get("text") or "", is_suggest, doc.get("revision_id"))
+
+
+def list_pages(home: Path, run: Runner) -> dict[str, bool]:
+    """By title, each page in the NN folder: whether only those it is shared with can open it. Raises NnGdocsError if the list can't be had."""
+    listed = run_nn_gdocs(["list-folder", "--open_to_anyone"], account="claude", nn_gdocs=home / NN_GDOCS, run=run)
+    return {file["name"]: file.get("open_to_anyone") is False for file in listed["files"]}  # null: Drive doesn't say
 
 
 def has_known_owner(page: Page, agents: frozenset[str]) -> bool:

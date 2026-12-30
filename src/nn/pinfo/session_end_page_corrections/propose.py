@@ -7,6 +7,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -26,10 +27,11 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     find_owner,
     has_known_owner,
     is_test_side,
+    list_pages,
     read_page,
     refuse_direct_run,
 )
-from nn.pinfo.session_end_page_corrections.page_text import find_sentence, is_change_in_page, plan_plain_change
+from nn.pinfo.session_end_page_corrections.page_text__common import find_sentence, is_change_in_page, plan_plain_change
 from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
 
 READER_SETUP_FILE = Path(__file__).with_name("page_corrections_second_reader__mini_agent_setup.json")
@@ -73,6 +75,10 @@ class Proposing:
     run: Runner
     settings: Settings
     log: CorrectionsLog
+
+    @cached_property
+    def pages(self) -> dict[str, bool]:
+        return list_pages(self.home, self.run)
 
     @property
     def session_id(self) -> str:
@@ -155,7 +161,10 @@ class Proposing:
         if self._is_repeated(proposal):
             return Outcome("repeated")
         try:
-            page = read_page(title, self.home, self.run)
+            is_closed = self.pages.get(title)
+            if is_closed is False:  # its pending suggestions can be anybody's
+                return Outcome("open_to_anyone")
+            page = read_page(title, self.home, self.run) if is_closed else None
         except NnGdocsError as error:
             return Outcome("read_failed", failure=str(error))
         if page is None or page.title != title:

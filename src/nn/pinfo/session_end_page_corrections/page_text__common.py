@@ -52,6 +52,8 @@ def plan_plain_change(sentence: str, new_text: str, text: str) -> PlainChange | 
         return None
     line = next(line for line in text.split("\n") if old_text in line)
     is_whole_line = not re.search(r"[^\W\d]", line.replace(old_text, "", 1))
+    if line.startswith("|"):  # in a table, a change can leave an empty cell or go into the wrong one
+        return None
     if not new_text and is_whole_line:  # an empty list item or paragraph would stay
         return None
     return PlainChange(old_text, new_text)
