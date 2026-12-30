@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -93,7 +94,7 @@ class Tool:
         self.refused = []  # calls that the contract doesn't give
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
-        self.while_reading = lambda: None
+        self.while_reading = self.at_check_cold_read = lambda: None
         self.models = {}
         self.expects_warnings = False  # besides those about the live glossary
         self.lock = threading.Lock()
@@ -112,6 +113,7 @@ class Tool:
             assert cmd[3:] == ["read", cmd[4], "--link_addresses"] and kwargs["timeout"] == 5
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
+            self.at_check_cold_read()
             return nn_gdocs_result(cmd, self.check, self.check_exit)
         if self.contract and cmd[3:] == ["read", "walrus__contract", "--link_addresses"] and kwargs["timeout"] == 60:
             return nn_gdocs_result(cmd, self.contract)
@@ -482,12 +484,21 @@ def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(too
 
 
 @pytest.mark.parametrize(
-    ("argv", "records"),
-    [(BOTH, {"sentence_restater": FAILED, "defect_hunt": FAILED}), ((), {"sentence_restater": answered(finding("Alpha beta", ""), finding("Kappa", ""))})],
-    ids=["no reply", "one reader without usable findings"],
+    ("argv", "records", "has_folders"),
+    [
+        (BOTH, {"sentence_restater": FAILED, "defect_hunt": FAILED}, True),
+        ((), {"sentence_restater": answered(finding("Alpha beta", ""), finding("Kappa", ""))}, True),
+        (BOTH, {"sentence_restater": answered(finding("Alpha beta")), "defect_hunt": answered(finding("nowhere"))}, False),
+    ],
+    ids=["no reply", "one reader without usable findings", "no reader's folder can be made"],
 )
-def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, records):
-    code, result = tool.file(*argv, records=records)
+def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, monkeypatch, argv, records, has_folders):
+    if not has_folders:
+        # The glossary needs a temporary folder too, so there are none only from check_cold_read on. The contract doesn't promise that the readers'
+        # folders are made after that call and the glossary's before it: if that changes, correct this test, not the code.
+        tool.snapshots.mkdir()
+        tool.at_check_cold_read = lambda: monkeypatch.setattr(tempfile, "tempdir", str(tool.tmp_path / "missing"))
+    code, result = (tool.file if has_folders else tool.doc)(*argv, records=records)
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 
