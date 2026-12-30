@@ -17,7 +17,15 @@ from pathlib import Path
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.compare_draft_lines__common import _ComparedLine, _is_row, _numbers_as_marks, _row_cells, _without_added_blank_lines, merge_lines
+from nn_gdocs.compare_draft_lines__common import (
+    _TYPED_NUMBER_RE,
+    _ComparedLine,
+    _is_row,
+    _numbers_as_marks,
+    _row_cells,
+    _without_added_blank_lines,
+    merge_lines,
+)
 from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
@@ -132,9 +140,10 @@ def _comments_that_cannot_be_posted(
     return found
 
 
-def _space_table_rows(lines: Iterable[str]) -> list[str]:
-    """The lines with a space on each side of every | of a table's row, as a read shows them, so that the | count alike however the row was typed."""
-    return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else line for line in lines]
+def _write_alike(lines: Iterable[str]) -> list[str]:
+    """The lines with what is only typed or stored in another way made alike, so that it doesn't count as words: the space beside the | of a table's row, and
+    the number of a list item, which Google counts itself."""
+    return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else _TYPED_NUMBER_RE.sub("1. ", line.replace(_NUMBER, "1. ")) for line in lines]
 
 
 def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False) -> dict[str, Any]:
@@ -216,7 +225,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             ),
         ]
         changes = [*found.changes, *comments]
-        words = words_changed_between(*(_space_table_rows(version) for version in ([line.text for line in lines], merged)))
+        words = words_changed_between(*(_write_alike(version) for version in ([line.text for line in lines], merged)))
         if changes and not raw.get("revisionId"):
             options = (f" --mode {mode}" if mode != "auto" else "") + (" --dry-run" if dry_run else "")
             again = f"nn-gdocs --account NAME doc_draft_apply {shlex.quote(str(draft))}{options}"
