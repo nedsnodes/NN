@@ -183,6 +183,38 @@ def test_not_written_and_the_second_reader_not_asked(world: World, agent: str, p
     assert bool(output.get("warnings")) == bool(world.log("proposal")[0].get("failure")) == (outcome == "read_failed")
 
 
+@pytest.mark.parametrize("open_to_anyone", [True, None])
+@pytest.mark.parametrize(
+    ("page", "outcome"),
+    [("What is NedsNodes (NN)", "open_to_anyone"), ("what is nedsnodes (nn)", "page_not_found"), ("id-What is NedsNodes (NN)", "page_not_found")],
+)
+def test_a_page_that_outsiders_can_open_is_neither_read_nor_told(world: World, open_to_anyone: bool | None, page: str, outcome: str) -> None:
+    """Whoever has its link may have written in it."""
+    world.set_config(held_pages=["What is NedsNodes (NN)"])
+    world.add_page("What is NedsNodes (NN)").open_to_anyone = open_to_anyone
+    world.add_page(NOTES)
+
+    world.propose(proposal(page), proposal(page, op="add"), proposal(NOTES))
+    _, output = world.daily()
+
+    assert world.outcomes() == [outcome, outcome, "changed"]
+    assert len(world.calls_of("list-folder")) == 1
+    assert all(NOTES in command for command in world.calls_of("read"))
+    assert (len(world.briefs), len(world.writes), output["owners"]) == (1, 1, ["demo_manager"])
+    [(_, text)] = world.messages
+    assert NOTES in text and page not in text
+
+
+def test_no_page_is_read_when_the_folder_cannot_be_listed(world: World) -> None:
+    world.add_page(NOTES)
+    world.list_folder_fails = True
+
+    _, output = world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), world.calls_of("read"), world.briefs, world.writes) == (["read_failed"], [], [], [])
+    assert output["warnings"]
+
+
 @pytest.mark.parametrize(
     ("owner", "reader_answer", "outcome"),
     [
@@ -210,7 +242,6 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     ("agent", "title", "owner", "op"),
     [
         ("demo_manager", "held__notes", "demo_manager", "change"),
-        ("demo_manager", "What is NedsNodes (NN)", "demo_manager", "change"),
         ("demo_manager", NOTES, "demo_manager", "add"),
         ("demo_manager", "AGENTS", "demo_manager", "change"),
         ("demo_manager", "demo__prompt", "demo_manager", "change"),
@@ -226,8 +257,7 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     ],
 )
 def test_kept_for_the_owner(world: World, agent: str, title: str, owner: str | None, op: str) -> None:
-    if title == "held__notes":
-        world.set_config(held_pages=[title])
+    world.set_config(held_pages=["held__notes"])
     world.add_page(title, owner=owner)
 
     world.propose(proposal(title, op=op), agent=agent)
@@ -283,10 +313,10 @@ def test_the_marks_of_an_export_are_not_written(world: World) -> None:
     page = world.add_page(NOTES)
     before = page.text
 
-    world.propose(proposal(NOTES, new_text="Keep **the list** in the `cabinet`, as demo\\_notes says."))
+    world.propose(proposal(NOTES, new_text="Keep **the list** in the `cabinet`, as demo\\_notes and [naming__AA](src/nn/pinfo/naming__AA.md) say."))
 
     assert world.outcomes() == ["changed"]
-    assert page.text == before.replace(SENTENCE, "Keep the list in the cabinet, as demo_notes says.")
+    assert page.text == before.replace(SENTENCE, "Keep the list in the cabinet, as demo_notes and naming__AA say.")
 
 
 @pytest.mark.parametrize(
@@ -294,9 +324,12 @@ def test_the_marks_of_an_export_are_not_written(world: World) -> None:
     [
         ("See [Rules](http://address) and stop.", "See Rules and stop.", "See Rules and go."),
         (SENTENCE, SENTENCE, "Keep the list in [the cabinet](http://address)."),
+        (SENTENCE, SENTENCE, "Keep the list as the [naming rules](src/nn/pinfo/naming__AA.md) say."),
         ("Run `it` twice.", "Run it twice.", "Run them twice."),
         (SENTENCE, SENTENCE, "Keep the *whole* list in the drawer."),
         ("| List | the drawer |", "| List | the drawer |", "| List | the cabinet |"),
+        (f"| List | {SENTENCE} |", SENTENCE, NEW_TEXT),
+        (f"| List | {SENTENCE} Then lock it. |", SENTENCE, ""),
         (SENTENCE, SENTENCE, "Keep the list in the cabinet.\nLock it."),
         (SENTENCE, SENTENCE, "Keep **the list** in the drawer."),  # only marks differ
         (SENTENCE, SENTENCE, f"- {NEW_TEXT}"),
@@ -410,6 +443,15 @@ def test_the_write_fails(world: World, write_fault: Any, reads_fail: bool, new_t
         world.daily()
         [(_, text)] = world.messages
         assert write_problem and write_problem in text
+
+
+def test_the_write_fails_and_the_new_text_stands_elsewhere(world: World) -> None:
+    world.add_page(NOTES, body=f"{SENTENCE} Then lock it.\n{NEW_TEXT}")
+    world.write_fault = "before_writing"
+
+    world.propose(proposal(NOTES))
+
+    assert world.outcomes() == ["for_owner"]
 
 
 @pytest.mark.parametrize("answers", [[copy_answer(), copy_answer()], [None, "I have nothing to say."]])

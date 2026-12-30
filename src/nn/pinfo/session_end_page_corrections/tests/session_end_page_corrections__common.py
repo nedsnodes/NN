@@ -37,6 +37,7 @@ class Page:
     suggested_text: str | None = None
     revision: int | None = 1
     drive_values_error: str | None = None
+    open_to_anyone: bool | None = False
 
 
 def session_id(number: int) -> str:
@@ -69,6 +70,7 @@ class World:
     edited_meanwhile: tuple[Page, str] | None = None  # a page, and the text that somebody gives it while the second reader reads
     refusing_owner: str | None = None
     calls: list[list[str]] = field(default_factory=list)
+    list_folder_fails: bool = False
     copies_made: int = 0
     copies_leave_transcripts: bool = False
     briefs: list[str] = field(default_factory=list)
@@ -116,6 +118,9 @@ class World:
         lines = [json.loads(line) for line in self.log_path.read_text().splitlines()] if self.log_path.exists() else []
         return [line for line in lines if line["kind"] == kind]
 
+    def calls_of(self, subcommand: str) -> list[list[str]]:
+        return [command for command in self.calls if subcommand in command]
+
     def outcomes(self) -> list[str]:
         return [line["outcome"] for line in self.log("proposal")]
 
@@ -148,6 +153,8 @@ class World:
             return 0, json.dumps({"output_state": "kept"})
         if "doc_change_list_apply" in command:
             return self._write(command, json.loads(text))
+        if "list-folder" in command:
+            return self._list_folder(command)
         assert "read" in command, f"unknown program: {command}"
         return self._read(command)
 
@@ -162,6 +169,13 @@ class World:
             return 1, ""
         # No transcript with this session ID has a price.
         return 0, claude_output(answer, session_id=f"copy-{self.copies_made}")
+
+    def _list_folder(self, command: list[str]) -> tuple[int, str]:
+        assert "--open_to_anyone" in command
+        if self.list_folder_fails:
+            return 2, json.dumps({"output_state": "error", "reasons": ["Google gave no answer."]})
+        files = [{"id": f"id-{page.title}", "name": page.title, "folder": "demo", "open_to_anyone": page.open_to_anyone} for page in self.pages.values()]
+        return 0, json.dumps({"output_state": "ok", "folder_id": "id-folder", "files": files, "folders": []})
 
     def _find_page(self, command: list[str]) -> Page | None:
         """Like nn-gdocs, by title or ID, but in any letter case."""
