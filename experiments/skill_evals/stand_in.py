@@ -742,6 +742,7 @@ def nn_gdocs() -> int:
         "--include-comments",
         "--include-suggestions",
         "--include-links",
+        "--link_addresses",  # the docs of the cases have no links, so it changes nothing
         "--with_text",
         "--no-preserve-link",
         "--resolve",
