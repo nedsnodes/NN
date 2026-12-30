@@ -388,10 +388,11 @@ def test_nothing_is_typed_into_the_account_question(trial, prepare, gets, is_the
         assert_got(asking, "go_on")
 
 
+NO_ACCOUNT = '{"numStartups": 7}'
 CLAUDE_JSON_CANNOT_BE_READ = [
     lambda path: path.unlink(),
     lambda path: path.write_text("{"),
-    lambda path: path.write_text('{"numStartups": 7}'),
+    lambda path: path.write_text(NO_ACCOUNT),
 ]
 EXIT_1, IS_MISSING, HANGS = 1, FileNotFoundError("python"), subprocess.TimeoutExpired("python", 300)
 FAILING_COMMANDS = [  # how the alert ends, how the message to nn-leader ends, and whether the question is still open later
@@ -439,6 +440,8 @@ def test_a_manager_and_nn_leader_are_told_once_for_each_change_of_account(trial)
     trial.sign_in(FIRST_ACCOUNT)
     check(40, alerts=0)
 
+    trial.paths.claude_json.write_text(NO_ACCOUNT)  # the user has signed out, and then signs in to another account
+    check(45, alerts=0)
     trial.sign_in(THIRD_ACCOUNT)
     planned = check(50, alerts=0, dry_run=True)
     assert planned["planned_actions"] and (planned["changed"], planned["output_state"]) == (False, "nothing_to_do")
