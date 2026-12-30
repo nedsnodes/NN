@@ -32,3 +32,10 @@ Such a file could suit plain text that one program writes and people only read. 
 ## 4. Open Question: When to Export (`#open-question`)
 
 The Google Docs are the source, and their copies in Git are a snapshot that nobody edits. Today the agent docs\_manager starts each export. It is to become automatic. Still open, and deferred until the whole plan is written: what triggers an export, and how the Google Docs and the Markdown files are kept in sync.
+
+## 5. Why the Header Is Short, and Owners and Dates Are in Drive
+
+A doc's header shows only what the `user` needs to see. The owner, the last full review, the `user`'s approval and the agents that hear about the `user`'s edits are needed only by agents and programs, so they are in Google Drive's file properties.
+
+- Drive and not a database of our own: the values stay with the doc when it is renamed or moved, one call lists all docs with their values, and there is no server to run, back up and reach from both machines. A database would be better only for a full history, long values or searches across many fields: a property holds at most 124 bytes, a doc has at most 30 of them, and Drive keeps no history of them.
+- An approval and a review are stored with a fingerprint, a short code worked out from the text below the header, which shows whether that text has changed since. It never withdraws an approval: whether a page is approved is decided by the tag in its header.
