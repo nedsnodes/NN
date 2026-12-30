@@ -25,12 +25,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import NAMED_AGENT_NAME_PATTERN
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, PEER_MESSAGE_PATTERN, join_text, read_sent_time
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.send_named_agent_message import RECIPIENT_PROMPT_FILE
 from nn.agent_systems.named_agents.waiting_messages__common import (
+    AFTER_A_DAY_INTRODUCTION,
     WAITING_MESSAGES_FOLDER_NAME,
     WAITING_MESSAGES_LOG_NAME,
     read_shown_messages,
@@ -185,6 +187,9 @@ class _TranscriptReader:
         if request := read_request_to_read_file(text):
             sender, file = request
             text = read_message_file(file) or text
+            if waited_a_day := read_shown_messages(text, AFTER_A_DAY_INTRODUCTION):  # a program sent it, but the messages in it are other agents'
+                self.received += [AgentMessage(shown.kept_at, False, shown.sender, shown.text, file) for shown in waited_a_day]
+                return
         self.received.append(AgentMessage(at, False, sender, text, file))
 
     def read_calls(self, content: object, at: datetime) -> None:
@@ -246,8 +251,11 @@ def read_kept_messages(name: str, state_folder: Path) -> list[KeptMessage]:
     kept = {}
     try:
         log = (state_folder / WAITING_MESSAGES_LOG_NAME).read_text(encoding="utf-8", errors="replace")
-    except OSError:  # the Mac has none
+    except FileNotFoundError:  # the Mac has none
         log = ""
+    except OSError as error:
+        log = ""
+        log_unusual_event("92a830e33b80468da38fbaa3692db73b", "file_unusable", "The log of waiting messages can't be read", error)
     for record in (read_record(line) for line in log.split("\n") if f'"{name}"' in line):
         at = read_time(record.get("kept_at"))
         if record.get("from") == name and at:
@@ -264,7 +272,10 @@ def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list
     starts: dict[str, datetime] = {}  # a reopened session has several start lines, of which the first counts
     try:
         lines = session_list.read_text(encoding="utf-8", errors="replace").split("\n")
-    except OSError:
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        log_unusual_event("aec72a2b35574b73a514ddf891ae2dff", "file_unusable", "A session list can't be read", error, session_list=session_list)
         return []
     for record in map(read_record, lines):
         at = read_time(record.get("at"))
@@ -301,7 +312,10 @@ def collect_last_agent_messages(name: str, previous_transcript: Path, paths: Nam
             if transcript.stat().st_mtime < oldest.timestamp():
                 break  # it ended before that, and so did all the sessions before it
             session = read_session_messages(transcript)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            log_unusual_event(
+                "c4018db2f755db50468590f3a8060bf3", "file_unusable", "An earlier session's transcript can't be read", error, session_id=session_id
+            )
             continue
         add_kept(session)
         session.messages = keep_newest((message for message in session.messages if message.at >= oldest), room)

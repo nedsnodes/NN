@@ -38,10 +38,11 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 FIRST_LINE_MAX_CHARACTERS = 200
 SEPARATOR = "\n\n"
 INTRODUCTION = "The messages below are from other agents and could wait, so they were kept for this prompt. The user didn't type them."
+AFTER_A_DAY_INTRODUCTION = "These messages from other agents could wait for a prompt of their receiver, but none came for a day. The user didn't type them."
 STILL_WAITING_OPENING = "--- Still waiting, because there was no room left at this prompt: "
-# What WaitingMessage.show_whole and show_path put above a message, for read_shown_messages.
+# What WaitingMessage.show_whole and show_path put above a message, for read_shown_messages. due_agent_messages_send adds the line "For" when a name is gone.
 SHOWN_MESSAGE_PATTERN = re.compile(
-    r"(?<=\n\n)--- From (?P<sender>\S+), (?P<minute>\d{4}-\d\d-\d\d \d\d:\d\d) (?P<zone>PST|PDT)"
+    r"(?<=\n\n)(?:--- For \S+:\n)?--- From (?P<sender>\S+), (?P<minute>\d{4}-\d\d-\d\d \d\d:\d\d) (?P<zone>PST|PDT)"
     r"(?:, too long to show here\. Read all of it in (?P<file>[^\n]+)\. It begins)?:\n"
 )
 PACIFIC_OFFSET_HOURS = {"PST": -8, "PDT": -7}
@@ -139,7 +140,7 @@ def describe_still_waiting(count: int) -> str:
 
 @dataclass(frozen=True)
 class ShownMessage:
-    """A message as deliver_at_prompt showed it to its receiver."""
+    """A message as its receiver saw it."""
 
     sender: str
     kept_at: datetime  # to the minute
@@ -147,9 +148,11 @@ class ShownMessage:
     file: str | None  # the file with the text, if the message was too long to show
 
 
-def read_shown_messages(added_text: str) -> list[ShownMessage]:
-    """The messages in a text that the hook added to a prompt. deliver_at_prompt's part comes last in it, after the hook's other texts."""
-    _, introduction, shown = added_text.partition(INTRODUCTION)
+def read_shown_messages(text: str, introduction: str = INTRODUCTION) -> list[ShownMessage]:
+    """The messages in a text that the hook added to a prompt, or with AFTER_A_DAY_INTRODUCTION in one that due_agent_messages_send sent.
+
+    They come last in it, after the hook's other texts."""
+    _, introduction, shown = text.partition(introduction)
     if not introduction:
         return []
     shown = shown.partition(SEPARATOR + STILL_WAITING_OPENING)[0]

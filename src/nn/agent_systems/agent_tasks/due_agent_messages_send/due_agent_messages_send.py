@@ -44,6 +44,7 @@ from nn.agent_systems.agent_tasks.due_agent_messages_send.task_date_reasons impo
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import NN_GDOCS_DEFAULT_BIN
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.agent_systems.named_agents.waiting_messages__common import (
+    AFTER_A_DAY_INTRODUCTION,
     AGENTS_STATE_FOLDER,
     NN_LEADER,
     WAITING_MESSAGES_FOLDER_NAME,
@@ -401,7 +402,7 @@ def check_task_rows(check_run: CheckRun, doc_id: object) -> None:
 
 def build_waiting_messages_text(recipient: str, messages: list[WaitingMessage]) -> str:
     """messages: by the agent that they were for, oldest first."""
-    lines = ["These messages from other agents could wait for a prompt of their receiver, but none came for a day. The user didn't type them."]
+    lines = [AFTER_A_DAY_INTRODUCTION]
     if former := sorted({message.recipient for message in messages} - {recipient}):
         lines.append(
             f"Those marked as for {' or '.join(former)} come to you because no agent has that name now. "
