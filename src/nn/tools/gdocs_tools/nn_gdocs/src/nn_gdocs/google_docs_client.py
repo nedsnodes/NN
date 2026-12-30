@@ -90,9 +90,7 @@ from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
-    DEFAULT_MIN_COL_PT,
-    _validate_positive_pt,
-    build_pageless_and_table_width_requests,
+    build_pageless_request,
     plan_table_column_widths,
 )
 from nn_gdocs.prepare_markdown_import__common import keep_angle_brackets
@@ -558,12 +556,11 @@ class GoogleDocsClient:
         self,
         doc_id_or_url: str,
         *,
-        since_modified_time: str | None = None,
         include_comments: bool = False,
     ) -> dict[str, Any]:
         """Single-shot lightweight probe returning Drive version metadata and optional recent comments.
 
-        Comments are fetched only when ``since_modified_time`` is provided or ``include_comments=True``,
+        Comments are fetched only when ``include_comments=True``,
         so default metadata probes stay tiny and never dump every comment into agent context.
         """
         meta = self.probe_file_version(doc_id_or_url)
@@ -572,8 +569,8 @@ class GoogleDocsClient:
             **meta,
             "url": doc_url(str(meta["document_id"])),
         }
-        if since_modified_time is not None or include_comments:
-            result["comments"] = self.list_comments_since(doc_id_or_url, start_modified_time=since_modified_time)
+        if include_comments:
+            result["comments"] = self.list_comments_since(doc_id_or_url)
         return result
 
     def list_folder(self, folder_id_or_url: str, *, page_size: int = 100) -> list[dict[str, Any]]:
@@ -856,15 +853,9 @@ class GoogleDocsClient:
                 if pageless and raw_doc is not None:
                     plan = plan_table_column_widths(raw_doc, pageless=True)
                     table_warnings = plan["warnings"]
-                    doc_style_req: dict[str, Any] = {
-                        "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}},
-                        "fields": "documentFormat",
-                    }
-                    if plan["tab_id"]:
-                        doc_style_req["tabId"] = plan["tab_id"]
-                    requests = [{"updateDocumentStyle": doc_style_req}, *plan["requests"], *requests]
+                    requests = [build_pageless_request(plan["tab_id"]), *plan["requests"], *requests]
                 elif pageless:
-                    requests = build_pageless_and_table_width_requests(None)["requests"]
+                    requests = [build_pageless_request(None)]
                 payload: dict[str, Any] = {"requests": requests}
                 if raw_doc is not None:  # the positions in the requests fit only the version that was read
                     payload["writeControl"] = {"requiredRevisionId": raw_doc["revisionId"]}
@@ -1511,8 +1502,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): {_NO_NN_FOLDER}")
         is_in_nn_folder = self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder))
         if_junk = (
-            "If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON --expect-title "
-            f"{shlex.quote(str(name))} (MCP: junk and expect_title)."
+            f"If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON --expect-title {shlex.quote(str(name))}."
         )
         if is_in_nn_folder and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(
@@ -1528,7 +1518,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
         if_not_junk = (
             "leave the doc, unless the user has said that this very doc may be trashed: then pass --approved-by-user with those words, and --expect-title "
-            f"{shlex.quote(str(name))} (MCP: approved_by_user and expect_title)."
+            f"{shlex.quote(str(name))}."
         )
         self._verify_sole_editor(doc_id, action="trash", what_to_do=f"{if_junk} Otherwise {if_not_junk}" if is_in_nn_folder else f"So {if_not_junk}")
         if not dry_run:
@@ -1567,7 +1557,7 @@ class GoogleDocsClient:
         if not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
             raise SoleEditorRefusedError(
                 f"{refusing}: --junk is only for docs in the NN folder, and this doc isn't in it, as far as this account can see. "
-                "Without --junk and --expect-title (MCP: junk and expect_title), trash takes a doc that only this account has edited."
+                "Without --junk and --expect-title, trash takes a doc that only this account has edited."
             )
         if doc_id in website_docs():
             raise SoleEditorRefusedError(f"{refusing}: it is published on a website.")
@@ -1885,8 +1875,6 @@ class GoogleDocsClient:
         doc_id_or_url: str,
         *,
         tab_id: str | None = None,
-        max_width_pt: float | None = None,
-        min_col_pt: float = DEFAULT_MIN_COL_PT,
         expected_revision_id: str | None = None,
         pageless: bool = True,
         write_mode: DirectWriteMode = "AUTO",
@@ -1894,18 +1882,13 @@ class GoogleDocsClient:
     ) -> dict[str, Any]:
         """Resize the columns of all top-level tables in one tab (default: first tab) so they need the fewest lines.
 
-        No table is wider than ``max_width_pt``, and one that needs less stays narrower. The default is
-        DEFAULT_MAX_TABLE_WIDTH_PT, or up to WIDE_MAX_TABLE_WIDTH_PT for a table that would otherwise split words;
-        on a paged doc with ``pageless=False`` it is the page width minus margins. Tables sharing the same
+        A table is at most DEFAULT_MAX_TABLE_WIDTH_PT wide, or WIDE_MAX_TABLE_WIDTH_PT if it would otherwise split words, and on a
+        paged doc with ``pageless=False`` as wide as the page minus margins. One that needs less stays narrower. Tables sharing the same
         header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
         Skips writing when Pageless mode and all column widths already match. A change to a #suggest doc is refused
         (``SuggestTagRefusedError``) unless write_mode is EDIT, for a change that is PAC; so is its dry run.
         """
-        if max_width_pt is not None:
-            _validate_positive_pt("max_width_pt", max_width_pt)
-        _validate_positive_pt("min_col_pt", min_col_pt)
-
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
         revision_id = raw.get("revisionId")
@@ -1919,20 +1902,12 @@ class GoogleDocsClient:
             raw,
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
-            max_width_pt=max_width_pt,
-            min_col_pt=min_col_pt,
             pageless=pageless,
         )
         requests: list[dict[str, Any]] = []
         current_mode = ((doc_tab.get("documentStyle") or {}).get("documentFormat") or {}).get("documentMode")
         if pageless and current_mode != "PAGELESS":
-            doc_style_req: dict[str, Any] = {
-                "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}},
-                "fields": "documentFormat",
-            }
-            if plan["tab_id"]:
-                doc_style_req["tabId"] = plan["tab_id"]
-            requests.append({"updateDocumentStyle": doc_style_req})
+            requests.append(build_pageless_request(plan["tab_id"]))
         requests.extend(plan["requests"])
 
         changed = bool(requests)

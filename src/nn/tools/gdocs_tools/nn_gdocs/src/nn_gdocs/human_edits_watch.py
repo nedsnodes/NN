@@ -55,6 +55,8 @@ from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 
 # Drive can put edits that several accounts make within this time into one version, which names only the last of them.
 DRIVE_MERGES_EDITS_S = 60.0
+# After this many failed ticks in a row the watcher stops, so that a dead one never looks like a quiet doc.
+MAX_ERRORS = 10
 
 READ_ERRORS = (RuntimeError, OSError, ValueError, TypeError, httpx.HTTPError)
 
@@ -87,9 +89,7 @@ def watch_human_edits(
     interval: float = 10.0,
     quiet_seconds: float = 60.0,
     settle_seconds: float = 180.0,
-    max_errors: int = 10,
     once: bool = False,
-    include_unsettled: bool = False,
     tab_id: str | None = None,
     tab_id_only: bool = False,
     state_file: Path | None = None,
@@ -103,7 +103,7 @@ def watch_human_edits(
     Emits one JSON line per event to ``out`` and prints nothing to ``out`` when quiet.
     Logs transient and fatal error summaries (prefixed with ``nn-gdocs: ``) to ``err``.
     Returns ``0`` when ``once=True`` after emitting events, or ``1`` with one JSON error
-    line on stdout when the first read fails or ``max_errors`` consecutive ticks fail.
+    line on stdout when the first read fails or ``MAX_ERRORS`` consecutive ticks fail.
     """
     if interval <= 0:
         raise ValueError("interval must be > 0.")
@@ -111,8 +111,6 @@ def watch_human_edits(
         raise ValueError("quiet_seconds must be >= 0.")
     if settle_seconds < 0:
         raise ValueError("settle_seconds must be >= 0.")
-    if max_errors < 1:
-        raise ValueError("max_errors must be >= 1.")
 
     def _emit(event: dict[str, Any]) -> None:
         print(json.dumps(event, ensure_ascii=False), file=out, flush=True)
@@ -377,12 +375,12 @@ def watch_human_edits(
         nonlocal consecutive_errors
         consecutive_errors += 1
         err_text = _one_line(exc)
-        if consecutive_errors >= max_errors:
+        if consecutive_errors >= MAX_ERRORS:
             msg = f"{consecutive_errors} ticks in a row failed ({phase}); stopping. Last error: {err_text}"
             _log_err(f"human-edits-watch {msg}")
             _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
             return 1
-        _log_err(f"human-edits-watch transient error ({consecutive_errors}/{max_errors}, {phase}): {err_text}")
+        _log_err(f"human-edits-watch transient error ({consecutive_errors}/{MAX_ERRORS}, {phase}): {err_text}")
         return None
 
     while True:
@@ -658,27 +656,9 @@ def watch_human_edits(
                     to_settle.append((p, "later_answer"))
                 elif doc_quiet_for_settle:
                     to_settle.append((p, "quiet_timeout"))
-                elif include_unsettled and (tick_now - p.last_changed_at) >= quiet_seconds and p.text != p.last_unsettled_emitted_text:
-                    ev: dict[str, Any] = {
-                        "kind": "answer",
-                        "document_id": doc_id,
-                        "item_title": p.item_title,
-                        "answer": p.text,
-                        "settled": False,
-                        "text_sha": last_read.text_sha,
-                        "timestamp_utc": _utc_now_iso(),
-                    }
-                    if p.updated:
-                        ev["updated"] = True
-                        ev["previous_answer"] = p.previous_answer
-                    if p.coalesced_with_agent_edit:
-                        ev["coalesced_with_agent_edit"] = True
-                    _emit(ev)
-                    p.last_unsettled_emitted_text = p.text
-                    emitted_this_tick = True
 
             for p, reason in to_settle:
-                ev = {
+                ev: dict[str, Any] = {
                     "kind": "answer",
                     "document_id": doc_id,
                     "item_title": p.item_title,

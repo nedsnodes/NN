@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+MIN_COLUMN_WIDTH_PT = 40
 # A word wider than this share of the maximum table width (a long path or URL) may be split across lines.
 MAX_WORD_SHARE = 1 / 3
 # What one line break inside a word costs, in lines of height.
@@ -260,14 +261,14 @@ def _whole_word_starts(whole_words: list[int], minimum: int, total: int) -> list
     return starts
 
 
-def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: float, min_col_pt: float) -> list[float]:
+def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: float) -> list[float]:
     """Return the column widths (whole points) for these rows; pass the rows of several tables to fit them alike.
 
     No word is split unless it is wider than MAX_WORD_SHARE of max_total_pt, or the columns' longest words
-    don't fit side by side. The total passes max_total_pt only if ncols * min_col_pt does.
+    don't fit side by side. The total passes max_total_pt only if ncols * MIN_COLUMN_WIDTH_PT does.
     """
     total = int(max_total_pt)
-    minimum = max(1, round(min_col_pt))
+    minimum = MIN_COLUMN_WIDTH_PT
     word_limit = int(total * MAX_WORD_SHARE)
     whole_words = []  # per column, the width that splits no word
     for ci in range(ncols):
@@ -302,20 +303,18 @@ def _count_word_breaks(rows: list[list[CellText]], widths: list[float]) -> int:
     return sum(cell.count_lines(width - _COLUMN_SLACK_PT)[1] for row in rows for cell, width in zip(row, widths, strict=False))
 
 
-def fit_column_widths_with_fewest_splits(
-    rows: list[list[CellText]], ncols: int, *, max_total_pt: float, wide_max_total_pt: float, min_col_pt: float
-) -> list[float]:
+def fit_column_widths_with_fewest_splits(rows: list[list[CellText]], ncols: int, *, max_total_pt: float, wide_max_total_pt: float) -> list[float]:
     """Fit within max_total_pt; if that splits words, use the narrowest maximum up to wide_max_total_pt that splits fewest.
 
     Only split words make a table wider, never fewer lines, so a table of plain prose stays within max_total_pt.
     A split that fit_column_widths chose to save lines, in a word wider than MAX_WORD_SHARE, counts too.
     """
-    best = fit_column_widths(rows, ncols, max_total_pt=max_total_pt, min_col_pt=min_col_pt)
+    best = fit_column_widths(rows, ncols, max_total_pt=max_total_pt)
     fewest = _count_word_breaks(rows, best)
     total = max_total_pt
     while fewest and total < wide_max_total_pt:
         total = min(total + _WIDER_TRY_STEP_PT, wide_max_total_pt)
-        widths = fit_column_widths(rows, ncols, max_total_pt=total, min_col_pt=min_col_pt)
+        widths = fit_column_widths(rows, ncols, max_total_pt=total)
         breaks = _count_word_breaks(rows, widths)
         if breaks < fewest:
             best, fewest = widths, breaks

@@ -21,7 +21,6 @@ class PendingAnswer:
     last_changed_at: float
     updated: bool = False
     previous_answer: str | None = None
-    last_unsettled_emitted_text: str | None = None
     coalesced_with_agent_edit: bool = False
 
 

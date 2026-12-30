@@ -25,8 +25,6 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
         raise ValueError("--quiet-seconds must be a finite number of seconds >= 0.")
     if not math.isfinite(args.settle_seconds) or args.settle_seconds < 0:
         raise ValueError("--settle-seconds must be a finite number of seconds >= 0.")
-    if args.max_errors < 1:
-        raise ValueError("--max-errors must be 1 or more.")
     if args.tab is not None and not args.tab.strip():
         raise ValueError("--tab must not be empty.")
     if args.no_state_file and args.state_file is not None:
@@ -90,9 +88,7 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
             interval=args.interval,
             quiet_seconds=args.quiet_seconds,
             settle_seconds=args.settle_seconds,
-            max_errors=args.max_errors,
             once=args.once,
-            include_unsettled=args.include_unsettled,
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
             state_file=effective_state_file,

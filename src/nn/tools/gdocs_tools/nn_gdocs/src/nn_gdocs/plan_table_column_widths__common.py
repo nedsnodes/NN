@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import sys
 from typing import Any
 
@@ -53,13 +52,7 @@ def _resolve_paged_width_pt(doc_tab: dict[str, Any]) -> float:
     return round(usable, 1) if usable >= 150.0 else DEFAULT_MAX_TABLE_WIDTH_PT
 
 
-DEFAULT_MIN_COL_PT = 40.0
 _WIDTH_TOLERANCE_PT = 0.15
-
-
-def _validate_positive_pt(name: str, value: float) -> None:
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be a finite positive number of points, got {value!r}.")
 
 
 def plan_table_column_widths(
@@ -67,29 +60,21 @@ def plan_table_column_widths(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    max_width_pt: float | None = None,
-    min_col_pt: float = DEFAULT_MIN_COL_PT,
     pageless: bool = True,
 ) -> dict[str, Any]:
     """Plan, for every top-level table in a tab, the column widths that need the fewest lines (table_column_widths_fit).
 
-    No table is wider than ``max_width_pt``. Without it, a Pageless table gets at most DEFAULT_MAX_TABLE_WIDTH_PT,
+    A Pageless table gets at most DEFAULT_MAX_TABLE_WIDTH_PT,
     or up to WIDE_MAX_TABLE_WIDTH_PT if it would otherwise split words, and a paged one the page width minus margins.
     Tables sharing the same column count and normalized header row receive identical widths computed across all
     rows in the group. Empty columns, jagged rows, and
     nested tables produce ``warnings`` (nested tables are skipped; nothing is deleted).
     Unchanged column widths (within 0.15 PT) are omitted from ``requests``.
     """
-    if max_width_pt is not None:
-        _validate_positive_pt("max_width_pt", max_width_pt)
-    _validate_positive_pt("min_col_pt", min_col_pt)
-
     doc_tab, resolved_tab = select_tab(raw_doc, tab_id=tab_id, id_only=tab_id_only)
     current_mode = ((doc_tab.get("documentStyle") or {}).get("documentFormat") or {}).get("documentMode")
     effective_pageless = pageless or current_mode == "PAGELESS"
-    if max_width_pt is not None:
-        effective_max_pt = wide_max_pt = max_width_pt
-    elif effective_pageless:
+    if effective_pageless:
         effective_max_pt, wide_max_pt = DEFAULT_MAX_TABLE_WIDTH_PT, WIDE_MAX_TABLE_WIDTH_PT
     else:
         effective_max_pt = wide_max_pt = _resolve_paged_width_pt(doc_tab)
@@ -156,7 +141,7 @@ def plan_table_column_widths(
         )
 
     def fit(cell_rows: list[list[CellText]], ncols: int) -> list[float]:
-        return fit_column_widths_with_fewest_splits(cell_rows, ncols, max_total_pt=effective_max_pt, wide_max_total_pt=wide_max_pt, min_col_pt=min_col_pt)
+        return fit_column_widths_with_fewest_splits(cell_rows, ncols, max_total_pt=effective_max_pt, wide_max_total_pt=wide_max_pt)
 
     group_widths = {key: fit(cell_rows, key[0]) for key, cell_rows in groups.items()}
 
@@ -211,38 +196,10 @@ def plan_table_column_widths(
     }
 
 
-def build_pageless_and_table_width_requests(
-    raw_doc: dict[str, Any] | None = None,
-    *,
-    tab_id: str | None = None,
-    tab_id_only: bool = False,
-    max_width_pt: float | None = None,
-    min_col_pt: float = DEFAULT_MIN_COL_PT,
-) -> dict[str, Any]:
-    """Build a batchUpdate payload enabling Pageless mode and best-fit table columns."""
-    doc_style_req: dict[str, Any] = {
-        "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}},
-        "fields": "documentFormat",
-    }
-    if tab_id:
-        doc_style_req["tabId"] = tab_id
-    requests: list[dict[str, Any]] = [{"updateDocumentStyle": doc_style_req}]
-
-    if raw_doc is None:
-        return {"requests": requests}
-
-    plan = plan_table_column_widths(
-        raw_doc,
-        tab_id=tab_id,
-        tab_id_only=tab_id_only,
-        max_width_pt=max_width_pt,
-        min_col_pt=min_col_pt,
-        pageless=True,
-    )
-    if plan["tab_id"]:
-        doc_style_req["tabId"] = plan["tab_id"]
-    requests.extend(plan["requests"])
-    return {"requests": requests}
+def build_pageless_request(tab_id: str | None) -> dict[str, Any]:
+    """Make a tab Pageless; without a tab ID, the doc's first tab."""
+    style = {"documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}}, "fields": "documentFormat"}
+    return {"updateDocumentStyle": {**style, "tabId": tab_id} if tab_id else style}
 
 
 if __name__ == "__main__":
