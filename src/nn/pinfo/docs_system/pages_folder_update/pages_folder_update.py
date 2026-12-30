@@ -112,8 +112,8 @@ def load_update_state(path: Path) -> UpdateState:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         pages = {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}
-        user_typing = {doc_id: UserTyping(**typing) for doc_id, typing in saved["user_typing"].items()}
-        agents_versions = {doc_id: AgentsVersion(**version) for doc_id, version in saved["agents_versions"].items()}
+        user_typing = {doc_id: UserTyping(**typing) for doc_id, typing in saved.get("user_typing", {}).items()}
+        agents_versions = {doc_id: AgentsVersion(**version) for doc_id, version in saved.get("agents_versions", {}).items()}
         return UpdateState(**{**saved, "pages": pages, "user_typing": user_typing, "agents_versions": agents_versions})
     except FileNotFoundError:
         return UpdateState()
