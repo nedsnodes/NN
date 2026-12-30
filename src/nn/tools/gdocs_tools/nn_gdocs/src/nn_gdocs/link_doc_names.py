@@ -38,12 +38,14 @@ def _links_in_paragraph(
     element: dict[str, Any], names: DocNameLinker, *, fence: str | None, code_blocks: list[tuple[int, int]], tab_id: str | None
 ) -> list[tuple[dict[str, Any], dict[str, str]]]:
     text, starts, ends, containers, *_ = build_char_index_map([element], skip_suggested_deletions=False)
-    chars = [n for n, ch in enumerate(text) for _ in range(utf16_len(ch))]  # the number of the character that each UTF-16 unit is part of
-    stay = [
-        *code_blocks,
-        *((part["startIndex"], part["endIndex"]) for part in element["paragraph"].get("elements") or [] if _must_stay(part.get("textRun") or {})),
-    ]
-    kept = [InlineLinkSpan(unit, unit + 1, "") for unit, n in enumerate(chars) if any(first <= starts[n] < last for first, last in stay)]
+    chars: list[int] = []  # for each UTF-16 unit of the text, the number of the character that it is part of
+    for n, ch in enumerate(text):
+        chars.extend([n] * utf16_len(ch))
+    stays = list(code_blocks)  # the doc indexes of what is to be left alone
+    for part in element["paragraph"].get("elements") or []:
+        if _must_stay(part.get("textRun") or {}):
+            stays.append((part["startIndex"], part["endIndex"]))
+    kept = [InlineLinkSpan(unit, unit + 1, "") for unit, n in enumerate(chars) if any(first <= starts[n] < last for first, last in stays)]
     found = []
     # A soft line break also ends a line of code, and is as long as a real one.
     for link in names.at(TextAround(fence=fence))(text.replace("\x0b", "\n"), kept, ()).links:
