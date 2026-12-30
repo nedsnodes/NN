@@ -171,7 +171,7 @@ class World:
         return file | ({"drive_values": values} if has_drive_values else {})
 
     def read(self, cmd, page, options):
-        marks = options.get("--pending_suggestions", "mark") == "mark"
+        marks = options.get("--pending_suggestions") == "mark"
         if options.get("--format") == "text":
             return subprocess.CompletedProcess(cmd, 0, page.shown(marks), f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
         answer = {"output_state": "ok", "document_id": page.doc_id, "title": page.title, "tab_id": "t.0", "revision_id": f"R{page.revision}"}
