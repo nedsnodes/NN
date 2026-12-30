@@ -49,7 +49,6 @@ BETWEEN = "The description after the author had declined the first findings, but
 FAILS = "fails"  # exit 2
 NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
-ALREADY_REVIEWED = "already_reviewed"  # exit 1, because a review of the head stands
 SILENT = "silent"  # says that it approved, but GitHub has no such review
 # When an agy that was started with start does its work
 AT_ONCE = "at once"  # before start returns
@@ -195,8 +194,6 @@ class FakeLauncher:
         elif does in (FAILS, STILL_GOING):
             reason = f"{reviewer} gave no usable answer" if does == FAILS else f"A review of PR {NUMBER} by {reviewer} is still going"
             code, result = 2, result | {"output_state": "error", "reasons": [reason]}
-        elif does == ALREADY_REVIEWED:
-            code, result = 1, result | {"reasons": [f"nn-{reviewer} already reviewed {head[:7]}; push a new commit for a new review"]}
         else:
             code, result = 1, result | {"reasons": [f"The PR is {does}"]}
         if reviewer == "claude":  # its tool leaves out what is null or empty, and has no base_ref, body or dry_run
@@ -757,14 +754,26 @@ def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run
     assert not not_awaited_log.exists()
 
 
+def run_real_agy_tool_on_a_reviewed_head(tmp_path, capsys, review: dict) -> tuple[int, dict]:
+    """The exit code and the result of agy's tool when this review of the head stands already. It starts no reviewer."""
+    token_file, github = tmp_path / "github-token", FakeGitHub(login="nn-agy")
+    token_file.write_text("github_pat_made_up\n")
+    add_reviews(github, review)
+    argv = [str(NUMBER), "--reviewer", "agy", "--token-file", str(token_file)]
+    code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, review=None, build_gh=lambda _: github)
+    assert (code, result["output_state"]) == (1, "already_reviewed")
+    return code, result
+
+
 @pytest.mark.parametrize(
     ("posts_during", "agy", "words"),
-    [("claude", STILL_GOING, "was posted by a run that began earlier"), ("agy", ALREADY_REVIEWED, "already reviewed")],
-    ids=["later", "before the started agy looked"],
+    [("claude", STILL_GOING, "was posted by a run that began earlier"), ("agy", None, "already reviewed")],
+    ids=["later", "before the started agy looked"],  # agy None: what agy's real tool prints then
 )
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
-def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, not_awaited_log, verdict, code, posts_during, agy, words):
+def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, tmp_path, capsys, not_awaited_log, verdict, code, posts_during, agy, words):
     github, review = FakeGitHub(), posted("agy", verdict)
+    agy = agy or run_real_agy_tool_on_a_reviewed_head(tmp_path, capsys, review)
 
     def earlier_agy_posts(reviewer):
         if reviewer == posts_during:
