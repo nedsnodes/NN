@@ -11,6 +11,7 @@ from nn.pinfo.prose_review.least_useful_lines_cut.tests.least_useful_lines_cut_f
     CHECKER,
     CUTTER,
     NO_CUTS_FIELD,
+    NOW,
     READER_FAILS,
     cut,
     shape,
@@ -48,42 +49,41 @@ CUT_WORDS = {
 
 def test_an_ordinary_run_and_its_dry_run(world):
     """The dry run comes first and changes nothing. One of the cuts deletes two sentences that stand apart, which count as two."""
-    red, suggest = "red_walrus__runbook", "red_puffin__runbook"
+    red, puffin = "red_walrus__runbook", "red_puffin__runbook"
     blue, short = "blue_lizard__notes", "short_ferret__notes"
-    for title, more in {red: {}, suggest: {"is_suggest": True}, blue: {"owner": "blue_manager"}, short: {"sentences": 80}}.items():
+    for title, more in {red: {}, puffin: {}, blue: {"owner": "blue_manager"}, short: {"sentences": 80}}.items():
         world.add_page(title, *LINES, **more)
         world.cuts[title] = CUTS
     world.verdicts = {SAID_TWICE: {"verdict": "said", "quote": SAID}}
-    before = {title: page.shown() for title, page in world.pages.items()}
+    before = {title: page.text for title, page in world.pages.items()}
     assert 800 < len(before[short].split()) < 1000 < len(before[red].split())
     code, planned = world.command("run", "--dry_run")
     assert (code, planned["output_state"]) == (0, "planned") and world.messages == []
-    assert {title: page.shown() for title, page in world.pages.items()} == before and [page.pending for page in world.pages.values()] == [[]] * 4
+    assert {title: page.text for title, page in world.pages.items()} == before
     assert not world.passes.exists() and not world.cut_lines.exists() and all("--dry-run" in options for _, options in world.applied)
 
     code, result = world.command("run")
-    assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {red, suggest, blue}
+    assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {red, puffin, blue}
     after = {title: without(text, *((old, new) for old, (new, _) in CUT_WORDS.items())) for title, text in before.items()} | {short: before[short]}
-    assert {title: shape(page.shown()) for title, page in world.pages.items()} == {title: shape(text) for title, text in after.items()}
-    assert world.pages[suggest].text == before[suggest] and world.pages[red].pending == world.pages[blue].pending == []
+    assert {title: shape(page.text) for title, page in world.pages.items()} == {title: shape(text) for title, text in after.items()}
     pages = {page["page"]: page for page in result["pages"]}
-    assert set(pages) == {red, suggest, blue}
+    assert set(pages) == {red, puffin, blue}
     assert {page["page"]: page["cuts"] for page in planned["pages"]} == {title: page["cuts"] for title, page in pages.items()}
     for title, page in pages.items():
         assert (page["words_before"], page["words_after"], page["refused"]) == (len(before[title].split()), len(after[title].split()), 0)
         assert {" ".join(one["cut"].split()): one["now"].strip() for one in page["cuts"]} == {old: new for old, (new, _) in CUT_WORDS.items()}
         [one_pass] = [line for line in world.lines(world.passes) if line["page"] == title]
-        assert one_pass["text_after"].strip() == world.pages[title].shown().strip()
+        assert one_pass["text_after"].strip() == world.pages[title].text.strip()
         assert (one_pass["words_before"], one_pass["words_after"]) == (page["words_before"], page["words_after"])
         lines = [line for line in world.lines(world.cut_lines) if line["page"] == title]
         assert {" ".join(line["cut"].split()): (line["now"].strip(), line["reason"]) for line in lines} == CUT_WORDS and len(lines) == len(CUT_WORDS)
         assert all(line["words"] == len(line["cut"].split()) - len(line["now"].split()) for line in lines)
-        assert {line["status"] for line in lines} == {"suggested" if title == suggest else "applied"}
+        assert {line["status"] for line in lines} == {"applied"}
     messages = dict(world.messages)
     assert len(world.messages) == 2 and set(messages) == {"red_manager", "blue_manager"}
-    assert [[title for title in world.pages if title in messages[owner]] for owner in ("red_manager", "blue_manager")] == [[red, suggest], [blue]]
+    assert [[title for title in world.pages if title in messages[owner]] for owner in ("red_manager", "blue_manager")] == [[red, puffin], [blue]]
     for text in messages.values():
-        assert "cut_lines.jsonl" in text and re.search(r"(?i)\breject", text) and re.search(r"(?i)\bwrit", text)
+        assert "cut_lines.jsonl" in text and re.search(r"(?i)\bwrit", text)
 
 
 def test_a_message_that_could_not_be_sent_arrives_once_in_a_later_run(world):
@@ -91,7 +91,7 @@ def test_a_message_that_could_not_be_sent_arrives_once_in_a_later_run(world):
     world.cuts[FIRST] = [cut(GOOD)]
     world.send_fails = True
     code, result = world.command("run")
-    assert (code, result["output_state"], world.messages) == (2, "error", []) and GOOD not in page.shown()
+    assert (code, result["output_state"], world.messages) == (2, "error", []) and GOOD not in page.text
     world.send_fails = False
     code, result = world.run_later()
     [(owner, message)] = world.messages
@@ -121,10 +121,10 @@ def test_who_gets_the_message_if_the_owner_is_nn_leader_or_no_agent(world):
 )
 def test_only_the_cuts_that_nn_gdocs_made_count(world, answer, gone):
     page = world.add_page("red_walrus__runbook", *LINES, **answer)
-    before = page.shown()
+    before = page.text
     world.cuts[page.title] = [cut(SAID_TWICE, reason="elsewhere", quote=SAID), cut(GOOD), cut(HISTORY, reason="history")]
     code, result = world.command("run")
-    assert (code, result["output_state"]) == ((0, "cut") if gone else (2, "error")) and shape(page.shown()) == shape(without(before, *gone))
+    assert (code, result["output_state"]) == ((0, "cut") if gone else (2, "error")) and shape(page.text) == shape(without(before, *gone))
     assert sorted(world.cut_words(page.title)) == sorted(gone) and len(world.lines(world.passes)) == len(world.messages) == bool(gone)
     assert [(shown["page"], shown["refused"]) for shown in result["pages"]] == ([(page.title, 3 - len(gone))] if gone else [])
 
@@ -235,7 +235,7 @@ def test_which_cuts_are_refused(world, wanted, verdict, goes):
     in the answer is the lower one on the page.
     The second reader calls every cut needless that has no other verdict here."""
     page = world.add_page("red_walrus__runbook", *SPECIAL, comments=[UNDER_COMMENT], googles_code=[GOOGLES_CODE])
-    before = page.shown()
+    before = page.text
     *others, wanted = wanted if isinstance(wanted, list) else [wanted]
     world.cuts[page.title] = [cut(GOOD), *others, wanted]
     if verdict != {}:
@@ -244,16 +244,16 @@ def test_which_cuts_are_refused(world, wanted, verdict, goes):
     [shown] = result["pages"]
     assert world.not_offered == [] and (code, result["output_state"], shown["refused"]) == (0, "cut", 0 if goes else 1)
     gone = {GOOD: ""} | {" ".join(one["old"]): one["joined"] or "" for one in [*others, *([wanted] if goes else [])]}
-    assert shape(page.shown()) == shape(without(before, *gone.items())) and sorted(world.cut_words(page.title)) == sorted(gone)
+    assert shape(page.text) == shape(without(before, *gone.items())) and sorted(world.cut_words(page.title)) == sorted(gone)
 
 
 def test_of_two_copies_of_a_sentence_only_the_one_that_was_cut_goes(world):
     twice = "Sweep the yard every single morning."
     page = world.add_page(FIRST, f"Open the shed. {twice} Close it.", f"Take the rake. {twice} Put it back.")
-    before = page.shown()
+    before = page.text
     world.cuts[FIRST] = [cut(twice, reason="elsewhere", quote=twice, copy=2)]
     assert world.command("run")[1]["output_state"] == "cut"
-    assert shape(page.shown()) == shape(without(before, (f"rake. {twice} Put", "rake. Put"))) and world.cut_words(FIRST) == [twice]
+    assert shape(page.text) == shape(without(before, (f"rake. {twice} Put", "rake. Put"))) and world.cut_words(FIRST) == [twice]
 
 
 # When a reader fails, nothing changes
@@ -279,16 +279,16 @@ def test_a_page_whose_reader_fails_stays_as_it_was_and_is_cut_in_a_later_run(wor
         world.failures = {(FIRST, kind): failure}
     else:
         world.while_checking = {FIRST: lambda: first.change(world.now, first.text + OTHER_CHANGE)}
-    before = first.shown() + ("" if failure else OTHER_CHANGE)
+    before = first.text + ("" if failure else OTHER_CHANGE)
     code, result = world.command("run")
-    assert (code, result["output_state"]) == (0, "cut") and first.shown() == before and GOOD not in second.shown()
+    assert (code, result["output_state"]) == (0, "cut") and first.text == before and GOOD not in second.text
     assert [page["page"] for page in result["pages"]] == [SECOND] and FIRST in " ".join(result["warnings"])
     assert [line["page"] for file in (world.passes, world.cut_lines) for line in world.lines(file)] == [SECOND, SECOND]
     [(_, message)] = world.messages
     assert SECOND in message and FIRST not in message
     world.failures, world.while_checking = {}, {}
     code, result = world.run_later(hours=21 if failure else 2)
-    assert (code, result["output_state"]) == (0, "cut") and shape(first.shown()) == shape(without(before, GOOD))
+    assert (code, result["output_state"]) == (0, "cut") and shape(first.text) == shape(without(before, GOOD))
     assert [page["page"] for page in result["pages"]] == [FIRST]
 
 
@@ -297,13 +297,13 @@ def test_a_run_in_which_no_page_can_be_cut_changes_nothing(world, readers_fail):
     """It is an error only if something failed."""
     pages = [world.add_page(title, *LINES) for title in (FIRST, SECOND)]
     world.cuts = {FIRST: [cut(GOOD)], SECOND: [cut(GOOD)]}
-    before = [page.shown() + ("" if readers_fail else OTHER_CHANGE) for page in pages]
+    before = [page.text + ("" if readers_fail else OTHER_CHANGE) for page in pages]
     if readers_fail:
         world.failures = {(FIRST, CUTTER): READER_FAILS, (SECOND, CHECKER): READER_FAILS}
     else:
         world.while_checking = {page.title: partial(page.change, world.now, page.text + OTHER_CHANGE) for page in pages}
     code, result = world.command("run")
-    assert (code, result["output_state"]) == ((2, "error") if readers_fail else (0, "nothing_cut")) and [page.shown() for page in pages] == before
+    assert (code, result["output_state"]) == ((2, "error") if readers_fail else (0, "nothing_cut")) and [page.text for page in pages] == before
     assert world.lines(world.passes) == world.lines(world.cut_lines) == world.messages == []
 
 
@@ -316,17 +316,17 @@ def write_first_pass_by_hand(world, page, before, *cuts):
     """What the scripts of the first pass wrote, before the tool was there."""
     at = "2026-12-30T10:03:03-08:00"
     lines = [{"at": at, "page": page.title, "cut": old, "now": "", "stood_after": "before it.", "words": len(old.split()), "status": "applied"} for old in cuts]
-    one_pass = {"at": at, "page": page.title, "doc_id": page.doc_id, "words_before": len(before.split()), "words_after": len(page.shown().split())}
+    one_pass = {"at": at, "page": page.title, "doc_id": page.doc_id, "words_before": len(before.split()), "words_after": len(page.text.split())}
     world.cut_lines.write_text("".join(f"{json.dumps(line)}\n" for line in lines), encoding="utf-8")
-    world.passes.write_text(f"{json.dumps(one_pass | {'text_after': page.shown()})}\n", encoding="utf-8")
+    world.passes.write_text(f"{json.dumps(one_pass | {'text_after': page.text})}\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("way", ["written into the page again", "its suggestion rejected", "after the first pass by hand"])
+@pytest.mark.parametrize("way", ["written into the page again", "after the first pass by hand"])
 def test_a_line_that_its_owner_put_back_stays(world, way):
-    """One of the two cuts holds two neighbors. The owner puts only the second of them back, or rejects the suggestion, which brings back both."""
+    """One of the two cuts holds two neighbors. The owner puts only the second of them back."""
     both, back = " ".join(GATE), GATE[1]
-    page = world.add_page(FIRST, *LINES, is_suggest=way == "its suggestion rejected")
-    before = page.shown()
+    page = world.add_page(FIRST, *LINES)
+    before = page.text
     if way == "after the first pass by hand":
         page.text = without(before, both, HISTORY)
         write_first_pass_by_hand(world, page, before, both, HISTORY)
@@ -335,21 +335,18 @@ def test_a_line_that_its_owner_put_back_stays(world, way):
         assert world.command("run")[0] == 0 and sorted(world.cut_words(FIRST)) == sorted([both, HISTORY])
     earlier = {file: file.read_bytes() for file in (world.passes, world.cut_lines)}
     world.now += timedelta(hours=1)
-    if page.is_suggest:
-        page.reject(world.now, back)
-    else:
-        page.change(world.now, page.text.replace("The fence is high.", f"The fence is high. {back}"))
+    page.change(world.now, page.text.replace("The fence is high.", f"The fence is high. {back}"))
     world.add_words(FIRST, 120, NEW_TEN)
-    put_back = page.shown()
-    assert back in put_back and (GATE[0] in put_back) == page.is_suggest and HISTORY not in put_back
+    put_back = page.text
+    assert back in put_back and GATE[0] not in put_back and HISTORY not in put_back
     world.cuts[FIRST] = [cut(back), cut(NEW_TEN)]
     code, result = world.run_later()
-    assert (code, result["output_state"]) == (0, "cut") and shape(page.shown()) == shape(without(put_back, NEW_TEN))
+    assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(put_back, NEW_TEN))
     assert world.cut_words(FIRST)[2:] == [NEW_TEN]
     assert all(file.read_bytes().startswith(content) and content for file, content in earlier.items())
     code, report = world.command("report")
     [shown] = report["pages"]
-    assert code == 0 and (shown["page"], shown["words_before"], shown["words_now"]) == (FIRST, len(before.split()), len(page.shown().split()))
+    assert code == 0 and (shown["page"], shown["words_before"], shown["words_now"]) == (FIRST, len(before.split()), len(page.text.split()))
     assert [" ".join(words.split()) for words in shown["put_back"]] == [both]
 
 
@@ -359,7 +356,7 @@ def test_a_line_that_its_owner_put_back_stays(world, way):
 @pytest.mark.parametrize(("words", "by_hand"), [(120, False), (120, True), (80, False)], ids=["120 new words", "after a pass by hand", "80 new words"])
 def test_a_later_pass_cuts_only_new_units(world, words, by_hand):
     page = world.add_page(FIRST, *LINES)
-    before = page.shown()
+    before = page.text
     if by_hand:
         page.text = without(before, GOOD)
         write_first_pass_by_hand(world, page, before, GOOD)
@@ -367,13 +364,13 @@ def test_a_later_pass_cuts_only_new_units(world, words, by_hand):
         world.cuts[FIRST] = [cut(GOOD)]
         assert world.command("run")[1]["output_state"] == "cut"
     world.add_words(FIRST, words, NEW_TEN)
-    before = page.shown()
+    before = page.text
     world.cuts[FIRST] = [cut(HISTORY, reason="history"), cut(NEW_TEN)]
     code, result = world.run_later()
     if words < 100:
-        assert (code, result["output_state"], world.starts) == (0, "nothing_cut", []) and page.shown() == before
+        assert (code, result["output_state"], world.starts) == (0, "nothing_cut", []) and page.text == before
     else:
-        assert (code, result["output_state"]) == (0, "cut") and shape(page.shown()) == shape(without(before, NEW_TEN))
+        assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(before, NEW_TEN))
         assert world.cut_words(FIRST)[1:] == [NEW_TEN]
 
 
@@ -388,6 +385,8 @@ LEFT_ALONE = {
     "walrus_without_header": {"has_header": False},
     "old_walrus__runbook": {"tag": "#archived"},
     "commented_walrus__runbook": {"comments": ["Feed the herd at noon"]},  # the words were changed after somebody commented on them
+    "edited_walrus__runbook": {"user_changed_at": NOW - timedelta(weeks=3)},
+    "suggest_walrus__runbook": {"tag": "#live · #suggest"},
 }
 
 
@@ -395,9 +394,27 @@ LEFT_ALONE = {
 def test_a_page_that_is_left_out_is_refused_also_when_it_is_named(world, title):
     page = world.add_page(title, *LINES, **LEFT_ALONE[title])
     keep_cases(world.home, "kept_walrus__runbook")
-    world.cuts[title], before = [cut(GOOD)], page.shown()
+    world.cuts[title], before = [cut(GOOD)], page.text
     code, result = world.command("run", "--page", title)
-    assert (code, result["output_state"], world.starts) == (1, "refused", []) and page.shown() == before
+    assert (code, result["output_state"], world.starts) == (1, "refused", []) and page.text == before
+
+
+@pytest.mark.parametrize(
+    ("more", "file_is_broken"),
+    [
+        pytest.param({"history_is_refused": True}, False, id="Drive doesn't say who changed the page"),
+        pytest.param({"check_fails": True}, False, id="check_cold_read fails"),
+        pytest.param({}, True, id="the file of the pages that the user edited is broken"),
+    ],
+)
+def test_a_page_that_the_user_may_have_edited_is_an_error_when_it_is_named(world, more, file_is_broken):
+    page, file = world.add_page(FIRST, *LINES, **more), world.folder / "user_edited_docs.json"
+    if file_is_broken:
+        file.write_text("{", encoding="utf-8")
+    world.cuts[FIRST], before = [cut(GOOD)], page.text
+    code, result = world.command("run", "--page", FIRST)
+    assert (code, result["output_state"], world.starts) == (2, "error", []) and page.text == before
+    assert not file_is_broken or file.read_text(encoding="utf-8") == "{"
 
 
 def test_a_run_leaves_the_pages_that_are_left_out_and_those_that_somebody_is_changing_alone(world):
@@ -408,7 +425,44 @@ def test_a_run_leaves_the_pages_that_are_left_out_and_those_that_somebody_is_cha
     world.add_page("timeless_walrus__runbook", *LINES, gives_time=False)
     ordinary = world.add_page("quiet_walrus__runbook", *LINES)
     world.cuts = {title: [cut(GOOD)] for title in world.pages}
-    before = {title: page.shown() for title, page in world.pages.items()}
+    before = {title: page.text for title, page in world.pages.items()}
     code, result = world.command("run")
     assert (code, result["output_state"]) == (0, "cut") and [page["page"] for page in result["pages"]] == [ordinary.title]
-    assert {title for title, page in world.pages.items() if page.shown() != before[title]} == {ordinary.title} == {title for title, _ in world.starts}
+    assert {title for title, page in world.pages.items() if page.text != before[title]} == {ordinary.title} == {title for title, _ in world.starts}
+
+
+def test_a_page_that_the_user_edited_is_not_cut_although_only_one_of_two_runs_sees_it(world):
+    """Each of the pages is cut in one of the runs if nobody notes the edit. The quiet page is cut in the first run and the busy one in the second."""
+    read = world.add_page("read_walrus__runbook", *LINES)
+    world.cuts[read.title] = [cut(HISTORY, reason="history")]
+    assert world.command("run", "--page", read.title)[1]["output_state"] == "cut"
+    world.now += timedelta(hours=2)
+    world.add_words(read.title, 20)
+    world.now += timedelta(hours=2)
+    edit = {"user_changed_at": NOW - timedelta(weeks=3)}
+    read.user_changed_at = edit["user_changed_at"]
+    long = world.add_page("long_walrus__runbook", *LINES, **edit)
+    short = world.add_page("short_walrus__runbook", *LINES, sentences=80, **edit)
+    edited_later = world.add_page("later_walrus__runbook", *LINES, sentences=80)
+    refused = world.add_page("refused_walrus__runbook", *LINES, history_is_refused=True)
+    failing = world.add_page("failing_walrus__runbook", *LINES, check_fails=True)
+    quiet, busy = world.add_page("quiet_walrus__runbook", *LINES), world.add_page("busy_walrus__runbook", *LINES, minutes_ago=30)
+    assert len(short.text.split()) < 1000 and len(edited_later.text.split()) < 1000
+    world.cuts = {title: [cut(GOOD), cut(NEW_TEN)] for title in world.pages}
+
+    def cut_by(run):
+        before = {title: page.text for title, page in world.pages.items()}
+        code, result = run()
+        assert (code, result["output_state"]) == (0, "cut")
+        return {title for title, page in world.pages.items() if page.text != before[title]}
+
+    assert cut_by(lambda: world.command("run")) == {quiet.title}
+    long.user_changed_at = short.user_changed_at = read.user_changed_at = None
+    edited_later.user_changed_at = refused.user_changed_at = failing.user_changed_at = edit["user_changed_at"]
+    refused.history_is_refused = failing.check_fails = False
+    for title, words in {short.title: 300, edited_later.title: 300, read.title: 120}.items():
+        world.add_words(title, words, NEW_TEN)
+    assert cut_by(world.run_later) == {busy.title}
+    before = long.text
+    code, result = world.command("run", "--page", long.title)
+    assert (code, result["output_state"], world.starts) == (1, "refused", []) and long.text == before

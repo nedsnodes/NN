@@ -22,9 +22,9 @@ READER_FAILS = {"output_state": "error", "reasons": ["the program did not answer
 NO_CUTS_FIELD = {"output_state": "answered", "answer": {"output_state": "answered"}, "result": "It looks fine.", "cost_usd": 0.1, "wall_s": 1}
 
 
-def fillers(name, count, start=0):
+def fillers(name, count):
     """Sentences of ten words that all differ, also from page to page, and hold no fact that code looks for."""
-    return [f"The {LOOKS[n // 12]} {ANIMALS[n % 12]} of {name} naps there until noon." for n in range(start, start + count)]
+    return [f"The {LOOKS[n // 12]} {ANIMALS[n % 12]} of {name} naps there until noon." for n in range(count)]
 
 
 def paragraphs(sentences, size=8):
@@ -48,17 +48,18 @@ def without(text, *cuts):
 @dataclass
 class Page:
     title: str
-    text: str  # without the pending suggestions
+    text: str
     owner: str | None
     folder: str
     header: str | None
     changed_at: datetime
-    is_suggest: bool = False
     revision: int = 1
-    pending: list[tuple[str, str]] = field(default_factory=list)  # old and new words of each suggestion
     comments: list[str] = field(default_factory=list)  # the words that each open comment quotes: those it was made on, also if they were changed since
     googles_code: list[str] = field(default_factory=list)  # lines that are in code blocks of Google Docs
     gives_time: bool = True  # check_cold_read says when the page was last changed
+    user_changed_at: datetime | None = None
+    history_is_refused: bool = False  # Drive doesn't say who changed the page and when
+    check_fails: bool = False  # the call of check_cold_read fails
     refuses: str | None = None  # nn-gdocs refuses a change of these words
     unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
 
@@ -66,22 +67,9 @@ class Page:
     def doc_id(self):
         return f"ID-{self.title}"
 
-    def shown(self, marks=False):
-        text = self.text
-        for old, new in self.pending:
-            marked = f"[-SUGGESTED_DEL:{old}]" + (f"[+SUGGESTED_INS:{new}]" if new else "")
-            text = text.replace(old, marked if marks else new, 1)
-        return text
-
     def change(self, now, text):
         """Somebody else changes the page."""
         self.text, self.revision, self.changed_at = text, self.revision + 1, now
-
-    def reject(self, now, words):
-        """The owner rejects the suggestion that takes out these words."""
-        [suggestion] = [one for one in self.pending if words in one[0]]
-        self.pending.remove(suggestion)
-        self.revision, self.changed_at = self.revision + 1, now
 
 
 def cut(*old, new=None, reason="anyway", quote=None, copy=1):
@@ -124,16 +112,14 @@ class World:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(titles))
 
-    def add_page(
-        self, title, *lines, sentences=112, owner="red_manager", is_suggest=False, folder="herd/docs", has_header=True, minutes_ago=120, tag="#live", **more
-    ):
+    def add_page(self, title, *lines, sentences=112, owner="red_manager", folder="herd/docs", has_header=True, minutes_ago=120, tag="#live", **more):
         """A page of more than 1,000 words, unless sentences says fewer. The lines stand in its middle."""
-        header = f"Parent: [[herd__AA]] · {tag}{' · #suggest' if is_suggest else ''}\nRead to change: [[herd__HLD]]" if has_header else None
+        header = f"Parent: [[herd__AA]] · {tag}\nRead to change: [[herd__HLD]]" if has_header else None
         filler = paragraphs(fillers(title.replace("_", ""), sentences))
         half = len(filler) // 2
         body = ["## The first part", *filler[:half], "## The middle part", *lines, "## The last part", *filler[half:]]
         text = "\n".join([*([header, "", ""] if header else []), *body]) + "\n"
-        self.pages[title] = Page(title, text, owner, folder, header, self.now - timedelta(minutes=minutes_ago), is_suggest, **more)
+        self.pages[title] = Page(title, text, owner, folder, header, self.now - timedelta(minutes=minutes_ago), **more)
         return self.pages[title]
 
     def add_words(self, title, words, *sentences):
@@ -141,7 +127,8 @@ class World:
         page = self.pages[title]
         count = words - sum(len(sentence.split()) for sentence in sentences)
         assert count % 10 == 0
-        new = fillers(title.replace("_", ""), count // 10, start=130)
+        new = [sentence for sentence in fillers(title.replace("_", ""), 144) if sentence not in page.text][: count // 10]
+        assert len(new) == count // 10
         page.change(self.now, f"{page.text}{' '.join([*new[:2], *sentences, *new[2:]])}\n")
 
     def find(self, doc):
@@ -185,29 +172,30 @@ class World:
         return file | ({"drive_values": values} if has_drive_values else {})
 
     def read(self, cmd, page, options):
-        marks = options.get("--pending_suggestions") == "mark"
         if options.get("--format") == "text":
-            return subprocess.CompletedProcess(cmd, 0, page.shown(marks), f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
+            return subprocess.CompletedProcess(cmd, 0, page.text, f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
         answer = {"output_state": "ok", "document_id": page.doc_id, "title": page.title, "tab_id": "t.0", "revision_id": f"R{page.revision}"}
-        text = page.shown(marks)
-        code_blocks = [[text.index(f"{line}\n"), text.index(f"{line}\n") + len(line) + 1] for line in page.googles_code]
-        answer |= {"header_before_first_hr": page.header, "text": text, "owner": page.owner, "owner_from": "drive", "code_blocks": code_blocks}
-        answer["how_to_change"] = f"#{'suggest' if page.is_suggest else 'edit'} doc: only the user changes the #edit or #suggest tag."
-        pending = [{"type": kind, "text": text} for one in page.pending for kind, text in zip(("deletion", "insertion"), one, strict=True) if text]
+        code_blocks = [[page.text.index(f"{line}\n"), page.text.index(f"{line}\n") + len(line) + 1] for line in page.googles_code]
+        answer |= {"header_before_first_hr": page.header, "text": page.text, "owner": page.owner, "owner_from": "drive", "code_blocks": code_blocks}
+        answer["how_to_change"] = f"#{'suggest' if '#suggest' in (page.header or '') else 'edit'} doc: only the user changes the #edit or #suggest tag."
         comments = [
             {"commentId": f"doco.{number}", "anchorId": f"kix.{number}", "headPost": {"content": "Is this right?"}, "replies": [], "status": "OPEN"}
             | {"plainTextQuote": html.escape(words), "text_gone": False}
             for number, words in enumerate(page.comments)
         ]
-        return nn_gdocs_result(cmd, answer | {"suggestions": pending if marks else [], "comments": comments})
+        return nn_gdocs_result(cmd, answer | {"suggestions": [], "comments": comments})
 
     def check(self, cmd, page, options):
-        activity = {"text_changed_at": page.changed_at.isoformat() if page.gives_time else None, "user_changed_at": None, "user_commented_at": None}
-        answer = {"output_state": "changed", "doc_id": page.doc_id, "title": page.title, "revision_id": f"R{page.revision}", "reasons": []}
+        if page.check_fails:
+            return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Google doesn't answer"]}, 2)
+        times = {"text_changed_at": page.changed_at if page.gives_time else None, "user_changed_at": page.user_changed_at, "user_commented_at": None}
+        activity = {name: f"{time:%Y-%m-%dT%H:%M:%SZ}" if time and not page.history_is_refused else None for name, time in times.items()}
+        reasons = ["the doc's history couldn't be read (HttpError: 403)"] if page.history_is_refused and "--with_activity" in options else []
+        answer = {"output_state": "changed", "doc_id": page.doc_id, "title": page.title, "revision_id": f"R{page.revision}", "reasons": reasons}
         return nn_gdocs_result(cmd, answer | ({"activity": activity} if "--with_activity" in options else {}), 1)
 
     def apply(self, cmd, page, changes, options):
-        """As the real one: direct edits, but suggestions on a #suggest page, unless --mode says otherwise."""
+        """Direct edits, as the real one makes on every page without #suggest in its header, unless --mode is suggest."""
         self.applied.append((page.title, options))
         assert "--expected-revision-id" in options, "the tool must say which revision its readers saw"
         dry_run = "--dry-run" in options
@@ -215,9 +203,8 @@ class World:
         if options["--expected-revision-id"] != f"R{page.revision}":
             reasons = ["The doc is no longer at the expected revision, so nothing was written."]
             return nn_gdocs_result(cmd, answer | {"output_state": "conflict", "reasons": reasons}, 1)
-        mode = options.get("--mode", "auto")
-        suggests = mode == "suggest" or (mode == "auto" and page.is_suggest)
-        before, given, rows = page.shown(), [], []
+        assert options.get("--mode") != "suggest", "cuts go in as direct edits"
+        before, given, rows = page.text, [], []
         for index, change in enumerate(changes):
             assert change["op"] == "replace", "a cut only takes words out or puts fewer in their place"
             places, wanted = before.count(change["find"]), change.get("occurrence", 1)
@@ -228,20 +215,16 @@ class World:
                 rows.append(row | {"status": "ambiguous" if places else "not_found", "reason": f"the find text is there {places} times"})
             else:
                 given.append((change["find"], change["text"], wanted))
-                rows.append(row | {"status": "would_apply" if dry_run else "applied"} | ({"suggestion_ids": [f"suggest.{index}"]} if suggests else {}))
+                rows.append(row | {"status": "would_apply" if dry_run else "applied"})
         if given and not dry_run and page.unclear_write != "not written":
             for old, new, nth in given:
-                if suggests:
-                    assert before.count(old) == 1, "no unit of a #suggest page in these tests stands twice"
-                    page.pending.append((old, new))
-                else:
-                    page.text = with_nth_replaced(page.text, old, new, nth)
+                page.text = with_nth_replaced(page.text, old, new, nth)
             page.revision, page.changed_at = page.revision + 1, self.now
         if page.unclear_write and not dry_run:
             return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Google gave no clear answer, so the changes may have landed."]}, 2)
         state = "applied" if len(given) == len(changes) else "partly_applied" if given else "refused"
         reasons = [f"change {row['index']} (replace): {row['status']}: {row['reason']}" for row in rows if "reason" in row]
-        answer |= {"output_state": state, "changed": bool(given), "write_mode": "SUGGEST" if suggests else "EDIT", "revision_id": f"R{page.revision}"}
+        answer |= {"output_state": state, "changed": bool(given), "write_mode": "EDIT", "revision_id": f"R{page.revision}"}
         return nn_gdocs_result(cmd, answer | {"changes": rows, "reasons": reasons}, int(state != "applied"))
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
