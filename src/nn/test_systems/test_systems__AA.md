@@ -35,7 +35,7 @@ step\_malfunctioned is neither a pass nor a fault in NN's code. Usually somethin
 
 ## What a Test May Do
 
-Run any test or trial that is worth its cost, without asking the user. For it, you may read main and any doc, use the logins that are there, and make throwaway branches, worktrees, pull requests and docs. When you are done, delete your own throwaway branches, worktrees and folders, close your throwaway pull requests, and move your throwaway docs to the Drive trash, all without asking. Deleting a Drive file for good needs the user's yes. Only the user makes or changes logins, stored tokens and permissions: ask through nn-leader. A test may make one-hour GitHub tokens with github\_token\_mint. Never force-push, or change main or a doc that agents work from, for a test.
+Run any test or trial that is worth its cost, without asking the user. For it, you may read main and any doc, use the logins that are there, and make throwaway branches, worktrees, pull requests and docs. When you are done, delete your own throwaway branches, worktrees and folders, close your throwaway pull requests, and move your throwaway docs to the Drive trash, all without asking. Only the `user` makes or changes logins, stored tokens and permissions: ask through nn-leader. A test may make one-hour GitHub tokens with github\_token\_mint. Never force-push, or change main or a doc that agents work from, for a test.
 
 ## Limits
 

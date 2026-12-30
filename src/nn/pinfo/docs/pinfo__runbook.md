@@ -38,7 +38,7 @@ Whoever changes the summary or the child reads the other one too, and changes bo
 
 A small subsystem that isn't in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it, and the parent links back to it. The page of a top-level subsystem has [NN\_\_AA](../../../../NN__AA.md) as its parent, but the link back to it stands in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md). Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no parent and no link back. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. The `__AA` page of a top-level subsystem has [NN\_\_AA](../../../../NN__AA.md) as its parent, but the link back to it stands in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md). Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no parent and no link back. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ### Which Kind of Page Is for Whom
 
@@ -57,7 +57,7 @@ Except for the texts in the last row, each kind of page is read either to use a 
 | \_\_contract | change | The same agents as for the \_\_HLD |
 | \_\_test\_plan | change | Whoever decides on the subsystem's tests or writes them. [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) says who may not read it |
 | SUBSYSTEM\_risky\_cases\_\_list | change | Whoever changes the subsystem or decides on its tests. [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) says who reads it when |
-| \_\_instructions, \_\_path\_scoped\_rules, \_\_prompt, \_\_skills | neither | The agent or model that a program gives it to, and whoever changes it. Nobody else looks things up in it |
+| `__instructions`, `__messages`, `__path_scoped_rules`, `__prompt`, \_\_skills | neither | The agent or model that a program gives it to, and whoever changes it. Nobody else looks things up in it |
 
 Whoever changes a subsystem, or reviews or tests its code, reads its pages for use too: its `__AA`, and the runbooks and lists that the change touches. If the change makes something on those pages untrue, they change with it.
 
@@ -114,7 +114,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What some research found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. Delete the rest |
 | What a test found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. The rest stays in the logs |
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |
-| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first. [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says how |
+| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place, unless it may be the `user`'s own. This is `PAC`, so don't ask first. [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says how |
 
 If you still can't tell, ask pinfo\_manager.
 
