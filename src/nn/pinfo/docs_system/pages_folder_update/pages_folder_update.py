@@ -435,6 +435,8 @@ class PagesFolderUpdate:
                 page.written_version, page.written_title, page.needs_rewrite = page.changed_at, page.title, False
                 page.written_mark = max(self._marks.get(doc_id, 0), page.written_mark)  # read before the export
                 page.linked_docs = list_linked_docs(exported["markdown"])
+                if is_new_text and doc_id in state.user_active_at:
+                    self.save()  # else a stop before the round's end would lose what the user typed, because the file has it already
 
     def _note_typing(self, doc_id: str, page: Page, exported: dict[str, Any], text: str) -> None:
         """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
