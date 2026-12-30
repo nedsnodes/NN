@@ -101,7 +101,7 @@ identity\_and\_security\_manager must approve each new folder, log or kind of fi
 - A failed job reaches its owner through maintenance\_manager, and maintenance\_manager's list of the Mac's jobs stays complete.
 - Only a problem whose harm outweighs a job's cost gets a job.
 - An agent finds the Mac's files on ned-box, and leaves any new access into the Mac to the `user`, because it changes the access scope.
-- No key, token or sign-in file gets into the packs, because packs are never deleted.
+- No key, token or sign-in file gets into the compressed archives, because compressed archives are never deleted.
 
 [file\_restore\_\_runbook](./file_restore__runbook.md) is for any agent that needs something back, or as it was at a certain time. Its goals:
 

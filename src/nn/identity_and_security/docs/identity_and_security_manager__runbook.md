@@ -16,8 +16,8 @@ For identity\_and\_security\_manager, nn-leader, maintenance\_manager (which get
 
 How the `user`'s steps are done:
 
-- **Admin commands:** nn-leader prepares each command. The `user` runs it with `! COMMAND` in nn-leader's chat, or approves it step by step, and so sees every admin action.
-- **Browser pages:** a browser agent can open and fill them, in Brave on the Mac, or in Chrome when Brave can't be connected ([browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)). The `user` signs in and does two-factor checks. The agent never types a password and never reads a secret off the page. The `user` pastes a token straight into the store command. An App's private key is a downloaded file, which nn-leader moves into place without printing it.
+- **Admin commands:** nn-leader prepares each command. The `user` runs it with ! COMMAND in nn-leader's chat, or approves it step by step. Commands that this page has the `user` run in the Mac's Terminal never go through a chat.
+- **Browser pages:** a browser agent can open and fill them, in Brave on the Mac, or in Chrome when Brave can't be connected ([browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)). The `user` signs in and does two-factor checks. The agent never types a password and never reads a secret off the page. The `user` pastes a token only when the store command asks for it, never into the command line. An App's private key is a downloaded file, which nn-leader moves into place without printing it.
 
 ## When transcript\_sweep Raises a Flag
 
@@ -68,7 +68,9 @@ These are fine-grained personal access tokens (PATs), each expiring within a yea
 
 ## When a Family Account's Token Must Be Replaced
 
-This is for a token that hasn't leaked. If it has, follow "When a Key Leaks" instead. The order is: make, store, check, restart the agents, and only then delete the old token. **Never press Regenerate or delete first:** either cuts off every running agent that uses the token.
+This is for a token that hasn't leaked. If it has, follow "When a Key Leaks" instead. The order is: make, store, check, restart the agents, **delete the old token, and record the new end date. Never press Regenerate or delete first:** either cuts off every running agent that uses the token.
+
+Last, identity\_and\_security\_manager puts the new end date in the table above and in the row github-tokens-renew, whose `#blocked_by` becomes one month before the earliest date. This is also due after a leak.
 
 Before making one, verify in the nedsnodes organization's settings whether it requires nedlern's approval for fine-grained PATs on its repositories. It may. If it does, the `user` approves the new token there, as nedlern, before storing it.
 
@@ -87,10 +89,10 @@ The `user` makes the new token on GitHub. A browser agent can open the page and 
 **nn-agy:**
 
 1. The `user` stores it in the `merge gate` on ned-box, not on the Mac. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'. It asks for the token without showing it, and stores it with github\_account\_token\_store.
-2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy\_review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start.
+2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy\_review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start. For the same reason, wait until every such earlier run has ended.
 3. Only then does the `user` delete the old token on GitHub.
 
-nn-codex: the same steps as for nn-agy, with store\_codex\_token, codex\_review and nn-codex in place of store\_agy\_token, agy\_review and nn-agy. The very first time, the `user` runs store\_codex\_token with --dry-run at its end, inside the quotes, before the real store: it checks the token and stores nothing. This matters because the check hasn't been tried yet with a personal token that has only nn-codex's permissions. The new token covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read.
+nn-codex: the same steps as for nn-agy, with store\_codex\_token, codex\_review and nn-codex in place of store\_agy\_token, agy\_review and nn-agy. Before store\_codex\_token is used for the first time ever, the `user` runs it with --dry-run at its end, inside the quotes, before the real store: it checks the token and stores nothing. This matters because the check hasn't been tried yet with a personal token that has only nn-codex's permissions. The new token covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read.
 
 ## When a Key Leaks
 
@@ -98,14 +100,14 @@ Whoever finds a leak tells nn-leader and identity\_and\_security\_manager at onc
 
 Any agent on a machine can read the key files there, except the `merge gate`'s on ned-box. So a key that leaked on one machine counts as leaked on all.
 
-- An App's token stops working an hour after it was minted. Nothing has to be replaced, but identity\_and\_security\_manager then looks at what the App did in that hour, as in step 4 below.
-- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and deletes the leaked one there. nn-leader copies the new one to the machines and checks it there (step 4 of "When an Agent or Tool Needs a New App").
+- An App's token stops working an hour after it was minted. Nothing has to be replaced, but identity\_and\_security\_manager looks at what the App did in that hour, as step 4 below does for an account.
+- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and deletes the leaked one there. nn-leader copies the new one to the machines and checks it there (step 4 of "When an Agent or Tool Needs a New App"; for a key of the `merge gate`, the launcher's verb validate\_app\_keys instead). identity\_and\_security\_manager looks at what the App did since the leak, in the same way.
 - An account's token (nn-claude's, nn-agy's or nn-codex's) works until it is deleted or expires, so here the old token goes first, even though that stops whoever uses it.
 
 After a leak of an account's token:
 
-1. The `user` signs in to GitHub as that account and deletes the leaked token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens.
-2. The `user` makes a new token and stores it, all as "When a Family Account's Token Must Be Replaced" says for that account. While nn-codex has no working token, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So until the new one is stored, nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once nn-codex's new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
+1. The `user` signs in to GitHub as that account and deletes the leaked token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens. Step 2 then waits until the `user` can sign in again.
+2. The `user` makes a new token and stores it with the steps for that account in "When a Family Account's Token Must Be Replaced", leaving out those on the old token, which is already deleted. While nn-codex has no working token, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So until run\_reviews works again, nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once nn-codex's new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
 3. For nn-claude, nn-leader gets the Mac's agents restarted. Until the new token is stored, no agent that acts as nn-claude can push or comment. On ned-box, agents use the new one as soon as it is stored.
 4. identity\_and\_security\_manager looks on GitHub at what the account did since the leak, or since the token was made if nobody knows when it leaked: pushes, PR changes, comments, issues and approvals that none of our agents or tools made. It tells nn-leader what it finds, and nn-leader tells the `user`. For nn-agy and nn-codex, it checks every PR that got that account's approval since then, merged or not.
 
@@ -121,7 +123,7 @@ Every key goes to every machine that runs its tools. Key and token files have mo
 | nn-codex's token | Only in the `merge gate` on ned-box, in nn-merge-gate's `~/.config/nn-codex/github-token` |
 | nn-agy's one token | Only in the `merge gate` on ned-box, in nn-merge-gate's \~/.config/nn-agy/github-token. The Mac still has old files of it: see "What Isn't Done Yet" |
 
-- Keys move only over SSH from the Mac, piped straight into place, never printed or saved elsewhere. On the Mac: ssh nedlern@ned-box 'umask 077 && cat \> \~/.config/nedsnodes/github-apps/ROLE.pem' \< ROLE.pem. A key of the `merge gate` goes into the gate's home in the same way, as nn-merge-gate, once the `user` approves that command.
+- Keys move only over SSH from the Mac, piped straight into place, never printed or saved elsewhere. On the Mac: ssh nedlern@ned-box 'umask 077 && mkdir -p \~/.config/nedsnodes/github-apps && cat \> \~/.config/nedsnodes/github-apps/ROLE.pem' \< ROLE.pem. For a key of the `merge gate`, once the `user` approves it: ssh nedlern@ned-box 'cd / && sudo -n -H -u nn-merge-gate sh -c "umask 077 && mkdir -p \~/.config/nedsnodes/github-apps && cat \> \~/.config/nedsnodes/github-apps/ROLE.pem"' \< ROLE.pem.
 - When you clear out old token files, keep every file named here, and `mac-claude.token`, which `nn-claude.token` links to.
 - The launcher's verb for the gate's App keys is `validate_app_keys`.
 
@@ -132,8 +134,8 @@ Each named agent that works on GitHub gets its own App. An unnamed session doesn
 1. Choose the name: the prefix nn-, and for an agent its name with hyphens in place of underscores, for example nn-docs-manager for docs\_manager. GitHub allows at most 34 characters, and no two Apps on GitHub can have the same name. If the name is too long or taken, nn-leader proposes the nearest one that works. For a tool, use that. An agent's App can't have another name yet, because named\_agent\_start works the name out from the agent's. So for an agent, agent\_systems\_manager must first get a change to named\_agent\_start onto main, so that the agent's entry in nn-agents.json can give the proposed name. Too long are identity\_and\_security\_test\_manager (37 with the prefix) and prose\_review\_system\_test\_manager (35).
 2. Create it: the `user` does this, with the permissions of its role in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §4. An agent's App goes under the agent's family account, and a tool's under the nedsnodes organization. The App manifest flow in [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tokens__HLD.md) §7 needs one click per App.
 3. **Install it:** the `user` installs it on the nedsnodes organization, only on the repositories that it works on. A browser agent can walk the pages, and the `user` confirms each install.
-4. Copy the key: nn-leader copies it, with its JSON file, to the machines that run the agent or tool. On each, check it with this command, which must print the names of the repositories that the App is installed on: uv run --project \~/NN python -m nn.identity\_and\_security.github\_token\_mint ROLE -- gh api installation/repositories --jq '.repositories\[\].name'
-5. Switch the agent: on each machine where it runs, put "github\_app": true in its entry in \~/.config/nn-agents/nn-agents.json, and also the App's name if step 1 gave it another one. It uses the App from its next start. A tool is switched to `github_token_mint` by PR, with agent\_systems\_manager and tools\_manager.
+4. Copy the key: nn-leader copies it, with its JSON file, to the machines that run the agent or tool. On each, check it with this command, which must print exactly the repositories chosen in step 3: uv run --project \~/NN python -m nn.identity\_and\_security.github\_token\_mint ROLE -- gh api installation/repositories --jq '.repositories\[\].name'
+5. Switch the agent: on each machine where it runs, put "github\_app": true in its entry in \~/.config/nn-agents/nn-agents.json, and also the App's name if step 1 gave it another one, in the field that the change to named\_agent\_start added. It uses the App from its next start. A tool is switched to `github_token_mint` by PR, with agent\_systems\_manager and tools\_manager.
 
 ## When an App Is Renamed or Deleted
 
@@ -141,16 +143,29 @@ If an agent or tool that has its own App is renamed:
 
 1. The `user` renames its App on GitHub. The id and the key stay the same.
 2. On each machine, nn-leader renames the App's two files in `~/.config/nedsnodes/github-apps` to the new slug.
-3. It corrects name, slug and html\_url in the JSON.
+3. It corrects name, slug and html\_url in the JSON. A tool also needs a PR that puts the new slug into its code.
 4. On each machine, it runs the check in step 4 of "When an Agent or Tool Needs a New App".
 
-Only the `user` can delete an App. First set its agent's github\_app to false and restart the agent, or move the tool to another App by PR. After the deletion, remove the App's two files on each machine.
+Only the `user` can delete an App. First set its agent's github\_app to false and restart the agent, or move the tool to another App by PR, merged and in use on each machine. After the deletion, remove the App's two files on each machine.
 
 ## When a New Machine Is Set Up
 
 1. nn-leader copies the App keys and nn-claude's token that belong there, over SSH, as "Which Key and Token Belongs on Which Machine" says. Leave the `merge gate`'s tokens out: they belong only in the gate (step 3).
 2. If the machine is ned-box, sign gh in once as nn-claude, as [machine\_setup\_\_runbook](../../operations/setup/docs/machine_setup__runbook.md), step 4, says. On every machine, run gh auth setup-git once, and use HTTPS remotes.
 3. If ned-box itself is rebuilt, it needs its `merge gate` again: [machine\_setup\_\_runbook](../../operations/setup/docs/machine_setup__runbook.md), step 4, has the steps.
+
+## When a Project of the User Must Stay Private
+
+When to read this: the `user` says that a project must stay private, or no longer needs to. Who does it: identity\_and\_security\_manager has the others do their steps. Done when: on each machine, step 4 gives what it should, or the project's entry is out of the list.
+
+Do this on every machine on which an agent can open the project's files: ned-box, and the Mac too.
+
+1. Have the list of private projects written, \~/.config/nn-agents/private\_projects.json, in the form that identity\_and\_security\_\_contract (Drive only), section 6.1, gives: by external\_projects\_manager on ned-box, and by nn-leader on the Mac. The list alone switches on the check of pushes. If the list is there but can't be read, pushes are refused.
+2. For gh, on ned-box yourself and on the Mac through nn-leader, make the link \~/.local/bin/gh with the command at the top of src/nn/identity\_and\_security/private\_project\_check/gh\_private\_project\_check.py.
+3. Have agent\_systems\_manager write the agents' gh shims again. A shim is the small gh program that an agent with its own App gets, and it names the gh to run in full. Until it is written again, that agent's gh calls aren't checked.
+4. Test each part without publishing anything: echo '{"place": "test", "text": "NAME"}' \| python3 \~/NN/src/nn/identity\_and\_security/private\_project\_check/private\_project\_check.py, with one of the project's names as NAME, must exit 1 with output\_state found. command -v gh must print \~/.local/bin/gh in full, and each shim must name that path.
+
+When one project no longer needs the check, take only its entry out of the list. To switch the check off, delete the list on every machine. The link and the shims can stay, because without a list they run the real gh.
 
 ## What Isn't Done Yet
 

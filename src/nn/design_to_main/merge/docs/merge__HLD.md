@@ -132,7 +132,7 @@ The Target ownership column is where each concern lives after the cutover (§5).
 | Block force pushes and deletion of main | GitHub ruleset (kept) | Same ruleset |
 | Block force pushes on every branch of nedsnodes/NN | GitHub ruleset (kept) | Its own ruleset, nn-all-branches-no-force-push, with no other rule |
 | Squash merges only | GitHub repo setting (squash only); pull\_request\_merge also always squashes | A repo setting, not a ruleset rule. Today GitHub allows merge commits and rebases too |
-| Agent tokens have no Workflows access | GitHub token scope (kept) | An agent's own token can't push a change to .github/workflows/; pull\_request\_workflow\_push does it (§5). A PR can still change the combined test's list of commands, but only with both approvals (§2.5) |
+| Agent tokens have no Workflows access | GitHub token scope (kept) | An agent's own token can't push a change to .github/workflows/; pull\_request\_workflow\_push adds and updates files there (§5). To have one deleted or renamed, the agent asks nn-leader. A PR can still change the combined test's list of commands, but only with both approvals (§2.5) |
 | Run CI | GitHub Actions (kept) | Our tool reads the result and requires it; GitHub doesn't |
 | Required approving review | Our system (§2.3) | In GitHub until the cutover; GitHub counts nn-review1's approval only because the App holds Contents: write (tested on nedsnodes/nn-canary) |
 | Required status checks | Our system (§2.3) | In GitHub until the cutover |

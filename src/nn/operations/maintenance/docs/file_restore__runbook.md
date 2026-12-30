@@ -87,22 +87,24 @@ A copy from step 2 can be wrong in two ways that no tar file shows:
 
 If you find no copy, that doesn't prove that the file wasn't there.
 
+Mini-agents' requests and answers: mini\_agent\_requests has a folder for each UTC day, deleted as a whole after 90 days. No other backup holds them.
+
 ## 6. A Google Doc
 
 1. Look in Google's version history first, or, if the doc is gone, in its trash, which keeps a doc for 30 days. Only these have the comments and the formatting.
 2. Docs that are exported to Git have a copy there, as old as the last export.
 3. Most `NN` docs, also Drive-only ones, have a daily copy of their first tab as text on ned-box: `~/.local/state/user_decision_check/docs/`TITLE.md, with \_ for each / in the title. It has no comments or formatting. Suggestions that were pending stand in the text as \[+SUGGESTED\_INS:...\], \[-SUGGESTED\_DEL:...\] and the like. Handoffs, trial docs, docs in temp or archived folders, and docs with scratchpad or archive in the title are left out.
-4. For an older version of that text, look in ned-box's snapshots (sections 2 and 3), or in the packs on the Mac. There, `zstd -dc PACK | tar xOf - ./user_decision_check/docs/TITLE.md` prints the doc, where PACK is a file in `~/NN_records_from_ned-box/.local/state`. The Mac fetches these files at 03:30, so its copy is up to a day older. Start with the newest pack from before the change. A pack holds only what was new that night, so if tar finds nothing, go back one pack at a time.
+4. For an older version of that text, look in ned-box's snapshots (sections 2 and 3), or in the compressed archives on the Mac. There, `zstd -dc PACK | tar xOf - ./user_decision_check/docs/TITLE.md` prints the doc, where PACK is a file in `~/NN_records_from_ned-box/.local/state`. The Mac fetches these files at 03:30, so its copy is up to a day older. Start with the newest compressed archive from before the change. A compressed archive holds only what was new that night, so if tar finds nothing, go back one compressed archive at a time.
 
 `Before you put the text into a new doc, take out the suggestion marks, or they become part of its text: cd ~/NN && uv run python -c "import sys; from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers as r; print(r(sys.stdin.read()), end='')" < OLD_FILE > FILE gives the text as it was without the suggestions. Keep OLD_FILE and compare the two, because a doc about suggestions can hold such marks as examples, which are then gone too. Then: nn-gdocs create --title TITLE --from-md FILE`.
 
-## 7. A Session or Record From the Packs on the Mac
+## 7. A Session or Record From the Compressed Archives on the Mac
 
-Every night at 03:30, a job on the Mac saves what is new in ned-box's durable records as compressed packs in `~/NN_records_from_ned-box` on the Mac. The records are the agents' sessions, the old NedsNodes logs, and `~/.local/state`, which holds `NN`'s logs, what tools remember, and experiments. The packs don't hold the copies of section 5, agents' temporary files, sign-in files, or ned-box's copies of the Mac's files. No pack is ever deleted.
+Every night at 03:30, a job on the Mac saves what is new in ned-box's durable records as compressed archives in `~/NN_records_from_ned-box` on the Mac. The records are the agents' sessions, the old NedsNodes logs, and `~/.local/state`, which holds `NN`'s logs, what tools remember, and experiments. The compressed archives don't hold the copies of section 5, agents' temporary files, sign-in files, or ned-box's copies of the Mac's files. No compressed archive is ever deleted.
 
 Do this on the Mac. It needs zstd: `brew install zstd`.
 
-1. For a session or a state file, look in the packs of its folder, from the newest to the oldest. For a file that was overwritten, start with the newest pack from before the change: `zstd -dc PACK | tar tf - | grep NAME`. An old log is in the pack named for its top folder.
+1. For a session or a state file, look in the compressed archives of its folder, from the newest to the oldest. For a file that was overwritten, start with the newest compressed archive from before the change: `zstd -dc PACK | tar tf - | grep NAME`. An old log is in the compressed archive named for its top folder.
 2. Unpack that one file into a new, empty folder: `zstd -dc PACK | tar xf - -C NEW_FOLDER ./PATH`. For an old log, the path starts with the top folder's name, without `./`.
 
 Restoring single files this way was tested on 2026-12-26.
