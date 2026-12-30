@@ -3689,12 +3689,10 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
 
 
 @pytest.mark.parametrize("case", ["a message", "no message", "the file can't be made", "no transcript", "no note"])
-def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_none(opened, start, start_and_read_prompt, case):
+def test_the_prompt_names_the_file_with_the_last_messages_only_if_it_was_made(opened, start, start_and_read_prompt, case):
     file = opened.record.parent / LAST_MESSAGES
     with_a_message = of_time(NOON, hears("A MESSAGE", "other_manager"), writes("Done."))
     options = ["--previous_transcript", str(write_session(opened, OLD_ID, with_a_message))]
-    assert start(FIRST_PROMPT_ONLY, *options)[0] == 0
-    healthy = opened.first_prompt.read_text().splitlines()
     opened.write_state(file, "FROM AN EARLIER START")
     if case == "the file can't be made":
         file.unlink()
@@ -3725,6 +3723,4 @@ def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_n
             file.write_text("FROM AN EARLIER START")
         else:
             assert f"@{file}" not in text.splitlines() and not file.is_file()
-            told = "\n".join(line for line in text.splitlines() if line not in healthy)
             assert case != "no note" or LAST_MESSAGES not in text
-            assert case != "the file can't be made" or options[1] in told  # where the agent can search for them
