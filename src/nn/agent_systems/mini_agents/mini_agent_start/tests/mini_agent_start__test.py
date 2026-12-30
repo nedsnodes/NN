@@ -185,7 +185,7 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, kind="cold-read_2", files=files, cache_ttl=cache_ttl))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert (saved["state"], saved["output_state"]) == ("pass", "answered")
+    assert (saved["state"], saved["output_state"]) == ("pass", "answered") and "next" not in out and "next" not in saved
     assert saved["pack_sha256"] == out["pack_sha256"] and saved["cache_read_input_tokens"] == 900
     [(cmd, kwargs)] = runner.calls  # it runs nothing beside claude, so it posts nothing
     assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.") and kwargs["timeout"] == 60  # the setup's timeout_s
@@ -207,14 +207,18 @@ def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, cap
 FAILED_WITHOUT_RESULT = {"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["Out of turns", "Out of money"]}
 
 
+ADVISES_ANOTHER_RUN = re.compile(r"\b(again|once more)\b", re.IGNORECASE)
+
+
 def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output("Looks fine to me.")), capsys)
     assert (code, out["state"], out["output_state"]) == (2, "step_malfunctioned", "unparsed_answer") and out["result"] == "Looks fine to me."
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert saved["result"] == "Looks fine to me."
-    for reasons in (out["reasons"], saved["reasons"]):  # they say to look at result before the job is run again
-        assert re.search(r"\bresult\b", " ".join(reasons)) and re.search(r"\bagain\b", " ".join(reasons))
-    assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ")
+    for output in (out, saved):  # only next advises another run, because reasons and stderr may reach a reader who can't see result
+        assert re.search(r"\bresult\b", output["next"]) and re.search(r"\bonce\b", output["next"])
+        assert any(reason.strip() for reason in output["reasons"]) and not ADVISES_ANOTHER_RUN.search(" ".join(output["reasons"]))
+    assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ") and not ADVISES_ANOTHER_RUN.search(out["_stderr"])
 
 
 @pytest.mark.parametrize(
@@ -239,7 +243,7 @@ def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, caps
     [reason] = out["reasons"]
     assert needle in reason and reason.strip() and "A MERE NOTE" not in reason
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert (saved["state"], saved["output_state"]) == (state, "error")
+    assert (saved["state"], saved["output_state"]) == (state, "error") and "next" not in out and "next" not in saved
     assert out["_stderr"].startswith("mini_agent_start: ")
 
 
@@ -587,7 +591,7 @@ def test_a_run_without_a_usable_answer_is_saved_too(tmp_path: Path, run_log_home
     results = [_run_job(tmp_path, claude, brief=f"Task {number}") for number, claude in enumerate((fails, times_out, unparsed))]
     assert [result["output_state"] for result in results] == ["error", "error", "unparsed_answer"]
     assert any(reason.strip() for reason in results[2]["reasons"])
-    assert not re.search(r"\bagain\b", json.dumps(results[2])), "it advises the calling program, which has advice of its own"
+    assert "next" not in results[2] and not ADVISES_ANOTHER_RUN.search(json.dumps(results[2])), "it advises the calling program, which can't judge the reply"
     lines = _saved(run_log_home)
     for (line, folder), claude in zip(lines, (fails, times_out, unparsed), strict=True):
         assert [(_saved_text(folder, line["pack"]), _saved_text(folder, line["brief"]))] == claude.got
