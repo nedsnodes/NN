@@ -17,9 +17,11 @@ _MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[
 _LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
 # [NN\_glossary](./docs/NN_glossary.md), as an export has it. nn-gdocs links such a name by itself.
 _LINK_TO_PAGE = re.compile(r"\[([\w\\]*_[\w\\]*)\]\((?!https?://)(?:[^()\s]*/)?(\w+)\.md\)")
-_EXPORT_MARKS = re.compile(r"\*\*|`|\\(?=[\\`*_\[\]<>~|#.()+!-])")
+# A ** that isn't a pair around words, as in /swap/**, is text.
+_BOLD = re.compile(r"(?<!\S)\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\w)")
+_EXPORT_MARKS = re.compile(r"`|\\(?=[\\`*_\[\]<>~|#.()+!-])")
 _LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a heading or a list item is shown
-_NOT_PLAIN = re.compile(r"\]\(|[*`\\\n|]")
+_NOT_PLAIN = re.compile(r"\]\(|[*`\\\n|]|\[\[(?!\w*_\w*\]\])")  # nn-gdocs links only a [[NAME]] with an underscore
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,7 @@ def plan_plain_change(sentence: str, new_text: str, text: str) -> PlainChange | 
     if new_text and (old_start and old_start.group()) != (new_start and new_start.group()):  # as when an item gets another number
         return None
     old_text = find_sentence(sentence, text)[0]
-    new_text = _EXPORT_MARKS.sub("", _LINK_TO_PAGE.sub(_name_only, _without_line_start(new_text)))
+    new_text = _EXPORT_MARKS.sub("", _BOLD.sub(r"\1", _LINK_TO_PAGE.sub(_name_only, _without_line_start(new_text))))
     if any(_NOT_PLAIN.search(part) or _LINE_START.match(part) for part in (old_text, new_text)):
         return None
     if _plain(old_text)[0] == _plain(new_text)[0]:  # only a mark would change
@@ -57,6 +59,8 @@ def plan_plain_change(sentence: str, new_text: str, text: str) -> PlainChange | 
         return None
     if not new_text and is_whole_line:  # an empty list item or paragraph would stay
         return None
+    if not new_text:  # else the spaces on both sides would stay
+        old_text = next((spaced for spaced in (f" {old_text}", f"{old_text} ") if spaced in _without_line_start(line)), old_text)
     return PlainChange(old_text, new_text)
 
 
