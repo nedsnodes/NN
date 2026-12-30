@@ -1,0 +1,150 @@
+"""What both commands of session_end_page_corrections use: the settings, the log, a page, and who is on which side."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from nn.agent_systems.named_agents.named_agent_standing_text import find_agent_kind
+from nn.common.json_file__common import append_json_line
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
+from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
+from nn.common.transcript_read__common import hide_secrets
+
+TOOL_NAME = "session_end_page_corrections"
+COMMAND = "uv run --project ~/NN python -m nn.pinfo.session_end_page_corrections"
+LOG_FILE = Path(".local/state/NN_logs/pinfo/session_end_page_corrections/corrections.jsonl")  # in the home folder
+NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
+SWITCH_KEY = "session_end_page_corrections_on"
+HELD_PAGES_KEY = "session_end_page_corrections_held_pages"
+MAX_USD_KEY = "session_end_page_corrections_max_usd_a_day"
+SHARE_KEY = "session_end_page_corrections_share"
+UNKNOWN_PRICE_COUNTS_AS_USD = 1.0
+DEFAULT_OWNER, LEADER, TEST_SYSTEMS_MANAGER = "pinfo_manager", "nn-leader", "test_systems_manager"
+TEST_SIDE_KINDS = ("test_manager", "test_coder")
+
+Now = Callable[[], datetime]
+
+
+class SettingsError(ValueError):
+    """The config is missing or a setting in it can't be used; the message says which."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    is_on: bool
+    agents: frozenset[str]
+    held_pages: frozenset[str]
+    max_usd_a_day: float | None  # None if it is missing or can't be used
+    share: float | None  # of the sessions, chosen by lot; None if it can't be used
+
+
+def read_settings(home: Path) -> Settings:
+    path = nn_agents_config_path(home)
+    try:
+        config = read_nn_agents_config(path)
+    except NnAgentsConfigError as error:
+        raise SettingsError(str(error)) from error
+    if config.get(SWITCH_KEY) is not True:
+        return Settings(False, frozenset(), frozenset(), None, None)
+    held = config.get(HELD_PAGES_KEY, [])
+    if not isinstance(held, list) or not all(isinstance(title, str) for title in held):
+        raise SettingsError(f"{HELD_PAGES_KEY} in {path} isn't a list of page titles; correct it there")
+    limit = _read_number_above_0(config.get(MAX_USD_KEY))
+    share = _read_number_above_0(config.get(SHARE_KEY, 1))
+    return Settings(True, frozenset(config.get("agents") or ()), frozenset(held), limit, share if share is not None and share <= 1 else None)
+
+
+def _read_number_above_0(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and value > 0 else None
+
+
+@dataclass(frozen=True)
+class CorrectionsLog:
+    path: Path
+    now: Now
+
+    def read(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def add(self, kind: str, **fields: Any) -> None:
+        append_json_line(self.path, {"kind": kind, "at": self.now().isoformat(), **_hide_secrets_in(fields)})
+
+
+def _hide_secrets_in(value: Any) -> Any:
+    if isinstance(value, str):
+        return hide_secrets(value)
+    if isinstance(value, dict):
+        return {key: _hide_secrets_in(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_hide_secrets_in(item) for item in value]
+    return value
+
+
+@dataclass(frozen=True)
+class Page:
+    title: str
+    owner: str  # as nn-gdocs gives it, or ""
+    text: str
+    is_suggest: bool
+    revision_id: str | None  # the version that text is from
+
+
+def read_page(title: str, home: Path, run: Runner, *, needs_owner: bool = True) -> Page | None:
+    """The page with its pending suggestions taken as accepted, or None if there is none. Raises NnGdocsError if the read fails in another way."""
+    try:
+        doc = run_nn_gdocs(["read", title, "--pending_suggestions", "apply"], account="claude", nn_gdocs=home / NN_GDOCS, run=run)
+    except NnGdocsError as error:
+        if error.output is None or error.output.get("output_state") != "not_found":
+            raise
+        return None
+    if doc.get("output_state") == "not_found":
+        return None
+    if needs_owner and doc.get("drive_values_error"):  # else its owner would be taken for unknown
+        raise NnGdocsError(f"nn-gdocs doesn't know the owner of {title}: {doc['drive_values_error']}")
+    is_suggest = "#suggest" in (doc.get("header_before_first_hr") or "")
+    return Page(doc.get("title") or "", doc.get("owner") or "", doc.get("text") or "", is_suggest, doc.get("revision_id"))
+
+
+def list_pages(home: Path, run: Runner) -> dict[str, bool]:
+    """By title, each page in the NN folder: whether only those it is shared with can open it. Raises NnGdocsError if the list can't be had."""
+    listed = run_nn_gdocs(["list-folder", "--open_to_anyone"], account="claude", nn_gdocs=home / NN_GDOCS, run=run)
+    return {file["name"]: file.get("open_to_anyone") is False for file in listed["files"]}  # null: Drive doesn't say
+
+
+def has_known_owner(page: Page, agents: frozenset[str]) -> bool:
+    return page.owner in agents or page.owner == LEADER
+
+
+def find_owner(page: Page, agents: frozenset[str]) -> str:
+    return page.owner if has_known_owner(page, agents) else DEFAULT_OWNER
+
+
+def crosses_sides(agent: str, owner: str) -> bool:
+    if agent == owner:
+        return False
+    return is_test_side(agent) != is_test_side(owner) or TEST_SYSTEMS_MANAGER in (agent, owner)
+
+
+def is_test_side(agent: str) -> bool:
+    return find_agent_kind(agent) in TEST_SIDE_KINDS
+
+
+def may_read_test_plans(agent: str) -> bool:
+    return is_test_side(agent) or agent == TEST_SYSTEMS_MANAGER
+
+
+def refuse_direct_run() -> None:
+    print(f"{TOOL_NAME}: Run the package instead: {COMMAND}", file=sys.stderr)
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    refuse_direct_run()

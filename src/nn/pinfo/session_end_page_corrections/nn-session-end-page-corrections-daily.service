@@ -1,0 +1,14 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-session-end-page-corrections-daily.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-session-end-page-corrections-daily.timer
+[Unit]
+Description=NN pages: send each owner the corrections that the ended sessions brought
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# Does nothing unless session_end_page_corrections_on is true in nn-agents.json.
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.session_end_page_corrections daily
+# A message takes up to a minute, and there are about 40 owners.
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
