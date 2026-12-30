@@ -18,8 +18,11 @@ from pathlib import Path
 NOW = datetime(2026, 12, 1, 18, tzinfo=UTC)  # the moment when a test's clock says 0
 MINUTE = 60
 RECONNECT = "/remote-control"
+SENDER = "named_agents_reconnect_and_continue"
 END_OF_THE_LINE = "the user did not type it."
 NEVER = float("inf")
+FIRST_ACCOUNT, SECOND_ACCOUNT, THIRD_ACCOUNT = (f"{digit * 8}-1111-4111-8111-111111111111" for digit in "abc")
+ORGANIZATION = "dddddddd-1111-4111-8111-111111111111"
 EXIT_CODES = {"acted": 0, "would_act": 0, "nothing_to_do": 0, "error": 2}
 FIELDS = {"output_state", "dry_run", "changed", "reconnected", "continued", "waiting", "reasons", "warnings"}
 
@@ -31,6 +34,22 @@ SMALL_SCREEN = ["  An older answer.", "─" * 36, "  ⏵⏵ bypass permissions o
 REDRAWN_AFTER = 0.4  # seconds from a change of the window's size
 MENU = ["● May I run this command?", "", "  1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_WITH_THE_SIGN = [*SCREEN_ABOVE, "May I run this command?", "", "❯ 1. Yes", "  2. No", "", "  Esc to cancel"]
+MENU_BELOW_WHAT_READS_LIKE_A_PROMPT = ["● An older answer.", f"{DEFAULT_COLOR}{SIGN}", "", *MENU]
+
+# What Claude Code asks in a session from before the user signed in to another account
+QUESTION_TITLE = "This session belongs to another account"
+QUESTION_COLOR = "\x1b[38;5;153m"
+QUESTION = [
+    *SCREEN_ABOVE[:4], f"{QUESTION_COLOR}{'─' * 80}", f"  \x1b[1m{QUESTION_TITLE}\x1b[0m{DEFAULT_COLOR}", "", "  Started as    old@example.com",
+    "  Logged in as  new@example.com", "", f"  {QUESTION_COLOR}❯ Exit Claude Code{DEFAULT_COLOR}", "", "", "  enter to confirm · esc to exit",
+    f"{QUESTION_COLOR}{'─' * 60} an_agent ──{DEFAULT_COLOR}",
+]  # fmt: skip
+QUESTION_IN_A_NARROW_WINDOW = [  # 44 columns wide, so that the line above the title takes up two rows
+    "❯ The usage limit that stopped you is over.", "Go on with what", "  … +4 lines", "", f"{QUESTION_COLOR}{'─' * 44}", "─" * 18,
+    f"  \x1b[1m{QUESTION_TITLE}\x1b[0m{DEFAULT_COLOR}", "", "  Started as    old@example.com", "  Logged in as  new@example.com", "",
+    f"  {QUESTION_COLOR}❯ Exit Claude Code{DEFAULT_COLOR}", *[""] * 6, "  enter to confirm · esc to exit", f"{QUESTION_COLOR}{'─' * 33} an_agent ─{DEFAULT_COLOR}",
+]  # fmt: skip
+LINES_ABOVE = 30  # how many lines above the screen the program may read
 
 # What Claude Code writes when somebody types /remote-control
 RECONNECT_RECORD = {
@@ -55,6 +74,11 @@ def api_error(error: str = "rate_limit", **fields) -> dict:
     content = [{"type": "text", "text": "You've hit your weekly limit · resets Dec 4, 3am (America/Los_Angeles)" if error == "rate_limit" else "API Error"}]
     message = {"role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence", "usage": usage, "content": content}
     return {**answer(), "message": message, "error": error, "isApiErrorMessage": True, "apiErrorStatus": 429 if error == "rate_limit" else 500, **fields}
+
+
+def session_owner(account: str) -> dict:
+    """What Claude Code writes to say which account the session belongs to."""
+    return {"type": "session-owner", "accountUuid": account, "organizationUuid": ORGANIZATION, "via": "login"}
 
 
 def notification() -> dict:
@@ -87,12 +111,17 @@ class Terminal:
         self.prompt = ""  # the text that stands in the prompt
         self.placeholder = ""  # the grey text that Claude Code shows while the prompt is empty
         self.is_the_programs = False  # whether the program typed what stands in the prompt
+        self.above = SCREEN_ABOVE  # the lines on the screen above the prompt
+        self.below = SCREEN_BELOW
+        self.scrolled_out: list[str] = []  # the lines above the screen
         self.menu: list[str] | None = None  # the whole screen while Claude Code asks something
         self.in_mode = False
         self.is_small = False  # whether the terminal that shows the window is too small for the prompt
+        self.height: int | None = None  # how many lines the window shows, the last ones, or None if it has room for all
         self.enlarged_at: float | None = None  # when the program enlarged the window, or None if it has the size of that terminal
         self.ignored_enters = 0.0
         self.connects_after: float | None = 0.0  # seconds from the Enter of /remote-control, or None if it fails
+        self.asks_after: float | None = None  # seconds from the next Enter, which then brings up the account question
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
         self.after_first_look: Callable[[], object] | None = None  # happens a second after the program first looks at the screen
         self.typed: list[str] = []
@@ -118,17 +147,32 @@ class Terminal:
         return [self.prompt[:middle], self.prompt[middle + 1 :]] if len(self.prompt) > 80 and middle > 0 else [self.prompt]
 
     def has_room(self) -> bool:
-        return not self.is_small or (self.enlarged_at is not None and self.trial.clock >= self.enlarged_at + REDRAWN_AFTER)
+        return not (self.is_small or self.height) or (self.enlarged_at is not None and self.trial.clock >= self.enlarged_at + REDRAWN_AFTER)
 
-    def screen(self) -> str:
-        if not self.has_room():
-            return "\n".join(SMALL_SCREEN) + "\n"
+    def screen(self, lines_above: int = 0) -> str:
+        """What the window shows, with up to this many lines above it."""
+        lines = SMALL_SCREEN if self.is_small and not self.has_room() else self.lines()
+        shown = self.height if self.height and not self.has_room() else len(lines)
+        return "\n".join([*self.scrolled_out, *lines][-shown - lines_above :]) + "\n"
+
+    def lines(self) -> list[str]:
+        """What a window with room for everything shows."""
         if self.menu is not None:
-            return "\n".join(self.menu) + "\n"
+            return self.menu
         color = GREY if self.record["status"] in ("busy", "waiting") else DEFAULT_COLOR
         first, *more = self.rows()
         shown = f"{GREY}{self.placeholder}{DEFAULT_COLOR}" if self.placeholder and not self.prompt else first
-        return "\n".join([*SCREEN_ABOVE, f"{color}{SIGN}{shown}", *(f"  {row}" for row in more), *SCREEN_BELOW]) + "\n"
+        return [*self.above, f"{color}{SIGN}{shown}", *(f"  {row}" for row in more), *self.below]
+
+    def ask_which_account(self) -> None:
+        """Claude Code's question after the user signed in to another account."""
+        self.menu = QUESTION
+        self.change(status="waiting")
+
+    def answer_which_account(self) -> None:
+        """The user answers. The question stays among the lines above the screen."""
+        self.menu, self.scrolled_out, self.above = None, QUESTION, ["", "─" * 80]
+        self.change(status="idle")
 
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
@@ -163,6 +207,10 @@ class Terminal:
             return
         if not self.prompt:
             return
+        if self.asks_after is not None:
+            self.trial.after(self.asks_after, self.take_the_text_and_ask)
+            self.asks_after = None
+            return
         text, self.prompt = self.prompt, ""
         self.sent.append((self.trial.clock, text))
         if text.split()[0] == RECONNECT:
@@ -171,6 +219,11 @@ class Terminal:
                 self.trial.after(self.connects_after, self.connect)
         elif self.works_on:
             self.change(status="busy")
+
+    def take_the_text_and_ask(self) -> None:
+        self.sent.append((self.trial.clock, self.prompt))
+        self.prompt = ""
+        self.ask_which_account()
 
     def connect(self) -> None:
         self.change(bridgeSessionId=f"session_{uuid.uuid4().hex}")
@@ -184,8 +237,10 @@ class ClaudeTerminals:
 
         self.folder, self.sockets = folder, sockets
         self.paths = NamedAgentsReconnectAndContinuePaths(
-            config=folder / "nn-agents.json", sessions_folder=folder / "sessions", claude_projects_folder=folder / "projects", state_folder=folder / "state"
-        )
+            config=folder / "nn-agents.json", sessions_folder=folder / "sessions", claude_projects_folder=folder / "projects",
+            claude_json=folder / "claude.json", state_folder=folder / "state",
+        )  # fmt: skip
+        self.sign_in(FIRST_ACCOUNT)
         self.paths.sessions_folder.mkdir()
         self.paths.claude_projects_folder.mkdir()
         self.agents: list[str] = []
@@ -202,6 +257,11 @@ class ClaudeTerminals:
         self.tmux_error: Exception | None = None
         self.failing_tmux_command: str | None = None  # the only tmux command that fails, such as send-keys
         self.enlarged: list[str] = []  # the sessions whose windows the program enlarged
+        self.alerts: list[str] = []  # the texts for a manager, also those of a command that failed
+        self.alerts_about: list[str] = []  # the options --about of these alerts
+        self.kept_for_nn_leader: list[str] = []  # the same for the messages to nn-leader
+        self.alert_fails: int | Exception = 0  # the exit code, or what running the command raises
+        self.message_fails: int | Exception = 0
 
     # --- setting things up
 
@@ -215,6 +275,10 @@ class ClaudeTerminals:
             self.write_config()
         self.terminals.append(Terminal(self, name, len(self.terminals) + 1, list(records), fields))
         return self.terminals[-1]
+
+    def sign_in(self, account: str) -> None:
+        """The user signs the machine in to this account."""
+        self.paths.claude_json.write_text(json.dumps({"numStartups": 7, "oauthAccount": {"accountUuid": account, "organizationUuid": ORGANIZATION}}))
 
     def milliseconds(self, seconds: float) -> int:
         """Unix time in milliseconds, this long after the test's clock said 0."""
@@ -267,6 +331,18 @@ class ClaudeTerminals:
             if self.claude_error:
                 raise self.claude_error
             return subprocess.CompletedProcess(command, self.claude_exit_code, "" if self.claude_exit_code else "OK\n", "")
+        match command[1:]:
+            case ["-m", "nn.agent_systems.named_agents.send_named_agent_alert", "--from", sender, "--config", config, *about, "--", text] if (
+                sender == SENDER and config == str(self.paths.config) and about in ([], ["--about=agent_systems_manager"])
+            ):
+                self.alerts.append(text)
+                self.alerts_about += about
+                return self.end(command, self.alert_fails)
+            case ["-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", sender, "--to", "nn-leader", "--can_wait", text] if (
+                sender == SENDER
+            ):
+                self.kept_for_nn_leader.append(text)
+                return self.end(command, self.message_fails)
         assert program == "tmux", f"the contract lists no such command: {command}"
         if self.tmux_error:
             raise self.tmux_error
@@ -274,17 +350,23 @@ class ClaudeTerminals:
             return subprocess.CompletedProcess(command, self.tmux_exit_code or 1, "", "no server running")
         return subprocess.CompletedProcess(command, 0, self.tmux(command[1:]), "")
 
+    @staticmethod
+    def end(command: list[str], failure: int | Exception):
+        if isinstance(failure, Exception):
+            raise failure
+        return subprocess.CompletedProcess(command, failure, "", "it failed" if failure else "")
+
     def tmux(self, arguments: list[str]) -> str:
         panes = {terminal.pane: terminal for terminal in self.terminals}
         match arguments:
             case ["display-message", "-p", "-t", pane, "#{pane_in_mode}"] if pane in panes:
                 return "1\n" if panes[pane].in_mode else "0\n"
-            case ["capture-pane", "-e", "-p", "-t", pane] if pane in panes:
+            case ["capture-pane", "-e", "-p", *above, "-t", pane] if pane in panes and above in ([], ["-S", f"-{LINES_ABOVE}"]):
                 terminal = panes[pane]
                 if terminal.after_first_look:
                     self.after(1, terminal.after_first_look)
                     terminal.after_first_look = None
-                return terminal.screen()
+                return terminal.screen(LINES_ABOVE if above else 0)
             case ["resize-window", "-t", pane, "-x", "160", "-y", "50"] if pane in panes:
                 panes[pane].enlarged_at = self.clock
                 self.enlarged.append(panes[pane].name)
@@ -306,9 +388,11 @@ class ClaudeTerminals:
         if minute is not None:
             assert minute * MINUTE >= self.clock
             self.sleep(minute * MINUTE - self.clock)
+        claude_json = self.paths.claude_json.read_bytes() if self.paths.claude_json.exists() else None
         typed_before = sum(len(terminal.typed) for terminal in self.terminals)
         result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
         assert self.violations == []
+        assert claude_json == (self.paths.claude_json.read_bytes() if self.paths.claude_json.exists() else None)
         assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
         typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
         if not dry_run:

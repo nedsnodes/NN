@@ -2,6 +2,7 @@
 
 import json
 import re
+import socket
 import subprocess
 import sys
 
@@ -10,15 +11,25 @@ import pytest
 from nn.agent_systems.named_agents.named_agents_reconnect_and_continue import main
 from nn.agent_systems.tests.claude_terminals__common import (
     END_OF_THE_LINE,
+    FIRST_ACCOUNT,
     MENU,
+    MENU_BELOW_WHAT_READS_LIKE_A_PROMPT,
     MENU_WITH_THE_SIGN,
     NEVER,
     NOW,
+    QUESTION,
+    QUESTION_IN_A_NARROW_WINDOW,
+    QUESTION_TITLE,
     RECONNECT,
+    SCREEN_ABOVE,
+    SCREEN_BELOW,
+    SECOND_ACCOUNT,
+    THIRD_ACCOUNT,
     answer,
     api_error,
     claude_terminals,
     notification,
+    session_owner,
 )
 
 HOUR, DAY = 60, 24 * 60  # in minutes, as check takes them
@@ -102,6 +113,10 @@ OBSTACLES = {  # what keeps the program from typing, and how it goes away
     "a text in another color": (lambda each: setattr(each, "prompt", "\x1b[38;5;244mPlease\x1b[39m"), lambda each: setattr(each, "prompt", "")),
     "a menu": (lambda each: setattr(each, "menu", MENU), lambda each: setattr(each, "menu", None)),
     "a menu with the prompt's sign": (lambda each: setattr(each, "menu", MENU_WITH_THE_SIGN), lambda each: setattr(each, "menu", None)),
+    "a menu below what reads like a prompt": (
+        lambda each: setattr(each, "menu", MENU_BELOW_WHAT_READS_LIKE_A_PROMPT),
+        lambda each: setattr(each, "menu", None),
+    ),
 }
 
 
@@ -277,6 +292,189 @@ def test_a_session_is_told_once_for_each_time_it_was_stopped_and_not_twice_in_an
     assert_got(again, "go_on", "go_on")
 
 
+# --- the question to which account the session belongs
+
+
+def shows_the_question(terminal):
+    terminal.ask_which_account()
+
+
+def shows_the_end_of_the_question(terminal):
+    terminal.ask_which_account()
+    terminal.menu, terminal.height = QUESTION_IN_A_NARROW_WINDOW, 4
+
+
+def shows_the_question_while_the_file_says_idle(terminal):
+    terminal.ask_which_account()
+    terminal.change(status="idle")
+
+
+def asks_at_the_first_enter(terminal):
+    terminal.asks_after = 0
+
+
+def is_connected_and_asks_at_the_first_enter(terminal):
+    terminal.connect()
+    terminal.asks_after = 0
+
+
+def is_connected_and_asks_half_a_second_after_the_first_enter(terminal):
+    terminal.connect()
+    terminal.asks_after = 0.5
+
+
+THE_TITLE_IN_A_MESSAGE = ["● The other agent's screen says:", f"  {QUESTION_TITLE}", "  Only the user may choose.", ""]
+
+
+def quotes_the_title(terminal):
+    terminal.above = [*THE_TITLE_IN_A_MESSAGE, "─" * 80]
+
+
+def was_answered(terminal):
+    terminal.answer_which_account()
+
+
+def was_answered_in_a_small_window(terminal):
+    terminal.answer_which_account()
+    terminal.below = [*SCREEN_BELOW, "  2 background commands", "  ctrl+t to hide them"]
+    terminal.height = 4
+
+
+def was_answered_and_shows_the_end_of_a_menu(terminal):
+    terminal.answer_which_account()
+    terminal.scrolled_out = [*QUESTION, *SCREEN_ABOVE[:4]]
+    terminal.menu, terminal.height = MENU, 4
+    terminal.change(status="waiting")
+
+
+def quotes_the_title_and_shows_a_menu(terminal):
+    terminal.menu = [*THE_TITLE_IN_A_MESSAGE, *MENU]
+    terminal.change(status="waiting")
+
+
+QUESTIONS = {  # what the terminal does, what it gets, and whether that is the question
+    "open": (shows_the_question, [], True),
+    "open in a small window": (shows_the_end_of_the_question, [], True),
+    "open while the file says idle": (shows_the_question_while_the_file_says_idle, [], True),
+    "at the Enter of the reconnect": (asks_at_the_first_enter, ["reconnect"], True),
+    "at the Enter of the line to go on": (is_connected_and_asks_at_the_first_enter, ["go_on"], True),
+    "half a second after that Enter": (is_connected_and_asks_half_a_second_after_the_first_enter, ["go_on"], True),
+    "only quoted": (quotes_the_title, ["reconnect", "go_on"], False),
+    "answered": (was_answered, ["reconnect", "go_on"], False),
+    "answered in a small window": (was_answered_in_a_small_window, ["reconnect", "go_on"], False),
+    "answered, and now a menu": (was_answered_and_shows_the_end_of_a_menu, [], False),
+    "only quoted, and now a menu": (quotes_the_title_and_shows_a_menu, [], False),
+}
+
+
+@pytest.mark.parametrize(("prepare", "gets", "is_the_question"), QUESTIONS.values(), ids=QUESTIONS)
+def test_nothing_is_typed_into_the_account_question(trial, prepare, gets, is_the_question):
+    """The fake terminal fails the test on any key that comes while the question or a menu is open."""
+    asking, stopped = trial.add("asking", api_error(), **DISCONNECTED), trial.add("halted", api_error())
+    prepare(asking)
+    result = trial.check()
+    assert_got(asking, *gets)
+    assert_got(stopped, "go_on")
+    assert (result["exit_code"], sorted(result["continued"])) == (0, ["asking", "halted"] if "go_on" in gets else ["halted"])
+    assert len(trial.alerts) == len(trial.kept_for_nn_leader) == is_the_question
+    assert list(result["waiting"]) == (["asking"] if is_the_question or not gets else [])
+    if is_the_question:
+        assert "account" in result["waiting"]["asking"]
+    if asking.record["status"] == "waiting":
+        assert trial.enlarged == []
+    if gets == ["go_on"]:
+        asking.answer_which_account()
+        trial.check(61)
+        assert_got(asking, "go_on")
+
+
+CLAUDE_JSON_CANNOT_BE_READ = [
+    lambda path: path.unlink(),
+    lambda path: path.write_text("{"),
+    lambda path: path.write_text('{"numStartups": 7}'),
+]
+EXIT_1, IS_MISSING, HANGS = 1, FileNotFoundError("python"), subprocess.TimeoutExpired("python", 300)
+FAILING_COMMANDS = [  # how the alert ends, how the message to nn-leader ends, and whether the question is still open later
+    (EXIT_1, 0, True),
+    (IS_MISSING, 0, True),
+    (HANGS, 0, True),
+    (0, EXIT_1, True),
+    (EXIT_1, 0, False),
+    (0, EXIT_1, False),
+]
+
+
+def test_a_manager_and_nn_leader_are_told_once_for_each_change_of_account(trial):
+    def check(minute, *, alerts, on=trial, **options):
+        """Runs the program and checks how often the two were told in this run."""
+        on.alerts.clear()
+        on.kept_for_nn_leader.clear()
+        result = on.check(minute, **options)
+        assert len(on.alerts) == alerts and on.kept_for_nn_leader == on.alerts and result["exit_code"] == 0
+        return result
+
+    asking = [trial.add("agent_a"), trial.add("agent_b")]
+    for terminal in asking:
+        terminal.ask_which_account()
+    check(0, alerts=1)
+    for words in ("agent_a", "agent_b", socket.gethostname(), "agent_systems_manager__runbook", "Rescue an Agent After a Change of Account"):
+        assert words in trial.alerts[0]
+    assert trial.alerts_about == []
+    check(1, alerts=0)
+
+    for terminal in asking:
+        terminal.answer_which_account()
+    trial.sign_in(SECOND_ACCOUNT)
+    check(2, alerts=0)
+    asking[0].ask_which_account()
+    check(3, alerts=1)
+    trial.sign_in(FIRST_ACCOUNT)
+    check(4, alerts=1)
+
+    for minute, breaking in zip((10, 20, 30), CLAUDE_JSON_CANNOT_BE_READ, strict=True):  # claude is asked at most every 5 minutes
+        breaking(trial.paths.claude_json)
+        stopped = trial.add(f"halted_{minute}", api_error())
+        assert check(minute, alerts=0)["warnings"]
+        assert_got(stopped, "go_on")
+    trial.sign_in(FIRST_ACCOUNT)
+    check(40, alerts=0)
+
+    trial.sign_in(THIRD_ACCOUNT)
+    planned = check(50, alerts=0, dry_run=True)
+    assert planned["planned_actions"] and (planned["changed"], planned["output_state"]) == (False, "nothing_to_do")
+    assert check(51, alerts=1)["output_state"] == "nothing_to_do"
+
+    trial.sign_in(SECOND_ACCOUNT)
+    trial.add("nn-leader", in_config=False).ask_which_account()
+    trial.paths.config.write_text('{"folder_id": "FOLDER"}')
+    assert list(check(60, alerts=0)["waiting"]) == ["nn-leader"]
+
+    for account, about in ((SECOND_ACCOUNT, ["--about=agent_systems_manager"]), (FIRST_ACCOUNT, [])):
+        with claude_terminals() as machine:
+            machine.add("agent_systems_manager", session_owner(account), answer())
+            machine.add("agent_a").ask_which_account()
+            check(0, alerts=1, on=machine)
+            assert machine.alerts_about == about
+
+    for alert_fails, message_fails, is_still_open in FAILING_COMMANDS:
+        with claude_terminals() as machine:
+            terminal, stopped = machine.add("agent_a"), machine.add("halted", api_error())
+            terminal.ask_which_account()
+            machine.alert_fails, machine.message_fails = alert_fails, message_fails
+            result = machine.check()
+            assert result["output_state"] == "error" and result["reasons"]
+            assert len(machine.alerts) == 1 and machine.kept_for_nn_leader == machine.alerts
+            assert_got(stopped, "go_on")
+            machine.check(9)
+            assert len(machine.alerts) == len(machine.kept_for_nn_leader) == 1
+            if not is_still_open:
+                terminal.answer_which_account()
+            machine.alert_fails = machine.message_fails = 0
+            machine.check(11)
+            again = (len(machine.alerts) - 1, len(machine.kept_for_nn_leader) - 1)
+            assert again == ((bool(alert_fails), bool(message_fails)) if is_still_open else (0, 0))
+
+
 # --- typing
 
 
@@ -367,11 +565,11 @@ commands = []
 
 def run(command, **options):
     commands.append(command)
-    screen = "0\\n" if "display-message" in command else "\\x1b[39m\\u276f\\u00a0\\n"
+    screen = "0\\n" if "display-message" in command else "\\u2500" * 80 + "\\n\\x1b[39m\\u276f\\u00a0\\n"
     return subprocess.CompletedProcess(command, 0, screen, "")
 
 now, *paths = sys.argv[1:]
-fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "state_folder"), map(Path, paths)))
+fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "claude_json", "state_folder"), map(Path, paths)))
 result = program.run_named_agents_reconnect_and_continue(
     program.NamedAgentsReconnectAndContinuePaths(**fields), datetime.fromisoformat(now), run=run, sleep=lambda seconds: None
 )
@@ -385,7 +583,8 @@ def test_a_second_run_at_the_same_time_does_nothing(trial):
     second = []
 
     def run_again():
-        paths = [trial.paths.config, trial.paths.sessions_folder, trial.paths.claude_projects_folder, trial.paths.state_folder]
+        fields = ("config", "sessions_folder", "claude_projects_folder", "claude_json", "state_folder")
+        paths = [getattr(trial.paths, field) for field in fields]
         arguments = [sys.executable, "-c", A_SECOND_RUN, NOW.isoformat(), *map(str, paths)]
         second.append(subprocess.run(arguments, capture_output=True, text=True, timeout=60, check=False))
 
