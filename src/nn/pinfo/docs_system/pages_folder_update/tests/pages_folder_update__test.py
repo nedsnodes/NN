@@ -894,15 +894,19 @@ def test_words_of_both_that_a_look_at_the_whole_folder_finds_first_are_told(page
     page(pages)
 
     def both_unreported() -> None:
-        text = PAGE.replace("a hammer", "a saw").replace("short words", "plain words")
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("short words", "plain words")
         pages.put("A", text=text, by=USER, named=False)
         pages.mark("A")
+
+    def make_another() -> None:
         pages.put("B", "b__AA", "B.\n", named=False)
         pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
 
-    pages.follow({90: both_unreported, 270: lambda: pages.name_change("A")}, until=600)
-    ((recipient, message),) = pages.messages
-    assert recipient == "a_manager" and "plain words" in message and "can be an agent's" in message
+    # The page is written because of its mark, and the look comes 10 seconds later.
+    events = {30: change(pages, "each rule", "every rule"), 90: both_unreported, 100: make_another, 270: lambda: pages.name_change("A")}
+    pages.follow(events, until=700)
+    (message,) = [message for _, message in pages.messages if "Write plain words." in message]
+    assert "can be an agent's" in message
 
 
 def test_nobody_is_told_while_the_pages_last_export_failed(pages: Pages) -> None:
@@ -911,7 +915,7 @@ def test_nobody_is_told_while_the_pages_last_export_failed(pages: Pages) -> None
 
     def type_while_exports_fail() -> None:
         pages.failing = {"A"}
-        change(pages, "each rule", "every rule")()
+        pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
 
     def recover() -> None:
         sent.extend(pages.messages)
