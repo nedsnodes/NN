@@ -89,6 +89,8 @@ class Tool:
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
         self.more_glossaries = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
+        self.contract = None  # what nn-gdocs gives for walrus__contract, if the tool may read it
+        self.refused = []  # calls that the contract doesn't give
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
@@ -111,6 +113,11 @@ class Tool:
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
             return nn_gdocs_result(cmd, self.check, self.check_exit)
+        if self.contract and cmd[3:] == ["read", "walrus__contract", "--link_addresses"] and kwargs["timeout"] == 60:
+            return nn_gdocs_result(cmd, self.contract)
+        if cmd[3] != "read" or "DOC9" not in cmd[4] or cmd[5:] != ["--link_addresses"]:
+            self.refused.append(cmd)
+            return subprocess.CompletedProcess(cmd, 2, "", "not a call for this tool\n")
         return nn_gdocs_result(cmd, self.read)
 
     def run_raw(self, *argv, records=None):
@@ -192,7 +199,9 @@ class Tool:
 @pytest.fixture
 def tool(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
-    return Tool(tmp_path, capsys)
+    made = Tool(tmp_path, capsys)
+    yield made
+    assert made.refused == []
 
 
 # Arguments
@@ -807,6 +816,58 @@ def test_a_doc_whose_owner_cannot_be_read_gets_NN_glossary_and_a_warning_if_ther
     assert code == 0 and UNUSED_MEANING in brief and [name for name in (WALRUS, HERON) if name in brief] == []
     told = [tool.err, " ".join(result.get("warnings", []))]
     assert ["owner" in text and "Drive is down for walruses" in text for text in told] == [tool.expects_warnings] * 2
+
+
+CONTRACT_GIVEN = "The walrus sleeps[+SUGGESTED_INS: at night].\nIt eats[-SUGGESTED_DEL: old] fish.\nIt swims in [the pool](https://example.com/pool).\n"
+CONTRACT_SEEN = "The walrus sleeps at night.\nIt eats fish.\nIt swims in the pool."
+NO_CONTRACT = subprocess.CompletedProcess([], 2, "", "a warning\nno doc has this title\n")
+
+
+@pytest.mark.parametrize(
+    ("source", "argv", "failure", "get_it"),
+    [
+        pytest.param("doc", ["--full"], None, FULL[:2], id="a full read"),
+        pytest.param("doc", [], NO_CONTRACT, [], id="no contract"),
+        pytest.param("doc", [], subprocess.TimeoutExpired("nn-gdocs", 60), [], id="too slow"),
+        pytest.param("file", [], None, ["defect_hunt"], id="a file"),
+        pytest.param("file", ["--zero_context"], None, [], id="zero_context"),
+    ],
+)
+def test_the_defect_hunts_of_a_test_plan_get_the_contract_of_its_subsystem_too(tool, source, argv, failure, get_it):
+    """It stands between the document and the answer format, with a line that marks its end. The rest is as in a brief without the contract."""
+    tool.names_a_reader = False
+    tool.read["title"] = "walrus__test_plan"
+
+    def read(contract):
+        tool.contract, tool.expects_warnings = contract, contract in (NO_CONTRACT, failure)
+        records = {"defect_hunt": answered(finding("Kappa lambda", "kept"))}
+        code, result = tool.doc(*argv, records=records) if source == "doc" else tool.file(*argv, name="walrus__test_plan.md", records=records)
+        (change,) = tool.changes()
+        assert code == 1 and change["find"] == "Kappa lambda" and "kept" in change["text"]
+        return result, {row["reader"]: tool.beside(row["reader"], "brief").read_text(encoding="utf-8") for row in result["readers"]}
+
+    result, briefs = read(failure or {"text": CONTRACT_GIVEN, "title": "walrus__contract", "document_id": "DOC7", "suggestions": pending(CONTRACT_GIVEN)})
+    assert sorted(briefs) == (FULL if "--full" in argv else ["defect_hunt"])
+    behind = {reader: brief.partition(TEXT.strip())[2] for reader, brief in briefs.items() if reader != "sentence_restater"}
+    assert all(behind.values())
+    for reader, brief in briefs.items():
+        if reader in get_it:
+            assert brief.count(CONTRACT_SEEN) == behind[reader].count(CONTRACT_SEEN) == 1 and "example.com/pool" not in brief
+        else:
+            assert not [line for line in CONTRACT_SEEN.splitlines() if line in brief]
+    if failure:
+        (warning,) = result["warnings"]
+        causes = ["walrus__contract", *(["no doc has this title"] if failure is NO_CONTRACT else [])]
+        assert all(cause in warning for cause in causes) and any(all(cause in line for cause in causes) for line in tool.err.splitlines())
+    if get_it:
+        alone = read(NO_CONTRACT)[1]["defect_hunt"].partition(TEXT.strip())[2].splitlines()
+        for reader in get_it:
+            before, _, after = behind[reader].partition(CONTRACT_SEEN)
+            after = after.splitlines()
+            shared = len(os.path.commonprefix([alone[::-1], after[::-1]]))
+            document_end, answer_format = alone[: len(alone) - shared], alone[len(alone) - shared :]
+            assert '"findings"' in "\n".join(answer_format) and "".join(after[: len(after) - shared]).strip()
+            assert before.splitlines()[: len(document_end)] == document_end
 
 
 @pytest.mark.parametrize("reader", ["sentence_restater", "defect_hunt"])
