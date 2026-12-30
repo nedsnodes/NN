@@ -63,7 +63,8 @@ def run_nn_gdocs(
         done = run(command, capture_output=True, text=True, timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired as error:
         raise NnGdocsError(
-            f"nn-gdocs {shown} ran past {timeout_s:g} seconds and was stopped. Google's quota may have run out: nn-gdocs then waits up to 51 seconds for each request"
+            f"nn-gdocs {shown} ran past {timeout_s:g} seconds and was stopped. Google's quota may have run out: nn-gdocs then waits up to 51 seconds for each request. "
+            "Wait a few minutes before you try again. If the call was changing a doc, read the doc first: a part of the change may be in it already"
         ) from error
     except OSError as error:
         raise NnGdocsError(f"can't run {command[0]}: {type(error).__name__}: {error}") from error

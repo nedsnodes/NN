@@ -125,6 +125,7 @@ def _open(address: str, numbers: FindNumbers, own_number: FindOwnNumber, connect
 def _read_content(response: http.client.HTTPResponse, address: str) -> bytes:
     too_long = PageRefused(f"{address} is longer than {MAX_BYTES // 1_000_000} MB, the most that this command reads.")
     content = bytearray()
+    announced = response.length  # in bytes, or None; read1 gives no error when the connection closes before that
     ends_at = time.monotonic() + WHOLE_PAGE_S
     try:
         while piece := response.read1(65536):
@@ -133,11 +134,16 @@ def _read_content(response: http.client.HTTPResponse, address: str) -> bytes:
                 raise too_long
             if time.monotonic() > ends_at:
                 raise PageUnreachable(f"{address} hadn't arrived whole after {WHOLE_PAGE_S:.0f} seconds.")
+        if announced is not None and len(content) < announced:
+            raise PageUnreachable(f"{address} stopped before its end: {len(content)} of {announced} bytes came.")
         if response.headers.get("Content-Encoding", "").lower() in ("gzip", "x-gzip"):
             unpacker = zlib.decompressobj(zlib.MAX_WBITS | 16)
-            content = bytearray(unpacker.decompress(bytes(content), MAX_BYTES))
+            packed = bytes(content)
+            content = bytearray(unpacker.decompress(packed, MAX_BYTES))
             if unpacker.unconsumed_tail:
                 raise too_long
+            if packed and not unpacker.eof:
+                raise PageUnreachable(f"{address} stopped before its end: its compressed text is cut off.")
     except (OSError, http.client.HTTPException, zlib.error) as error:
         raise PageUnreachable(f"{address} stopped before its end: {type(error).__name__}: {error}.") from None
     return bytes(content)
