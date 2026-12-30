@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from nn.agent_systems.named_agents.waiting_messages__common import INTRODUCTION
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     COMPARE,
     LIST,
@@ -127,6 +128,16 @@ def test_what_a_failed_command_or_a_hook_said_counts(world, transcripts):
     ):
         transcripts.write({"type": "attachment", "attachment": {"toolUseID": "call", **attachment}})
     assert count(world, pieces) == [1, 1, 1, 1]
+
+
+def test_messages_that_were_kept_for_an_agent_do_not_count(world, transcripts):
+    """A hook hands them over in one text, below words of its own."""
+    of_hook, in_first, further_down, in_second = pieces = texts("a", 4)
+    first = f"--- From prose_review_system_manager, 2026-12-29 17:06 PST:\nRead this. {in_first}\n\n{further_down}"
+    second = f"--- From tools_manager, 2026-12-29 17:09 PST:\n{in_second}"
+    told = {"type": "hook_additional_context", "hookEvent": "UserPromptSubmit", "content": [f"{of_hook}\n\n{INTRODUCTION}\n\n{first}\n\n{second}"]}
+    transcripts.write({"type": "attachment", "attachment": {"toolUseID": "call", **told}})
+    assert count(world, pieces) == [1, 0, 0, 0]
 
 
 def test_what_agents_and_the_user_wrote_does_not_count(world, transcripts):

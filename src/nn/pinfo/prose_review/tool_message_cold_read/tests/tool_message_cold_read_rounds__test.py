@@ -142,6 +142,10 @@ def test_a_start_without_a_batch_and_a_trial_are_no_rounds(world):
     end = make_empty_round(world, "a")
     reason, due = start(4)
     assert reason == "wait" and datetime.fromisoformat(due) == end + timedelta(hours=40)
+    world.add(b=1)
+    planned = world.start("--dry_run")
+    assert planned.code == 0 and planned["batches"] == [] and len(world.run("--dry_run")["batches"]) == 1
+    world.commit({tool_path("b"): None})
     assert start(37) == ("nothing_unread", due)
     world.add(b=1)
     assert world.run("--program", tool_path("b")).code == 0 and world.calls != []
@@ -175,7 +179,8 @@ def test_an_outage_is_an_error_once_a_day_until_a_call_gets_an_answer(world, fir
     if first != "start":
         return
     fail(world.start, 16, 0)
-    assert fail(world.start, 5, 2)["next_round_at"] is None
+    failed = fail(world.start, 5, 2)
+    assert failed["next_round_at"] is None and failed["changed"] is False
     world.spoiled.clear()
     world.mislead(*texts("a", 1))
     ran = world.start(hours_later=1)  # four failures have set nothing aside
