@@ -1,8 +1,8 @@
-"""Copy the Mac's NN session records, logs and instruction files to ned-box, and keep the Mac's ~/NN up to date.
+"""Copy the Mac's NN session records, logs and instruction files to ned-box, and keep the Mac's ~/NN and its copy of NN's pages up to date.
 
-launchd runs it on the Mac every minute with --apply --quiet (nn-mac-files-push.plist). It only pushes, so ned-box needs
-no access to the Mac. The two jobs are separate: if one fails, the other is still done. What may be copied is limited,
-because the Mac also holds sign-in files and the user's own chats:
+launchd runs it on the Mac every minute with --apply --quiet (nn-mac-files-push.plist). The Mac starts
+every connection, so ned-box needs no access to it. The three jobs are separate: if one fails, the others are still done.
+What may be copied to ned-box is limited, because the Mac also holds sign-in files and the user's own chats:
 
 - Every folder and log is named here. Nothing copies a whole ~/.codex, ~/.gemini or ~/.claude.
 - A codex session is copied only if its own record says that it worked in ~/NN or ~/NN-worktrees, and nowhere else. One
@@ -37,6 +37,7 @@ from urllib.parse import unquote, urlsplit
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.command_run__common import Runner, run_command
 from nn.common.program_run_log__common import FOLDER as PROGRAM_RUNS
+from nn.operations.maintenance.mac_files_push.pages_fetch import PAGES_FOLDERS, fetch_pages, list_last_fetches
 
 _TOOL_NAME = "mac_files_push"
 NED_BOX = "ned-box"
@@ -342,6 +343,7 @@ def build_status(home: Path, run: Runner, now: datetime) -> bytes:
     lines = [
         f"time: {now:%F %T %Z}",
         f"nn_head: {read(['git', '-C', str(home / 'NN'), 'rev-parse', 'HEAD'])}",
+        *list_last_fetches(home),
         "launchd:",
         *(line for line in jobs.splitlines() if "com.nedsnodes" in line or line.startswith("unknown")),
         f"settings_sha256: {hashlib.sha256(settings.read_bytes()).hexdigest() if settings.is_file() else 'missing'}",
@@ -452,8 +454,8 @@ def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
 
 
 def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
-    warnings: list[str] = []
     home = paths.home
+    warnings = [] if dry_run else fetch_pages(home, f"{NED_BOX}:", SSH, run, now)  # first, so that the copied status file has its time
     sources = [
         select_claude_transcripts(home),
         select_codex_sessions(home),
@@ -472,7 +474,12 @@ def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry
         for source in sources:
             listed = {"folders": dict(source.folders)} if source.folders else {"copies": sorted(source.files)}
             result["sources"][source.name] |= listed
-        result["planned_actions"] = [f"fast-forward {home / 'NN'} to origin/main", f"rebuild {paths.outbox}", *(what for what, _, _ in steps)]
+        result["planned_actions"] = [
+            f"fast-forward {home / 'NN'} to origin/main",
+            f"fetch {' and '.join(PAGES_FOLDERS)} from {NED_BOX}",
+            f"rebuild {paths.outbox}",
+            *(what for what, _, _ in steps),
+        ]
     result["warnings"] = warnings
     if reasons:
         result["reasons"] = reasons
@@ -490,11 +497,13 @@ def run_mac_files_push_cli(
         tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.mac_files_push",
         description=(
-            f"Copy the Mac's NN session records, logs and instruction files to {NED_BOX}, and fast-forward the Mac's ~/NN to origin/main. "
-            "Without --apply, only list what would be copied: counts and folders, no contents. Exit 0 if both worked, 2 if not."
+            f"Copy the Mac's NN session records, logs and instruction files to {NED_BOX}, fetch NN's pages from there, and fast-forward the Mac's ~/NN to origin/main. "
+            "Without --apply, only list what would be copied: counts and folders, no contents. Exit 0 if the copies and ~/NN are up to date, 2 if not. Pages that couldn't be fetched are only a warning."
         ),
     )
-    parser.add_argument("--apply", action="store_true", help=f"copy the files, delete codex sessions on {NED_BOX} that no longer qualify, and update ~/NN")
+    parser.add_argument(
+        "--apply", action="store_true", help=f"copy the files, delete codex sessions on {NED_BOX} that no longer qualify, fetch the pages, and update ~/NN"
+    )
     parser.add_argument(
         "--quiet", action="store_true", help="print only output_state, time and nn_update if ~/NN didn't change and there is no error or warning"
     )
