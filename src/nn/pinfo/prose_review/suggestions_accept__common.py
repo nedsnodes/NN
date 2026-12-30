@@ -19,6 +19,7 @@ _ITEM_NUMBER = r"(?:\d+\. )?"  # and to a numbered list item
 class DocPart(NamedTuple):
     text: str
     is_suggested: bool  # with an empty text, this is a place where a deletion is suggested
+    has_suggested_link: bool = False  # only the link of these words is to change
 
 
 def split_at_suggestions(text: str, suggested_texts: Collection[str] | None = None) -> list[DocPart]:
@@ -36,7 +37,7 @@ def split_at_suggestions(text: str, suggested_texts: Collection[str] | None = No
     for marker in marker_re.finditer(text):
         parts.append(DocPart(text[done : marker.start()], False))
         if marker["link"] is not None:
-            parts.append(DocPart(marker["link"], False))
+            parts.append(DocPart(marker["link"], False, has_suggested_link=True))
         else:
             parts.append(DocPart(marker["insertion"] or "", True))
         done = marker.end()

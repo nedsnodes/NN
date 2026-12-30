@@ -20,13 +20,20 @@ _WHAT_TO_DO = (
 )
 
 
+def find_kept_cases_file(title: str, home: Path) -> Path | None:
+    """The file with the cases that are kept for the text with this title, or None if there is none."""
+    file = home / KEPT_CASES_FOLDER / f"{title}__agent_eval.json"
+    # Unlike Path.is_file, this raises no error for a title that is too long or a folder that it may not look into.
+    return file if os.path.isfile(file) else None
+
+
 def build_kept_cases_reminder(title: str, *, home: Path, account: str, doc: str | None = None, file: Path | None = None) -> str | None:
     """The reminder, which ends in a line with a command, or None if no cases are kept for this title.
 
     doc: the Google Doc as the caller named it. file: the file that was read. Neither: the text came from stdin.
     """
-    cases_file = home / KEPT_CASES_FOLDER / f"{title}__agent_eval.json"
-    if not os.path.isfile(cases_file):  # unlike Path.is_file, it raises no error for a title that is too long or a folder that it may not look into
+    cases_file = find_kept_cases_file(title, home)
+    if cases_file is None:
         return None
     lines = [f"{_WHAT_TO_DO} First save the whole new text, with your fixes in it, as {TRIED_TEXT_FILE}{':' if doc else '.'}"]
     if doc:
