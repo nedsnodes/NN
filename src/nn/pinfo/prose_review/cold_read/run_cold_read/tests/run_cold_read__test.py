@@ -848,6 +848,7 @@ def test_the_defect_hunts_of_a_test_plan_get_the_contract_of_its_subsystem_too(t
 
     result, briefs = read(failure or {"text": CONTRACT_GIVEN, "title": "walrus__contract", "document_id": "DOC7", "suggestions": pending(CONTRACT_GIVEN)})
     assert sorted(briefs) == (FULL if "--full" in argv else ["defect_hunt"])
+    assert ("walrus__contract" in [command[4] for command in tool.commands]) == ("--zero_context" not in argv)
     behind = {reader: brief.partition(TEXT.strip())[2] for reader, brief in briefs.items() if reader != "sentence_restater"}
     assert all(behind.values())
     for reader, brief in briefs.items():
