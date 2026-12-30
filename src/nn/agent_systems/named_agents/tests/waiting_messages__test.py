@@ -9,6 +9,8 @@ import re
 import stat
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,11 +41,15 @@ ENDS_WELL = {"type": "result", "subtype": "success", "is_error": False, "result"
 CALLS, SUCCEEDS, IS_REFUSED = "a call of SendMessage", "its good answer", "its refusal"  # each stands for a line that a fake claude prints
 
 
-def fake_claude(answers: dict):
-    """What send_named_agent_message gets in place of subprocess.run: for each NAME, what its headless claude prints after its first line, or raises."""
+def fake_claude(answers: dict, while_running: dict[str, Callable[[], None]] | None = None):
+    """What send_named_agent_message gets in place of subprocess.run: for each NAME, what its headless claude prints after its first line, or raises.
+
+    while_running holds what happens, for some NAMEs, before their claude prints anything."""
 
     def run(command, **options):
         to, message = re.search(r'to "([^"]+)" and message "([^"]+)"', command[command.index("-p") + 1]).groups()
+        if while_running and to in while_running:
+            while_running[to]()
         if isinstance(answers[to], Exception):
             raise answers[to]
         call = {"type": "tool_use", "id": "toolu_1", "name": "SendMessage", "input": {"to": to, "message": message}}
@@ -92,10 +98,11 @@ class Home:
     def command(self, *arguments: str, at: datetime = KEPT_AT, platform: str = "linux") -> int:
         return self.send(*arguments, "--can_wait", run=refuse, at=at, platform=platform)
 
-    def send(self, *arguments: str, run, at: datetime = KEPT_AT, platform: str = "linux") -> int:
+    def send(self, *arguments: str, run, at: datetime | Callable[[], datetime] = KEPT_AT, platform: str = "linux") -> int:
+        """at is the time of the whole call, or a clock that can move during it."""
         paths = WakePaths(config=self.config, requests=self.state / "wake-requests", sessions=self.folder / ".claude/sessions")
         places = {"folder": self.state / "messages", "state_folder": self.state, "wake_paths": paths}
-        return send_named_agent_message.main(list(arguments), run=run, platform=platform, now=lambda: at, **places)
+        return send_named_agent_message.main(list(arguments), run=run, platform=platform, now=at if callable(at) else lambda: at, **places)
 
     def send_for_real(self, arguments: list[str], text: str) -> tuple[int, str, str]:
         """Exit code, stdout and stderr of the real command, whose claude is a fake."""
@@ -280,6 +287,38 @@ def test_a_message_is_not_kept_when_it_may_have_gone_or_cannot_be_kept(home, cap
     assert output["claude_failed"] == ([name] if field == "refused" else []) and (field != "refused" or LIMIT in output["refused"][name])
     home.config.write_text(config)
     assert not [path for path in (home.state / "waiting_messages").rglob("*") if path.is_file()] and home.prompt() == ""
+
+
+def test_a_message_is_kept_at_once_when_claude_fails_while_another_claude_still_works(home, capsys):
+    prompts = []
+
+    def prompt_until_the_text_comes():
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not any("A text" in text for text in prompts):
+            prompts.append(home.prompt())
+            time.sleep(0.02)
+
+    claude = fake_claude({"trial": [FAILS], "other": [CALLS, SUCCEEDS, ENDS_WELL]}, {"other": prompt_until_the_text_comes})
+    # other stands first, so a command that takes the answers in the order of the names fails
+    code = home.send("--from", "timer", "--to", "other,trial", "A text", run=claude)
+    output = json.loads(capsys.readouterr().out)
+    assert "A text" in prompts[-1], "the message wasn't kept before the other claude ended"
+    assert (code, output["kept"], output["sent"]) == (0, ["trial"], ["other"]) and home.prompt() == ""
+
+
+def test_the_time_of_a_message_kept_because_claude_failed_is_when_it_was_kept(home):
+    clock = [KEPT_AT]
+
+    def another_message_is_kept():
+        clock[0] = KEPT_AT + MINUTE
+        home.keep("The waiting text", sender="sender_one", at=clock[0])
+        clock[0] = KEPT_AT + 2 * MINUTE
+
+    claude = fake_claude({"trial": [FAILS]}, {"trial": another_message_is_kept})
+    assert home.send("--from", "sender_two", "--to", "trial", "The failed text", run=claude, at=lambda: clock[0]) == 0
+    text = home.prompt()
+    assert in_order(text, "The waiting text", "The failed text") and in_order(text, "sender_one", "sender_two") and in_order(text, "10:06", "10:07")
+    assert "10:05" not in text
 
 
 # --- delivery at a prompt
