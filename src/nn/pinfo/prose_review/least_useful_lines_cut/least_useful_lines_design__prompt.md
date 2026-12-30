@@ -1,0 +1,1 @@
+This page is a design. The reason for a decision, and the other way that was turned down with the reason against it, count as instructions: each has to stand on the page at least once. Test results may shrink to those that the decision rests on, and those that show its limits.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 4 hours, have AI readers cut the least useful lines of the long NN pages that are due
+
+[Timer]
+OnCalendar=*-*-* 02/4:30:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

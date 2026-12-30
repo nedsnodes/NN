@@ -1,0 +1,13 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-least-useful-lines-cut.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-least-useful-lines-cut.timer
+[Unit]
+Description=NN docs: have AI readers cut the least useful lines of long pages, and tell the pages' owners
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.least_useful_lines_cut run
+# At worst 10 pages, 2 at a time, each with two readers of 20 and 15 minutes: 3 hours. Before that, up to 2 hours of waiting until ned-box is quiet.
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle

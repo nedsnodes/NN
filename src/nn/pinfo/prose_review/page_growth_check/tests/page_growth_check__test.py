@@ -7,7 +7,7 @@ import re
 import pytest
 
 from nn.pinfo.prose_review.page_growth_check.page_growth_check import main
-from nn.pinfo.prose_review.tests.live_glossary__common import MARKS, nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five words"}
 NUMBERS = ("words_now", "words_added", "words_limit", "over_limit")
@@ -27,16 +27,13 @@ def append(count, **doc):
     return {"op": "append", "text": words(count), **doc}
 
 
-INSERTED, DELETED = " ".join(["new"] * 9), " ".join(["old"] * 20)
-SUGGESTIONS = [
-    {"type": kind, "ids": [f"suggest.{n}"], "text": text, "start": n} for n, (kind, text) in enumerate([("insertion", INSERTED), ("deletion", DELETED)], 1)
-]
-MARKED = f"{words(100)}[+SUGGESTED_INS:{INSERTED}] [-SUGGESTED_DEL:{DELETED}] {words(90)}"
-QUOTED = f"{words(180)}[+SUGGESTED_INS: ...] [-SUGGESTED_DEL: {' '.join(['quoted'] * 17)}]"  # 200 words, and no suggestion is pending
+def replace(old, new, **doc):
+    """So many words in place of so many others."""
+    return {"op": "replace", "find": words(old), "text": words(new), **doc}
 
 
 class Tool:
-    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read applies unless it is told to mark them. Page E only quotes such marks."""
+    """Runs the command. docs has each doc's ID and text, by title."""
 
     def __init__(self, folder, capsys):
         self.folder, self.capsys = folder, capsys
@@ -45,8 +42,6 @@ class Tool:
             "Page A": ("ID-A", " ".join(FOUND) + "\n" + words(284)),
             "Page B": ("ID-B", words(100)),
             "Page C": ("ID-C", words(199)),
-            "Page D": ("ID-D", MARKED),
-            "Page E": ("ID-E", QUOTED),
         }
         self.calls = []
 
@@ -55,10 +50,6 @@ class Tool:
         for title, (doc_id, text) in self.docs.items():
             if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
                 answer = {"output_state": "ok", "text": text, "title": title, "document_id": doc_id, "suggestions": []}
-                if " ".join(MARKS) not in " ".join(cmd):
-                    answer["text"] = text.replace(f"[+SUGGESTED_INS:{INSERTED}]", INSERTED).replace(f"[-SUGGESTED_DEL:{DELETED}]", "")
-                elif text == MARKED:
-                    answer["suggestions"] = SUGGESTIONS
                 return nn_gdocs_result(cmd, answer)
         return nn_gdocs_result(cmd, {"output_state": "not_found", "reasons": ["no Google Doc has that title"]}, 1)
 
@@ -94,7 +85,7 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
         {"op": "replace", "find": "not on the page", "text": "it counts all the same"},
     ]
     code, result = tool.run(changes, "--doc", "Page A", *options)
-    assert code == 0 and result["output_state"] == "within_limit" and result["table_changes_with_text_not_counted"] == 2
+    assert code == 1 and result["output_state"] == "over_limit" and result["table_changes_with_text_not_counted"] == 2
     counted = [(6, 6, None), (4, 3, "an anchor of any length"), (5, 3, "anchor"), (1, 2, "three old words")]
     counted += [(12, 1, "not on the page"), (3, -2, "all gone"), (2, -4, "this one takes out six words")]
     assert result["pages"] == [
@@ -102,8 +93,8 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
             "page": "Page A",
             "words_now": 300,
             "words_added": 9,
-            "words_limit": 9,
-            "over_limit": False,
+            "words_limit": 0,
+            "over_limit": True,
             "changes": [{"index": index, "words_added": added, "find": find} for index, added, find in counted],
         }
     ]
@@ -114,15 +105,13 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
 @pytest.mark.parametrize(
     ("changes", "code", "pages", "not_counted"),
     [
-        pytest.param([append(5, doc="Page C")], 0, [(199, 5, 5, False)], 0, id="at the limit"),
-        pytest.param([append(6, doc="Page C")], 1, [(199, 6, 5, True)], 0, id="over the limit"),
-        pytest.param([append(6, doc="Page D")], 1, [(199, 6, 5, True)], 0, id="over the limit of a page with its suggestions accepted"),
-        pytest.param([append(6, doc="Page E")], 0, [(200, 6, 6, False)], 0, id="at the limit of a page that quotes suggestion marks"),
+        pytest.param([replace(2, 8, doc="Page C"), replace(9, 3, doc="Page C")], 0, [(199, 0, 0, False)], 0, id="as many words as before"),
+        pytest.param([replace(2, 8, doc="Page C"), replace(9, 4, doc="Page C")], 1, [(199, 1, 0, True)], 0, id="one word more"),
         pytest.param([], 0, [], 0, id="an empty list"),
         pytest.param([COMMENT, CELL], 0, [], 1, id="no change that counts, and none with a doc"),
     ],
 )
-def test_the_limit_is_3_percent_rounded_down(tool, changes, code, pages, not_counted):
+def test_the_limit_is_0_words(tool, changes, code, pages, not_counted):
     got, result = tool.run(changes)
     assert got == code and result["output_state"] == ("over_limit" if code else "within_limit")
     assert [tuple(page[field] for field in NUMBERS) for page in result["pages"]] == pages
@@ -133,15 +122,15 @@ def test_which_page_each_change_is_for(tool):
     """A doc that is named by its title and by its ID is one page. The changes without a doc are for the file."""
     file, url = tool.folder / "page.md", "https://docs.google.com/document/d/ID-B/edit"
     file.write_text(words(40), encoding="utf-8")
-    changes = [COMMENT | {"doc": "Page C"}, append(4, doc="Page A"), append(4, doc=url), append(5, doc="ID-A"), append(1)]
+    changes = [COMMENT | {"doc": "Page C"}, append(4, doc="Page A"), append(4, doc=url), replace(9, 5, doc="ID-A"), replace(3, 2)]
     code, result = tool.run(changes, "--file", str(file))
     assert code == 1 and result["output_state"] == "over_limit"
     assert [tuple(page[field] for field in ("page", *NUMBERS)) for page in result["pages"]] == [
-        ("Page A", 300, 9, 9, False),
-        (url, 100, 4, 3, True),
-        (str(file), 40, 1, 1, False),
+        ("Page A", 300, 0, 0, False),
+        (url, 100, 4, 0, True),
+        (str(file), 40, -1, 0, False),
     ]
-    assert [[change["index"] for change in page["changes"]] for page in result["pages"]] == [[3, 1], [2], [4]]
+    assert [[change["index"] for change in page["changes"]] for page in result["pages"]] == [[1, 3], [2], [4]]
     tool.calls.clear()
     with pytest.raises(SystemExit) as stopped:
         tool.run(changes, "--file", str(file), "--doc", "Page A")

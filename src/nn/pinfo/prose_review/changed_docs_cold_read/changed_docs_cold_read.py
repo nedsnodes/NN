@@ -42,11 +42,10 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -85,9 +84,9 @@ from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
+from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 from nn.pinfo.prose_review.job_pace__common import JobPace, start_round
 
-USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")  # in the home folder
 MAX_FAST_READS = 10  # in A_DAY: about $2.50
 MAX_FULL_READS = 10  # in A_DAY: about $10
 MAX_READS = {"fast": MAX_FAST_READS, "full": MAX_FULL_READS}
@@ -99,7 +98,6 @@ CHANGED_PARAGRAPHS_LOCK = "changed_paragraphs_cold_reads_lock"  # run and run_ch
 CHANGED_PARAGRAPHS_WAIT_S = 1800  # how long run waits for a run_changed_paragraphs_cold_reads that is going
 READ_TIMEOUT_S = 2400  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "counted": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
-_WEEK_FILE = re.compile(r"(\d{4}-\d\d-\d\d)_to_(\d{4}-\d\d-\d\d)\.json")
 _MISSES_LINK = re.compile(r"\bno (?:path, file name or |path or )?link\b", re.IGNORECASE)
 
 
@@ -168,26 +166,6 @@ def note_due(records: Records, due: Sequence[DueDoc], unchecked: set[str], now: 
         for doc in due
         if doc.kind == "fast"
     }
-
-
-def read_use_counts(outside: Outside) -> dict[str, int]:
-    """How often agents read each doc in the last two weeks that were counted, by the doc's title."""
-
-    def is_week(file: Path) -> bool:
-        dates = _WEEK_FILE.fullmatch(file.name)
-        return dates is not None and date.fromisoformat(dates[2]) - date.fromisoformat(dates[1]) == timedelta(days=7)
-
-    folder = outside.home / USE_COUNTS_FOLDER
-    files = sorted(filter(is_week, folder.glob("*.json")))[-2:]
-    if not files:
-        raise ChangedDocsColdReadError(f"{folder} has no file for a week")
-    counts: Counter[str] = Counter()
-    for file in files:
-        try:
-            counts.update({title: doc["uses"] for title, doc in json.loads(file.read_text(encoding="utf-8"))["summary"]["doc"].items()})
-        except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
-            raise ChangedDocsColdReadError(f"{file} can't be read: {type(error).__name__}: {error}") from error
-    return counts
 
 
 def choose_docs(
@@ -363,8 +341,8 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
                 kept_texts[file["id"]] = kept
     uses: Mapping[str, int] = {}
     try:
-        uses = read_use_counts(outside)
-    except ChangedDocsColdReadError as error:
+        uses = read_doc_use_counts(outside.home)
+    except DocUseCountsError as error:
         output["warnings"].append(f"how often agents read each doc isn't known: {error}. So full reads go first to the docs with the most changed words.")
 
     def choose(records: Records, kind: str, already_read: Collection[str] = ()) -> tuple[list[DueDoc], bool]:
