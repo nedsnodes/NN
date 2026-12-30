@@ -1833,6 +1833,15 @@ def hears(text, sender="agy_manager", address="uds:/tmp/1.sock"):
     }
 
 
+def hears_joined(texts, sender):
+    """Several messages of one sender that Claude Code joined into one record."""
+    first, *more = (hears(text, sender) for text in texts)
+    first["message"]["content"] += "".join("\n" + record["message"]["content"].split("\n", 1)[1] for record in more)
+    del first["origin"]["body"]
+    first["origin"]["members"] = [{"body": text} for text in texts]
+    return first
+
+
 def parks(number):
     """NAME runs named_agent_park. The number makes the call's ID unique."""
     command = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park {NAME} {ACCOUNT}"
@@ -3526,9 +3535,11 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
         ("AGENT TO third_manager", "KEPT FOR TWO\n\nwith a second paragraph"),
         ("MESSAGE FROM third_manager", "AT WORK ONE\n\nwith a second paragraph"),
         ("MESSAGE FROM other_manager", "AT WORK TWO\n\nwith a second paragraph"),
+        ("MESSAGE FROM other_manager", "JOINED ONE\n\nwith a second paragraph"),
+        ("MESSAGE FROM other_manager", "JOINED TWO\n\nwith a second paragraph"),
         ("AGENT", "WROTE the end."),
     ]
-    waited_one, waited_two, typed_before, typed_then, sent, _, work_one, work_two, wrote = (text for _, text in said)
+    waited_one, waited_two, typed_before, typed_then, sent, _, work_one, work_two, *joined, wrote = (text for _, text in said)
     keep(box, "other_manager", NAME, waited_one, at(1))
     keep(box, "user_decision_check", NAME, "GONE, from a program", at(1))
     keep(box, "third_manager", NAME, waited_two, at(2))
@@ -3544,6 +3555,7 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
         *of_time(at(4), types(typed_then), waited, works("I begin.")),
         *of_time(at(6), *is_heard_at_work(*at_work[0]), *is_heard_at_work(*at_work[1])),
         {"type": "api-request-blob", "hash": "f0", "message": {"role": "user", "content": [result, *copies]}},  # what Claude Code sent to the model
+        *of_time(at(7), hears_joined(joined, "other_manager")),
         *of_time(at(7), is_never_read("GONE, queued first"), desktop_app_puts_in("GONE, queued first"), desktop_app_puts_in("GONE")),
         *of_time(at(7), is_never_read("GONE two\nGONE three"), desktop_app_puts_in("GONE one\nGONE two\nGONE three\nGONE four")),
         *of_time(at(8), writes(wrote)),
@@ -3565,7 +3577,7 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
     assert_holds(said)
     box.write_note(OLD_ID, NOTE)
     with_a_note = read_dialog(*records)
-    assert typed_before in with_a_note and not re.search("WAITED|KEPT FOR TWO|AT WORK|GONE", with_a_note)
+    assert typed_before in with_a_note and not re.search("WAITED|KEPT FOR TWO|AT WORK|JOINED|GONE", with_a_note)
     box.note_file(OLD_ID).unlink()
     (box.start_paths.state_folder / "waiting_messages_log.jsonl").unlink()
     assert_holds([each for each in said if "AGENT TO" not in each[0]], whatever_it_sent=True)
