@@ -3585,6 +3585,21 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     assert not re.search("GONE|a-row", (box.record.parent / LAST_MESSAGES).read_text())
 
 
+@pytest.mark.parametrize("agent_name", ["agent_systems_manager"])
+def test_a_message_passed_on_for_an_agent_that_left_the_config_is_listed_with_that_agents_name(box, start_and_read_prompt):
+    """Otherwise agent_systems_manager would take a request to another agent for its own."""
+    agents = {name: {"github_account": ACCOUNT} for name in (box.name, "other_manager")}
+    box.write_config(agents={**agents, "renamed_manager": {"github_account": ACCOUNT}})
+    keep(box, "other_manager", "renamed_manager", "PLEASE REVIEW IT", NOON - 25 * 60 * MINUTE)
+    box.write_config(agents=agents)
+    request, _ = ask_to_read_what_is_due(box, NOON)
+    transcript = write_session(box, OLD_ID, of_time(NOON, hears(request, "message_from_due_agent_messages_send"), writes("Done.")))
+    start_and_read_prompt("--previous_transcript", str(transcript))
+    [(time_shown, direction, *about)] = read_last_messages(box)
+    assert (time_shown, direction) == (shows(NOON - 25 * 60 * MINUTE), "FROM")
+    assert all(part in str(about) for part in ("other_manager", "renamed_manager", "PLEASE REVIEW IT"))
+
+
 def write_message_sessions(box, sessions, unlisted=()):
     """Sessions with a note and these messages, {ID: {time: text}}, and the session list, oldest first.
 
@@ -3699,6 +3714,6 @@ def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_n
             file.write_text("FROM AN EARLIER START")
         else:
             assert f"@{file}" not in text.splitlines() and not file.is_file()
-            told = [line for line in text.splitlines() if line not in healthy]
-            says_so = any(re.search(r"\bmessages?\b", line) and re.search(r"\b(no|not|none)\b|n't\b", line) for line in told)
-            assert LAST_MESSAGES not in text if case == "no note" else says_so, told
+            told = "\n".join(line for line in text.splitlines() if line not in healthy)
+            assert case != "no note" or LAST_MESSAGES not in text
+            assert case not in ("the file can't be made", "no transcript") or options[1] in told  # where the agent can search for them
