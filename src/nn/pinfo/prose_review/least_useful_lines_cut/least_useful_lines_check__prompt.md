@@ -7,6 +7,7 @@ Go through all cuts, one by one. For each, first name for yourself every instruc
 - needless: the old words hold no instruction, only an explanation, an example, a result of a test or history; or only instructions that any good agent follows everywhere, not just in NN. A repetition is needless only if the other place stays.
 - lost: an instruction, or a part of one such as its exception, is no longer on this page. This also holds if the page only points to another page, or if words that stay now point to something that is gone.
 Don't guess in favor of the cut: if you doubt whether an instruction is still on the page, or can't quote it, it is lost.
+An entry of a list in which readers look something up, such as shared functions, tools, jobs or whom to message, is never needless and is never cut: a missing entry reads as "there is none".
 {about_design}
 Answer with only this JSON, with one verdict for each cut: {{"output_state": "answered", "cuts": [{{"cut": 1, "verdict": "said", "quote": "exact words, or null with another verdict"}}]}}
 
