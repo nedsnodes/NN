@@ -23,15 +23,21 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     BOT,
     HEAD,
     MAIN,
+    NN_GDOCS_FILE,
     PULLS,
     REPO,
     SECOND_APPROVAL,
     FakeGh,
     agy_marker,
+    answer_in_pages,
+    changed_file,
     check,
+    comment,
     find_path,
     marker,
     move_base,
+    nn_gdocs_line,
+    nn_gdocs_result,
     pr,
     review,
 )
@@ -342,8 +348,10 @@ def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(capsys, w
     assert is_delete_called(gh) is ("fail_on" in why)
 
 
-def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(capsys):
-    gh = FakeGh(pr(), APPROVALS, [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
+@pytest.mark.parametrize("fail_on", ["check-runs", "/files", "/comments"])
+def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(capsys, fail_on):
+    gh = FakeGh(pr(), APPROVALS, [check()], fail_on=fail_on, error=GhTimeoutError("timed out"))
+    gh.files[7] = [changed_file()]
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 2 and output["changed"] is False
     assert "may have merged" not in output["reasons"][0]
@@ -604,12 +612,7 @@ class PagingGh(FakeGh):
         if "/check-runs" not in path:
             return super().__call__(args, env)
         self.calls.append((args, env.get("GH_TOKEN")))
-        asked = " ".join(args)
-        size = min(int(found[1]) if (found := re.search(r"\bper_page=(\d+)", asked)) else 30, 100)
-        first = int(found[1]) if (found := re.search(r"\bpage=(\d+)", asked)) else 1
-        last = max(first, -(-len(self.checks) // size)) if "--paginate" in args else first
-        pages = [{"total_count": self.total_count, "check_runs": self.checks[(n - 1) * size : n * size]} for n in range(first, last + 1)]
-        return json.dumps(pages) if "--slurp" in args else "".join(json.dumps(page) for page in pages)
+        return answer_in_pages(args, self.checks, lambda checks: {"total_count": self.total_count, "check_runs": checks})
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -796,8 +799,23 @@ def test_only_success_and_neutral_checks_pass(state, expected):
 def test_every_reason_is_listed_at_once():
     reviews = [review(BOT, "APPROVED", commit="b" * 40), review("mac-codex", "CHANGES_REQUESTED", commit="b" * 40)]
     checks = [check("unit", conclusion="failure"), check("lint", status="queued", conclusion=None)]
-    reasons = "\n".join(find_reasons(pr(draft=True) | {"mergeable": False}, reviews, checks))
-    for expected in ("draft", "unit", "failure", "lint", "queued", "mac-codex", "nn-agy", "nn-codex", BOT, HEAD[:7], "into the branch"):
+    gh = FakeGh(pr(draft=True) | {"mergeable": False}, reviews, checks)
+    gh.files[7], gh.comments[7] = [changed_file()], [nn_gdocs_result("failure")]
+    reasons = "\n".join(merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True).reasons)
+    for expected in (
+        "nn_gdocs_end_to_end_test",
+        "draft",
+        "unit",
+        "failure",
+        "lint",
+        "queued",
+        "mac-codex",
+        "nn-agy",
+        "nn-codex",
+        BOT,
+        HEAD[:7],
+        "into the branch",
+    ):
         assert expected in reasons
 
 
@@ -858,6 +876,53 @@ def test_an_agy_approval_without_a_usable_marker_names_the_launchers_command_for
     assert any(f"nn-merge-gate agy_review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
 
 
+OTHER_FILES = [changed_file(f"docs/{number}.md") for number in range(100)]
+OTHER_COMMENTS = [comment(f"comment {number}") for number in range(100)]
+NOON = "2026-12-08T12:00:00Z"  # later than the other comments
+
+
+@pytest.mark.parametrize(
+    ("files", "comments", "blocked_by"),
+    [
+        ([changed_file()], [], ""),
+        ([changed_file(status="removed")], [], ""),
+        ([changed_file(status="renamed", previous_filename="src/nn/old.py")], [], ""),
+        ([changed_file("src/nn/new.py", status="renamed", previous_filename=NN_GDOCS_FILE)], [], ""),
+        ([*OTHER_FILES, changed_file()], [], ""),
+        # Comments that don't count
+        ([changed_file()], [nn_gdocs_result(sha="9" * 40)], ""),
+        ([changed_file()], [nn_gdocs_result(login="stranger", association="NONE")], ""),
+        ([changed_file()], [comment(f"{nn_gdocs_line()}\nThis was the run before the last fix.")], ""),
+        ([changed_file()], [comment(f"> {nn_gdocs_line()}")], ""),
+        ([changed_file()], [nn_gdocs_result(sha=HEAD[:7])], ""),
+        ([changed_file()], [nn_gdocs_result("pending")], ""),
+        # The newest result for the head decides, wherever it is in the list
+        ([changed_file()], [nn_gdocs_result("failure", at=NOON), nn_gdocs_result()], "failure"),
+        ([changed_file()], [nn_gdocs_result(), *OTHER_COMMENTS, nn_gdocs_result("failure", at=NOON)], "failure"),
+        ([changed_file()], [nn_gdocs_result(at=NOON), nn_gdocs_result("failure")], None),
+        ([changed_file()], [*OTHER_COMMENTS, nn_gdocs_result()], None),
+        ([changed_file()], [nn_gdocs_result(), nn_gdocs_result("failure", sha="9" * 40, at=NOON)], None),
+        ([changed_file()], [nn_gdocs_result(), nn_gdocs_result("failure", login=None, association="NONE", at=NOON)], None),
+        ([changed_file()], [nn_gdocs_result(login="nn-tester[bot]", association="NONE")], None),
+        # Not nn_gdocs's own code. The fake GitHub has no comments to give, so the tool mustn't ask.
+        ([changed_file("src/nn/tools/gdocs_tools/nn_gdocs/pyproject.toml"), changed_file("src/nn/tools/gdocs_tools/new.py")], None, None),
+    ],
+)
+def test_a_pr_that_changes_nn_gdocs_needs_a_run_that_passed_on_its_head(files, comments, blocked_by):
+    """blocked_by is the result that the reason names, "" if there is none for this head, or None if the PR merges."""
+    gh = FakeGh(pr(), APPROVALS, [check()])
+    gh.files[7] = files
+    if comments is not None:
+        gh.comments[7] = comments
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    if blocked_by is None:
+        assert result.output_state == "merged" and is_merge_called(gh), result.reasons
+        return
+    assert result.output_state == "blocked" and not is_merge_called(gh), result.reasons
+    [reason] = result.reasons
+    assert all(named in reason for named in ("uv run python -m nn.test_systems.nn_gdocs_end_to_end_test 7", HEAD[:7], blocked_by)), reason
+
+
 def ready_gh(**changes):
     return FakeGh(pr() | changes, APPROVALS, [check()])
 
@@ -900,17 +965,34 @@ def request_changes(gh):
     gh.responses[f"repos/{REPO}/pulls/7/reviews"] = [[*APPROVALS, review("nn-agy", "CHANGES_REQUESTED")]]
 
 
+def fail_nn_gdocs_run(gh):
+    gh.comments[7].append(nn_gdocs_result("failure", at=NOON))
+
+
 def start_to_conflict(gh):
     gh.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": False}
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize(
-    "change", [move_head, make_draft, close, dismiss_approval, dismiss_second_approval, fail_check, request_changes, start_to_conflict, move_base]
+    "change",
+    [
+        move_head,
+        make_draft,
+        close,
+        dismiss_approval,
+        dismiss_second_approval,
+        fail_check,
+        fail_nn_gdocs_run,
+        request_changes,
+        start_to_conflict,
+        move_base,
+    ],
 )
 def test_a_pr_that_changes_while_it_is_tested_is_not_merged(monkeypatch, change, dry_run):
     """An approved and green new head was still not the one that was tested."""
     gh, tests = ready_gh(), []
+    gh.files[7], gh.comments[7] = [changed_file()], [nn_gdocs_result(), nn_gdocs_result(sha="9" * 40)]
 
     def test_then_change(*_args, **_options):
         tests.append(change(gh))
