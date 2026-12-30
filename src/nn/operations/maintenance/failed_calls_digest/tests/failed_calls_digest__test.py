@@ -1184,8 +1184,23 @@ def test_a_fixed_problem_that_is_back_is_sent_even_with_no_repeat(tmp_path, caps
     assert json.loads(paths.runs_log.read_text())["sign_hits"] == {"back_sign": 1}
 
 
+CUT_CALL = ("nn-gdocs read X --min-col 3", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --min-col 3")
+
+
+def test_the_counts_of_a_cut_stay_once_its_60_days_are_over(tmp_path, capsys):
+    paths = _home(tmp_path, [])
+    write_signs(paths.cut_names_file, make_cut(cut=(NOW - timedelta(days=59)).isoformat()))
+    counts = []
+    for days in (0, 2, 3):  # the second still covers the last day of the 60, the third none of them
+        now = NOW + timedelta(days=days)
+        _replace_failures(tmp_path, [CUT_CALL], now)
+        _pace(paths, capsys, now, *SEARCH)
+        counts.append(read_counts(tmp_path)["cut:nn-gdocs:--min-col"])
+    assert counts[2] == counts[1] and [count["hits"] for count in counts] == [1, 1, 1] and counts[0]["days"] == 1
+
+
 def test_a_call_of_what_was_cut_is_sent_and_counted(tmp_path, capsys):
-    paths, runner = _home(tmp_path, [("nn-gdocs read X --min-col 3", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --min-col 3")]), _Runner()
+    paths, runner = _home(tmp_path, [CUT_CALL]), _Runner()
     write_signs(paths.cut_names_file, make_cut(), make_cut(name="--quiet"))
     code, result = _run(paths, capsys, runner=runner)
     cut = "cut:nn-gdocs:--min-col"

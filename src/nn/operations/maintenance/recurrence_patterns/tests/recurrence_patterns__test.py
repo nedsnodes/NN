@@ -551,9 +551,13 @@ CUTS = [
     [
         ("Exit code 2\nusage: nn-gdocs [-h] [--account NAME]\n                COMMAND ...\nnn-gdocs: error: unrecognized arguments: --min-col 3", OPTION),
         ("nn-gdocs: error: unrecognized arguments: --other 1 --min-col=3 --last", OPTION),
+        (r"nn-gdocs: error: unrecognized arguments: --grep \brelease\b --min-col 3", OPTION),
         ("nn-gdocs: error: unrecognized arguments: --min-col-width 3", None),
+        ("nn-gdocs: error: unrecognized arguments: --other\nThe table has --min-col 3", None),
+        ('{"a": "nn-gdocs: error: unrecognized arguments: --other", "b": "tool: error: unrecognized arguments: --min-col 3"}', None),
         ("nn-gdocs: error: unrecognized arguments: --the--min-col", None),
         ("other-tool: error: unrecognized arguments: --min-col 3", None),
+        ("fake-nn-gdocs: error: unrecognized arguments: --min-col 3", None),
         ("nn-gdocs: error: argument --min-col: expected one argument", None),
         ("python -m nn.a.tool: error: unrecognized arguments: --old", OLD_TOOL_OPTION),
         ("python -m nn.a.tool2: error: unrecognized arguments: --old", None),
@@ -564,6 +568,7 @@ CUTS = [
         ("/home/x/python: No module named nn.a.b", MODULE),
         ("Traceback (most recent call last):\n  File \"x.py\", line 1\nModuleNotFoundError: No module named 'nn.a.b'", MODULE),
         ("ModuleNotFoundError: No module named 'nn.a.b.part'", MODULE),
+        ('No module named "nn.a.b"', MODULE),
         ("ImportError: cannot import name 'b' from 'nn.a' (/path)", MODULE),
         ("/home/x/python: No module named nn.a.bc", None),
         ("ModuleNotFoundError: No module named 'nn.a'", None),
@@ -572,6 +577,7 @@ CUTS = [
         ("<tool_use_error>Error: No such tool available: mcp__SERVER__NAME</tool_use_error>", MCP_TOOL),
         ("No such tool available: mcp__other-server__NAME", MCP_TOOL),
         ("No such tool available: mcp__SERVER__NAME_ALL", None),
+        ("No such tool available: mcp__SERVER__NAME-reply", None),
         ("No such tool available: mcp__SERVER__THE_NAME", None),
     ],
 )
@@ -593,8 +599,10 @@ def test_a_cut_is_searched_for_from_2_hours_to_60_days_after_it(tmp_path, capsys
 
 
 def test_the_entry_tells_whom_to_ask_about_a_cut_until_it_is_judged_right(tmp_path, capsys):
-    _write(tmp_path, [*_call(RECENT, "nn-gdocs: error: unrecognized arguments: --min-col 3", 1), *_call(RECENT, "No module named nn.a.b", 2)])
+    error = "nn-gdocs: error: unrecognized arguments: --env KEY=hunter2 --min-col hunter2"
+    _write(tmp_path, [*_call(RECENT, error, 1), *_call(RECENT, "No module named nn.a.b", 2)])
     _, out = _run(tmp_path, capsys, [], cuts=CUTS)
+    assert "hunter2" not in out["entry"]  # another argument can be a password
     for part in ("PR 87654", "valve_manager", *(f"nn.operations.maintenance.recurrence_patterns --judged {cut}" for cut in (OPTION, MODULE))):
         assert part in out["entry"], part
     code, out = _run(tmp_path, capsys, [], "--judged", OPTION, "right", cuts=CUTS)
