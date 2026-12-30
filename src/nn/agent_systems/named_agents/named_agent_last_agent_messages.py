@@ -139,7 +139,6 @@ class _TranscriptReader:
         self.sent: dict[str, AgentMessage] = {}  # by the ID of the call
         self.open_calls: set[str] = set()  # the SendMessage calls without a result so far
         self.names: dict[str, str] = {}  # of the sessions that sent a message, by address
-        self.unnamed_senders: set[str] = set()  # addresses
         self.subagents = {"main"}  # names and IDs
 
     def read(self, record: dict[str, Any]) -> None:
@@ -170,9 +169,7 @@ class _TranscriptReader:
             address, name = attributes.get("from", "an unknown agent"), attributes.get("from-name")
             if name:
                 self.names[address] = name
-            else:
-                self.unnamed_senders.add(address)
-            self.add_received(name or address, peer[2].strip(), at)
+            self.add_from_session(name or address, peer[2].strip(), at)
 
     def read_hook_texts(self, content: object) -> None:
         for item in content if isinstance(content, list) else [content]:
@@ -180,17 +177,24 @@ class _TranscriptReader:
                 text = shown.text
                 if shown.file:
                     text = read_message_file(shown.file) or f"{text}\n(This is its first line. The rest is in {shown.file}.)"
-                self.received.append(AgentMessage(shown.kept_at, False, shown.sender, text, shown.file))
+                self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, text, shown.file))
 
-    def add_received(self, sender: str, text: str, at: datetime) -> None:
-        file = None
-        if request := read_request_to_read_file(text):
-            sender, file = request
-            text = read_message_file(file) or text
-            if waited_a_day := read_shown_messages(text, AFTER_A_DAY_INTRODUCTION):  # a program sent it, but the messages in it are other agents'
-                self.received += [AgentMessage(shown.kept_at, False, shown.sender, shown.text, file) for shown in waited_a_day]
-                return
-        self.received.append(AgentMessage(at, False, sender, text, file))
+    def add_from_session(self, sender: str, text: str, at: datetime) -> None:
+        """Add what another session sent. Its title needn't be its agent's name: in the desktop app, nn-leader's can be any words."""
+        request = read_request_to_read_file(text)
+        if not request:
+            self.received.append(AgentMessage(at, False, sender, text))
+            return
+        sender, file = request
+        text = read_message_file(file) or text
+        for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTION):  # due_agent_messages_send's, with other agents' messages in it
+            self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, shown.text, file))
+        self.add_unless_from_program(AgentMessage(at, False, sender, text, file))
+
+    def add_unless_from_program(self, message: AgentMessage) -> None:
+        """For a message that send_named_agent_message sent or kept. Programs send only with it, and give their own name as the sender."""
+        if NAMED_AGENT_NAME_PATTERN.fullmatch(message.other_agent):
+            self.received.append(message)
 
     def read_calls(self, content: object, at: datetime) -> None:
         for block in content if isinstance(content, list) else []:
@@ -222,11 +226,7 @@ class _TranscriptReader:
         for message in [*self.received, *self.sent.values()]:
             other_agent = ADDRESS_LABEL_PATTERN.sub("", message.other_agent)
             other_agent = self.names.get(other_agent, other_agent)
-            if message.is_sent:
-                is_left_out = other_agent in self.subagents
-            else:  # a sender with another kind of name is a program
-                is_left_out = other_agent not in self.unnamed_senders and not NAMED_AGENT_NAME_PATTERN.fullmatch(other_agent)
-            if not is_left_out:
+            if not (message.is_sent and other_agent in self.subagents):
                 messages.append(replace(message, other_agent=other_agent))
         return messages
 
