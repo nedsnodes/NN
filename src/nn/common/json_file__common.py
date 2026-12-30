@@ -24,7 +24,7 @@ def append_json_line(path: Path, record: Mapping[str, Any]) -> None:
         lines.write(line)
 
 
-def read_json_lines(path: Path) -> list[dict[str, Any]]:
+def read_JSON_lines(path: Path) -> list[dict[str, Any]]:
     """The records of a log of JSON lines, none if there is no file. A damaged line raises ValueError, which names it."""
     records = []
     for number, line in enumerate(path.read_text(encoding="utf-8").split("\n") if path.exists() else [], start=1):

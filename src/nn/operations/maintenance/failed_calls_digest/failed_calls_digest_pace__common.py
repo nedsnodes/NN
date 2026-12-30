@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from nn.common.json_file__common import read_json_lines
+from nn.common.json_file__common import read_JSON_lines
 from nn.common.reviewed_items__common import ReviewedItems
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
@@ -57,7 +57,7 @@ class DigestPace:
     """What the log of runs and the record of rounds say, as they were when this object was made."""
 
     def __init__(self, paths: DigestPaths) -> None:
-        self.runs = read_json_lines(paths.runs_log)
+        self.runs = read_JSON_lines(paths.runs_log)
         self.rounds = ReviewedItems(paths.rounds_file)
 
     def find_last_search(self) -> datetime | None:

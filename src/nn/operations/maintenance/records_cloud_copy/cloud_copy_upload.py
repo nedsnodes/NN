@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.common.json_file__common import append_json_line, read_json_lines
+from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.operations.maintenance.records_cloud_copy.backblaze__common import (
     COMMAND,
     SET_UP_TEST_FOLDER,
@@ -40,7 +40,7 @@ class CloudCopyUpload:
         self.run = run
         self.now = now
         self.public_key_file = public_key_file
-        self.lines: list[dict[str, Any]] = read_json_lines(files.uploaded_list)
+        self.lines: list[dict[str, Any]] = read_JSON_lines(files.uploaded_list)
         self.unknown: list[dict[str, Any]] = []  # versions in the bucket that the list doesn't have
         self.differences: list[str] = []
         self.reasons: list[str] = []
