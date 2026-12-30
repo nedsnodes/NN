@@ -1,6 +1,7 @@
 """Tests of web_page_read: it connects to no address on this computer or in the home network, follows a redirect only
 to a public http or https address, and prints a long page in parts that join without a gap."""
 
+import gzip
 import re
 import shlex
 import socket
@@ -140,6 +141,26 @@ def test_a_redirect_to_another_public_page_is_followed() -> None:
     assert internet.connections == [(PUBLIC_IPV4, 80), (OTHER_PUBLIC_IPV4, 80)]
 
 
+@pytest.mark.parametrize(("is_packed", "is_length_announced"), [(False, True), (True, True), (True, False)])
+def test_a_page_that_breaks_off_is_never_printed_as_a_whole_one(is_packed: bool, is_length_announced: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    """With is_packed, the packed data is cut off, and an announced length is that of the data that comes."""
+    text = "".join(f"Line {number} of the page\n" for number in range(200))
+    content = gzip.compress(text.encode()) if is_packed else text.encode()
+    half = content[: len(content) // 2]
+
+    def read(sent: bytes, length: int) -> int:
+        lines = ["HTTP/1.1 200 OK", "Content-Type: text/plain; charset=utf-8", "Connection: close"]
+        lines += ["Content-Encoding: gzip"] * is_packed + [f"Content-Length: {length}"] * is_length_announced
+        internet = FakeInternet({"page.example.com": [PUBLIC_IPV4]}, ["\r\n".join([*lines, "", ""]).encode() + sent])
+        return run_web_page_read_cli(["http://page.example.com/"], fetch=internet.fetch)
+
+    assert read(content, len(content)) == 0
+    assert text.strip() in capsys.readouterr().out
+    assert read(half, len(half) if is_packed else len(content)) == 2
+    printed = capsys.readouterr()
+    assert printed.out == "" and printed.err != ""
+
+
 @pytest.mark.parametrize("address", ["file:///etc/hostname", "ftp://page.example.com/a", "gopher://page.example.com/"])
 def test_only_http_and_https_are_read(address: str) -> None:
     names = {"page.example.com": [PUBLIC_IPV4]}
@@ -187,8 +208,9 @@ def test_a_long_page_is_printed_in_parts_that_join_without_a_gap(capsys: pytest.
             break
         program, *argv = shlex.split(next_command[1])
         assert program == "web_page_read"
-        assert len(argv) == 3 and argv[1] == "--start"
-        assert argv[0] in ("https://example.com/start?b=1&c=2", last_address)
+        start = argv.index("--start")  # the order of the address and --start isn't promised
+        address = argv[:start] + argv[start + 2 :]
+        assert address in (["https://example.com/start?b=1&c=2"], [last_address])
         assert len(parts) < 10
     assert [len(part) for part in parts[:-1]] == [40_000] * (len(text) // 40_000)
     assert "".join(parts) == text
