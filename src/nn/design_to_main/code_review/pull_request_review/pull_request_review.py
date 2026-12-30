@@ -144,7 +144,7 @@ class ReviewerOutcome:
     candidates: int | None = None  # how many findings the first pass handed to the second
     dropped: list[dict] = field(default_factory=list)  # findings whose evidence isn't there, for the log only
     suspected: list[dict] | None = None  # the first pass's findings, as the second got them, for the log only
-    program_version: str | None = None  # of codex or agy, for the log only
+    codex_version: str | None = None  # for the log only
     problems: list[str] = field(default_factory=list)
 
 
@@ -172,12 +172,13 @@ def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Pat
         return proc.returncode, out, err
 
 
-def read_reviewer_program_version(reviewer: Reviewer, environ: dict[str, str]) -> str | None:
-    """The version of the installed codex or agy, for the log (None if it can't say), since a review can change with it."""
-    name, path = ("codex", REVIEWER_JAIL_PATH) if reviewer.family == "gpt" else ("agy", environ.get("PATH"))
+def read_codex_version() -> str | None:
+    """The version of the installed codex, for the log (None if it can't say), since a review can change with it.
+
+    There is none for agy, because agy can update itself whenever it starts, and the merge gate's copy must not."""
     try:
         proc = subprocess.run(
-            [shutil.which(name, path=path) or name, "--version"],
+            [shutil.which("codex", path=REVIEWER_JAIL_PATH) or "codex", "--version"],
             env={"PATH": REVIEWER_JAIL_PATH, "HOME": str(Path.home())},
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -386,7 +387,7 @@ def review_pull_request(
     log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
     environ: dict[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
-    read_program_version: Callable[[Reviewer, dict[str, str]], str | None] = read_reviewer_program_version,
+    read_codex_version: Callable[[], str | None] = read_codex_version,
 ) -> PullRequestReviewResult:
     """Run every reviewer on the PR's head commit in parallel and report what each found."""
     result = PullRequestReviewResult(output_state="error", repo=repo, number=number)
@@ -422,10 +423,10 @@ def review_pull_request(
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         # Before the reviews, because codex_update can switch codex to a new version while they run.
-        versions = [read_program_version(reviewer, environ if environ is not None else dict(os.environ)) for reviewer in reviewers]
+        versions = [read_codex_version() if reviewer.family == "gpt" else None for reviewer in reviewers]
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
     for outcome, version in zip(outcomes, versions, strict=True):
-        outcome.program_version = version
+        outcome.codex_version = version
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
