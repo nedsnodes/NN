@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ GLOSSARY_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
 READERS = {"claude-": "claude", "gpt-": "codex", "gemini-": "agy"}  # by the start of the model's name
 EVERY_READER = ("agy", "claude", "codex")
 NO_ANSWER = {"output_state": "error", "reasons": ["it is not signed in"]}
+NO_FOLDER = OSError(28, "No space left on device")
 UNPARSED_ANSWER = {"output_state": "unparsed_answer", "reasons": ["the answer is not a JSON object"], "result": "Sorry, no.", "cost_usd": 0.1, "wall_s": 1}
 ROWS = {
     "cold_read": "A review by a reader who sees only the text.",
@@ -97,7 +99,8 @@ class Tool:
     """Runs the command with fakes. By default each reader answers everything right.
 
     wrong and unclear hold (reader, text of an example), or (reader, text of an example, wording that the reader saw).
-    changes holds what a reader gives instead, by reader: a record, or a function that changes its answer and may return a record.
+    changes holds what a reader gives instead, by reader: a record, an exception that its job raises, or a function that changes its answer and may
+    return a record.
     """
 
     def __init__(self, tmp_path, capsys):
@@ -118,7 +121,7 @@ class Tool:
         assert [str(word) for word in cmd[:4]] == [str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "read"]
         assert kwargs["timeout"] == 120
         if cmd[4] in self.more_glossaries:
-            assert cmd[5:] in ([], ["--link_addresses"])
+            assert cmd[5:] == ["--link_addresses"]
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         assert cmd[4:] == [GLOSSARY_ID]
         if isinstance(self.nn_gdocs_answer, Exception):
@@ -146,6 +149,8 @@ class Tool:
             answer["answers"].append({"id": key, "covered": covered, "unclear": f"{reader} is unsure." if marks & self.unclear else None})
         change = self.changes.get(reader)
         instead = change(answer) if callable(change) else change
+        if isinstance(instead, Exception):
+            raise instead
         if isinstance(instead, dict) and "output_state" in instead:
             return copy.deepcopy(instead)
         cost = {"cost_usd": self.costs[reader]} if reader in self.costs else {}
@@ -200,6 +205,7 @@ def tool(tmp_path, capsys, monkeypatch):
     ("reader", "change"),
     [
         pytest.param("claude", NO_ANSWER, id="an error"),
+        pytest.param("agy", NO_FOLDER, id="its folder can't be made"),
         pytest.param("codex", {"output_state": "answered", "answer": "", "result": "", "cost_usd": 0.1, "wall_s": 1}, id="an empty text"),
         pytest.param("agy", {"output_state": "answered", "answer": None, "result": "", "cost_usd": 0.1, "wall_s": 1}, id="null"),
         pytest.param("codex", UNPARSED_ANSWER, id="unparsed answer"),
@@ -235,10 +241,15 @@ def test_a_lost_answer_is_never_a_pass_and_costs_nothing_else(tool, reader, chan
     reasons = " ".join(result["reasons"])
     assert [word for word in (reader, "#live", "cold_read") if word not in reasons] == []
     assert change is not NO_ANSWER or NO_ANSWER["reasons"][0] in reasons
+    assert change is not NO_FOLDER or NO_FOLDER.strerror in reasons
 
 
-def test_without_any_answer_the_exit_is_2(tool):
-    tool.changes = dict.fromkeys(EVERY_READER, NO_ANSWER)
+@pytest.mark.parametrize("has_temporary_folders", [True, False], ids=["error records", "no reader's folder can be made"])
+def test_without_any_answer_the_exit_is_2(tool, monkeypatch, has_temporary_folders):
+    if has_temporary_folders:
+        tool.changes = dict.fromkeys(EVERY_READER, NO_ANSWER)
+    else:
+        monkeypatch.setattr(tempfile, "tempdir", str(tool.folder / "missing"))
     code, result = tool.run(case("#live"))
     assert code == 2 and result["definitions"] == [definition_of("#live", ROWS["#live"], answered_by=[])]
 

@@ -31,7 +31,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
@@ -46,6 +45,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentSetup,
     build_mini_agent_context_pack,
     read_mini_agent_setup,
+    run_job_in_empty_folder,
     run_mini_agent_job,
 )
 from nn.common.atomic_file_write__common import write_file_atomically
@@ -532,11 +532,9 @@ def read_change(
         return {"output_state": "clean", "dry_run": True, **output}
 
     def ask(reader: Reader) -> dict[str, Any]:
-        try:
-            with tempfile.TemporaryDirectory(prefix="nn_changed_paragraphs_cold_read_") as empty:
-                return job_runner(reader.setup, reader.pack, reader.brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
-        except OSError as error:  # such as a full /tmp; the other readers' findings must not be lost with this one's
-            return {"output_state": "error", "reasons": [f"it couldn't start: {error}"]}
+        return run_job_in_empty_folder(
+            job_runner, reader.setup, reader.pack, reader.brief, pack_dir=home / PACK_FOLDER, folder_prefix="nn_changed_paragraphs_cold_read_"
+        )
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
         # These three first, so that they don't wait for a thread.

@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -71,7 +72,7 @@ def pending(text):
 
 
 class Tool:
-    """Runs the command with fakes. records holds each reader's record; the fake tells the readers apart by the sentence ids.
+    """Runs the command with fakes. records holds each reader's record, or the exception that its job raises; the fake tells the readers apart by the sentence ids.
 
     In a full read, "second defect_hunt" is the record of the later of the two defect_hunt calls, if it differs from the first one's.
     answer_to(reader, brief, start) gives the record instead, if a test sets it. start counts the calls with this brief from 1.
@@ -93,7 +94,7 @@ class Tool:
         self.refused = []  # calls that the contract doesn't give
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
-        self.while_reading = lambda: None
+        self.while_reading = self.at_check_cold_read = lambda: None
         self.models = {}
         self.expects_warnings = False  # besides those about the live glossary
         self.lock = threading.Lock()
@@ -112,6 +113,7 @@ class Tool:
             assert cmd[3:] == ["read", cmd[4], "--link_addresses"] and kwargs["timeout"] == 5
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
+            self.at_check_cold_read()
             return nn_gdocs_result(cmd, self.check, self.check_exit)
         if self.contract and cmd[3:] == ["read", "walrus__contract", "--link_addresses"] and kwargs["timeout"] == 60:
             return nn_gdocs_result(cmd, self.contract)
@@ -144,7 +146,10 @@ class Tool:
                 self.running -= 1
             if self.answer_to:
                 return self.answer_to(reader, brief, start)
-            return records.get("second defect_hunt", records[reader]) if is_second_hunt else records[reader]
+            record = records.get("second defect_hunt", records[reader]) if is_second_hunt else records[reader]
+            if isinstance(record, Exception):
+                raise record
+            return record
 
         return run_cold_read_cli(
             list(argv),
@@ -414,8 +419,9 @@ def test_the_exit_code_with_two_readers(tool, records, code):
         FAILED,
         {"output_state": "unparsed_answer", "result": "the whole reply", "reasons": ["no JSON"]},
         {**answered(finding("Alpha beta", "from the failed reader"), finding("nowhere")), "output_state": "timed_out", "reasons": ["slow"]},
+        OSError(28, "No space left on device"),
     ],
-    ids=["error", "unparsed", "failed but with findings"],
+    ids=["error", "unparsed", "failed but with findings", "its folder can't be made"],
 )
 def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(tool, record):
     other = answered(finding("Kappa lambda", "kept"), finding("nowhere", "kept too"))
@@ -426,9 +432,13 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
     rows = {row["reader"]: row for row in result["readers"]}
     assert rows["sentence_restater"]["findings"] is None
     reasons = " ".join(result["reasons"])
-    assert all(part in reasons for part in ("sentence_restater", "again", "--doc_change_list_file", *record["reasons"]))
-    assert rows["sentence_restater"]["output_state"] == record["output_state"]
+    raised = isinstance(record, OSError)
+    causes = [record.strerror] if raised else record["reasons"]
+    assert all(part in reasons for part in ("sentence_restater", "again", "--doc_change_list_file", *causes))
     assert (rows["defect_hunt"]["findings"], rows["defect_hunt"]["output_state"]) == (2, "answered")
+    if raised:
+        return
+    assert rows["sentence_restater"]["output_state"] == record["output_state"]
     if "result" in record:
         assert "the whole reply" in Path(rows["sentence_restater"]["report_file"]).read_text(encoding="utf-8")
 
@@ -474,12 +484,21 @@ def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(too
 
 
 @pytest.mark.parametrize(
-    ("argv", "records"),
-    [(BOTH, {"sentence_restater": FAILED, "defect_hunt": FAILED}), ((), {"sentence_restater": answered(finding("Alpha beta", ""), finding("Kappa", ""))})],
-    ids=["no reply", "one reader without usable findings"],
+    ("argv", "records", "has_folders"),
+    [
+        (BOTH, {"sentence_restater": FAILED, "defect_hunt": FAILED}, True),
+        ((), {"sentence_restater": answered(finding("Alpha beta", ""), finding("Kappa", ""))}, True),
+        (BOTH, {"sentence_restater": answered(finding("Alpha beta")), "defect_hunt": answered(finding("nowhere"))}, False),
+    ],
+    ids=["no reply", "one reader without usable findings", "no reader's folder can be made"],
 )
-def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, records):
-    code, result = tool.file(*argv, records=records)
+def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, monkeypatch, argv, records, has_folders):
+    if not has_folders:
+        # The glossary needs a temporary folder too, so there are none only from check_cold_read on. The contract doesn't promise that the readers'
+        # folders are made after that call and the glossary's before it: if that changes, correct this test, not the code.
+        tool.snapshots.mkdir()
+        tool.at_check_cold_read = lambda: monkeypatch.setattr(tempfile, "tempdir", str(tool.tmp_path / "missing"))
+    code, result = (tool.file if has_folders else tool.doc)(*argv, records=records)
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 

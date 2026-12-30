@@ -31,7 +31,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
+    build_mini_agent_context_pack,
+    read_mini_agent_setup,
+    run_job_in_empty_folder,
+    run_mini_agent_job,
+)
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.page_owner_find__common import find_owner
@@ -189,11 +194,9 @@ def build_ask(outside: Outside, main: Main) -> AskModel:
         packs = {call: build_mini_agent_context_pack(setup, Path(folder)) for call, setup in setups.items()}
 
     def ask(call: str, brief: str) -> dict[str, Any]:
-        try:
-            with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as empty:
-                return outside.job_runner(setups[call], packs[call], brief, cwd=Path(empty), pack_dir=outside.home / PACK_FOLDER)
-        except OSError as error:  # such as a full /tmp: only this batch fails, and the cost of its earlier calls is kept
-            return {"output_state": "error", "reasons": [f"the {call} call couldn't start or clean up: {error}"]}
+        return run_job_in_empty_folder(
+            outside.job_runner, setups[call], packs[call], brief, pack_dir=outside.home / PACK_FOLDER, folder_prefix="nn_tool_message_cold_read_"
+        )
 
     return ask
 
