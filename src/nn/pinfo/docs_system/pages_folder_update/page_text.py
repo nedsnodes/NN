@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from collections.abc import Mapping
 
 from nn.pinfo.docs_system.docs_export.docs_export import DOC_URL_RE, INLINE_LINK_RE, unwrap_google_redirect, write_owner_line
 
 COPY_NOTICE = (
-    "(A copy of the Google Doc {title}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {title!r}. "
+    "(A copy of the Google Doc {title}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {quoted_title} --changes FILE. "
     "Changes show here within about a minute.{readers})"
 )
 _CODE_RE = re.compile(r"(^```.*?^```[^\n]*$|(?<![`\\])`[^`\n]+`(?!`))", re.DOTALL | re.MULTILINE)
@@ -51,7 +52,7 @@ def build_page_text(markdown: str, title: str, owner: str | None, titles: Mappin
     if owner:
         markdown = write_owner_line(markdown, owner)
     text = remove_needless_escapes(link_titles(markdown, titles))
-    return f"{COPY_NOTICE.format(title=title, readers=readers and ' ' + readers)}\n\n{text.strip()}\n"
+    return f"{COPY_NOTICE.format(title=title, quoted_title=shlex.quote(title), readers=readers and ' ' + readers)}\n\n{text.strip()}\n"
 
 
 if __name__ == "__main__":

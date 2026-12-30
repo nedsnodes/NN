@@ -16,12 +16,13 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.common.command_frame__common import ToolArgumentParser
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive, with_sign_of_life
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
+EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
 
 
@@ -60,7 +61,7 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         tool_name=TOOL_NAME,
         description="Keep a folder with the text of every NN page, as TITLE.md, the same as the Google Docs. Runs until it is stopped, and prints one JSON object for each "
-        "round that changed or missed something. Exit 0 if it was stopped, or if its round with --once missed nothing; 1 if that round missed a page; 2 if it could not go on.",
+        "round that changed or missed something. Exit 0 if it was stopped, or if its round with --once missed nothing; 1 if that round missed a page; 2 if Google or Git did not answer, or it could not go on.",
     )
     parser.add_argument("--account", default="claude", help="The nn-gdocs account (default: %(default)s).")
     parser.add_argument("--pages_folder", type=Path, default=HOME / "NN-pages", help="Where the pages go (default: %(default)s).")
@@ -124,11 +125,12 @@ def run_pages_folder_update_cli(
             while True:
                 tell_alive()
                 done = update.run_round()
-                if args.once or done.written or done.removed or done.restored or done.reasons:
-                    state = "incomplete" if done.reasons else "up_to_date"
-                    print_json({"output_state": state, "written": done.written, "removed": done.removed, "restored": done.restored, "reasons": done.reasons})
+                state = "incomplete" if done.reasons else "up_to_date"
+                output = {"output_state": state, "written": done.written, "removed": done.removed, "restored": done.restored, "reasons": done.reasons}
                 if args.once:
-                    return 1 if done.reasons else 0
+                    return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
+                if done.written or done.removed or done.restored or done.reasons:
+                    print_json(output)
                 if loaded_code.is_new_code_ready():
                     replace(TOOL_NAME)
                 sleep(args.interval_s)
@@ -136,9 +138,7 @@ def run_pages_folder_update_cli(
         return 0
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         reason = " ".join(str(error).split()) or type(error).__name__
-        print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
-        print_json({"output_state": "error", "reasons": [reason]})
-        return 2
+        return print_tool_output(TOOL_NAME, {"output_state": "error", "reasons": [reason]}, EXIT_CODES, one_line=True)
 
 
 def stop_on_sigterm() -> None:

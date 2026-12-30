@@ -67,6 +67,7 @@ class UpdateState:
     page_token: str = ""
     full_look_at: str = ""  # empty: look at the whole folder in the next round
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
+    left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
     is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
     behind_since: str = ""  # since when each round had a failure
@@ -79,6 +80,7 @@ class Round:
     removed: list[str] = field(default_factory=list)
     restored: list[str] = field(default_factory=list)  # paths that someone else had changed
     reasons: list[str] = field(default_factory=list)
+    knows_changes: bool = False  # whether Google said what changed
 
 
 def load_update_state(path: Path) -> UpdateState:
@@ -140,6 +142,7 @@ class PagesFolderUpdate:
             for folder in (self._pages_folder, self._closed_folder):
                 self._prepare_folder(folder, done)
             self._note_changes()
+            done.knows_changes = True
             self._state.is_writing = True
             self.save()
             self._write_pages(done)
@@ -183,6 +186,9 @@ class PagesFolderUpdate:
         self._run_git(["update-ref", f"refs/heads/undone/{commit}", commit], folder)  # so that Git never deletes it
         self._run_git(["reset", "--quiet", "--hard", "HEAD"], folder)
         paths = [str(folder / name) for name in changed if name]
+        for path in map(Path, paths):
+            if path.is_file():
+                path.chmod(0o444)  # Git keeps no such right
         done.restored += paths
         self._send(
             f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
@@ -214,10 +220,13 @@ class PagesFolderUpdate:
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
+        self._state.left_out = []
         for file in sorted(files, key=lambda file: file["id"] not in self._state.pages):  # of two docs with one title, the one that has the file keeps it
             file_name = self.path_of(file["name"]).name.casefold()
             if file_name in file_names:
-                print(f"{TOOL_NAME}: {file['name']!r} gets no file, because another doc's file has that name: {file['id']}", file=sys.stderr, flush=True)
+                self._state.left_out.append(
+                    f"the doc {file['id']} gets no file, because another doc has its title, {file['name']!r}: give one of them a new title"
+                )
                 continue
             file_names.add(file_name)
             old = self._state.pages.get(file["id"])
@@ -246,6 +255,7 @@ class PagesFolderUpdate:
             for doc_id, page in state.pages.items()
             if doc_id not in state.not_before and (page.changed_at != page.written_version or not self.path_of(page.title).is_file())
         ]
+        done.reasons += state.left_out
         done.reasons += [f"{state.pages[doc_id].title}: its last export failed, and the next try is after {time}" for doc_id, time in state.not_before.items()]
         titles = {doc_id: page.title for doc_id, page in state.pages.items()}
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
@@ -264,9 +274,12 @@ class PagesFolderUpdate:
                 append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
 
     def _export(self, doc_id: str) -> dict[str, Any] | str:
-        """What nn-gdocs gave, or why it failed."""
+        """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
+        command = ["export", doc_id, "--pending-suggestions", "exclude" if self._state.pages[doc_id].open_to_anyone else "apply"]
         try:
-            return self._run_gdocs(["export", doc_id, "--pending-suggestions", "exclude" if self._state.pages[doc_id].open_to_anyone else "apply"])
+            exported = self._run_gdocs(command)
+            other_tabs = [self._run_gdocs([*command, "--tab", tab["tab_id"]])["markdown"] for tab in exported.get("skipped_tabs") or []]
+            return {**exported, "markdown": "\n\n".join([exported["markdown"], *other_tabs])}
         except NnGdocsError as error:
             return str(error)
 
