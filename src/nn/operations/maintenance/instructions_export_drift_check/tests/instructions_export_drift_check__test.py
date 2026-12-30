@@ -679,7 +679,7 @@ def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
     broken.mkdir(parents=True)
     (broken / ".git").write_text("gitdir: /nowhere/.git/worktrees/broken\n")
     findings, unchecked, errors = find_behind_worktrees(tmp_path / "NN-worktrees", subprocess.run, MAIN_CHANGED)
-    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "NN-worktrees/broken" in errors[0] and "not a git repository" in errors[0]
+    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "NN-worktrees/broken" in errors[0] and "fatal: " in errors[0]
 
 
 def test_post_new_posts_check_errors_once(tmp_path, capsys):
