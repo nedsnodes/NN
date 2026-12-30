@@ -350,6 +350,8 @@ class PagesFolderUpdate:
                 page.needs_rewrite = old.needs_rewrite or (old.title, old.owner, old.open_to_anyone) != (page.title, page.owner, page.open_to_anyone)
                 is_same = old.changed_at == page.changed_at
                 page.is_changed_by_user = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
+                if not is_same:
+                    self._check_report(file["id"], page)
             pages[file["id"]] = page
         old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
@@ -449,7 +451,8 @@ class PagesFolderUpdate:
             page = self._state.pages.get(doc_id)
             if page and (page.title in LEFT_OUT_TITLES or page.open_to_anyone):
                 page = None
-            if page and (page.changed_at != page.written_version or page.needs_rewrite or not is_quiet(typing, now) or typing.not_before > format_time(now)):
+            is_out_of_date = page and (page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before)
+            if page and (is_out_of_date or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
             passages = list_passages(typing.text_without_it, remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8"))) if page else []
             recipient = self._find_recipient(page.owner or "") if page and passages else ""

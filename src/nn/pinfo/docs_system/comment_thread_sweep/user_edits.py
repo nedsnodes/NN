@@ -139,6 +139,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
             for comment in doc["new_comments"]
         ]
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
+    if doc["new_comments"] or any(decision["messages"] for decision in doc["decisions"]):
         parts.append(
             "The agent whose question or suggestion the user's words are about does what they ask and answers in the thread; for any other thread, the doc's "
             "Owner does. If the answer is new wording, suggest it at its place right away, without asking first, and reply in one line: Suggested, and the "

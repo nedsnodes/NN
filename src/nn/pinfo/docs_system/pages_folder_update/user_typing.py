@@ -49,7 +49,7 @@ def merge_change(ours: str, before: str, after: str) -> str | None:
         paths = [Path(folder) / name for name in ("ours", "before", "after")]
         for path, text in zip(paths, (ours, before, after), strict=True):
             path.write_text(text, encoding="utf-8")
-        done = subprocess.run(["git", "merge-file", "--stdout", *map(str, paths)], capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run(["git", "merge-file", "--stdout", *map(str, paths)], cwd=folder, capture_output=True, text=True, timeout=60, check=False)
     return done.stdout if done.returncode == 0 else None
 
 
