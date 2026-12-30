@@ -3440,6 +3440,12 @@ def deliver_at_a_prompt(box, name):
     return json.loads(printed.getvalue())["hookSpecificOutput"]["additionalContext"]
 
 
+def hears_what_waited(box):
+    """The record of a prompt with which the agent gets all messages that waited for it."""
+    added = {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, box.name)], "hookEvent": "UserPromptSubmit"}
+    return {"type": "attachment", "attachment": added}
+
+
 def read_last_messages(box):
     """Time, FROM or TO, name, whether it says NOT SENT, and text of each message in the file."""
     messages = []
@@ -3462,10 +3468,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     keep(box, "other_manager", NAME, "WAITED ONE", at(2))
     keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
     keep(box, "due_agent_messages_send", NAME, "GONE", at(4))
-    waited = {
-        "type": "attachment",
-        "attachment": {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, NAME)], "hookEvent": "UserPromptSubmit"},
-    }
+    waited = hears_what_waited(box)
     keep(box, "other_manager", NAME, "GONE, it still waits", at(16))
     keep(box, NAME, "other_manager", "KEPT AND DELIVERED", at(14))
     assert "KEPT AND DELIVERED" in deliver_at_a_prompt(box, "other_manager")
@@ -3523,13 +3526,16 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
 
 
 def write_message_sessions(box, sessions, unlisted=()):
-    """Sessions with a note and these messages, {ID: {time: text}}, and the session list, oldest first. With None as a text, the transcript is missing."""
+    """Sessions with a note and these messages, {ID: {time: text}}, and the session list, oldest first.
+
+    A record can stand in place of a text. With None as a text, the transcript is missing."""
     lines, count = [], 0
     for session_id, messages in sessions.items():
         records = []
         for moment, text in messages.items():
             count += 1
-            records += of_time(moment, *([hears(text, "other_manager")] if count % 2 else sends(text, "other_manager")))
+            message = [text] if isinstance(text, dict) else [hears(text, "other_manager")] if count % 2 else sends(text, "other_manager")
+            records += of_time(moment, *message)
         if None not in messages.values():
             write_session(box, session_id, records)
         if session_id not in unlisted:
@@ -3559,7 +3565,7 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     def list_after(sessions, *options, **more):
         """The texts in the file, after these sessions."""
         write_message_sessions(box, sessions, **more)
-        box.record.unlink()  # of the session that the last start began
+        box.record.unlink(missing_ok=True)  # of the session that the last start began
         box.tmux.clear()
         start_and_read_prompt(*options)
         return [text for *_, text in read_last_messages(box)]
@@ -3569,6 +3575,9 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     box.write_transcript(B).unlink()
     assert list_after({A: older, B: missing, C: last}) == ["23 HOURS", "NEWEST"]
     assert list_after({C: {before(30): "FIRST", **last}}) == ["FIRST", "NEWEST"]
+    keep(box, "other_manager", NAME, "KEPT EARLY", before(2))
+    sessions = {A: {before(3): "OF A", before(1): "LAST OF A"}, C: {before(0.5): hears_what_waited(box), **last}}
+    assert list_after(sessions) == ["OF A", "LAST OF A", "KEPT EARLY", "NEWEST"]  # by time only within a session
     names_c = ["--previous_transcript", str(box.write_transcript(C))]
     assert list_after({A: older, C: last, D: {before(-1): "LATER"}}, *names_c, unlisted=[C]) == ["23 HOURS", "NEWEST"]
     write_message_sessions(box, {A: older, C: last})
