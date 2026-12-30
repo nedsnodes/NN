@@ -56,9 +56,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_context_handoff_hook import count_context_tokens
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import context_tokens_or_none
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
 from nn.common.claude_api_price__common import list_extra_requests, price_turn
+from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -98,20 +99,6 @@ def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Pat
             f"no transcripts in {folder}, except of sessions that claude -p started: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead."
         )
     return transcript
-
-
-def measure_transcript_context_tokens(transcript: Path) -> int:
-    """The context size at the transcript's last model call."""
-    tokens = 0
-    with transcript.open(encoding="utf-8") as lines:
-        for line in lines:
-            try:
-                message = json.loads(line).get("message")
-            except (json.JSONDecodeError, AttributeError):
-                continue
-            if isinstance(message, dict) and isinstance(message.get("usage"), dict):
-                tokens = count_context_tokens(message["usage"]) or tokens
-    return tokens
 
 
 def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, dict]]:
@@ -233,7 +220,7 @@ def fork_agent_session(
     output.update(
         source_transcript=str(transcript),
         source_session_id=source_session_id,
-        source_context_tokens=measure_transcript_context_tokens(transcript),
+        source_context_tokens=context_tokens_or_none(transcript),
         fork_worktree=str(worktree),
         fork_commit=commit,
         claude_command=command,
@@ -299,7 +286,7 @@ def fork_agent_session(
         except OSError as error:
             output["warnings"].append(f"could not read the fork transcript to measure its own cost: {error}")
     if done.returncode != 0 or result.get("is_error") or not fork_session_id:
-        output["reasons"].append(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+        output["reasons"].append(f"claude exited {done.returncode}: {describe_claude_failure(done.stdout, done.stderr)}")
         return "fork_failed"
     return "forked"
 
