@@ -39,6 +39,7 @@ class AgentsVersion:
     """A version with a mark. If Google reports it under the user's name, it holds words of the user too."""
 
     text_before: str  # without the user's typing that the owner hasn't heard of
+    file_before: str  # with it
     mark: int
 
 
