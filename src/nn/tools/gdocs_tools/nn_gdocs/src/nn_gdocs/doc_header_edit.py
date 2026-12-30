@@ -278,7 +278,7 @@ def plan_header_value(raw: dict[str, Any], field: str, pattern: re.Pattern[str],
     return _edit_in_line(line, first, last, new_text)
 
 
-_STATUS_TAG_RE = re.compile(r"(?<![\w-])#(?:not_user_approved|raw|placeholder|live|aspirational)(?![\w-])")
+_STATUS_TAG_RE = re.compile(r"(?<![\w-])#(?:not_user_approved|placeholder|live|aspirational)(?![\w-])")
 
 
 def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
@@ -298,7 +298,7 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
             "the header has more than one of the tags #not_user_approved, #placeholder, #live and #aspirational; leave only the doc's own first"
         )
     if tag is None:
-        if not found or found[0][1][0] in ("#not_user_approved", "#raw", "#placeholder"):
+        if not found or found[0][1][0] in ("#not_user_approved", "#placeholder"):
             return []
         line, m = found[0]
         first, last = _entry_span(m.string, m)

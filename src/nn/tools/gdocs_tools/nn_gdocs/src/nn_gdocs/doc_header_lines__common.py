@@ -78,7 +78,6 @@ _FIELD_LINE_RE = re.compile(
 # The tags (NN_glossary) that a header line without a field may consist of. A line with any other word is ordinary text.
 _DOC_TAGS = (
     "#not_user_approved",
-    "#raw",  # the old name of #not_user_approved, until no doc has it
     "#raw_notes",
     "#placeholder",
     "#aspirational",

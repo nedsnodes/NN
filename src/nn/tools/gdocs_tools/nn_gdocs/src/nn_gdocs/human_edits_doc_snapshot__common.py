@@ -53,6 +53,15 @@ class SuggestionReply:
 
 
 @dataclass(frozen=True)
+class CommentReply:
+    reply_id: str
+    content: str
+    action: str | None
+    author: dict[str, Any]
+    modified_time: str
+
+
+@dataclass(frozen=True)
 class DocSnapshot:
     document_id: str
     revision_id: str | None
@@ -118,6 +127,26 @@ def _paragraph_accepted_text_and_bold(paragraph: dict[str, Any]) -> tuple[str, b
                 all_bold = False
     text = "".join(parts).rstrip("\n")
     return text, (has_non_ws and all_bold), has_hr
+
+
+def read_comment_quote(comment: dict[str, Any]) -> str:
+    """The words that a Drive comment is on, as they read in the doc. Drive gives them as HTML, with &#39; for an apostrophe."""
+    return html.unescape(str((comment.get("quotedFileContent") or {}).get("value") or ""))
+
+
+def list_comment_replies(comment: dict[str, Any]) -> list[CommentReply]:
+    """The replies on a Drive comment, without deleted ones."""
+    return [
+        CommentReply(
+            reply_id=str(reply["id"]),
+            content=str(reply.get("content") or ""),
+            action=reply.get("action"),
+            author=reply["author"] if isinstance(reply.get("author"), dict) else {},
+            modified_time=str(reply.get("modifiedTime") or ""),
+        )
+        for reply in comment.get("replies") or []
+        if isinstance(reply, dict) and not reply.get("deleted") and reply.get("id")
+    ]
 
 
 def compute_comments_sha(comments: list[dict[str, Any]]) -> str:

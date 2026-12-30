@@ -145,7 +145,6 @@ def test_a_name_that_is_no_agent_is_an_error(google, add, run) -> None:
     [
         ("Parent: NN · Status: #not_user_approved · #suggest", "Parent: NN · Status: #live · #suggest", "Parent: NN · Status: #not_user_approved · #suggest"),
         ("Parent: NN · #suggest", "Parent: NN · #live · #suggest", "Parent: NN · #suggest"),
-        ("Parent: NN · #raw · #suggest", "Parent: NN · #live · #suggest", "Parent: NN · #suggest"),  # the old name of #not_user_approved
         ("#suggest", "#live · #suggest", "#suggest"),
         ("#aspirational · #suggest", "#live · #suggest", "#suggest"),
         ("Parent: NN\n#suggest", "Parent: NN\n#live · #suggest", "Parent: NN\n#suggest"),

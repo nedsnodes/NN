@@ -546,10 +546,32 @@ def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, 
         assert [token["text_style"] for token in doc.tokens[slice(*doc.find("two"))]] == [style] * 3, doc.tokens
 
 
-def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
-    run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
-    assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
+def _settle_all_as_accepted(doc) -> None:
+    for thread in list(doc.suggestions):
+        doc._settle(thread["suggestionId"], accept=True)
+
+
+INSERT_AFTER_LINK, APPEND = ["edit-insert", "--after", "beta", "--text"], ["edit-append", "--text"]
+WITH_A_LINK = f" see [w]({URL}w) and more"
+
+
+@pytest.mark.parametrize(
+    ("header", "command", "after", "new"),
+    [
+        (HEADER, INSERT_AFTER_LINK, " b.", " new"),
+        (HEADER, INSERT_AFTER_LINK, " b.", WITH_A_LINK),
+        (SUGGEST_HEADER, INSERT_AFTER_LINK, " b.", WITH_A_LINK),
+        (HEADER, APPEND, "", WITH_A_LINK),
+        (SUGGEST_HEADER, APPEND, "", WITH_A_LINK),
+    ],
+    ids=["plain_text", "with_a_link", "suggested_with_a_link", "appended_with_a_link", "suggested_append_with_a_link"],
+)
+def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command, header, command, after, new) -> None:
+    doc = google.add(google.text(header + "A "), google.text("beta", link=URL), google.text(f"{after}\n"))
+    assert run_command(command[0], google.doc_id, *command[1:], new).state == "ok"
+    assert bool(doc.suggestions) == (header == SUGGEST_HEADER)
+    _settle_all_as_accepted(doc)
+    assert doc.view() == f"{header}A [beta]({URL}){new}{after}\n", doc.view()
 
 
 @pytest.mark.parametrize(
@@ -577,6 +599,17 @@ def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(
     assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
     _assert_only_pending(doc, find, "NEW more")
     assert len(doc.suggestions) <= (1 if in_one_write else 2), doc.suggestions  # Google may make one of two that touch
+
+
+def test_text_suggested_between_a_link_and_other_suggested_text_has_no_link_once_accepted(google, run_command) -> None:
+    more = google.text(" more", link=PAGE, inserted_by="suggest.a")
+    for token in more:  # until it is decided, Google counts suggested text right after a link as part of that link
+        token["style_changes"] = {"suggest.a": {}}
+    doc = google.add(google.text(SUGGEST_HEADER + "See "), google.text("the page", link=PAGE), more, google.text(" now.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert run_command("suggest-insert", google.doc_id, "--after", "page", "--text", " NEW").state == "ok"
+    _settle_all_as_accepted(doc)
+    assert doc.view() == f"{SUGGEST_HEADER}See [the page]({PAGE}) NEW more now.\n", doc.view()
 
 
 @pytest.mark.parametrize(
