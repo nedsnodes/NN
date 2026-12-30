@@ -39,7 +39,7 @@ from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
 from nn_gdocs.doc_paragraph_place__common import paragraph_at
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, find_text_range
 from nn_gdocs.find_new_suggestions__common import _ids_in, _NewSuggestions, _visible_text
-from nn_gdocs.google_docs_client import FOUND_DOC_FIELDS, GoogleDocsClient, doc_name_linker, found_by_title, is_thread_of_a_person, thread_settle_refusals
+from nn_gdocs.google_docs_client import FOUND_DOC_FIELDS, GoogleDocsClient, doc_name_linker, is_thread_of_a_person, note_found_by_title, thread_settle_refusals
 from nn_gdocs.new_line_kinds import LineWithoutKind, lines_without_kind, missing_kinds_warning
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
@@ -489,14 +489,14 @@ def apply_doc_changes(
 
 
 def _find_docs_by_title(client: GoogleDocsClient, doc_refs: list[str]) -> dict[str, tuple[str, str] | ValueError]:
-    """(ID, title) for each doc that is named by its exact title, or why it can't be found, with one look at the NN folder for all of them."""
+    """(ID, title) for each doc that is named by its exact title, or why it can't be found."""
     folder = nn_folder()
-    titles = [ref for ref in dict.fromkeys(doc_refs) if is_doc_title(ref, folder)]
-    files = client.list_folder(folder) if titles else []
     found: dict[str, tuple[str, str] | ValueError] = {}
-    for ref in titles:
+    for ref in dict.fromkeys(doc_refs):
+        if not is_doc_title(ref, folder):
+            continue
         try:
-            doc_id, title = client.resolve_doc_title(ref, folder, files=files)
+            doc_id, title = client.resolve_doc_title(ref, folder)
             found[ref] = (doc_id, str(title))
         except ValueError as exc:
             found[ref] = exc
@@ -551,7 +551,7 @@ def apply_doc_change_list(
         if key in not_found:
             raise not_found[key]
         if key in titles:
-            found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (titles[key], key[0]), strict=True)))
+            note_found_by_title(titles[key], key[0])
         docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
         _settle_waiting(client, docs)
         return docs[0]
