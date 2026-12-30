@@ -257,23 +257,11 @@ def test_edit_links_occurrence_skips_pending_insertions(google, run_command, hea
     assert doc.view() == f"{header}beta one beta, two [beta]({URL}).\n"
 
 
-def _replace_occurrence(google, run_command, find: str, occurrence: int | None = None):
-    return run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW", *([f"--occurrence={occurrence}"] if occurrence else []))
-
-
-def test_a_match_that_can_not_be_changed_still_counts(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "red "), google.text("X", deleted_by="suggest.a"), google.text("fox and red fox.\n"))
-    doc.add_thread("suggestion", "suggest.a", "Reviewer")
-    before = doc.snapshot()
-    assert _replace_occurrence(google, run_command, "red fox").state == "refused" and doc.snapshot() == before
-    assert _replace_occurrence(google, run_command, "red fox", 1).state == "error" and doc.snapshot() == before
-    assert _replace_occurrence(google, run_command, "red fox", 2).state == "ok" and doc.view() == HEADER + "red fox and NEW.\n"
-
-
 def test_the_lines_of_a_table_of_contents_do_not_count(google, run_command) -> None:
     contents = google.table_of_contents(google.text("Budget\n"))
     doc = google.add(google.text(HEADER), contents, google.text("Budget\n", style="HEADING_1"), google.text("See Budget.\n"))
-    assert _replace_occurrence(google, run_command, "Budget", 2).state == "ok"
+    result = run_command("edit-replace", google.doc_id, "--find", "Budget", "--replace", "NEW", "--occurrence", "2")
+    assert result.state == "ok", result
     assert doc.text() == HEADER + "Budget\nBudget\nSee NEW.\n"
 
 

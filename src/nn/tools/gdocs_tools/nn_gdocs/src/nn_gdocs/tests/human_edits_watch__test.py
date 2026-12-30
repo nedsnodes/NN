@@ -110,7 +110,7 @@ def _user_tasks_doc(
     }
     if suggestion_threads is not None:
         doc["suggestions"] = suggestion_threads
-    return doc
+    return _with_positions(doc)
 
 
 def _with_positions(doc: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +213,7 @@ def _run_timeline(
         if current_state["read_error"] is not None:
             raise current_state["read_error"]
         override = current_state.pop("_override_return_doc", None)
-        return _with_positions(override if override is not None else current_state["doc"])
+        return _with_positions(override if override is not None else current_state["doc"])  # again, because a test may have added paragraphs
 
     out_buf = io.StringIO()
     err_buf = io.StringIO()
