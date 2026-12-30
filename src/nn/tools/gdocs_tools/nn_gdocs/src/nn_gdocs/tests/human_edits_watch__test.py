@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import html
 import io
 import json
@@ -109,6 +110,20 @@ def _user_tasks_doc(
     }
     if suggestion_threads is not None:
         doc["suggestions"] = suggestion_threads
+    return _with_positions(doc)
+
+
+def _with_positions(doc: dict[str, Any]) -> dict[str, Any]:
+    """The doc with the place of each part in it, which Google gives too."""
+    doc = copy.deepcopy(doc)
+    end = 1  # a section break comes first
+    for part in doc["tabs"][0]["documentTab"]["body"]["content"]:
+        part["startIndex"] = end
+        for element in part["paragraph"]["elements"]:
+            start, words = end, element.get("textRun", {}).get("content", "-")  # a horizontal line takes one place
+            end += len(words.encode("utf-16-le")) // 2
+            element |= {"startIndex": start, "endIndex": end}
+        part["endIndex"] = end
     return doc
 
 
@@ -142,8 +157,9 @@ def _run_timeline(
     once: bool = False,
     state_file: Path | None = None,
     on_read: Any | None = None,
+    lines: list[str] | None = None,
 ) -> tuple[int, list[dict[str, Any]], str]:
-    """Drive ``watch_human_edits`` deterministically over a scripted timeline."""
+    """Drive ``watch_human_edits`` deterministically over a scripted timeline. ``lines`` gets the lines of stdout as they are."""
     clock = [0.0]
     step_idx = [-1]
     reads = [0]
@@ -197,7 +213,7 @@ def _run_timeline(
         if current_state["read_error"] is not None:
             raise current_state["read_error"]
         override = current_state.pop("_override_return_doc", None)
-        return override if override is not None else current_state["doc"]
+        return _with_positions(override if override is not None else current_state["doc"])  # again, because a test may have added paragraphs
 
     out_buf = io.StringIO()
     err_buf = io.StringIO()
@@ -221,6 +237,8 @@ def _run_timeline(
     except _StopTimeline:
         rc = 0
 
+    if lines is not None:
+        lines += out_buf.getvalue().splitlines()
     events = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
     return rc, events, err_buf.getvalue()
 
@@ -445,6 +463,44 @@ def test_retraction_retype_updated_flag_and_title_edit_stability() -> None:
     assert answers[2]["previous_answer"] == "No"
 
 
+def _answers(events: list[dict[str, Any]]) -> list[str]:
+    return [event["answer"] for event in events if event["kind"] == "answer"]
+
+
+def test_the_line_of_an_answer_starts_as_programs_that_search_for_it_expect() -> None:
+    """citation_check searches transcripts for these characters, so that it doesn't miss a later answer that takes an approval back."""
+    lines: list[str] = []
+    _run_timeline(
+        [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1="No")}, {"at": 300.0}], init_doc=_user_tasks_doc(), lines=lines
+    )
+    assert [line[:17] for line in lines] == ['{"kind": "answer"']
+
+
+@pytest.mark.parametrize("how", ["changed_back", "cleared", "item_taken_out"])
+def test_an_answer_taken_back_before_it_is_reported_is_never_reported(how: str) -> None:
+    after = _user_tasks_doc(ans2="" if how == "cleared" else "No", include_item2=how != "item_taken_out")
+    steps = [
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans2="Yes")},
+        {"at": 100.0, "version": "3", "user": _human_user(), "doc": after},
+        {"at": 300.0},
+        {"at": 600.0},
+    ]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(ans2="No"))
+    assert _answers(events) == []
+
+
+def test_an_answer_is_not_reported_from_an_old_read_when_the_newer_version_can_not_be_read() -> None:
+    corrected = {"version": "3", "user": _human_user(), "doc": _user_tasks_doc(ans1="No")}
+    steps = [
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1="Yes")},
+        {"at": 195.0, **corrected, "read_error": RuntimeError("docs 500")},
+        {"at": 205.0, **corrected},
+        {"at": 400.0},
+    ]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
+    assert _answers(events) == ["No"]
+
+
 NEW_TITLE = "Task: merge the three PRs today"
 
 
@@ -505,8 +561,9 @@ def test_state_file_persists_pending_answers_across_once_restart(tmp_path: Path)
     wrong_doc_state = tmp_path / "wrong-doc-state.json"
     wrong_doc_state.write_text(json.dumps({"document_id": "OTHER_DOC", "emitted_answers": {}, "tracked_comments": {}}), encoding="utf-8")
     rc_wrong, ev_wrong, _ = _run_timeline([], init_doc=init, state_file=wrong_doc_state)
-    assert rc_wrong == 2
+    assert rc_wrong == 2 and len(ev_wrong) == 1
     assert "belongs to document" in ev_wrong[0]["reasons"][0]
+    assert json.loads(wrong_doc_state.read_text(encoding="utf-8"))["document_id"] == "OTHER_DOC"
 
     bad_nested_shas = tmp_path / "bad-shas-state.json"
     bad_nested_shas.write_text(
@@ -635,6 +692,34 @@ def test_a_reply_while_the_watcher_was_down_is_reported_without_its_comment(tmp_
     assert _comments_and_replies(events) == [("reply", "comment.a", "Not yet", False)]
 
 
+AGENT_AUTHOR = {"displayName": "Agent Beta", "permissionId": "perm-agent-beta", "me": False}
+
+
+def test_a_persons_reply_to_an_agents_comment_is_reported_without_the_comment() -> None:
+    replied = _comment("PRs 20, 22, 21", "Not yet") | {"author": AGENT_AUTHOR}
+    _rc, events, _ = _run_timeline([{"at": 10.0, "comments": [replied]}, {"at": 20.0}], init_doc=_user_tasks_doc())
+    assert _comments_and_replies(events) == [("reply", "comment.a", "Not yet", False)]
+
+
+def test_a_known_comment_is_not_reported_again_when_an_agent_closes_its_thread() -> None:
+    known, closed = _comment("PRs 20, 22, 21"), _comment("PRs 20, 22, 21", "", resolved=True)
+    closed["replies"][0] |= {"author": AGENT_AUTHOR, "action": "resolve"}
+    _rc, events, _ = _run_timeline([{"at": 10.0, "comments": [closed]}, {"at": 20.0}], init_doc=_user_tasks_doc(), init_comments=[known])
+    # What else comes for the closing itself isn't promised.
+    assert not [event for event in events if event["kind"] == "reply" or "Is this right?" in json.dumps(event)], events
+
+
+def test_with_once_the_watcher_waits_for_news_and_reports_all_of_it_before_it_ends(tmp_path: Path) -> None:
+    first, second, third, fourth = ({**_comment("PRs 20, 22, 21"), "id": f"comment.{name}"} for name in ("one", "two", "three", "four"))
+    state_file = tmp_path / "state.json"
+    steps = [{"at": 10.0}, {"at": 20.0}, {"at": 30.0, "comments": [first, second]}, {"at": 40.0, "comments": [first, second, third]}]
+    rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), once=True, state_file=state_file)
+    assert rc == 0 and [event["comment_id"] for event in events] == ["comment.one", "comment.two"]
+    steps = [{"at": 100.0, "comments": [first, second, third, fourth]}]
+    rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), init_comments=[first, second, third], once=True, state_file=state_file)
+    assert rc == 0 and [event["comment_id"] for event in events] == ["comment.three"]
+
+
 LINE = {"paragraph": {"elements": [{"horizontalRule": {}}, {"textRun": {"content": "\n"}}]}}
 
 
@@ -750,6 +835,15 @@ def test_error_counting_does_not_reset_on_failed_doc_reads_and_recovers_failed_a
     assert len(ev_f) == 1
     assert ev_f[0]["kind"] == "answer"
     assert ev_f[0]["answer"] == "Yes"
+
+
+def test_a_round_that_works_starts_the_count_of_failed_rounds_anew() -> None:
+    failed = [{"probe_error": RuntimeError("drive 503")}] * 9  # the tenth in a row ends it
+    answered = {"version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1="Yes")}
+    steps = [step | {"at": 10.0 * number} for number, step in enumerate([*failed, {}, *failed, answered, {}], 1)]
+    steps[-1]["at"] = 600.0
+    rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
+    assert (rc, [event["kind"] for event in events], _answers(events)) == (0, ["answer"], ["Yes"])
 
 
 def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_probe(
