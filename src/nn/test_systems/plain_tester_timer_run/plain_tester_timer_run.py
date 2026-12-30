@@ -195,10 +195,9 @@ def find_recipient(branch: str, home: Path) -> str:
 def run_plain_tester(run: Runner, home: Path, pull_request: dict, case: Path, brief: str, line: dict) -> None:
     """Have codex test the prepared case, run its proofs again and send the author what they show. Fills in the line for the log."""
     done = run([*JAILED_RUN, "--codex", "--handin", str(case / "handin")], input=brief, capture_output=True, text=True, timeout=JAILED_RUN_LIMIT_S)
-    try:
-        answer = json.loads(done.stdout)
-    except ValueError as error:
-        raise PlainTesterError(f"jailed_run exited {done.returncode} without an answer: {(done.stderr or '').strip()[-300:]}") from error
+    if done.returncode != 0:
+        raise PlainTesterError(f"jailed_run exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
+    answer = json.loads(done.stdout)
     line["cost_usd"] = answer["cost_usd"]
     if answer["problem"]:
         line["reasons"].append(answer["problem"])
@@ -229,12 +228,17 @@ def run_due_pull_request(run: Runner, home: Path, now: Callable[[], datetime], *
     log = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()] if log_file.exists() else []
     pull_request = find_due_pull_request(run, log)
     if pull_request is None:
-        return {"output_state": "nothing_due", "reasons": []}
+        return {"output_state": "nothing_due", "changed": False, "reasons": []}
     number = pull_request["number"]
     if (cost := add_up_day_cost(log, now())) >= DAY_LIMIT_USD:
-        return {"output_state": "over_day_limit", "number": number, "reasons": [f"today's tests cost {cost:.2f} dollars, and the limit is {DAY_LIMIT_USD}"]}
+        return {
+            "output_state": "over_day_limit",
+            "changed": False,
+            "number": number,
+            "reasons": [f"today's tests cost {cost:.2f} dollars, and the limit is {DAY_LIMIT_USD}"],
+        }
     if dry_run:
-        return {"output_state": "planned", "number": number, "reasons": []}
+        return {"output_state": "planned", "changed": True, "number": number, "reasons": []}
     case, began = home / ".local/state/nn-agents/plain_tester" / str(number), time.monotonic()
     line = {"at": now().isoformat(), "number": number, "head_sha": pull_request["headRefOid"], "branch": pull_request["headRefName"]}
     line |= {"output_state": "error", "cost_usd": None, "seconds": 0, "claimed": 0, "sent_to": None, "reasons": [], "findings": []}
@@ -251,7 +255,7 @@ def run_due_pull_request(run: Runner, home: Path, now: Callable[[], datetime], *
         for folder in ("before", "after", "in"):
             shutil.rmtree(case / folder, ignore_errors=True)
     shown = sum(finding["fails_with_change"] is True for finding in line["findings"])
-    return {key: line[key] for key in ("output_state", "number", "sent_to", "cost_usd", "seconds", "reasons")} | {"shown": shown}
+    return {key: line[key] for key in ("output_state", "number", "sent_to", "cost_usd", "seconds", "reasons")} | {"changed": True, "shown": shown}
 
 
 def main(
@@ -270,5 +274,11 @@ def main(
     try:
         output = run_due_pull_request(run, home or Path.home(), now, dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
+        output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
+    output["dry_run"] = options.dry_run
     return print_tool_output(PLAIN_TESTER_TOOL_NAME, output, dict.fromkeys(("nothing_due", "over_day_limit", "planned", "tested"), 0))
+
+
+if __name__ == "__main__":
+    print(f"{PLAIN_TESTER_TOOL_NAME}: run uv run --project ~/NN python -m nn.test_systems.{PLAIN_TESTER_TOOL_NAME}", file=sys.stderr)
+    sys.exit(2)
