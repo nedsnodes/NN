@@ -396,7 +396,9 @@ class WaitsCheck:
 def check_task_rows(check_run: CheckRun, doc_id: object) -> None:
     if not isinstance(doc_id, str):
         raise NnAgentsConfigError(f"{check_run.paths.config} needs {AGENT_TASKS_CONFIG_KEY}, the ID of agent_tasks__list")
-    text = run_nn_gdocs(["read", doc_id, "--link_addresses"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=check_run.run)["text"]
+    text = run_nn_gdocs(
+        ["read", doc_id, "--link_addresses", "--pending_suggestions", "mark"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=check_run.run
+    )["text"]
     WaitsCheck(check_run, doc_id, read_agent_tasks_table(text)).check()
 
 
