@@ -4,8 +4,8 @@ This is the one place that counts the changed words and lists the exempt docs. T
 reads and edits show, and NN's Stop hook (through the command) all use it, so they can't disagree.
 
 A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text at the last
-read of the whole doc, in the form cold_read_text returns. "quick_read_text" is its text at the last quick read since then, if
-there was one: a quick read covers only the changed paragraphs. A machine without that folder keeps no records, so there the
+read of the whole doc, in the form cold_read_text returns. "text_at_changed_paragraphs_cold_read" is its text at the last
+read of only the changed paragraphs since then, if there was one. A machine without that folder keeps no records, so there the
 answer is "unknown", never "never".
 """
 
@@ -25,7 +25,7 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 100  # with more since the last read of the whole doc, it is read as a whole again
-MAX_WORDS_UNREAD = 10  # with more that no read has covered, the changed paragraphs get a quick read
+MAX_WORDS_UNREAD = 10  # with more that no read has covered, the changed paragraphs get a read of their own
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
@@ -121,7 +121,7 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     """Compare a documents.get result with the doc's record; return output_state, words_changed, words_unread, read_at, line and reasons.
 
     output_state is "changed" (words_changed, since the last read of the whole doc, is over MAX_WORDS_CHANGED), "changed_a_little"
-    (words_unread, since that read or the last quick read, whichever is fewer, is over MAX_WORDS_UNREAD), "current", "never", "exempt" or "unknown". in_nn_folder is
+    (words_unread, since that read or the last one of the changed paragraphs, whichever is fewer, is over MAX_WORDS_UNREAD), "current", "never", "exempt" or "unknown". in_nn_folder is
     called only when the answer would be "changed", "changed_a_little" or "never"; None means it can't tell. Each count stops at 1 over
     its limit. line is the sentence to show an agent, or None. reasons also names a cold_read_frequency that doesn't count.
     """
@@ -146,9 +146,9 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
         at, old = record["read_at"], record["text"]
-        quick_read_text = record.get("quick_read_text", old)
-        if not at or not all(isinstance(value, str) for value in (at, old, quick_read_text)):
-            raise ValueError("read_at, text and quick_read_text, if it is there, must be strings")
+        text_at_changed_paragraphs_cold_read = record.get("text_at_changed_paragraphs_cold_read", old)
+        if not at or not all(isinstance(value, str) for value in (at, old, text_at_changed_paragraphs_cold_read)):
+            raise ValueError("read_at, text and text_at_changed_paragraphs_cold_read, if it is there, must be strings")
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -159,7 +159,7 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     else:
         new, read_at = cold_read_text(raw), at
         words = count_words_changed(old, new, limit=MAX_WORDS_CHANGED)
-        unread = min(words, count_words_changed(quick_read_text, new, limit=MAX_WORDS_UNREAD))
+        unread = min(words, count_words_changed(text_at_changed_paragraphs_cold_read, new, limit=MAX_WORDS_UNREAD))
         if words <= MAX_WORDS_CHANGED and unread <= MAX_WORDS_UNREAD:
             return answer("current")
     inside = in_nn_folder()

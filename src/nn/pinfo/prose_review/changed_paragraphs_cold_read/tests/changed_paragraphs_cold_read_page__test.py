@@ -1,4 +1,4 @@
-"""The page reader, and the quick read of a Google Doc with --doc (prose_review__contract, section 5)."""
+"""The page reader, and the changed_paragraphs_cold_read of a Google Doc with --doc (prose_review__contract, section 5)."""
 
 import json
 import re
@@ -71,11 +71,11 @@ def save_snapshot(tool, **more):
     return record
 
 
-def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
-    return {"quick_read_text": join(text), "quick_read_at": at, "quick_read_session_id": session}
+def changed_paragraphs_cold_read_fields(text, at="2026-12-25T19:00:00+00:00", session="s1"):
+    return {"text_at_changed_paragraphs_cold_read": join(text), "changed_paragraphs_cold_read_at": at, "changed_paragraphs_cold_read_session_id": session}
 
 
-FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
+FIXED = changed_paragraphs_cold_read_fields(FIRST) | {"changed_paragraphs_cold_read_fixes_included": True}
 CODE = "lamp --on\n# Zebra code\nlamp --off\n"  # one of Google's own code blocks, which has no ``` around it
 # As check_cold_read gives it: a heading without its mark, and each cell of a table as a line of its own
 PLAIN = ["Zebra one", BASE[1], CODE.strip(), *BASE[3:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
@@ -89,7 +89,17 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
     ("new", "earlier", "given", "options", "code", "changed", "page_starts", "saved"),
     [
         pytest.param(FIRST, {}, {}, [], 0, FIRST[2:3], 1, True, id="changed since the whole read"),
-        pytest.param(BOTH, FIXED, {"doc_argument": "Sea page"}, [], 0, BOTH[8:9], 1, True, id="changed since the last quick read, and given by its title"),
+        pytest.param(
+            BOTH,
+            FIXED,
+            {"doc_argument": "Sea page"},
+            [],
+            0,
+            BOTH[8:9],
+            1,
+            True,
+            id="changed since the last changed_paragraphs_cold_read, and given by its title",
+        ),
         pytest.param(
             PLAIN_NEW,
             {"text": join(PLAIN)},
@@ -110,7 +120,7 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
         pytest.param(FIRST, {}, {}, ["--dry_run"], 0, [], 0, False, id="a dry run"),
     ],
 )
-def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earlier, given, options, code, changed, page_starts, saved):
+def test_what_a_changed_paragraphs_cold_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earlier, given, options, code, changed, page_starts, saved):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
     tool.doc["text"] = join(new)
     before, bytes_before = save_snapshot(tool, **earlier), tool.snapshot.read_bytes()
@@ -132,10 +142,10 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
         assert tool.snapshot.read_bytes() == bytes_before
         return
     after = json.loads(tool.snapshot.read_text(encoding="utf-8"))
-    read_at = datetime.fromisoformat(after["quick_read_at"])
+    read_at = datetime.fromisoformat(after["changed_paragraphs_cold_read_at"])
     assert started - timedelta(seconds=1) <= read_at <= datetime.now(UTC)
-    others = {field: value for field, value in before.items() if field != "quick_read_fixes_included"}
-    assert after == others | quick_read(new, after["quick_read_at"], "s2")
+    others = {field: value for field, value in before.items() if field != "changed_paragraphs_cold_read_fixes_included"}
+    assert after == others | changed_paragraphs_cold_read_fields(new, after["changed_paragraphs_cold_read_at"], "s2")
 
 
 @pytest.mark.parametrize(
@@ -149,7 +159,7 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
         ("unknown", 2, None, False),
     ],
 )
-def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, output_state, is_prompt_in_tab):
+def test_a_doc_that_needs_no_changed_paragraphs_cold_read_reaches_no_reader(tool, state, code, output_state, is_prompt_in_tab):
     """reasons gives the command of the read that is due: of the tab that DOC names, and with --full only for a kind of doc that needs a full read."""
     tool.doc |= {"output_state": state, "text": join(FIRST), "reasons": ["why"]}
     if is_prompt_in_tab:
@@ -168,8 +178,8 @@ def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, out
         assert "DOC9" in doc and ("t.second" in doc) == ("--full" in words) == is_prompt_in_tab
 
 
-@pytest.mark.parametrize("meanwhile", ["an edit", "a whole read", "a quick read"])
-def test_what_others_do_during_a_quick_read_is_kept(tool, meanwhile):
+@pytest.mark.parametrize("meanwhile", ["an edit", "a whole read", "a changed_paragraphs_cold_read"])
+def test_what_others_do_during_a_changed_paragraphs_cold_read_is_kept(tool, meanwhile):
     """After an edit, only the text from before it counts as read."""
     tool.doc["text"] = join(FIRST)
     save_snapshot(tool)
@@ -182,14 +192,14 @@ def test_what_others_do_during_a_quick_read_is_kept(tool, meanwhile):
         elif meanwhile == "a whole read":
             save_snapshot(tool, text=join(BOTH), read_at=now, session_id="s3", revision_id="R3")
         else:
-            save_snapshot(tool, **quick_read(BOTH, now, "s3"))
+            save_snapshot(tool, **changed_paragraphs_cold_read_fields(BOTH, now, "s3"))
         left.append(tool.snapshot.read_bytes())
         return answered()
 
     tool.answer = answer
     assert tool.run_doc().code == 0
     if meanwhile == "an edit":
-        assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(FIRST)
+        assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text_at_changed_paragraphs_cold_read"] == join(FIRST)
     else:
         assert tool.snapshot.read_bytes() == left[0]
 
@@ -273,7 +283,7 @@ def test_the_result_for_a_message_that_only_lost_a_paragraph_is_what_its_reader_
     ran = tool.run_doc()
     assert (ran.code, ran["output_state"], ran.counts) == (0, "clean", (0, 1, 1)) and [shown_in(brief) for brief in ran.calls] == [message]
     after = json.loads(tool.snapshot.read_text(encoding="utf-8"))
-    assert after == before | quick_read(new_plain, after["quick_read_at"], "s2")
+    assert after == before | changed_paragraphs_cold_read_fields(new_plain, after["changed_paragraphs_cold_read_at"], "s2")
 
 
 @pytest.mark.parametrize(
@@ -295,4 +305,4 @@ def test_a_changed_message_of_a_doc_is_read_whole(tool, changed, message):
     assert ran.code == 0 and ran.page_calls == []
     [brief] = ran.calls
     assert [number for number, text in enumerate(plain) if text in brief] == message
-    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(plain)
+    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text_at_changed_paragraphs_cold_read"] == join(plain)

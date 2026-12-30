@@ -1,0 +1,8 @@
+[Unit]
+Description=Every 15 minutes, look for NN docs that changed a little, whose changed paragraphs need a cold read
+
+[Timer]
+OnCalendar=*:7/15
+
+[Install]
+WantedBy=timers.target
