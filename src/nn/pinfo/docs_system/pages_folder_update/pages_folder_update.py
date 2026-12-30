@@ -19,7 +19,7 @@ from typing import Any
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
-from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs
 
 TOOL_NAME = "pages_folder_update"
 MESSAGES_RECIPIENT = "docs_manager"
@@ -57,6 +57,7 @@ class Page:
     changed_at: str  # Drive's time of the newest change that is known
     written_version: str = ""  # changed_at of the version in the file; empty until the first one is written
     owner: str | None = None
+    linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the version in the file links to
     open_to_anyone: bool = True  # then its pending suggestions stay out, because someone outside NN could have made them
 
 
@@ -185,6 +186,8 @@ class PagesFolderUpdate:
                 needs_full_look |= is_doc and not change["title"].startswith(_TEST_DOC_PREFIXES)
             elif change.get("removed") or change["trashed"] or change["title"] != page.title:
                 needs_full_look = True
+            elif change["modified_time"] == page.changed_at:
+                needs_full_look = True  # its text is the same, so it was moved, or shared with others
             else:
                 page.changed_at = change["modified_time"]
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
@@ -195,12 +198,13 @@ class PagesFolderUpdate:
     def _look_at_whole_folder(self) -> None:
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
-        titles: set[str] = set()
+        file_names: set[str] = set()
         for file in sorted(files, key=lambda file: file["id"] not in self._state.pages):  # of two docs with one title, the one that has the file keeps it
-            if file["name"].casefold() in titles:
-                print(f"{TOOL_NAME}: a second doc has the title {file['name']!r} and gets no file: {file['id']}", file=sys.stderr, flush=True)
+            file_name = self.path_of(file["name"]).name.casefold()
+            if file_name in file_names:
+                print(f"{TOOL_NAME}: {file['name']!r} gets no file, because another doc's file has that name: {file['id']}", file=sys.stderr, flush=True)
                 continue
-            titles.add(file["name"].casefold())
+            file_names.add(file_name)
             old = self._state.pages.get(file["id"])
             page = Page(
                 title=file["name"],
@@ -209,8 +213,13 @@ class PagesFolderUpdate:
                 open_to_anyone=file.get("open_to_anyone") is not False,  # null: Drive doesn't say
             )
             if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
-                page.written_version = old.written_version
+                page.written_version, page.linked_docs = old.written_version, old.linked_docs
             pages[file["id"]] = page
+        old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
+        retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
+        for page in pages.values():
+            if not retitled.isdisjoint(page.linked_docs):
+                page.written_version = ""  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
 
     def _write_pages(self, done: Round) -> None:
@@ -235,6 +244,7 @@ class PagesFolderUpdate:
                 text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
                 write_file_atomically(self.path_of(page.title), text, 0o444)
                 page.written_version = page.changed_at
+                page.linked_docs = list_linked_docs(exported["markdown"])
                 done.written.append(page.title)
                 append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
 

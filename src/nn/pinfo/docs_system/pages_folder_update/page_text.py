@@ -16,13 +16,22 @@ _CODE_RE = re.compile(r"(^```.*?^```[^\n]*$|(?<![`\\])`[^`\n]+`(?!`))", re.DOTAL
 _NEEDLESS_ESCAPE_RE = re.compile(r"\\([_~`])")
 
 
+def find_linked_doc(address: str) -> str | None:
+    """The ID of the Google Doc that a link's address in the export leads to."""
+    doc = DOC_URL_RE.search(unwrap_google_redirect(address).replace("\\_", "_"))
+    return doc[1] if doc else None
+
+
+def list_linked_docs(markdown: str) -> list[str]:
+    return sorted({doc_id for link in INLINE_LINK_RE.finditer(markdown) if (doc_id := find_linked_doc(link[2]))})
+
+
 def link_titles(markdown: str, titles: Mapping[str, str]) -> str:
     """Write a link to an NN page as [[TITLE]], after its words if they aren't the title. titles: by doc ID. Other links stay as they are."""
 
     def rewrite(link: re.Match[str]) -> str:
-        words, address = link[1], unwrap_google_redirect(link[2]).replace("\\_", "_")
-        doc = DOC_URL_RE.search(address)
-        title = titles.get(doc[1]) if doc else None
+        words = link[1]
+        title = titles.get(find_linked_doc(link[2]) or "")
         if title is None:
             return link[0]
         plain_words = re.sub(r"\\(.)|[*`]", r"\1", words).strip()
