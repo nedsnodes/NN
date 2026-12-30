@@ -200,7 +200,7 @@ def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, cap
     reply = f'## Question 1\n[s1]\n- says hello\n\n```{mark}\n{{"output_state": "answered", "findings": []}}\n```'
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output(reply)), capsys)
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert code == 0 and out["answer"] == {"output_state": "answered", "findings": []}
+    assert code == 0 and out["answer"] == saved["answer"] == {"output_state": "answered", "findings": []}
     assert out["result"] == reply and saved["result"] == reply
 
 
