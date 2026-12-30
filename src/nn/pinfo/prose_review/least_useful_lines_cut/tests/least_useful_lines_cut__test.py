@@ -86,6 +86,20 @@ def test_an_ordinary_run_and_its_dry_run(world):
         assert "cut_lines.jsonl" in text and re.search(r"(?i)\breject", text) and re.search(r"(?i)\bwrit", text)
 
 
+def test_a_message_that_could_not_be_sent_arrives_once_in_a_later_run(world):
+    page = world.add_page(FIRST, *LINES)
+    world.cuts[FIRST] = [cut(GOOD)]
+    world.send_fails = True
+    code, result = world.command("run")
+    assert (code, result["output_state"], world.messages) == (2, "error", []) and GOOD not in page.shown()
+    world.send_fails = False
+    code, result = world.run_later()
+    [(owner, message)] = world.messages
+    assert (code, result["output_state"], owner) == (0, "nothing_cut", "red_manager") and FIRST in message and "cut_lines.jsonl" in message
+    world.run_later()
+    assert world.messages == []
+
+
 def test_who_gets_the_message_if_the_owner_is_nn_leader_or_no_agent(world):
     owners = {"leaders_walrus__runbook": "nn-leader", "strangers_walrus__runbook": "gone_manager", "nobodys_walrus__runbook": None}
     for title, owner in owners.items():

@@ -115,7 +115,8 @@ class World:
         self.starts: list[tuple[str, str]] = []  # the page and the kind of each start of a reader
         self.not_offered: list[str] = []  # units that a reader was to cut, but that had no ID in its brief
         self.applied: list[tuple[str, dict]] = []  # the page and the options of each doc_change_list_apply
-        self.messages: list[tuple[str, str]] = []
+        self.messages: list[tuple[str, str]] = []  # those that arrived in the last run
+        self.send_fails = False
         self.lock = threading.RLock()
 
     def left_out(self, titles):
@@ -278,7 +279,10 @@ class World:
         return answer
 
     def send(self, owner, text):
+        if self.send_fails:
+            return "the agent is being handed over to a new session"
         self.messages.append((owner, text))
+        return None
 
     def command(self, *argv):
         self.starts, self.not_offered, self.applied, self.messages = [], [], [], []
