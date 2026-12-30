@@ -205,7 +205,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
     back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("failed_fix_made_at") != h.sign.fixed.isoformat()]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
-    lines = [f"{reason}. They count as hits below, so look at them yourself." for reason in unjudged]
+    lines = [f"{reason}. They count as hits, so look at those listed below yourself." for reason in unjudged]
     if back:
         lines.append(
             "Signs of fixed problems (recurrence_patterns). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "

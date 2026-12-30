@@ -34,7 +34,7 @@ LAST_WORDS = {
     "saved": "The encryption key is saved",
     "not_saved": "The encryption key is not saved",
     "restored": "The restore works",
-    "all_restored": "All packs are restored",
+    "all_restored": "All compressed archives are restored",
 }
 
 
@@ -198,7 +198,7 @@ class Mac:
         self.capsys = capsys
         for folder in (self.home, self.temp, self.public_key_file.parent):
             folder.mkdir()
-        self.packs = self.home / "NN_records_from_ned-box"
+        self.compressed_archives = self.home / "NN_records_from_ned-box"
         self.settings = self.home / ".config/nedsnodes"
         self.storage_key_file = self.settings / "records_cloud_copy_storage_key.json"
         self.new_public_key_file = self.settings / "records_cloud_copy_public_key.txt"
@@ -224,9 +224,9 @@ class Mac:
 
     # The files
 
-    def pack(self, name: str, content: str) -> bytes:
+    def compressed_archive(self, name: str, content: str) -> bytes:
         data = ZSTD_MAGIC + content.encode()
-        path = self.packs / name
+        path = self.compressed_archives / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return data
@@ -425,7 +425,7 @@ class Mac:
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
         for record in (self.asked, self.shown, self.terminal_calls, self.waits, self.programs, self.messages):
             record.clear()
-        packs = {name: content for name, content in self.files().items() if name.startswith(self.packs.name)}
+        compressed_archives = {name: content for name, content in self.files().items() if name.startswith(self.compressed_archives.name)}
         keys = [MASTER_KEY, SECRET, OTHER_SECRET]
         code = run_records_cloud_copy_cli(
             list(argv),
@@ -443,7 +443,7 @@ class Mac:
         keys += [key for key, _, _ in self.cloud.keys.values()]
         assert not any(key.lower() in printed for key in keys), "a key was printed"
         assert not any(key.lower() in on_terminal for key in keys if key != SECRET or argv[0] != "encryption_key_make"), "a key was shown"
-        self._check_what_is_left(packs)
+        self._check_what_is_left(compressed_archives)
         words = LAST_WORDS.get(output["output_state"])
         if words:
             assert self.shown[-1].strip().rstrip(".").endswith(words)
@@ -455,17 +455,17 @@ class Mac:
             assert out.count("\n") == 1
         return code, output
 
-    def _check_what_is_left(self, packs: dict[str, bytes]) -> None:
+    def _check_what_is_left(self, compressed_archives: dict[str, bytes]) -> None:
         assert not self.violations, self.violations
         self._check_that_no_file_has_a_key()
         assert not self.encrypted_files(), "an encrypted file was left"
-        assert packs.items() <= self.files().items(), "a pack was changed or deleted"
+        assert compressed_archives.items() <= self.files().items(), "a compressed archive was changed or deleted"
         for path in (self.storage_key_file, self.new_public_key_file, self.list_file):
             assert not path.exists() or stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, f"others can read {path}"
 
     def stop_with_ctrl_c(self, *argv: str) -> None:
         """Run a command that the user stops. Whether it raises or returns isn't promised."""
-        packs = {name: content for name, content in self.files().items() if name.startswith(self.packs.name)}
+        compressed_archives = {name: content for name, content in self.files().items() if name.startswith(self.compressed_archives.name)}
         self.programs.clear()
         self.shown.clear()
         with suppress(KeyboardInterrupt):
@@ -479,5 +479,5 @@ class Mac:
                 public_key_file=self.public_key_file,
             )
         self.capsys.readouterr()
-        self._check_what_is_left(packs)
+        self._check_what_is_left(compressed_archives)
         assert not any(words in "".join(self.shown[-1:]) for words in LAST_WORDS.values())

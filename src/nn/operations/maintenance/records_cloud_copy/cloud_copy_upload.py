@@ -1,4 +1,4 @@
-"""Encrypt and upload each new pack, and compare what was ever uploaded with what the bucket holds."""
+"""Encrypt and upload each new compressed archive, and compare what was ever uploaded with what the bucket holds."""
 
 from __future__ import annotations
 
@@ -51,25 +51,28 @@ class CloudCopyUpload:
     def find_newest_uploads(self) -> dict[str, dict[str, Any]]:
         return {line["name"]: line for line in self.lines if not line.get("unknown")}
 
-    def find_new_packs(self) -> list[Path]:
+    def find_new_compressed_archives(self) -> list[Path]:
         uploads = self.find_newest_uploads()
-        return sorted((pack for pack in self.files.list_packs() if self.name_in_bucket(pack) not in uploads), key=lambda pack: pack.stat().st_size)
+        return sorted(
+            (compressed_archive for compressed_archive in self.files.list_compressed_archives() if self.name_in_bucket(compressed_archive) not in uploads),
+            key=lambda compressed_archive: compressed_archive.stat().st_size,
+        )
 
-    def name_in_bucket(self, pack: Path) -> str:
-        return f"{pack.relative_to(self.files.packs).as_posix()}.age"
+    def name_in_bucket(self, compressed_archive: Path) -> str:
+        return f"{compressed_archive.relative_to(self.files.compressed_archives).as_posix()}.age"
 
     def add_line(self, line: dict[str, Any]) -> None:
         append_json_line(self.files.uploaded_list, line)
         self.lines.append(line)
 
-    def upload_pack(self, pack: Path) -> None:
-        name = self.name_in_bucket(pack)
+    def upload_compressed_archive(self, compressed_archive: Path) -> None:
+        name = self.name_in_bucket(compressed_archive)
         folder = self.files.uploaded_list.parent / "records_cloud_copy_temporary"
         shutil.rmtree(folder, ignore_errors=True)  # a run that was killed may have left many GB
         folder.mkdir(parents=True)
-        encrypted = folder / "pack.age"
+        encrypted = folder / "compressed_archive.age"
         try:
-            run_command(self.run, ["age", "-R", str(self.public_key_file), "-o", str(encrypted), str(pack)])
+            run_command(self.run, ["age", "-R", str(self.public_key_file), "-o", str(encrypted), str(compressed_archive)])
             with encrypted.open("rb") as file:
                 sha1 = hashlib.file_digest(file, "sha1").hexdigest()
             version = self.storage.upload(self.bucket, encrypted, name, sha1)
@@ -79,12 +82,12 @@ class CloudCopyUpload:
         self.add_line({"name": name, "size": size, "sha1": sha1, "file_id": version["fileId"], "time": self.now.isoformat(timespec="seconds")})
         self.uploaded_bytes += size
 
-    def upload_packs(self, packs: list[Path]) -> None:
-        for pack in packs:
+    def upload_compressed_archives(self, compressed_archives: list[Path]) -> None:
+        for compressed_archive in compressed_archives:
             try:
-                self.upload_pack(pack)
+                self.upload_compressed_archive(compressed_archive)
             except (CommandFailed, OSError, ValueError, KeyError) as error:
-                self.reasons.append(f"couldn't upload {self.name_in_bucket(pack)}: {error}; the next run tries again")
+                self.reasons.append(f"couldn't upload {self.name_in_bucket(compressed_archive)}: {error}; the next run tries again")
                 if "cap exceeded" in str(error).lower().replace("_", " "):
                     raise CapReached(
                         "Backblaze's daily cap is reached, so the rest wasn't tried. If it happens again tomorrow, "
@@ -92,7 +95,7 @@ class CloudCopyUpload:
                     ) from error
 
     def compare(self) -> list[Path]:
-        """Note every difference between the list and the bucket. Returns the packs to upload again."""
+        """Note every difference between the list and the bucket. Returns the compressed archives to upload again."""
         versions = self.storage.list_versions(self.bucket)
         by_id = {version["fileId"]: version for version in versions}
         newest: dict[str, dict[str, Any]] = {}
@@ -111,7 +114,7 @@ class CloudCopyUpload:
             else:
                 continue
             self.differences.append(f"{name} {problem}; the job now uploads it again")
-            repeat.append(self.files.packs / name.removesuffix(".age"))
+            repeat.append(self.files.compressed_archives / name.removesuffix(".age"))
         known = {line["file_id"] for line in self.lines}
         self.unknown = [version for version in versions if version["fileId"] not in known and not version["fileName"].startswith(SET_UP_TEST_FOLDER)]
         self.differences += [
@@ -125,7 +128,7 @@ class CloudCopyUpload:
         if self.unknown and texts == self.differences:
             lines += [
                 "About a version that this job didn't list (you are told of each only once):",
-                "- An upload with the name of a pack that is on the Mac is probably from a run that was cut off. Nothing to do.",
+                "- An upload with the name of a compressed archive that is on the Mac is probably from a run that was cut off. Nothing to do.",
                 "- Any other upload, or a hide, may mean that someone has the storage key. Tell nn-leader and identity_and_security_manager at once.",
                 "- That key can't delete or read anything, so the older versions are still there.",
             ]
@@ -158,14 +161,14 @@ class CloudCopyUpload:
         key = json.loads(self.files.storage_key.read_text(encoding="utf-8"))
         self.bucket = key["bucket"]
         self.storage = Backblaze(self.run, key["key_id"], key["key"])
-        self.upload_packs(self.find_new_packs())
+        self.upload_compressed_archives(self.find_new_compressed_archives())
         repeat = self.compare()
         # Until maintenance_manager knows of a difference, it stays, so that the next run finds and tells it again.
         if self.differences and self.tell(self.differences):
             for version in self.unknown:
                 line = {"unknown": True, "name": version["fileName"], "file_id": version["fileId"], "action": version["action"]}
                 self.add_line(line | {"time": self.now.isoformat(timespec="seconds")})
-            self.upload_packs(repeat)
+            self.upload_compressed_archives(repeat)
 
     def upload(self) -> dict[str, Any]:
         try:

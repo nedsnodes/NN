@@ -6,7 +6,8 @@ finished snapshot started after the last change. The folder of an agent whose se
 
 Before it deletes a folder, it saves the folder's files in ~/.local/state/nn-agents/agent_temp_files_kept/NAME, as one compressed
 tar file, except what can be made again, sign-in files and files over 10 MB. Tests that reopen old sessions need the files that those
-sessions had made. It deletes each tar file after 90 days.
+sessions had made. It deletes each tar file after 90 days, and each day's folder of mini-agents' requests and answers in
+agent_temp_files_kept/mini_agent_requests.
 
 With no finished snapshot that started in the last 12 hours, it deletes no agent's folder and exits 2.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
@@ -38,6 +39,8 @@ NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=12)  # enough for one every 8 hours th
 KEPT_FOR = timedelta(days=90)
 ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: file_restore__runbook, section 3)"
 KEPT_FILE_MAX_BYTES = 10_000_000
+MINI_AGENT_REQUESTS = "mini_agent_requests"  # has one folder for each UTC day, such as 2026-12-30
+_DAY_NAME = re.compile(r"\d{4}-\d\d-\d\d")
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
 _SNAPSHOT_NAME = re.compile(r"Created control file: \S*/snapshots/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)/info\.json")
@@ -113,7 +116,10 @@ def describe_not_kept(name: str, error: OSError) -> str:
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    """The tar files over 90 days old. A folder of session_state_save_hook goes as a whole, because its later moments need its first tar files."""
+    """The tar files over 90 days old, and folders that go as a whole.
+
+    These are the folders of session_state_save_hook, because their later moments need their first tar files, and the days of mini-agents' requests.
+    """
     expired: list[Path] = []
     for folder in sorted(kept.glob("*/")):
         moments = folder / "moments.jsonl"
@@ -121,6 +127,11 @@ def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
             expired += [file for file in sorted(folder.glob("*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
         elif now - datetime.fromtimestamp(moments.stat().st_mtime, UTC) > KEPT_FOR:
             expired.append(folder)
+    for folder in sorted((kept / MINI_AGENT_REQUESTS).glob("*/")):
+        if _DAY_NAME.fullmatch(folder.name):
+            day_end = datetime.strptime(folder.name, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(days=1)
+            if now - day_end > KEPT_FOR:
+                expired.append(folder)
     return expired
 
 

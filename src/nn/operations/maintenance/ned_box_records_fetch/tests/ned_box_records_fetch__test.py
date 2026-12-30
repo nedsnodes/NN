@@ -48,8 +48,13 @@ def _files(top: Path) -> Files:
     return {str(path.relative_to(top)): (path.stat().st_mode, int(path.stat().st_mtime), path.read_bytes()) for path in paths}
 
 
-def _pack_name(clock: datetime) -> str:
+def _compressed_archive_name(clock: datetime) -> str:
     return f"{clock.astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.zst"
+
+
+def _names(text: str, folder: str) -> bool:
+    """Whether the text names this folder. Every line has "compressed archive" in it, which doesn't name the folder archive."""
+    return folder in text.replace("compressed archive", "")
 
 
 class Records:
@@ -66,7 +71,7 @@ class Records:
         self.runs = 0
         self.failing = ""  # a command whose script has this text fails
         self.failure: Failure = 255
-        # The real clock never reaches an hour before this, so a pack of this time is newer than every file here.
+        # The real clock never reaches an hour before this, so a compressed archive of this time is newer than every file here.
         self.clock = datetime.now(PACIFIC) + timedelta(hours=3)
         self.home.mkdir()
         self.programs.mkdir()
@@ -87,8 +92,8 @@ class Records:
         return path
 
     def set_clock_an_hour_ahead(self) -> int:
-        """A pack of this clock counts later changes from the next whole second, which is returned."""
-        cut = math.ceil(time.time() + 0.05)  # packs count in whole seconds
+        """A compressed archive of this clock counts later changes from the next whole second, which is returned."""
+        cut = math.ceil(time.time() + 0.05)  # compressed archives count in whole seconds
         self.clock = datetime.fromtimestamp(cut, PACIFIC) + timedelta(hours=1)
         return cut
 
@@ -107,7 +112,7 @@ class Records:
             if isinstance(self.failure, Exception):
                 raise self.failure
             if hasattr(options.get("stdout"), "fileno"):
-                os.write(options["stdout"].fileno(), b"half a pack" * 100_000)
+                os.write(options["stdout"].fileno(), b"half a compressed archive" * 100_000)
             return subprocess.CompletedProcess(command, self.failure, b"", b"ssh: connection lost")
         # ned-box's local time isn't UTC.
         environment = {"HOME": str(self.box), "PATH": f"{self.programs}:{os.environ['PATH']}", "TZ": "America/Los_Angeles"}
@@ -136,20 +141,20 @@ class Records:
         assert output["changed"] is bool(output["planned_actions"])
         return output["planned_actions"]
 
-    def packs(self, folder: str = "") -> set[str]:
+    def compressed_archives(self, folder: str = "") -> set[str]:
         top = self.target / folder
         return {str(path.relative_to(top)) for path in top.rglob("*.tar.zst")}
 
-    def unpack(self, folder: str, pack: str, item: str = "") -> Files:
-        """The files in a pack, named from the folder, or from the item."""
+    def unpack(self, folder: str, compressed_archive: str, item: str = "") -> Files:
+        """The files in a compressed archive, named from the folder, or from the item."""
         shutil.rmtree(self.unpacked, ignore_errors=True)
         self.unpacked.mkdir()
-        subprocess.run(["tar", "--zstd", "-xpf", str(self.target / folder / pack), "-C", str(self.unpacked)], check=True, timeout=60)
+        subprocess.run(["tar", "--zstd", "-xpf", str(self.target / folder / compressed_archive), "-C", str(self.unpacked)], check=True, timeout=60)
         assert not item or [path.name for path in self.unpacked.iterdir()] == [item]
         return _files(self.unpacked / item)
 
     def on_box(self, name: str) -> Files:
-        """The files that a pack of this folder or item should have."""
+        """The files that a compressed archive of this folder or item should have."""
         return {path: entry for path, entry in _files(self.box / name).items() if entry[2] != SECRET}
 
 
@@ -170,12 +175,12 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
     output = records.fetch()
     assert output["changed"] is True
     assert 2.8 < output["saved_mb"][SESSIONS] < 3.2
-    name = _pack_name(records.clock)
+    name = _compressed_archive_name(records.clock)
     for folder in CHANGING:
-        assert records.packs(folder) == {name}
+        assert records.compressed_archives(folder) == {name}
         assert records.unpack(folder, name) == records.on_box(folder)
     for folder in OLD_LOGS:
-        assert records.packs(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
+        assert records.compressed_archives(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
         for item in ("first", "second.log", ODD_NAME):
             assert records.unpack(folder, f"{item}.tar.zst", item) == records.on_box(f"{folder}/{item}")
     for path in [records.target, *records.target.rglob("*")]:
@@ -187,25 +192,25 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
     assert _files(records.target) == saved
 
 
-def test_state_of_every_tool_is_saved_whole_also_when_the_folders_inside_it_have_newer_packs(records: Records) -> None:
+def test_state_of_every_tool_is_saved_whole_also_when_the_folders_inside_it_have_newer_compressed_archives(records: Records) -> None:
     state = ".local/state"
     records.fetch()
-    assert records.packs(NN_LOGS) and records.packs(AGENTS)
+    assert records.compressed_archives(NN_LOGS) and records.compressed_archives(AGENTS)
     kept = ("a_tool/deep/checks.jsonl", "nn-agents-notes/a")
     for name in kept:
-        records.write(f"{state}/{name}", "older than the packs of NN_logs and nn-agents")
+        records.write(f"{state}/{name}", "older than the compressed archives of NN_logs and nn-agents")
     records.clock += timedelta(days=1)
     records.fetch()
-    assert records.unpack(state, _pack_name(records.clock)).keys() == set(kept)
+    assert records.unpack(state, _compressed_archive_name(records.clock)).keys() == set(kept)
 
 
-def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(records: Records) -> None:
+def test_later_compressed_archive_has_only_what_changed_since_an_hour_before_the_newest_compressed_archive(records: Records) -> None:
     for name in ("renamed", "rights", "deleted", "folder/inside"):
         records.write(f"{SESSIONS}/{name}", name)
     cut = records.set_clock_an_hour_ahead()
-    first = _pack_name(records.clock)
+    first = _compressed_archive_name(records.clock)
     records.fetch()
-    first_pack = (records.target / SESSIONS / first).read_bytes()
+    first_compressed_archive = (records.target / SESSIONS / first).read_bytes()
 
     time.sleep(max(0, cut + 0.05 - time.time()))
     top = records.box / SESSIONS
@@ -216,20 +221,20 @@ def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(r
     (top / "deleted").unlink()
     (top / "folder").rename(top / "folder-now")
     records.clock += timedelta(days=1)
-    second = _pack_name(records.clock)
+    second = _compressed_archive_name(records.clock)
     planned = records.plan()
     assert len(planned) == 1 and SESSIONS in planned[0]
     records.fetch()
-    assert records.packs(SESSIONS) == {first, second}
+    assert records.compressed_archives(SESSIONS) == {first, second}
     changed = {name: entry for name, entry in records.on_box(SESSIONS).items() if name in {"new", "a.jsonl", "renamed-now", "rights"}}
     assert records.unpack(SESSIONS, second) == changed
-    assert records.packs(".claude/projects") == {first}
-    assert (records.target / SESSIONS / first).read_bytes() == first_pack
+    assert records.compressed_archives(".claude/projects") == {first}
+    assert (records.target / SESSIONS / first).read_bytes() == first_compressed_archive
     assert "deleted" in records.unpack(SESSIONS, first)
 
     records.clock += timedelta(days=1)
     records.fetch()
-    assert records.packs(SESSIONS) == {first, second}
+    assert records.compressed_archives(SESSIONS) == {first, second}
 
 
 def test_item_of_old_logs_is_saved_once(records: Records) -> None:
@@ -263,21 +268,21 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
     records.failing, records.failure = failing, failure
     code, output = records.run("--apply")
     assert code == 2
-    assert folder in " ".join(output["reasons"])
+    assert _names(" ".join(output["reasons"]), folder)
     for other in {*CHANGING, *OLD_LOGS} - {folder}:
-        assert records.packs(other), other
+        assert records.compressed_archives(other), other
         assert other not in " ".join(output["reasons"])
-    assert not {"second.log.tar.zst", _pack_name(records.clock)} & records.packs(folder)
+    assert not {"second.log.tar.zst", _compressed_archive_name(records.clock)} & records.compressed_archives(folder)
     assert output["changed"] is True
-    assert output["saved_mb"].get(folder, 0) < 0.5  # without the half pack, which is over 1 MB
+    assert output["saved_mb"].get(folder, 0) < 0.5  # without the half compressed archive, which is over 1 MB
 
     records.failing = ""
     records.clock += timedelta(days=1)
     assert records.fetch()["changed"] is True
     if folder in CHANGING:
-        assert records.unpack(folder, _pack_name(records.clock)) == records.on_box(folder)
+        assert records.unpack(folder, _compressed_archive_name(records.clock)) == records.on_box(folder)
     else:
-        assert records.packs(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
+        assert records.compressed_archives(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
         assert records.unpack(folder, "second.log.tar.zst", "second.log") == records.on_box(f"{folder}/second.log")
 
 
@@ -291,26 +296,26 @@ def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(record
     assert output["changed"] is True
     assert 2.8 < output["saved_mb"]["archive"] < 3.2
     others = {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
-    assert records.packs("archive") == records.packs("nedsnodes-logs") == others
-    assert all(records.packs(folder) for folder in CHANGING)
+    assert records.compressed_archives("archive") == records.compressed_archives("nedsnodes-logs") == others
+    assert all(records.compressed_archives(folder) for folder in CHANGING)
 
     unreadable.chmod(0o600)
     records.clock += timedelta(days=1)
     records.fetch()
-    assert records.packs("archive") == {*others, "a bad item.tar.zst"}
+    assert records.compressed_archives("archive") == {*others, "a bad item.tar.zst"}
 
 
-def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
+def test_compressed_archive_that_tar_could_not_finish_is_an_error(records: Records) -> None:
     records.replace_tar('TAR "$@"; echo "tar: a problem" >&2; exit 2')
     code, output = records.run("--apply")
     assert code == 2
-    assert all(folder in " ".join(output["reasons"]) for folder in [*CHANGING, *OLD_LOGS])
-    assert records.packs() == set()
+    assert all(_names(" ".join(output["reasons"]), folder) for folder in [*CHANGING, *OLD_LOGS])
+    assert records.compressed_archives() == set()
     assert output["changed"] is False
     assert not any(output["saved_mb"].values())
 
 
-def test_file_that_grows_while_it_is_packed_is_no_error_and_is_whole_in_the_next_pack(records: Records) -> None:
+def test_file_that_grows_while_it_is_packed_is_no_error_and_is_whole_in_the_next_compressed_archive(records: Records) -> None:
     start = os.urandom(3_000_000)
     growing = records.write(f"{SESSIONS}/growing.jsonl", start)
     grow = records.programs / "grow"
@@ -323,7 +328,7 @@ exec TAR --checkpoint=100 --checkpoint-action='exec={grow}' "$@"
     cut = records.set_clock_an_hour_ahead()
     time.sleep(max(0, cut + 0.05 - time.time()))
     records.fetch()
-    saved = records.unpack(SESSIONS, _pack_name(records.clock))
+    saved = records.unpack(SESSIONS, _compressed_archive_name(records.clock))
     assert saved.keys() == records.on_box(SESSIONS).keys()
     assert saved["growing.jsonl"][2] == start
     assert growing.stat().st_size > len(start), "the file didn't grow while tar packed it"
@@ -331,7 +336,7 @@ exec TAR --checkpoint=100 --checkpoint-action='exec={grow}' "$@"
     (records.programs / "tar").unlink()
     records.clock += timedelta(days=1)
     records.fetch()
-    assert records.unpack(SESSIONS, _pack_name(records.clock)) == {"growing.jsonl": _files(growing)["."]}
+    assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == {"growing.jsonl": _files(growing)["."]}
 
 
 def test_unreadable_file_in_a_changing_folder_is_named_and_saved_once_it_can_be_read(records: Records) -> None:
@@ -343,16 +348,16 @@ def test_unreadable_file_in_a_changing_folder_is_named_and_saved_once_it_can_be_
     assert code == 2
     reasons = " ".join(output["reasons"])
     assert SESSIONS in reasons and unreadable.name in reasons
-    assert records.packs(SESSIONS) == set()
+    assert records.compressed_archives(SESSIONS) == set()
     for other in {*CHANGING, *OLD_LOGS} - {SESSIONS}:
-        assert records.packs(other), other
-        assert other not in reasons
+        assert records.compressed_archives(other), other
+        assert not _names(reasons, other)
 
     for path in [unreadable, *left_out]:
         path.chmod(0o600)
     records.clock += timedelta(days=1)
     records.fetch()
-    assert records.unpack(SESSIONS, _pack_name(records.clock)) == records.on_box(SESSIONS)
+    assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == records.on_box(SESSIONS)
 
 
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
@@ -364,15 +369,15 @@ def test_missing_folder_is_named_and_the_others_are_done(records: Records, argv:
     assert code == 2
     reasons = " ".join(output["reasons"])
     for folder in {*CHANGING, *OLD_LOGS}:
-        done = bool(records.packs(folder)) if argv else any(folder in line for line in output["planned_actions"])
-        assert (folder in reasons, done) == (folder in missing, folder not in missing), folder
+        done = bool(records.compressed_archives(folder)) if argv else any(_names(line, folder) for line in output["planned_actions"])
+        assert (_names(reasons, folder), done) == (folder in missing, folder not in missing), folder
     assert argv or list(records.home.iterdir()) == []
 
 
 def test_file_that_vanishes_before_tar_reads_it_is_no_error(records: Records) -> None:
     vanishing = records.write(f"{SESSIONS}/deep/b vanishing.jsonl", "gone")
     listed = records.programs / "listed"
-    # Only in the pack of its own folder, and after find: the list of names that tar is given is kept as proof.
+    # Only in the compressed archive of its own folder, and after find: the list of names that tar is given is kept as proof.
     records.replace_tar(f"""if [ "$PWD" = '{records.box / SESSIONS}' ]; then
     for part; do [ "$before" = -T ] && cat "$part" >'{listed}'; before=$part; done
     rm '{vanishing}'
@@ -382,21 +387,21 @@ exec TAR "$@"
     records.fetch()
     assert vanishing.name in listed.read_text()
     assert not vanishing.exists()
-    assert records.unpack(SESSIONS, _pack_name(records.clock)) == records.on_box(SESSIONS)
+    assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == records.on_box(SESSIONS)
 
 
-def test_run_without_apply_lists_each_new_pack_and_writes_nothing(records: Records) -> None:
+def test_run_without_apply_lists_each_new_compressed_archive_and_writes_nothing(records: Records) -> None:
     planned = records.plan()
     assert len(planned) == len(CHANGING) + 3 * len(OLD_LOGS)
-    assert all(any(folder in line for line in planned) for folder in CHANGING)
-    assert all(any(folder in line and item in line for line in planned) for folder in OLD_LOGS for item in ("first", "second.log"))
+    assert all(any(_names(line, folder) for line in planned) for folder in CHANGING)
+    assert all(any(_names(line, folder) and item in line for line in planned) for folder in OLD_LOGS for item in ("first", "second.log"))
 
     records.fetch()
     records.clock += timedelta(days=1)
     assert records.plan() == []
     records.write("archive/new item/a", "new")
     planned = records.plan()
-    assert len(planned) == 1 and "archive" in planned[0] and "new item" in planned[0]
+    assert len(planned) == 1 and "archive/new item" in planned[0]
 
 
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
@@ -414,5 +419,5 @@ def test_folder_that_cannot_be_listed_without_apply_is_named_and_the_others_are_
     assert code == 2
     assert SESSIONS in " ".join(output["reasons"])
     planned = output["planned_actions"]
-    assert all(any(folder in line for line in planned) for folder in {*CHANGING, *OLD_LOGS} - {SESSIONS})
+    assert all(any(_names(line, folder) for line in planned) for folder in {*CHANGING, *OLD_LOGS} - {SESSIONS})
     assert list(records.home.iterdir()) == []

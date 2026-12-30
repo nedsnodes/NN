@@ -89,6 +89,10 @@ class CheckPaths:
         return self.mac_logs / "ned-box-records-fetch.log"
 
     @property
+    def mac_cloud_copy_log(self) -> Path:
+        return self.mac_logs / "records-cloud-copy.log"
+
+    @property
     def repo(self) -> Path:
         return self.home / "NN"
 
@@ -170,6 +174,7 @@ class Check:
             ("the Mac's status file (mac-status.txt)", lambda: read_mac_status(paths.mac_status).at, 24),
             ("the Mac's last good push of its files (mac-transcripts-push.log)", lambda: read_last_run_time(paths.mac_push_log, "pushed"), 24),
             ("the Mac's last good fetch of ned-box's records (ned-box-records-fetch.log)", lambda: read_last_run_time(paths.mac_fetch_log, "fetched"), 24),
+            ("the Mac's last good cloud copy (records-cloud-copy.log)", lambda: read_last_run_time(paths.mac_cloud_copy_log, "uploaded"), 24),
         ]
         for what, find_time, hours in records:
             try:

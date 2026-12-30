@@ -584,6 +584,36 @@ def test_sessions_folder_is_deleted_only_as_a_whole_90_days_after_its_last_momen
     assert _fingerprint(box.kept / "session_fresh") == fresh
 
 
+@pytest.mark.parametrize("backups", ["running", "stopped"])
+def test_a_days_requests_of_mini_agents_are_deleted_90_days_after_the_day_ended(box: NedBox, backups: str) -> None:
+    requests = box.kept / "mini_agent_requests"
+    day = box.base.date()
+    old, fresh, *others = [requests / name for name in (f"{day}", f"{day + timedelta(days=1)}", "2020-01-01_copy", "notes")]
+    for folder in (old, fresh, *others):
+        (folder / "texts").mkdir(parents=True)
+        (folder / "texts/a").write_text("a request")
+        (folder / "runs.jsonl").write_text("{}\n")
+        os.utime(folder, (1, 1))  # only the day in the name counts
+    midnight = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+    limit = (midnight - box.base) / timedelta(minutes=1) + 90 * 24 * 60
+    box.folder("one", changed=limit - 10)
+    if backups == "running":
+        box.snapshot(limit - 60)
+    before = _fingerprint(box.home)
+    assert box.check(limit, "--dry-run")[1]["expired"] == []
+    _, dry = box.check(limit + 1, "--dry-run")
+    assert _fingerprint(box.home) == before
+    kept = [_fingerprint(folder) for folder in (fresh, *others)]
+    code, output = box.check(limit + 1)
+    if backups == "running":
+        assert (code, output["output_state"]) == (0, "deleted")
+    else:
+        box.assert_error(code, output)
+    assert output["expired"] == dry["expired"] == [str(old)]
+    assert any(str(day) in action for action in dry["planned_actions"])
+    assert not old.exists() and [_fingerprint(folder) for folder in (fresh, *others)] == kept
+
+
 # Deletions that fail, and the next session
 
 

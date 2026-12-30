@@ -210,6 +210,12 @@ class NedBox:
         lines = [{"output_state": state, "time": self.ago(age).isoformat()} for state, age in (("fetched", hours), ("error", 0.5))]
         self.write(self.mac / "logs/ned-box-records-fetch.log", CUT_OFF, *map(json.dumps, lines), *NOISE)
 
+    def cloud_copy(self, hours: float) -> None:
+        """The Mac's last upload that worked, and two newer ones that didn't."""
+        states = (("uploaded", hours), ("differences", 0.6), ("error", 0.5))
+        lines = [{"output_state": state, "time": self.ago(age).isoformat()} for state, age in states]
+        self.write(self.mac / "logs/records-cloud-copy.log", CUT_OFF, *map(json.dumps, lines), *NOISE)
+
     def main_sha(self) -> str:
         return run_git(self.repo, "rev-parse", "origin/main").strip()
 
@@ -263,6 +269,7 @@ class NedBox:
         self.mac_status(24 - A_BIT)
         self.push(24 - A_BIT)
         self.fetch(24 - A_BIT)
+        self.cloud_copy(24 - A_BIT)
         self.tests_run(100, self.main_sha())  # main hasn't changed since
         self.job_failures(WEEK_OF_HOURS + A_BIT)
         self.save_errors(WEEK_OF_HOURS + A_BIT)
@@ -459,11 +466,13 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "no snapshot": (lambda box: shutil.rmtree(box.timeshift), "imeshift"),
     "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
     "no fetch": (lambda box: (box.mac / "logs/ned-box-records-fetch.log").unlink(), "ned-box-records-fetch.log"),
+    "no cloud copy": (lambda box: (box.mac / "logs/records-cloud-copy.log").unlink(), "The Mac's last good cloud copy (records-cloud-copy.log)"),
     "no btrbk log": (lambda box: box.btrbk.unlink(), "btrbk"),
     "an old snapshot": (lambda box: (shutil.rmtree(box.timeshift), box.snapshot(12 + A_BIT)), "imeshift"),
     "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
     "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
     "an old fetch": (lambda box: box.fetch(24 + A_BIT), "ned-box-records-fetch.log"),
+    "an old cloud copy": (lambda box: box.cloud_copy(24 + A_BIT), "The Mac's last good cloud copy (records-cloud-copy.log)"),
     "main not tested": (lambda box: box.merge(6 + A_BIT, 1), "test"),
     "no test log": (lambda box: box.all_tests.unlink(), "test"),
     "a failure not told": (lambda box: box.job_failures(WEEK_OF_HOURS - A_BIT), "nn-job-0"),

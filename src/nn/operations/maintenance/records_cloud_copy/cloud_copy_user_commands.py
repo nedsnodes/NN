@@ -17,7 +17,7 @@ from typing import Any
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.operations.maintenance.records_cloud_copy.backblaze__common import (
     COMMAND,
-    PACK_ENDING,
+    COMPRESSED_ARCHIVE_ENDING,
     SET_UP_TEST_FOLDER,
     Backblaze,
     CommandFailed,
@@ -254,32 +254,36 @@ def restore_test(files: RecordsFiles, run: Runner, terminal: UserTerminal, path:
     terminal.show(f"Testing {path.name}")
     try:
         secret = "".join(terminal.ask_hidden("The secret encryption key (it stays invisible): ").split()).upper()
-        # The key goes in on stdin, and the decrypted pack stays in memory.
+        # The key goes in on stdin, and the decrypted compressed archive stays in memory.
         done = run(["age", "-d", "-i", "-", str(path)], input=f"{secret}\n".encode(), capture_output=True)
     finally:
         empty_clipboard(run)
     if done.returncode:
         cause = " ".join(done.stderr.decode(errors="replace").replace(secret, "THE_KEY").split()) if secret else "no key was given"
         raise CommandFailed(f"{path.name} can't be decrypted with this key: {cause}")
-    # A browser may add the folder or a number to the name, so the time or the item in a pack's name must be somewhere in it.
-    for pack in files.list_packs():
-        if pack.name.removesuffix(PACK_ENDING) in path.name and pack.stat().st_size == len(done.stdout) and pack.read_bytes() == done.stdout:
-            return {"output_state": "restored", "changed": False, "pack": str(pack)}
-    return {"output_state": "different", "changed": False, "reasons": [f"{path.name} was decrypted, but equals no pack of that name on this Mac"]}
+    # A browser may add the folder or a number to the name, so the time or the item in a compressed archive's name must be somewhere in it.
+    for compressed_archive in files.list_compressed_archives():
+        if (
+            compressed_archive.name.removesuffix(COMPRESSED_ARCHIVE_ENDING) in path.name
+            and compressed_archive.stat().st_size == len(done.stdout)
+            and compressed_archive.read_bytes() == done.stdout
+        ):
+            return {"output_state": "restored", "changed": False, "compressed_archive": str(compressed_archive)}
+    return {"output_state": "different", "changed": False, "reasons": [f"{path.name} was decrypted, but equals no compressed archive of that name on this Mac"]}
 
 
-def restore_pack(master: Backblaze, run: Runner, secret: str, versions: list[dict[str, Any]], pack: Path) -> str | None:
-    """Save the oldest version that is a whole pack. Returns why none is, or None if one was saved."""
-    pack.parent.mkdir(parents=True, exist_ok=True)
-    encrypted, decrypted = pack.with_name(pack.name + ".age"), pack.with_name(pack.name + ".unfinished")
+def restore_compressed_archive(master: Backblaze, run: Runner, secret: str, versions: list[dict[str, Any]], compressed_archive: Path) -> str | None:
+    """Save the oldest version that is a whole compressed archive. Returns why none is, or None if one was saved."""
+    compressed_archive.parent.mkdir(parents=True, exist_ok=True)
+    encrypted, decrypted = compressed_archive.with_name(compressed_archive.name + ".age"), compressed_archive.with_name(compressed_archive.name + ".unfinished")
     cause = "it has no version"
-    # Someone with a stolen storage key could have hidden a pack or added a wrong version, but the older ones are still there.
+    # Someone with a stolen storage key could have hidden a compressed archive or added a wrong version, but the older ones are still there.
     for version in sorted(versions, key=lambda version: version["uploadTimestamp"]):
         try:
             master.call("file", "download", "--no-progress", f"b2id://{version['fileId']}", str(encrypted))
             run_command(run, ["age", "-d", "-i", "-", "-o", str(decrypted), str(encrypted)], input=f"{secret}\n")
             run_command(run, ["zstd", "-tq", "--long=27", str(decrypted)])
-            decrypted.rename(pack)
+            decrypted.rename(compressed_archive)
             return None
         except CommandFailed as error:
             cause = str(error).replace(secret, "THE_KEY")
@@ -290,7 +294,7 @@ def restore_pack(master: Backblaze, run: Runner, secret: str, versions: list[dic
 
 
 def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool) -> dict[str, Any]:
-    """Save every pack of the bucket in target. It works on any computer, also when nothing of the Mac is left."""
+    """Save every compressed archive of the bucket in target. It works on any computer, also when nothing of the Mac is left."""
     # A new computer may not have them, or an old age, and then every download would be for nothing.
     run_command(run, ["zstd", "--version"])
     check_age_version(run)
@@ -311,23 +315,23 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
     for bucket in buckets:
         if bucket.startswith(BUCKET_PREFIX):
             for version in master.list_versions(bucket):
-                # Any other name, such as a pack's without .age, could take a pack's place in target. The job uploads only such names.
-                if version["action"] == "upload" and version["fileName"].endswith(f"{PACK_ENDING}.age"):
+                # Any other name, such as a compressed archive's without .age, could take a compressed archive's place in target. The job uploads only such names.
+                if version["action"] == "upload" and version["fileName"].endswith(f"{COMPRESSED_ARCHIVE_ENDING}.age"):
                     by_name.setdefault(version["fileName"], []).append(version)
     if not by_name:
-        raise CommandFailed("the account has no pack")
+        raise CommandFailed("the account has no compressed archive")
     saved, reasons = 0, []
     for number, (name, versions) in enumerate(sorted(by_name.items()), start=1):
-        pack = target / name.removesuffix(".age")
-        if pack.exists():  # from an earlier run that was cut off
+        compressed_archive = target / name.removesuffix(".age")
+        if compressed_archive.exists():  # from an earlier run that was cut off
             continue
         terminal.show(f"{number} of {len(by_name)}: {name}")
-        cause = restore_pack(master, run, secret, versions, pack)
+        cause = restore_compressed_archive(master, run, secret, versions, compressed_archive)
         if cause is None:
             saved += 1
         else:
             reasons.append(f"{name} couldn't be restored: {cause}")
-    result = {"output_state": "error" if reasons else "all_restored", "changed": bool(saved), "packs": len(by_name), "saved": saved}
+    result = {"output_state": "error" if reasons else "all_restored", "changed": bool(saved), "compressed_archives": len(by_name), "saved": saved}
     return result | ({"reasons": reasons} if reasons else {})
 
 
