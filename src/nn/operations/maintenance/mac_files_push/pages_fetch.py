@@ -33,7 +33,7 @@ def _fetch_folder(folder: Path, source: str, ssh: str, run: Runner, now: datetim
     if git("rev-list", "--max-count=1", "--exclude=kept/*", "--branches", "--not", "--remotes=ned-box"):
         git("fetch", "--quiet", ".", f"refs/heads/*:refs/heads/kept/{now:%Y-%m-%dT%H%M%S}/*", "^refs/heads/kept/*")
     git("fetch", "--quiet", "--update-head-ok", ".", "+refs/remotes/ned-box/*:refs/heads/*")
-    git("reset", "--quiet", "--hard")
+    git("checkout", "--quiet", "--force", BRANCH)
 
 
 def fetch_pages(home: Path, source: str, ssh: str, run: Runner, now: datetime) -> list[str]:
