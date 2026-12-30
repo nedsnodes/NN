@@ -63,7 +63,7 @@ Each logged run's request and answer are saved too, so that a past run can be re
 
 ## 5. How We'll Know It Works
 
-The A/B harness (src/nn/operations/efficiency/) compares a job done by the big agent itself with the same job done by a mini-agent: quality, tokens spent, and context added to the big agent's session. The first candidate is the cold read.
+The A/B benchmark program, ab\_benchmark\_run (src/nn/operations/efficiency/) compares a job done by the big agent itself with the same job done by a mini-agent: quality, tokens spent, and context added to the big agent's session. The first candidate is the cold read.
 
 When an owner changes what a pack holds, the current pack and the new one are compared on real tasks before the change is used. The steps, with the check for each kind, are in [mini\_agent\_kind\_change\_\_runbook](./mini_agent_kind_change__runbook.md). So is the general method for testing a prompt, a pack or a model. A new kind has no current pack, so it only gets the cold read of section 2. If a new pack fails, the change isn't merged, and the failure is recorded here. A smaller pack that passes may be used, but fewer tokens never make up for a failed check.
 
