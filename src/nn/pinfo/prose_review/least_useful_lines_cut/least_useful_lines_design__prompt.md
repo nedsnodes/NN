@@ -1,0 +1,1 @@
+This page is a design. The reason for a decision, and the other way that was turned down with the reason against it, count as instructions: the last mention of one has to stay on the page. Test results may shrink to what supports the decision.
