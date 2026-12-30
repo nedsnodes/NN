@@ -58,7 +58,9 @@ class Machine:
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
         self.start_paths = NamedAgentStartPaths(**shared, transcript_links_folder=folder / "transcript-links")
-        self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder)
+        self.page_check_log = folder / "logs" / "page-check" / "program_output.log"  # no folder of it is there unless a test makes it
+        park_only = {"main_checkout": folder / "NN", "session_end_page_corrections_log": self.page_check_log}
+        self.park_paths = NamedAgentParkPaths(**shared, **park_only, config=self.config, sessions_folder=self.sessions_folder)
         for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects", "shared-texts"):
             (folder / path).mkdir()
         for kind, text in SHARED_TEXTS.items():
