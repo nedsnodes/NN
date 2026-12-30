@@ -438,13 +438,12 @@ def test_a_merge_call_that_github_refused_changed_nothing(capsys, status):
 
 
 def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypatch):
-    responses = FakeGh(pr(), APPROVALS, [check()]).responses
+    gh = FakeGh(pr(), APPROVALS, [check()])
 
     def fake_run(command, **options):
-        path = next(a for a in command if a.startswith("repos/"))
-        if path.endswith("/merge"):
+        if find_path(command).endswith("/merge"):
             raise subprocess.TimeoutExpired(command, 60)
-        return subprocess.CompletedProcess(command, 0, json.dumps(responses[path]), "")
+        return subprocess.CompletedProcess(command, 0, gh(command[1:], {}), "")
 
     monkeypatch.setattr(node.subprocess, "run", fake_run)
     result = merge_pull_request(REPO, 7, "merge-token")
@@ -891,14 +890,14 @@ NOON = "2026-12-08T12:00:00Z"  # later than the other comments
         ([*OTHER_FILES, changed_file()], [], ""),
         # Comments that don't count
         ([changed_file()], [nn_gdocs_result(sha="9" * 40)], ""),
-        ([changed_file()], [nn_gdocs_result(login="stranger", association="NONE")], ""),
+        ([changed_file()], [nn_gdocs_result(association="NONE")], ""),  # the PR's author, as an outsider
         ([changed_file()], [comment(f"{nn_gdocs_line()}\nThis was the run before the last fix.")], ""),
         ([changed_file()], [comment(f"> {nn_gdocs_line()}")], ""),
         ([changed_file()], [nn_gdocs_result(sha=HEAD[:7])], ""),
         ([changed_file()], [nn_gdocs_result("pending")], ""),
         # The newest result for the head decides, wherever it is in the list
-        ([changed_file()], [nn_gdocs_result("failure", at=NOON), nn_gdocs_result()], "failure"),
-        ([changed_file()], [nn_gdocs_result(), *OTHER_COMMENTS, nn_gdocs_result("failure", at=NOON)], "failure"),
+        ([changed_file()], [nn_gdocs_result("failure", at=NOON), nn_gdocs_result()], "fail"),
+        ([changed_file()], [nn_gdocs_result(), *OTHER_COMMENTS, nn_gdocs_result("failure", at=NOON)], "fail"),
         ([changed_file()], [nn_gdocs_result(at=NOON), nn_gdocs_result("failure")], None),
         ([changed_file()], [*OTHER_COMMENTS, nn_gdocs_result()], None),
         ([changed_file()], [nn_gdocs_result(), nn_gdocs_result("failure", sha="9" * 40, at=NOON)], None),
@@ -909,7 +908,7 @@ NOON = "2026-12-08T12:00:00Z"  # later than the other comments
     ],
 )
 def test_a_pr_that_changes_nn_gdocs_needs_a_run_that_passed_on_its_head(files, comments, blocked_by):
-    """blocked_by is the result that the reason names, "" if there is none for this head, or None if the PR merges."""
+    """blocked_by is a part of the word for the result in the reason, "" if there is no result for this head, or None if the PR merges."""
     gh = FakeGh(pr(), APPROVALS, [check()])
     gh.files[7] = files
     if comments is not None:
