@@ -32,9 +32,13 @@ def is_drawn(number: int) -> bool:
 DRAWN = list(itertools.islice(filter(is_drawn, itertools.count(1000)), 60))
 
 
+def head_sha(number: int) -> str:
+    return hashlib.sha1(str(number).encode()).hexdigest()
+
+
 def pull(number: int, **changes) -> dict:
     fields = {"number": number, "title": f"Zoo change {number}", "body": "Feeds the zebras.", "headRefName": "zoo_coder/task"}
-    fields |= {"headRefOid": f"{number:040x}", "baseRefName": "main", "isDraft": False, "files": [{"path": CODE}]}
+    fields |= {"headRefOid": head_sha(number), "baseRefName": "main", "isDraft": False, "files": [{"path": CODE}]}
     return fields | changes
 
 
@@ -178,11 +182,11 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
     assert not [name for name in ("wrong", "stuck", "missing") if f"{name}-" in text]
     handin = world.home / f".local/state/nn-agents/plain_tester/{DRAWN[0]}/handin"
     assert TEST_CODE not in text
-    assert str(handin) in text and "Plain tester" in text
+    assert all(part in text for part in (str(DRAWN[0]), "zoo_coder/task", head_sha(DRAWN[0])[:7], str(handin), "Plain tester"))
     assert (handin / "new__test.py").is_file()
 
     (line,) = world.lines()
-    expected = {"number": DRAWN[0], "head_sha": f"{DRAWN[0]:040x}", "branch": "zoo_coder/task", "output_state": "tested"}
+    expected = {"number": DRAWN[0], "head_sha": head_sha(DRAWN[0]), "branch": "zoo_coder/task", "output_state": "tested"}
     expected |= {"cost_usd": 0.01, "claimed": 6, "sent_to": "zoo_coder"}
     assert {key: line[key] for key in expected} == expected
     results = {one["title"].removesuffix("-title"): (one["fails_with_change"], one["fails_without_change"]) for one in line["findings"]}
