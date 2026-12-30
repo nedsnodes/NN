@@ -17,10 +17,16 @@ for argument in "$@"; do
     quoted=$(printf '%s\n' "$argument" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/")
     arguments="$arguments $quoted"
 done
-# Say who asks, so that an answer that comes later can be sent there. nn-leader has no NN_AGENT_NAME, so take the name from its worktree.
+# Say who asks, so that an answer that comes later can be sent there. nn-leader has no NN_AGENT_NAME, so take the name from the worktree's folder.
 asker=${NN_AGENT_NAME:-}
 case "$asker:$PWD/" in
-    ":$HOME/NN-worktrees/"*) asker=${PWD#"$HOME/NN-worktrees/"} asker=${asker%%/*} ;;
+    ":$HOME/NN-worktrees/"*)
+        asker=${PWD#"$HOME/NN-worktrees/"} asker=${asker%%/*}
+        case "$asker" in # a worktree for one task is named AGENT-TASK, and no agent but nn-leader has a hyphen in its name
+            nn-leader | nn-leader-*) asker=nn-leader ;;
+            *) asker=${asker%%-*} ;;
+        esac
+        ;;
 esac
 case "$asker" in
     *[!A-Za-z0-9_-]*) asker= ;; # the remote shell would run other characters
