@@ -23,8 +23,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import Any, NamedTuple
 
+from nn.common.command_frame__common import ToolArgumentParser
 from nn.pinfo.docs_system.citation_check.citation_check__common import (
     MAX_SPOTS,
     CitationCheckError,
@@ -343,8 +344,10 @@ def check_citation(
         output["reasons"].append(f"{searched} doesn't contain these words now.")
         if only_user:
             output["reasons"].append(
-                "So this citation doesn't show that the user said them. Check first that you copied the words exactly. If you did, ask whoever gave you the citation "
-                "for a better one, and until then act as if the user hadn't said it. Don't drop --only_user or --since to find them: older words, or an agent's, don't count."
+                "So this citation doesn't show that the user said them. Check first that you copied the words exactly. If you did, and the user may have said them "
+                "to nn-leader in the last few minutes, run the same command again for up to 5 minutes, because nn-leader's chat record is about a minute behind. "
+                "If they still aren't there, ask whoever gave you the citation for a better one. Until you have one, act as if the user hadn't said it. "
+                "Don't drop --only_user or --since to find them: older words, or an agent's, don't count."
             )
         else:
             output["reasons"].append("Look at it yourself before you rely on the citation.")
@@ -371,12 +374,6 @@ def check_citation(
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
     return output
-
-
-class _CitationCheckArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{CITATION_CHECK_TOOL_NAME}: error: {message}\n")
 
 
 USER_WORDS_HELP = r"""to check that the user said something:
@@ -421,9 +418,9 @@ USER_WORDS_HELP = r"""to check that the user said something:
 
 
 def build_citation_check_parser() -> argparse.ArgumentParser:
-    parser = _CitationCheckArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=CITATION_CHECK_TOOL_NAME,
         prog=CITATION_CHECK_COMMAND,
-        allow_abbrev=False,
         description="Exit 0 if the source contains the quote, 1 if it doesn't, 2 if the tool could not tell. Prints where, as JSON.",
         epilog=USER_WORDS_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,

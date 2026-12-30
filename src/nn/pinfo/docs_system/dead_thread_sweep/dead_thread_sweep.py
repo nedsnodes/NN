@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.comment_thread_sweep import (
     DEFAULT_CONFIG_PATH,
@@ -38,6 +39,7 @@ DEFAULT_COPIES_DIR = Path.home() / ".local" / "state" / "nn-agents" / "deleted_t
 DEFAULT_MAX_DELETE = 20
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _TOOL_NAME = "dead_thread_sweep"
+_EXIT_CODES = {"swept": 0, "not_found": 1, "refused": 1}
 _DONE_RE = re.compile(r"Done\b")
 _DOC_URL_RE = re.compile(r"/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
 _CLOSED_STATUSES = {"comment": {"RESOLVED"}, "suggestion": {"ACCEPTED", "REJECTED"}}
@@ -269,9 +271,9 @@ def _sweep_doc(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(  # it refuses shortened options: --ap must not delete anything
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.pinfo.docs_system.dead_thread_sweep",
-        allow_abbrev=False,  # --ap must not delete anything
         description=(
             "List, or with --apply delete for good, the dead threads that this account started in NN's Google Docs: accepted or "
             "rejected suggestions, resolved comments, and open comments whose text is gone and that end in an agent's Done. "
@@ -319,15 +321,11 @@ def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
                 delete=_make_deleter(nn_gdocs_bin, args.account),
             )
     except SweepNotFoundError as exc:
-        print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
-        print(json.dumps({"output_state": "not_found", **base, "reasons": [str(exc)]}, indent=2, ensure_ascii=False))
-        return 1
+        return print_tool_output(_TOOL_NAME, {"output_state": "not_found", **base, "reasons": [str(exc)]}, _EXIT_CODES)
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         reason = " ".join(str(exc).split()) or type(exc).__name__
-        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
         done = {"changed": bool(run.deleted), "deleted": run.deleted, "copies": run.copies}
-        print(json.dumps({"output_state": "error", **base, **done, "reasons": [reason]}, indent=2, ensure_ascii=False))
-        return 2
+        return print_tool_output(_TOOL_NAME, {"output_state": "error", **base, **done, "reasons": [reason]}, _EXIT_CODES)
 
     for error in run.errors:
         print(f"{_TOOL_NAME}: {error['doc_title']}: {error['error']}", file=sys.stderr)
@@ -347,8 +345,7 @@ def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
         "skipped_docs": run.skipped_docs,
         "copies": run.copies,
     }
-    print(json.dumps(output, indent=2, ensure_ascii=False))
-    return 2 if run.errors else 1 if refused else 0
+    return print_tool_output(_TOOL_NAME, output, _EXIT_CODES)
 
 
 if __name__ == "__main__":

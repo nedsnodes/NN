@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER, WakePaths, is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
@@ -116,10 +116,11 @@ def record_conflict(paths: DocumentationExpertPaths, question: str, answer: dict
 
 
 def find_asker(environment: Mapping[str, str], run: Runner, agents_config: Path) -> str | None:
-    """The named agent whose tmux session this ask runs in, or None, as for a mini-agent's or a person's."""
+    """The named agent whose tmux session this ask runs in, or whose name ask_docs.sh passed on from another machine; or None, as for a person."""
     pane = environment.get("TMUX_PANE")
     if not pane:
-        return None
+        name = environment.get("NN_AGENT_NAME", "")
+        return name if name == NN_LEADER or is_named_agent(name, agents_config) else None  # the config's agents leave out nn-leader
     try:
         done = run(["tmux", "display-message", "-p", "-t", pane, "#S"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):

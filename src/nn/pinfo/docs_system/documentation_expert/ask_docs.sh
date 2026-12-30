@@ -17,7 +17,21 @@ for argument in "$@"; do
     quoted=$(printf '%s\n' "$argument" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/")
     arguments="$arguments $quoted"
 done
-ssh $stdin_option -o BatchMode=yes -o ConnectTimeout=10 ned-box "~/.local/bin/ask_docs$arguments"
+# Say who asks, so that an answer that comes later can be sent there. nn-leader has no NN_AGENT_NAME, so take the name from the worktree's folder.
+asker=${NN_AGENT_NAME:-}
+case "$asker:$PWD/" in
+    ":$HOME/NN-worktrees/"*)
+        asker=${PWD#"$HOME/NN-worktrees/"} asker=${asker%%/*}
+        case "$asker" in # a worktree for one task is named AGENT-TASK, and no agent but nn-leader has a hyphen in its name
+            nn-leader | nn-leader-*) asker=nn-leader ;;
+            *) asker=${asker%%-*} ;;
+        esac
+        ;;
+esac
+case "$asker" in
+    *[!A-Za-z0-9_-]*) asker= ;; # the remote shell would run other characters
+esac
+ssh $stdin_option -o BatchMode=yes -o ConnectTimeout=10 ned-box "NN_AGENT_NAME=$asker ~/.local/bin/ask_docs$arguments"
 exit_code=$?
 [ $exit_code = 255 ] || exit $exit_code
 reason="ssh to ned-box failed or lost the connection, so there is no answer, though the question may have reached documentation-expert. Search the docs yourself (grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on."
