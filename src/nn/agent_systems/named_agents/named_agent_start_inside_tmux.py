@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_compaction_trial import EARLY_AUTOCOMPACT_WINDOW_TOKENS, is_compacted_early
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -119,8 +118,7 @@ def exec_named_agent_claude(
         print_named_agent_start_note(f"standing text not written: {type(error).__name__}: {error}")
         system_prompt_addition = paths.instructions(name)
     settings, _ = build_named_agent_claude_settings(name, paths.nn_agents_config)  # start_named_agent has warned its caller
-    autocompact = EARLY_AUTOCOMPACT_WINDOW_TOKENS if session and is_compacted_early(name, session, paths) else AUTOCOMPACT_WINDOW_TOKENS
-    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, settings, autocompact)
+    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, settings)
     execvpe(command[0], command, child_environment)
 
 
@@ -187,7 +185,7 @@ def build_named_agent_first_prompt(
     run: Runner,
     open_session_environment: Mapping[str, str] | None = None,
 ) -> str:
-    """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the previous session's dialog and the start docs."""
+    """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the files that the prompt names."""
     opening, provenance = read_named_agent_first_prompt_lines(name)
     at_the_start = read_at_the_start_part(paths.instructions(name))
     note_file = paths.session_handoff_note(name, session.previous_transcript.stem) if session.previous_transcript else None
@@ -243,7 +241,6 @@ def build_named_agent_claude_command(
     first_prompt: str | None,
     session: SessionPlan | None = None,
     settings: Mapping[str, object] | None = None,
-    autocompact_window_tokens: int = AUTOCOMPACT_WINDOW_TOKENS,
 ) -> list[str]:
     return [
         "claude",
@@ -252,7 +249,7 @@ def build_named_agent_claude_command(
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(system_prompt_addition),
-        f"--autocompact={autocompact_window_tokens}",
+        f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *(["--settings", json.dumps(settings)] if settings else []),
         *(["--effort=high"] if is_coder(name) or name == NN_LEADER else []),
         *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),

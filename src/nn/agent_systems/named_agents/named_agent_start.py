@@ -19,8 +19,7 @@ of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces itsel
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
 
-and --effort=high for a coder, a test_coder or nn-leader. While the compaction trial runs, half of the sessions get --autocompact=332500
-(named_agent_compaction_trial.py). --settings turns off what the agent doesn't use, because the lists of tools and skills fill about 23,000 tokens at
+and --effort=high for a coder, a test_coder or nn-leader. --settings turns off what the agent doesn't use, because the lists of tools and skills fill about 23,000 tokens at
 every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless claude_ai_plugins_agents in nn-agents.json names
 the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's bundled skills, the tools ReportFindings and
 ScheduleWakeup, the subagents Plan and statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
@@ -33,7 +32,8 @@ unless the config says "park_quiet_wait_s": 0. Every start first ends a park hel
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's talk with the user, from a file that this tool writes if there was any
-(named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
+(named_agent_session_dialog.py). If the old session left a note, the prompt also names a file with the beginnings of the last messages between NAME and
+other agents, which Claude Code then attaches (named_agent_last_agent_messages.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh. If start_docs_agents in nn-agents.json names the agent, the prompt also names copies of the
 pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
 
@@ -42,7 +42,7 @@ without a first prompt, so no turn starts and the agent waits for a message. It 
 session to resume, it changes nothing and says so.
 
 --first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
-previous dialog and the start docs beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
+previous dialog, the last messages with other agents and the start docs beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
 session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
 
 The first prompt is claude's positional argument, so the agent starts work at
@@ -81,7 +81,6 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     write_claude_json_folder_trust_and_onboarding_presets,
 )
 from nn.agent_systems.named_agents.named_agent_advisor_trial import find_advisor_trial_half, read_is_advisor_trial_on
-from nn.agent_systems.named_agents.named_agent_compaction_trial import COMPACTION_TRIAL_HALF_KEY, find_new_session_half, read_is_compaction_trial_on
 from nn.agent_systems.named_agents.named_agent_github_app import NamedAgentGitHubAppError, named_agent_github_app_role, prepare_named_agent_github_app
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
@@ -91,7 +90,12 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     read_automatic_park_quiet_wait_s,
     start_named_agent_park_helper,
 )
-from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_last_session_transcript, would_write_previous_dialog
+from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
+    add_session_list_line,
+    find_last_session_transcript,
+    would_write_last_agent_messages,
+    would_write_previous_dialog,
+)
 from nn.agent_systems.named_agents.named_agent_session_record import (
     NothingToResumeError,
     SessionPlan,
@@ -204,8 +208,7 @@ def start_named_agent(
     result.gets_start_docs = gets_start_docs and not session.is_resume
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
-    _, compaction_trial_warning = read_is_compaction_trial_on(paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning, compaction_trial_warning])
+    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -272,7 +275,6 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
         half = None if session.is_resume else find_advisor_trial_half(name, session.session_id, paths.nn_agents_config, paths.instructions(name))
-        compaction_half = None if session.is_resume else find_new_session_half(name, session.session_id, paths.nn_agents_config)
         add_session_list_line(
             paths.session_list(name),
             "start",
@@ -280,7 +282,6 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
             resumed=session.is_resume,
             previous_session_id=previous_session_id,
             **({"advisor_trial_half": half} if half else {}),
-            **({COMPACTION_TRIAL_HALF_KEY: compaction_half} if compaction_half else {}),
         )
     except OSError as error:
         warning = (
@@ -321,7 +322,7 @@ def write_named_agent_first_prompt(
     dry_run: bool = False,
     previous_transcript: Path | None = None,
 ) -> Path | None:
-    """For --first_prompt_only: write the first prompt of a new session, the previous dialog and the start docs, and start nothing.
+    """For --first_prompt_only: write the first prompt of a new session and the files that it names, and start nothing.
 
     Return the previous session's transcript: previous_transcript, or else the newest one in the worktree that isn't the running session's own.
     """
@@ -445,6 +446,8 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
         actions = [f"write {paths.first_prompt(name)}"]
         if previous and would_write_previous_dialog(previous, paths.session_handoff_note(name, previous.stem)):
             actions.append(f"write {paths.previous_dialog(name)}")
+        if previous and would_write_last_agent_messages(name, previous, paths):
+            actions.append(f"write {paths.last_agent_messages(name)}")
         if gets_start_docs:
             actions.append(f"write {paths.start_docs(name)}/")
         output["planned_actions"] = actions
