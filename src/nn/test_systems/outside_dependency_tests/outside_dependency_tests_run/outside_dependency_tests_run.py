@@ -31,7 +31,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -224,12 +223,19 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, run: Runner = subprocess.run, python: str = sys.executable) -> int:
+def main(
+    arguments: Sequence[str],
+    paths: OutsideDependencyPaths | None = None,
+    run: Runner = subprocess.run,
+    python: str = sys.executable,
+    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+) -> int:
     paths = paths or OutsideDependencyPaths()
+    started_at = now()
     args = build_outside_dependency_tests_run_parser().parse_args(arguments)
     output: dict = {
         "suite": OUTSIDE_DEPENDENCY_SUITE,
-        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "started_at": started_at.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "dry_run": args.dry_run,
         "no_record": args.no_record,
         "changed": True,
@@ -249,14 +255,14 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
         return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
-    output["versions"] = read_program_versions(run)
-    if args.if_due:
-        reason = find_due_reason(results_file, output["versions"], datetime.fromisoformat(output["started_at"]))
-        if not reason:
-            output.update({"output_state": "not_due", "changed": False})
-            return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
-        output["due_reason"] = reason
     try:
+        output["versions"] = read_program_versions(run)
+        if args.if_due:
+            reason = find_due_reason(results_file, output["versions"], started_at)
+            if not reason:
+                output.update({"output_state": "not_due", "changed": False})
+                return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
+            output["due_reason"] = reason
         output.update(run_outside_dependency_tests(paths, run, python))
     except OutsideDependencyRunError as error:
         output.update({"output_state": "error", "reasons": [str(error)]})
