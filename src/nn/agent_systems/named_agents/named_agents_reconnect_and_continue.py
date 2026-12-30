@@ -9,6 +9,10 @@ the usage limit is reached, the running turns end, and the agents do nothing unt
 tmux sessions of the named agents, and only into an empty prompt of a session that isn't working. The promises are in
 agent_systems__contract, section 18, and the design in named_agent_lifecycle__HLD, section 5.
 
+After such a change of account, Claude Code stops each session from before it at its next prompt with the question "This session belongs to
+another account". Only the user may answer that, and Enter would choose "Exit Claude Code". So this program types nothing there, and tells
+a manager and nn-leader once for each change.
+
 ~/.local/state/named_agents_reconnect_and_continue/state.json holds what one run must tell the next: see RunState.
 """
 
@@ -17,6 +21,7 @@ from __future__ import annotations
 import fcntl
 import json
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -28,7 +33,10 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
+from nn.agent_systems.named_agents.named_agent_session_account import belongs_to_another_account, find_signed_in_account, read_claude_json
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, find_usage_limit_line
+from nn.agent_systems.named_agents.send_named_agent_alert import build_alert_command
+from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import write_state_file
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
@@ -37,15 +45,18 @@ from nn.common.prompt_file__common import read_prompt_file
 TOOL_NAME = "named_agents_reconnect_and_continue"
 EXIT_CODES = {"acted": 0, "would_act": 0, "nothing_to_do": 0}
 NN_LEADER = "nn-leader"  # on the Mac, and not in the config
+AGENT_SYSTEMS_MANAGER = "agent_systems_manager"  # gets the alerts, unless it is in trouble itself
 GO_ON_PROMPT_FILE = Path(__file__).with_name("named_agents_reconnect_and_continue_go_on__prompt.md")
 
 STATUSES_WITHOUT_A_TURN = ("idle", "shell")  # shell: only a background command runs
+STATUS_AT_A_QUESTION = "waiting"
 STILL_CONNECTING = timedelta(minutes=2)
 WAIT_AFTER_FAILED_RECONNECT = timedelta(minutes=10)
 FAILED_RECONNECTS_FOR_AN_ALERT = 3
 WAIT_BETWEEN_LIMIT_CHECKS = timedelta(minutes=5)
 WAIT_BEFORE_TELLING_AGAIN = timedelta(hours=1)
 STATE_OF_ENDED_SESSION_IS_KEPT = timedelta(days=1)
+WAIT_AFTER_FAILED_ALERT = timedelta(minutes=10)
 
 PROMPT_MUST_STAY_EMPTY_S = 2
 NO_PROMPT = "its screen shows no prompt"
@@ -63,6 +74,9 @@ LINES_TO_DELETE = 20  # Ctrl-U deletes one line of the screen, and on an empty p
 TMUX_TIMEOUT_S = 10
 LIMIT_CHECK_TIMEOUT_S = 60
 LIMIT_CHECK_FAILURE_CHARACTERS = 200
+ALERT_TIMEOUT_S = 660  # one try to reach one manager can take over 5 minutes, because a parked one is started first
+ALERT_FAILURE_CHARACTERS = 300
+QUESTION_ALERT_RECIPIENTS = ("a manager", NN_LEADER)
 LIMIT_CHECK_COMMAND = [
     *("claude", "-p", "--safe-mode", "--restricted", "--tools", "", "--strict-mcp-config", "--no-session-persistence"),
     *("--model", "claude-haiku-5-5", "Answer with the one word yes."),
@@ -73,6 +87,10 @@ PROMPT_SIGN = "❯"
 SCREEN_STYLE = re.compile(r"\x1b\[[\d;]*m|\x1b\]8;.*?(?:\x1b\\|\x07)")
 PLACEHOLDER_PROMPT = re.compile(rf"(?:\x1b\[[\d;]*m)*{PROMPT_SIGN}\xa0\x1b\[38;5;240m[^\x1b]*(?:\x1b\[[\d;]*m|\s)*")
 PROMPT_BORDER = "─"
+ACCOUNT_QUESTION = "This session belongs to another account"
+# In the user's small tabs, the question's title has left the screen, whose last rows are all that is visible. The question has about 15 lines.
+LINES_ABOVE_THE_SCREEN = 30
+AT_ACCOUNT_QUESTION = f'Claude Code asks "{ACCOUNT_QUESTION}" there, and the user must choose which account to use'
 
 Runner = Callable[..., subprocess.CompletedProcess]
 Result = TypeVar("Result")
@@ -87,6 +105,7 @@ class NamedAgentsReconnectAndContinuePaths:
     config: Path = field(default_factory=nn_agents_config_path)
     sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+    claude_json: Path = field(default_factory=lambda: Path.home() / ".claude.json")
     state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / TOOL_NAME)
 
     @property
@@ -121,8 +140,18 @@ class SessionState:
 
 
 @dataclass
+class AlertState:
+    """Whether one recipient knows of the account question since the last change of account."""
+
+    is_sent: bool = False
+    failed_at: str | None = None
+
+
+@dataclass
 class RunState:
     limit_checked_at: str | None = None
+    account: str | None = None  # the Claude account that this machine was signed in to at the last run
+    question_alerts: dict[str, AlertState] = field(default_factory=dict)  # by recipient, one of QUESTION_ALERT_RECIPIENTS
     sessions: dict[str, SessionState] = field(default_factory=dict)  # by session ID
 
 
@@ -131,7 +160,9 @@ def read_state(file: Path) -> RunState:
         return RunState()
     try:
         state = json.loads(file.read_text(encoding="utf-8"))
-        return RunState(state["limit_checked_at"], {session_id: SessionState(**fields) for session_id, fields in state["sessions"].items()})
+        state["sessions"] = {session_id: SessionState(**fields) for session_id, fields in state["sessions"].items()}
+        state["question_alerts"] = {recipient: AlertState(**fields) for recipient, fields in state.get("question_alerts", {}).items()}
+        return RunState(**state)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         raise ValueError(f"{file}, which says who was told already, can't be read: {type(error).__name__}: {error}. Delete it if it is damaged") from error
 
@@ -169,13 +200,16 @@ def read_session(name: str, sessions_folder: Path) -> AgentSession | None:
     )
 
 
+def remove_styles(screen: str) -> list[str]:
+    return [SCREEN_STYLE.sub("", line) for line in screen.split("\n")]
+
+
 def read_prompt(screen: str) -> str | None:
     """What stands in the prompt of a screen that tmux capture-pane -e printed: "" for an empty one, None if there is no prompt."""
-    styled = screen.split("\n")
-    plain = [SCREEN_STYLE.sub("", line) for line in styled]
-    # Earlier prompts in the conversation start with the sign too.
-    start = max((number for number, line in enumerate(plain) if line.startswith(PROMPT_SIGN)), default=None)
-    if start is None:
+    styled, plain = screen.split("\n"), remove_styles(screen)
+    start = max((number for number, line in enumerate(plain) if line.startswith(PROMPT_SIGN)), default=0)
+    # Earlier prompts in the conversation start with the sign too, and are the last ones while a menu or a question is open. They have no border.
+    if start == 0 or not plain[start - 1].startswith(PROMPT_BORDER):
         return None
     if PLACEHOLDER_PROMPT.fullmatch(styled[start]):
         return ""
@@ -184,9 +218,28 @@ def read_prompt(screen: str) -> str | None:
     return "\n".join(plain[start:end]).removeprefix(PROMPT_SIGN).strip()
 
 
+def has_account_question(screen: str) -> bool:
+    """Whether the question stands open at the end of a screen. Once it is answered, a prompt follows it; its own choices are indented."""
+    plain = remove_styles(screen)
+    titles = [number for number, line in enumerate(plain) if number and line.strip() == ACCOUNT_QUESTION and plain[number - 1].startswith(PROMPT_BORDER)]
+    return bool(titles) and not any(line.startswith(PROMPT_SIGN) for line in plain[titles[-1] :])
+
+
 def is_same_text(one: str | None, other: str) -> bool:
     """Whether they differ at most in white space: the screen breaks a long line."""
     return one is not None and "".join(one.split()) == "".join(other.split())
+
+
+def build_question_alert(machine: str, agents: list[str]) -> str:
+    return (
+        f'Claude Code asks "{ACCOUNT_QUESTION}" in these sessions on {machine}, and they do nothing until it is answered: {", ".join(agents)}. '
+        f"The user has signed {machine} in to another Claude account. Every other session there from before that change will stop in the same way at its next message.\n"
+        "Nobody but the user may choose the answer, so press no key in these sessions.\n"
+        "If you are nn-leader, tell the user now.\n"
+        "If you are a manager, tell nn-leader at once, with SendMessage, because nn-leader sees this program's message only at its next prompt. "
+        'Then do what agent_systems_manager__runbook, "Rescue an Agent After a Change of Account", says.\n'
+        "This message comes once for each change of account."
+    )
 
 
 @dataclass
@@ -198,11 +251,15 @@ class ReconnectAndContinueRun:
     output: dict[str, Any]
     state: RunState
     enlarged: list[AgentSession] = field(default_factory=list)  # whose windows this run made larger
+    at_question: list[str] = field(default_factory=list)  # the agents whose session this run saw at the account question
 
-    def list_sessions(self) -> list[AgentSession]:
+    def read_agents(self) -> dict[str, Any]:
         agents = read_nn_agents_config(self.paths.config).get("agents", {})  # the Mac may have none
         if not isinstance(agents, dict):
             raise NnAgentsConfigError(f"{self.paths.config} has agents that aren't an object")
+        return agents
+
+    def list_sessions(self, agents: dict[str, Any]) -> list[AgentSession]:
         next(self.paths.sessions_folder.iterdir(), None)  # raises if it can't be read; find_live_session would find no session there
         return [session for name in dict.fromkeys([*agents, NN_LEADER]) if (session := read_session(name, self.paths.sessions_folder))]
 
@@ -284,6 +341,15 @@ class ReconnectAndContinueRun:
     def show_screen(self, session: AgentSession) -> str:
         return self.run_tmux("capture-pane", "-e", "-p", "-t", session.pane)
 
+    def is_at_question(self, session: AgentSession) -> bool:
+        """Whether the session shows the account question now; if so, remember that."""
+        screen = self.run_tmux("capture-pane", "-e", "-p", "-S", f"-{LINES_ABOVE_THE_SCREEN}", "-t", session.pane)
+        if not has_account_question(screen):
+            return False
+        if session.name not in self.at_question:
+            self.at_question.append(session.name)
+        return True
+
     def press(self, session: AgentSession, *keys: str) -> bool:
         self.run_tmux("send-keys", "-t", session.pane, *keys)
         return True
@@ -299,6 +365,8 @@ class ReconnectAndContinueRun:
             screen = self.show_screen(session)
             prompt = read_prompt(screen)
             if prompt is None:
+                if self.is_at_question(session):
+                    return AT_ACCOUNT_QUESTION
                 return PROMPT_HIDDEN if len(screen.splitlines()) < SMALL_WINDOW_ROWS else NO_PROMPT
             return "something stands in its prompt, which the user may be writing" if prompt else ""
 
@@ -347,8 +415,16 @@ class ReconnectAndContinueRun:
 
         def still_holds_line(session: AgentSession) -> bool:
             current = read_session(session.name, self.paths.sessions_folder)
-            # Without a prompt, as while a menu is open, the line in the conversation above would pass for it.
-            return bool(current and current.status in STATUSES_WITHOUT_A_TURN) and is_same_text(read_prompt(self.show_screen(session)), lines[session])
+            prompt = read_prompt(self.show_screen(session))
+            if prompt is None:
+                self.is_at_question(session)  # which the line can have brought up
+            return bool(current and current.status in STATUSES_WITHOUT_A_TURN) and is_same_text(prompt, lines[session])
+
+        def press_if_held(session: AgentSession, *keys: str) -> bool:
+            if not self.use_pane(session, still_holds_line):
+                return False
+            self.use_pane(session, lambda session: self.press(session, *keys))
+            return True
 
         typed = []
         for session in lines:
@@ -359,24 +435,22 @@ class ReconnectAndContinueRun:
         self.output["changed"] = True
         self.sleep(PAUSE_BEFORE_ENTER_S)
         entered = [session for session in typed if self.use_pane(session, lambda session: self.press(session, "Enter"))]
-        self.sleep(CHECK_AFTER_ENTER_S)
-        stuck = [session for session in entered if self.use_pane(session, still_holds_line)]
-        for _ in range(FURTHER_ENTERS):
+        stuck = entered
+        for keys in [*[["Enter"]] * FURTHER_ENTERS, ["C-u"] * LINES_TO_DELETE]:
             if not stuck:
                 break
-            for session in stuck:
-                self.use_pane(session, lambda session: self.press(session, "Enter"))
             self.sleep(CHECK_AFTER_ENTER_S)
-            stuck = [session for session in stuck if self.use_pane(session, still_holds_line)]
+            # Each look comes right before its key, because a question can open late, and Enter would answer it.
+            stuck = [session for session in stuck if press_if_held(session, *keys)]
         for session in stuck:
-            self.use_pane(session, lambda session: self.press(session, *["C-u"] * LINES_TO_DELETE))
             self.output["waiting"][session.name] = f'Claude Code didn\'t take the line "{lines[session][:40]}", so it was deleted from the prompt'
         return [session for session in entered if session not in stuck], [session for session in typed if session not in entered or session in stuck]
 
     def reconnect(self, sessions: list[AgentSession]) -> None:
         quiet = self.find_quiet(sessions)
         # Not /remote-control NAME, which also sends NAME to the model as a prompt.
-        missing, failed = self.type_lines({session: "/remote-control" for session in quiet}, only_disconnected=True)
+        entered, failed = self.type_lines({session: "/remote-control" for session in quiet}, only_disconnected=True)
+        missing = [session for session in entered if session.name not in self.at_question]
         for _ in range(int(CONNECT_WAIT_S / CONNECT_CHECK_EVERY_S)):
             connected = [session for session in missing if self.is_connected_now(session)]
             for session in connected:
@@ -388,6 +462,8 @@ class ReconnectAndContinueRun:
             self.sleep(CONNECT_CHECK_EVERY_S)
         for session in [*missing, *failed]:
             if not read_session(session.name, self.paths.sessions_folder):  # it ended meanwhile
+                continue
+            if self.use_pane(session, self.is_at_question):
                 continue
             state = self.find_state(session)
             state.failed_reconnects, state.reconnect_failed_at = state.failed_reconnects + 1, self.now.isoformat()
@@ -443,6 +519,68 @@ class ReconnectAndContinueRun:
             state.told_line, state.told_at = limit_lines[session], self.now.isoformat()
             self.output["continued"].append(session.name)
 
+    def note_account(self) -> None:
+        """Learn whether the account has changed since the last run, so that the account question is alerted again."""
+        try:
+            account = find_signed_in_account(read_claude_json(self.paths.claude_json))["accountUuid"]
+        except (OSError, ValueError, TypeError) as error:
+            self.output["warnings"].append(
+                f"{self.paths.claude_json} doesn't say which Claude account this machine uses, so the account counts as unchanged: {type(error).__name__}: {error}"
+            )
+            return
+        if self.state.account not in (None, account):
+            self.state.question_alerts = {}
+        self.state.account = account
+
+    def find_sessions_at_question(self, sessions: list[AgentSession]) -> list[AgentSession]:
+        return [session for session in sessions if session.status == STATUS_AT_A_QUESTION and self.use_pane(session, self.is_at_question)]
+
+    def report_questions(self, *, has_agents: bool) -> None:
+        """Name the sessions at the account question in waiting, and tell each recipient that doesn't know of it since the last change of account.
+
+        has_agents: whether the config has agents. If not, as on the Mac, the only session is nn-leader's, which the user sees."""
+        self.output["waiting"].update(dict.fromkeys(self.at_question, AT_ACCOUNT_QUESTION))
+        if not self.at_question or not has_agents:
+            return
+        for recipient in QUESTION_ALERT_RECIPIENTS:
+            state = self.state.question_alerts.setdefault(recipient, AlertState())
+            next_try = add_time(state.failed_at, WAIT_AFTER_FAILED_ALERT)
+            if state.is_sent or (next_try and self.now < next_try):
+                continue
+            if self.output["dry_run"]:
+                self.output["planned_actions"].append(f"alert {recipient} that the user must answer the account question in {', '.join(self.at_question)}")
+                continue
+            problem = self.find_alert_failure(recipient)
+            state.is_sent, state.failed_at = not problem, self.now.isoformat() if problem else None
+            if problem:
+                self.output["reasons"].append(
+                    f"{recipient} couldn't be told that the user must answer the account question in {', '.join(self.at_question)}: {problem}. "
+                    "This program tries again 10 minutes later, if a session is still at the question then"
+                )
+
+    def build_question_alert_command(self, recipient: str) -> list[str]:
+        text = build_question_alert(socket.gethostname(), self.at_question)
+        if recipient == NN_LEADER:
+            return [*build_send_named_agent_message_command(TOOL_NAME, NN_LEADER, can_wait=True), text]
+        about = AGENT_SYSTEMS_MANAGER if self.would_stop_at_question(AGENT_SYSTEMS_MANAGER) else ""
+        return build_alert_command(TOOL_NAME, text, self.paths.config, about=about)
+
+    def would_stop_at_question(self, name: str) -> bool:
+        """Whether NAME's running session belongs to another account, so that a message would only stop it."""
+        record = find_live_session(name, self.paths.sessions_folder)
+        transcript = find_session_transcript(str(record["sessionId"]), self.paths.claude_projects_folder) if record else None
+        return transcript is not None and belongs_to_another_account(transcript, self.paths.claude_json)
+
+    def find_alert_failure(self, recipient: str) -> str:
+        """Tell a recipient of the account question. Return why that failed, or empty text."""
+        try:
+            done = self.run(self.build_question_alert_command(recipient), capture_output=True, text=True, timeout=ALERT_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f"{type(error).__name__}: {error}"
+        if done.returncode == 0:
+            return ""
+        return f"exit {done.returncode}: {' '.join((done.stderr or done.stdout or '').split())[-ALERT_FAILURE_CHARACTERS:]}"
+
     def plan(self, disconnected: list[AgentSession], stopped: list[AgentSession]) -> None:
         quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *stopped]))) if self.may_type_now(session)]
         self.output["planned_actions"] += [f"connect {session.name} to Remote Control again" for session in quiet if session in disconnected]
@@ -452,10 +590,14 @@ class ReconnectAndContinueRun:
         self.output["changed"] = bool(self.output["planned_actions"])
 
     def act(self) -> None:
-        sessions = self.list_sessions()
+        agents = self.read_agents()
+        sessions = self.list_sessions(agents)
         self.forget_ended_sessions(sessions)
-        disconnected = [session for session in sessions if self.needs_reconnect(session)]
-        stopped = [session for session in sessions if self.is_to_be_told(session)]
+        self.note_account()
+        at_question = self.find_sessions_at_question(sessions)
+        others = [session for session in sessions if session not in at_question]
+        disconnected = [session for session in others if self.needs_reconnect(session)]
+        stopped = [session for session in others if self.is_to_be_told(session)]
         try:
             if self.output["dry_run"]:
                 self.plan(disconnected, stopped)
@@ -464,6 +606,7 @@ class ReconnectAndContinueRun:
                 self.tell_to_go_on(stopped)
         finally:
             self.give_sizes_back()
+            self.report_questions(has_agents=bool(agents))
             if not self.output["dry_run"]:
                 self.save_state()
 
@@ -511,13 +654,14 @@ def main(
         prog=f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}",
         description="Type /remote-control into each named agent's tmux session on this machine that lost Remote Control, and tell each agent that the usage limit "
         "stopped to go on, once the limit is over. It types only into an empty prompt of a session that isn't working. "
+        "If a session asks which Claude account to use, it types nothing there and tells a manager and nn-leader, once for each change of account. "
         "Exit 0 if all went well, also if there was nothing to do or a session has to wait (see waiting); "
         "2 if something failed, such as three tries in a row to connect one session: see reasons.",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="only show what would be typed; type nothing, ask no model and write nothing. As in a real run, a window too small to show the prompt is enlarged for a moment",
+        help="only show what would be typed and who would be alerted; type and send nothing, ask no model and write nothing. As in a real run, a window too small to show the prompt is enlarged for a moment",
     )
     options = parser.parse_args(arguments)
     output = run_named_agents_reconnect_and_continue(
