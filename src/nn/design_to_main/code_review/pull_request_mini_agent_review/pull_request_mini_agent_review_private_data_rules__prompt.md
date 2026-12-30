@@ -1,6 +1,8 @@
+
 This pull request changes only pages of docs. Other checks read them for what misleads, so look for one thing only: private data that the diff adds. The repository is public, and others may have copied what was once pushed.
 
 Report, with the kind "committed_private_data" and the severity "blocking":
+
 - a key, token, password or other secret, also part of one;
 - a personal email address, phone number, home address or other personal detail of the user or anyone else;
 - a real local home path or mount path of the user's computers, also in parts: the name of a disk, network share or folder in one place and where it is mounted in another;
