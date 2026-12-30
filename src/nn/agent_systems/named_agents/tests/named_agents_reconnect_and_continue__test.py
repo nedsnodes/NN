@@ -458,9 +458,12 @@ def test_a_manager_and_nn_leader_are_told_once_for_each_change_of_account(trial)
     trial.paths.config.write_text('{"folder_id": "FOLDER"}')
     assert list(check(60, alerts=0)["waiting"]) == ["nn-leader"]
 
-    for account, about in ((SECOND_ACCOUNT, ["--about=agent_systems_manager"]), (FIRST_ACCOUNT, [])):
+    about_the_manager = ["--about=agent_systems_manager"]
+    for account, manager_is_asked, about in ((SECOND_ACCOUNT, False, about_the_manager), (FIRST_ACCOUNT, False, []), (FIRST_ACCOUNT, True, about_the_manager)):
         with claude_terminals() as machine:
-            machine.add("agent_systems_manager", session_owner(account), answer())
+            manager = machine.add("agent_systems_manager", session_owner(account), answer())
+            if manager_is_asked:  # although its account is signed in, as after a switch back
+                manager.ask_which_account()
             machine.add("agent_a").ask_which_account()
             check(0, alerts=1, on=machine)
             assert machine.alerts_about == about
