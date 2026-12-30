@@ -22,6 +22,7 @@ LOG_FILE = Path(".local/state/NN_logs/pinfo/session_end_page_corrections/correct
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 SWITCH_KEY = "session_end_page_corrections_on"
 HELD_PAGES_KEY = "session_end_page_corrections_held_pages"
+ALWAYS_HELD_PAGES = frozenset({"What is NedsNodes (NN)"})  # the user's own text, and open to anyone, who could have made its pending suggestions
 MAX_USD_KEY = "session_end_page_corrections_max_usd_a_day"
 SHARE_KEY = "session_end_page_corrections_share"
 UNKNOWN_PRICE_COUNTS_AS_USD = 1.0
@@ -57,7 +58,9 @@ def read_settings(home: Path) -> Settings:
         raise SettingsError(f"{HELD_PAGES_KEY} in {path} isn't a list of page titles; correct it there")
     limit = _read_number_above_0(config.get(MAX_USD_KEY))
     share = _read_number_above_0(config.get(SHARE_KEY, 1))
-    return Settings(True, frozenset(config.get("agents") or ()), frozenset(held), limit, share if share is not None and share <= 1 else None)
+    return Settings(
+        True, frozenset(config.get("agents") or ()), frozenset(held) | ALWAYS_HELD_PAGES, limit, share if share is not None and share <= 1 else None
+    )
 
 
 def _read_number_above_0(value: Any) -> float | None:
@@ -195,6 +198,8 @@ def is_change_in_page(op: str, sentence: str, new_text: str, text: str) -> bool:
     is_old_there = bool(find_sentence(sentence, text))
     if op == "delete":
         return not is_old_there
+    if _plain(sentence)[0].strip() == _plain(new_text)[0].strip():  # only a mark differs, such as the address of a link
+        return new_text in text
     is_part_of_old = bool(find_sentence(new_text, sentence))  # as when a sentence was only shortened: then it is in the page before the change too
     return bool(find_sentence(new_text, text)) and not (is_part_of_old and is_old_there)
 

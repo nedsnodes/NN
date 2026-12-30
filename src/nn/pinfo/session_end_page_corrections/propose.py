@@ -222,10 +222,11 @@ class Proposing:
         done = "suggested" if page.is_suggest else "changed"
         changes = json.dumps([{"op": "replace", "find": write_as_searched(old_text), "text": write_new_text(proposal["new_text"], old_text)}])
         # The version that the second reader saw: an edit since then can have changed what the sentence means there.
-        version = ["--expected-revision-id", page.revision_id] if page.revision_id else []
+        if not page.revision_id:
+            return "for_owner", None
         try:
             written = run_nn_gdocs(
-                ["doc_change_list_apply", title, "--changes", "-", *version],
+                ["doc_change_list_apply", title, "--changes", "-", "--expected-revision-id", page.revision_id],
                 account="claude",
                 nn_gdocs=self.home / NN_GDOCS,
                 run=lambda command, **options: self.run(command, input=changes, **options),

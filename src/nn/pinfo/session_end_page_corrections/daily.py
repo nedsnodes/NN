@@ -46,7 +46,13 @@ class Telling:
             owners = [owner for owner, text in messages.items() if self._send(owner, text, by_owner[owner], reasons)]
             self._look_at_changes(lines, reasons)
         state = "error" if reasons else "sent" if owners else "nothing_to_send"
-        return {"output_state": state, "owners": owners, **({"dry_run": True, "messages": messages} if self.dry_run else {}), "reasons": reasons}
+        return {
+            "output_state": state,
+            "changed": bool(owners),
+            "owners": owners,
+            **({"dry_run": True, "messages": messages} if self.dry_run else {}),
+            "reasons": reasons,
+        }
 
     def _send(self, owner: str, text: str, proposals: list[dict[str, Any]], reasons: list[str]) -> bool:
         outcome = run_send_named_agent_message(SENDER, owner, text, self.run, can_wait=True)
