@@ -150,13 +150,11 @@ class World:
         if words[0] == "read" and name in self.unreadable:
             return 2, {"output_state": "error", "reasons": ["Google doesn't answer"]}
         if words[0] == "read":
+            assert " ".join(MARKS) in " ".join(words), "without the marks, nobody can tell which words are only suggested"
             marked = self.marked_texts.get(name, text)
             if "--link_addresses" not in words:  # then a link to an NN doc by its title shows only the title
                 marked = re.sub(r"\[(\w+)\]\(https://docs\.google\.com/[^)]*\)", r"[[\1]]", marked)
             answer = {"output_state": "ok", "title": name, "text": marked, "owner": self.owners.get(name, "tools_manager")}
-            if " ".join(MARKS) not in " ".join(words):  # then it gives the text as if they were accepted
-                accepted = re.sub(r"\[-SUGGESTED_DEL:[^]]*\]", "", marked)
-                return 0, answer | {"text": re.sub(r"\[\+SUGGESTED_INS:(\[[^]]*\]\([^)]*\)|[^]]*)\]", r"\1", accepted), "suggestions": []}
             kinds = {text: "deletion" if f"[-SUGGESTED_DEL:{text}]" in marked else "insertion" for text in self.suggestions.get(name, [])}
             return 0, answer | {"suggestions": [{"type": kind, "text": text} for text, kind in kinds.items()]}
         options = dict(zip(words[2::2], words[3::2], strict=False))
