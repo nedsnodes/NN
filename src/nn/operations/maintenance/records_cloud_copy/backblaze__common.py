@@ -15,7 +15,7 @@ COMMAND = "uv run python -m nn.operations.maintenance.records_cloud_copy"
 # The date also fixes the versions of what b2 needs, so that no newer package can get hold of a key.
 B2 = ["uvx", "--exclude-newer", "2026-12-28", "--from", "b2==5.0.4", "b2"]
 COMMAND_TIMEOUT_S = 6 * 3600
-PACK_ENDING = ".tar.zst"
+COMPRESSED_ARCHIVE_ENDING = ".tar.zst"
 SET_UP_TEST_FOLDER = "set_up_test/"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -40,7 +40,7 @@ class RecordsFiles:
     home: Path
 
     @property
-    def packs(self) -> Path:
+    def compressed_archives(self) -> Path:
         return self.home / "NN_records_from_ned-box"
 
     @property
@@ -55,8 +55,8 @@ class RecordsFiles:
     def uploaded_list(self) -> Path:
         return self.home / ".local/state/nn-agents/records_cloud_copy_uploaded.jsonl"
 
-    def list_packs(self) -> list[Path]:
-        return [path for path in self.packs.rglob(f"*{PACK_ENDING}") if path.is_file()]
+    def list_compressed_archives(self) -> list[Path]:
+        return [path for path in self.compressed_archives.rglob(f"*{COMPRESSED_ARCHIVE_ENDING}") if path.is_file()]
 
 
 @dataclass(frozen=True)

@@ -251,13 +251,13 @@ def is_session_unused(process: Process, paths: LeftoverPaths, now: datetime) -> 
 
 
 def is_gdocs_helper(target: PythonTarget) -> bool:
-    """Whether it is nn-gdocs-mcp, or nn-gdocs with a command that watches a doc."""
+    """Whether it is nn-gdocs-mcp, or nn-gdocs human-edits-watch, which watches a doc."""
     if target.name != "nn-gdocs":
         return target.name == "nn-gdocs-mcp"
     arguments = list(target.arguments)
     while arguments and arguments[0].startswith("-"):
         arguments = arguments[2 if arguments[0] in ("-a", "--account") else 1 :]
-    return arguments[:1] in (["watch"], ["human-edits-watch"])
+    return arguments[:1] == ["human-edits-watch"]
 
 
 def find_single_rule(process: Process, table: ProcessTable) -> str | None:

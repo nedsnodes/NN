@@ -1,4 +1,4 @@
-"""Keep an encrypted copy, at Backblaze B2, of the packs of ned-box's records on the Mac. records_cloud_copy__HLD has the design."""
+"""Keep an encrypted copy, at Backblaze B2, of the compressed archives of ned-box's records on the Mac. records_cloud_copy__HLD has the design."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ LAST_WORDS = {
     "saved": "The encryption key is saved",
     "not_saved": "The encryption key is not saved",
     "restored": "The restore works",
-    "all_restored": "All packs are restored",
+    "all_restored": "All compressed archives are restored",
 }
 
 
@@ -49,19 +49,23 @@ def build_parser() -> ToolArgumentParser:
         tool_name=_TOOL_NAME,
         prog=COMMAND,
         description=(
-            "On the Mac, keep an encrypted copy of the packs in ~/NN_records_from_ned-box at Backblaze B2. "
+            "On the Mac, keep an encrypted copy of the compressed archives in ~/NN_records_from_ned-box at Backblaze B2. "
             "Exit 0 if the command did all of its work, 1 if it found something wrong or refused, 2 if it couldn't finish."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    upload = commands.add_parser("upload", help="upload each new pack, and compare the bucket with the list of uploads (launchd runs it every night)")
-    upload.add_argument("--dry_run", action="store_true", help="only list the packs that aren't uploaded yet; ask Backblaze nothing")
+    upload = commands.add_parser(
+        "upload", help="upload each new compressed archive, and compare the bucket with the list of uploads (launchd runs it every night)"
+    )
+    upload.add_argument("--dry_run", action="store_true", help="only list the compressed archives that aren't uploaded yet; ask Backblaze nothing")
     commands.add_parser("storage_set_up", help="only for the user, in Terminal: make and test the bucket and the storage key")
     commands.add_parser("encryption_key_make", help="only for the user, in Terminal: make the encryption key")
-    restore = commands.add_parser("restore_test", help="only for the user, in Terminal: decrypt a downloaded pack and compare it with the Mac's")
+    restore = commands.add_parser("restore_test", help="only for the user, in Terminal: decrypt a downloaded compressed archive and compare it with the Mac's")
     restore.add_argument("--file", type=Path, metavar="PATH", help="the downloaded file (default: the newest .age file in ~/Downloads)")
-    everything = commands.add_parser("restore_all", help="only for the user, in Terminal, on any computer: download and decrypt every pack")
-    everything.add_argument("--to", type=Path, metavar="FOLDER", required=True, help="where the packs go; a pack that is there already is skipped")
+    everything = commands.add_parser("restore_all", help="only for the user, in Terminal, on any computer: download and decrypt every compressed archive")
+    everything.add_argument(
+        "--to", type=Path, metavar="FOLDER", required=True, help="where the compressed archives go; a compressed archive that is there already is skipped"
+    )
     return parser
 
 
@@ -78,16 +82,16 @@ def run_records_cloud_copy_cli(
     files = RecordsFiles(home or Path.home())
     terminal = terminal or UserTerminal()
     started = now()
-    os.umask(0o077)  # the keys, the list and the encrypted packs are private
+    os.umask(0o077)  # the keys, the list and the encrypted compressed archives are private
 
     def run_chosen_command() -> dict[str, Any]:
         if platform() != "darwin" and args.command != "restore_all":
-            raise CommandFailed("this runs only on the Mac, which has the packs. Nothing was done")
+            raise CommandFailed("this runs only on the Mac, which has the compressed archives. Nothing was done")
         if args.command == "upload":
             job = CloudCopyUpload(files, run, started, public_key_file)
             if args.dry_run:
                 job.check_keys()
-                planned = [f"upload {job.name_in_bucket(pack)}" for pack in job.find_new_packs()]
+                planned = [f"upload {job.name_in_bucket(compressed_archive)}" for compressed_archive in job.find_new_compressed_archives()]
                 return {"output_state": "uploaded", "dry_run": True, "changed": bool(planned), "planned_actions": planned}
             return job.upload()
         if not terminal.is_terminal():
