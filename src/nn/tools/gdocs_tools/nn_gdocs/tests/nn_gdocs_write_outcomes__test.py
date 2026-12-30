@@ -1072,10 +1072,17 @@ def test_a_write_marks_each_doc_that_it_changed_and_no_other(google, run_command
 
 
 @pytest.mark.parametrize("second_write", ["lands", "is_refused"])
-def test_the_mark_is_there_before_the_next_request_to_google(google, run_mcp_tool, second_write) -> None:
-    """On a #suggest doc, a change of the text and one of the header take two writes."""
-    google.add(google.text(SUGGEST_HEADER + "A beta here.\n"))
-    _put_old_mark(google.doc_id)
+@pytest.mark.parametrize("name", ["doc_change_list_apply", "create"])
+def test_the_mark_is_there_before_the_next_request_to_google(google, run_command, tmp_path, name, second_write) -> None:
+    """Both take two writes: on a #suggest doc, a change of the text and one of the header, and for a new doc, making it and its layout."""
+    if name == "create":
+        argv = ["create", "--title", "Fresh"]
+    else:
+        google.add(google.text(SUGGEST_HEADER + "A beta here.\n"))
+        _put_old_mark(google.doc_id)
+        changes = tmp_path / "changes.json"
+        changes.write_text(json.dumps([{"op": "replace", "find": "Owner: x", "text": "Owner: y"}, *CHANGES]))
+        argv = [name, google.doc_id, "--changes", str(changes)]
     answer, start = google.answer, time.time()
     is_marked_after_a_write: list[bool] = []
     has_just_written = False
@@ -1083,8 +1090,9 @@ def test_the_mark_is_there_before_the_next_request_to_google(google, run_mcp_too
     def look_and_answer(request: httpx.Request) -> httpx.Response:
         nonlocal has_just_written
         if has_just_written:
-            is_marked_after_a_write.append(_fresh_marks(start) == {google.doc_id})
-            _put_old_mark(google.doc_id)
+            (doc_id,) = google.docs
+            is_marked_after_a_write.append(_fresh_marks(start) == {doc_id})
+            _put_old_mark(doc_id)
         if request.method == "POST" and is_marked_after_a_write and second_write == "is_refused":
             google.write_failure = 403
         response = answer(request)
@@ -1092,12 +1100,13 @@ def test_the_mark_is_there_before_the_next_request_to_google(google, run_mcp_too
         return response
 
     google.answer = look_and_answer
-    header_change = {"op": "replace", "find": "Owner: x", "text": "Owner: y"}
-    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[header_change, *CHANGES])
-    if second_write == "lands":
-        assert out["output_state"] == "applied" and is_marked_after_a_write == [True, True], (out, is_marked_after_a_write)
-    else:
-        assert out["output_state"] == "error" and is_marked_after_a_write == [True] and google.writes_received == 2, (out, is_marked_after_a_write)
+    result = run_command(*argv)
+    assert google.writes_received == 2 and is_marked_after_a_write and all(is_marked_after_a_write), (result, is_marked_after_a_write)
+    if second_write == "is_refused":
+        assert result.state == "error", result
+    else:  # after the last write, there is a look if a request follows, and else the mark is still fresh
+        (doc_id,) = google.docs
+        assert result.exit_code == 0 and (len(is_marked_after_a_write) == 2 or _fresh_marks(start) == {doc_id}), (result, is_marked_after_a_write)
 
 
 @pytest.mark.parametrize("what", ["edit-replace", "create", "gdocs_edit_replace", "edit-replace_lost"])
