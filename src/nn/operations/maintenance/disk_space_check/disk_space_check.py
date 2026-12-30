@@ -18,7 +18,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 
 _TOOL_NAME = "disk_space_check"
 SENDER = "disk-space-check"
@@ -165,11 +165,7 @@ def run_disk_space_check_cli(
     )
     parser.add_argument("--dry-run", action="store_true", help="check and report, but write no files and send nothing")
     args = parser.parse_args(argv)
-    try:
-        result = run_disk_space_check(paths or DiskSpacePaths(), run, read_usage, args.dry_run)
-    except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
+    return run_and_print_tool_output(_TOOL_NAME, lambda: run_disk_space_check(paths or DiskSpacePaths(), run, read_usage, args.dry_run), _EXIT_CODES)
 
 
 if __name__ == "__main__":

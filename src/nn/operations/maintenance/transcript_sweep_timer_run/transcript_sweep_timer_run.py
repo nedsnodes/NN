@@ -22,7 +22,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.command_run__common import Runner, run_command
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
@@ -233,11 +233,9 @@ def run_transcript_sweep_timer_cli(
     )
     parser.add_argument("--dry-run", action="store_true", help="sweep and report, but write no files and post nothing")
     args = parser.parse_args(argv)
-    try:
-        result = run_transcript_sweep_timer(paths or TimerPaths(), now or datetime.now(UTC), run, args.dry_run)
-    except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
+    return run_and_print_tool_output(
+        _TOOL_NAME, lambda: run_transcript_sweep_timer(paths or TimerPaths(), now or datetime.now(UTC), run, args.dry_run), _EXIT_CODES
+    )
 
 
 if __name__ == "__main__":

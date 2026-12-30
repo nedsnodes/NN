@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.transcript_read__common import EventKind, default_roots, hide_secrets, list_record_events, list_transcripts, read_records, shorten_session_id
 
 TOOL_NAME = "transcript_search"
@@ -151,11 +151,9 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
     except (re.error, ValueError, OverflowError, RecursionError) as error:
         parser.error(f"TEXT isn't a regular expression that Python can read: {error}")
     end = now or datetime.now(UTC)
-    try:
-        result = search_transcripts(home or Path.home(), pattern, kinds, args.agent, end - timedelta(days=args.days), end, args.limit)
-    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        result = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, result, EXIT_CODES)
+    return run_and_print_tool_output(
+        TOOL_NAME, lambda: search_transcripts(home or Path.home(), pattern, kinds, args.agent, end - timedelta(days=args.days), end, args.limit), EXIT_CODES
+    )
 
 
 if __name__ == "__main__":
