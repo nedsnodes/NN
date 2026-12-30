@@ -632,21 +632,21 @@ WALRUS_PROMPT = ["--title", "walrus__prompt"]
 
 
 @pytest.mark.parametrize(
-    ("kept", "options", "records", "code"),
+    ("kept", "options", "records", "code", "can_be_looked_at"),
     [
-        pytest.param(["walrus__instructions", "walrus", "walrus__prompt_old", "old_walrus__prompt"], WALRUS_PROMPT, {}, 0, id="those of other titles"),
-        pytest.param(["walrus_skill__instructions"], [], {}, 0, id="an export without --title"),
-        pytest.param(None, WALRUS_PROMPT, {}, 0, id="no folder"),
-        pytest.param(["walrus__prompt"], [*WALRUS_PROMPT, "--dry_run"], {}, 0, id="a dry run"),
-        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": FAILED}, 2, id="the only reader fails"),
-        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": answered(finding("Kappa lambda"))}, 1, id="a folder without permissions"),
+        pytest.param(["walrus__instructions", "walrus", "walrus__prompt_old", "old_walrus__prompt"], WALRUS_PROMPT, {}, 0, True, id="those of other titles"),
+        pytest.param(["walrus_skill__instructions"], [], {}, 0, True, id="an export without --title"),
+        pytest.param(None, WALRUS_PROMPT, {}, 0, True, id="no folder"),
+        pytest.param(["walrus__prompt"], [*WALRUS_PROMPT, "--dry_run"], {}, 0, True, id="a dry run"),
+        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": FAILED}, 2, True, id="the only reader fails"),
+        pytest.param(["walrus__prompt"], WALRUS_PROMPT, {"sentence_restater": answered(finding("Kappa lambda"))}, 1, False, id="a folder without permissions"),
     ],
 )
-def test_nothing_is_said_about_kept_cases(tool, request, kept, options, records, code):
+def test_nothing_is_said_about_kept_cases(tool, request, kept, options, records, code, can_be_looked_at):
     above = tool.tmp_path / "home/.local/state/nn-agents/prose_review_system_manager"
     if kept is not None:
         keep_cases(tool.tmp_path / "home", *kept)
-    if code == 1:
+    if not can_be_looked_at:
         request.addfinalizer(lambda: above.chmod(0o755))
         above.chmod(0)
     got, result = tool.file(*options, name="SKILL.md", records=records)
