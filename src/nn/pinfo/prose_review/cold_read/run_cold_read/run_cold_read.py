@@ -83,6 +83,9 @@ A read that saves a cold_read_snapshot, has a context pack and is run by a named
 COLD_READ_ROUNDS_LOG, which counts the agent's reads in a row of a doc that find problems (cold_read_rounds.py). In the third
 one, steps_after_the_read begins by naming the root-cause skill.
 
+If cases are kept for the text because it once misled an agent, steps_after_the_read ends with the commands that try the new text on them
+(kept_cases_reminder_build.py). They are found by the text's whole title.
+
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
 including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
@@ -143,6 +146,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     build_doc_change_list,
     note_repeated_findings,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import (
     NO_MESSAGES,
     MessageSection,
@@ -214,7 +218,11 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--doc", help="Google Doc ID or URL to cold-read (read through nn-gdocs as --account)")
     src.add_argument("--file", type=Path, help="local text or Markdown file to cold-read instead of a Google Doc")
-    p.add_argument("--title", help="the doc's title, for a --file whose name isn't its title (default: the Google Doc's title, or the file name without .md)")
+    p.add_argument(
+        "--title",
+        help="the doc's title, for a --file whose name isn't its title (default: the file name without .md). For a draft of a Google Doc, or its export under "
+        "another name, such as SKILL.md, give the doc's whole title: the cases kept for a text that once misled an agent are found only by it",
+    )
     p.add_argument("--doc_change_list_file", type=Path, required=True, help="where to write the doc_change_list (a JSON list)")
     which = p.add_mutually_exclusive_group()
     which.add_argument(
@@ -474,6 +482,8 @@ def _run(
                 finish += f"If the read led to no fix, FINGERPRINT is {read_fingerprint}, which stands for the text that the readers saw. After fixes, it is what {check} prints then."
             else:
                 finish += f"FINGERPRINT is what {check} prints after your fixes."
+    if jobs and (reminder := build_kept_cases_reminder(target.title, home=home, account=args.account, doc=args.doc, file=args.file)):
+        finish += f"\n{reminder}"
     if output_state == "clean":
         return {**result, "output_state": output_state, "steps_after_the_read": finish}
     sources = "Each statement that a fix adds needs a source: code, a doc or a message, or yourself, if it is an instruction that is yours to give. "
