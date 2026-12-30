@@ -249,45 +249,49 @@ def send_named_agent_message(
     text: str,
     folder: Path,
     run: Runner,
-    now: datetime,
+    now: Callable[[], datetime],
     wake_paths: WakePaths,
     state_folder: Path,
     platform: str,
     *,
     never_keep: bool,
 ) -> dict[str, Any]:
-    file = save_message_file(folder, sender, text, now)
+    file = save_message_file(folder, sender, text, now())
     message = read_prompt_file(RECIPIENT_PROMPT_FILE, sender=sender, file=file)
     output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "kept": [], "refused": {}, "unknown": {}, "claude_failed": []}
     kept_reasons = []
 
-    def send(recipient: str) -> tuple[str, str, str | None]:
+    def keep(recipient: str) -> str:
+        waiting = build_waiting_message(state_folder, sender, recipient, now().astimezone(), file, text.rstrip("\n"), is_due_at_once=True)
+        return keep_unsent_message(waiting, wake_paths, platform)
+
+    def send(recipient: str) -> tuple[str, str | None, bool]:
+        """The list or object of output that recipient belongs in, the reason, and whether claude failed before it sent the message."""
         try:
             refusal = send_to_one_agent(sender, recipient, message, folder, run, wake_paths)
         except ClaudeFailedError as error:
-            return recipient, "claude_failed", str(error)
+            failure = f"claude failed before it sent the message; {error}"
+            if never_keep:
+                return "refused", f"{failure}.", True
+            # Kept here, not once every send has ended, because the command may be stopped while it waits for the others.
+            problem = keep(recipient)
+            return ("refused", f"{failure}. It couldn't be kept for later: {problem}.", True) if problem else ("kept", failure, True)
         except SendResultUnknownError as error:
-            return recipient, "unknown", str(error)
-        return recipient, "sent" if refusal is None else "refused", refusal
+            return "unknown", str(error), False
+        return "sent" if refusal is None else "refused", refusal, False
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for recipient, state, reason in pool.map(send, recipients):
-            if state == "sent":
-                output["sent"].append(recipient)
-            elif state == "claude_failed":
+        for recipient, (state, reason, claude_failed) in zip(recipients, pool.map(send, recipients), strict=True):
+            if claude_failed:
                 output["claude_failed"].append(recipient)
-                failure = f"claude failed before it sent the message; {reason}"
-                waiting = build_waiting_message(state_folder, sender, recipient, now.astimezone(), file, text.rstrip("\n"), is_due_at_once=True)
-                problem = None if never_keep else keep_unsent_message(waiting, wake_paths, platform)
-                if problem == "":
-                    output["kept"].append(recipient)
-                    kept_reasons.append(
-                        f"{recipient} doesn't have the message yet: {failure}. It is kept, and due_agent_messages_send sends it later, so don't send it again."
-                    )
-                else:
-                    output["refused"][recipient] = f"{failure}." + (f" It couldn't be kept for later: {problem}." if problem else "")
+            if state in ("sent", "kept"):
+                output[state].append(recipient)
             else:
                 output[state][recipient] = reason
+            if state == "kept":
+                kept_reasons.append(
+                    f"{recipient} doesn't have the message yet: {reason}. It is kept, and due_agent_messages_send sends it later, so don't send it again."
+                )
     states = {"error": output["unknown"], "not_sent": output["refused"], "kept": output["kept"]}
     output["output_state"] = next((state for state, names in states.items() if names), "sent")
     output["reasons"] = (
@@ -441,7 +445,7 @@ def main(
             output = plan_named_agent_message(args.recipients, folder, run, wake_paths)
         else:
             output = send_named_agent_message(
-                args.sender, args.recipients, text, folder, run, now(), wake_paths, state_folder, platform, never_keep=args.never_keep
+                args.sender, args.recipients, text, folder, run, now, wake_paths, state_folder, platform, never_keep=args.never_keep
             )
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
