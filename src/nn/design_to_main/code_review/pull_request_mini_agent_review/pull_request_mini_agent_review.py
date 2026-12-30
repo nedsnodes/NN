@@ -297,7 +297,12 @@ def review_pull_request_with_mini_agent(
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
         }
         answer = record.get("answer")
-        problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])
+        if record["output_state"] == "answered":
+            problems = validate_pull_request_mini_agent_review_answer(answer)
+        elif record["output_state"] == "unparsed_answer":  # its reasons say to use the reply as it is, but only a review in the right form can be posted
+            problems = ["it holds no JSON object with an output_state"]
+        else:
+            problems = record.get("reasons", [])
         if problems:
             log_entry["verdict"] = None
             what_failed = "; ".join(problems)[:500]

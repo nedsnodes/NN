@@ -1,7 +1,7 @@
 """Send a message from a timer or tool to named agents running on this machine.
 
 Usage (without TEXT, or with - as TEXT, the message is read from stdin):
-    uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from SENDER --to AGENT1,AGENT2 [--can_wait] [TEXT] [--dry-run]
+    uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from SENDER --to AGENT1,AGENT2 [--can_wait | --never_keep] [TEXT] [--dry-run]
 
 Agents message each other with Claude Code's SendMessage tool. A plain program has no such tool, so this one saves
 TEXT to a file in ~/.local/state/nn-agents/messages/ and, for each recipient, runs a short headless claude that sends
@@ -12,14 +12,18 @@ A parked agent is started first, as for an agent's own SendMessage: the headless
 on its command line, since it runs outside the repo and so doesn't load the repo's settings. If it can't be started, or runs on another machine, it is refused. The file stays
 either way, as the record.
 
+If claude fails before it has sent the message, as at a usage limit, TEXT is kept for that recipient instead, and due_agent_messages_send sends it
+at one of its next runs (waiting_messages__common.py). With --never_keep, on the Mac, or if the recipient isn't in nn-agents.json, it counts as refused.
+
 --can_wait is for a message that nobody is held up by, from an agent or a program on ned-box. It only keeps TEXT, in that file and in
 one for each recipient, and runs nothing: no model, no agent. The recipient gets it at its next prompt, or after a day as an ordinary
 message (waiting_messages__common.py). It works for nn-leader too. The output_state is then "kept" (exit 0), "not_sent" (nothing was
 kept: a recipient isn't a named agent, or this is the Mac) or "error" (kept lists the recipients for whom it was kept all the same).
 
 Output is one JSON object on stdout: output_state "sent" (every recipient's session has the message, which isn't
-proof that its agent read it), "not_sent" (at least one refused; see refused) or "error" (at least one unknown; see
-sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes, starts and sends
+proof that its agent read it), "kept" (every recipient has it or gets it later; see sent and kept), "not_sent" (at least one refused; see refused) or
+"error" (at least one unknown; see sent, kept, refused and unknown). claude_failed lists those for whom claude failed before it sent the message, kept
+or refused. Exit 0 for sent and kept, 1 for not_sent, 2 for error. --dry-run writes, starts and sends
 nothing. It reports not_sent if a recipient has no tmux session here and can't be started here, or else would_start
 (exit 2, since it can't tell) if one is parked: the real send starts it.
 """
@@ -49,10 +53,12 @@ from nn.agent_systems.named_agents.named_agent_start_inputs import build_argpars
 from nn.agent_systems.named_agents.waiting_messages__common import (
     AGENTS_STATE_FOLDER,
     NN_LEADER,
+    WaitingMessage,
     build_waiting_message,
     keep_message,
     write_private_file,
 )
+from nn.common.claude_failure__common import find_claude_own_words
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 from nn.common.prompt_file__common import read_prompt_file
@@ -64,6 +70,7 @@ DEFAULT_MESSAGES_FOLDER = AGENTS_STATE_FOLDER / "messages"
 SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_sender__prompt.md")
 RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
+CLAUDE_WORDS_MAX_CHARACTERS = 200
 SEND_TIMEOUT_S = HOOK_TIMEOUT_S + 90  # the hook may wait for a start before the send
 SEND_COMMAND_TIMEOUT_S = SEND_TIMEOUT_S + 30  # for the whole command, with up to 3 recipients messaged at once
 EXIT_CODES = {"sent": 0, "kept": 0, "not_sent": 1}
@@ -71,46 +78,55 @@ EXIT_CODES = {"sent": 0, "kept": 0, "not_sent": 1}
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def build_send_named_agent_message_command(sender: str, recipients: str, *, can_wait: bool = False) -> list[str]:
+def build_send_named_agent_message_command(sender: str, recipients: str, *, can_wait: bool = False, never_keep: bool = False) -> list[str]:
     """This tool's own command, for a program that sends through its command runner; recipients is comma-separated, and the text goes on stdin."""
-    return [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients, *(["--can_wait"] if can_wait else [])]
+    options = [*(["--can_wait"] if can_wait else []), *(["--never_keep"] if never_keep else [])]
+    return [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients, *options]
 
 
 @dataclass(frozen=True)
 class SendOutcome:
     """What a program that ran this tool needs to know."""
 
-    sent: tuple[str, ...]  # the recipients that have the message, or for whom it was kept (can_wait)
+    sent: tuple[str, ...]  # the recipients that have the message, or for whom it was kept
     problem: str | None  # why each of the others doesn't
     refused: bool = False  # the others surely don't have it; False with a problem: for at least one of them nobody can tell
+    claude_failed: bool = False  # for at least one recipient, before it sent the message, which was then kept or, with never_keep, refused
 
     @property
     def reached(self) -> bool:
         return bool(self.sent)
 
 
-def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False) -> SendOutcome:
+def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False, never_keep: bool = False) -> SendOutcome:
     """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
-    command = build_send_named_agent_message_command(sender, recipients, can_wait=can_wait)
+    if can_wait and never_keep:
+        raise ValueError("can_wait keeps the message, and never_keep forbids that")
+    command = build_send_named_agent_message_command(sender, recipients, can_wait=can_wait, never_keep=never_keep)
     try:
         done = run(command, input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
         return SendOutcome((), f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
-    if done.returncode == 0:
-        return SendOutcome(tuple(recipients.split(",")), None)
     try:
         output = json.loads(done.stdout)
-        sent = tuple(output.get("kept" if can_wait else "sent", []))
+        sent = (*output.get("sent", []), *output.get("kept", []))
         missed = {**output.get("refused", {}), **output.get("unknown", {})}
+        claude_failed = bool(output.get("claude_failed"))
     except (json.JSONDecodeError, AttributeError):
-        sent, missed = (), {}
+        sent, missed, claude_failed = (), {}, False
+    if done.returncode == 0:
+        return SendOutcome(tuple(recipients.split(",")), None, claude_failed=claude_failed)
     # Each reason is cut on its own, so that a long one can't hide the next recipient's.
     reasons = "; ".join(f"{name}: {reason[:300]}" for name, reason in missed.items()) or " ".join(done.stderr.split())[:300]
-    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}", refused=done.returncode == 1)
+    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}", refused=done.returncode == 1, claude_failed=claude_failed)
 
 
 class SendResultUnknownError(Exception):
     """The headless claude failed, or never called SendMessage as asked, so whether the message went is unknown."""
+
+
+class ClaudeFailedError(Exception):
+    """The headless claude ended with an error and never called SendMessage, so the message surely didn't go. The text says what claude said."""
 
 
 def build_send_command(sender: str, recipient: str, message: str, wake_paths: WakePaths) -> list[str]:
@@ -166,8 +182,28 @@ def read_send_result(stdout: str, recipient: str, message: str) -> str | None:
     return " ".join(refusal.split())
 
 
+def read_failure_before_send(stdout: str) -> str | None:
+    """What claude said, if it ended with an error without a call of SendMessage; otherwise None."""
+    failure = None
+    for line in stdout.splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        message = record.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if any(block.get("type") == "tool_use" and block.get("name") == "SendMessage" for block in content or [] if isinstance(block, dict)):
+            return None
+        if record.get("type") == "result" and record.get("is_error") is True:
+            said = find_claude_own_words(record)[:CLAUDE_WORDS_MAX_CHARACTERS]
+            failure = f"claude said: {said}" if said else "claude gave no reason"
+    return failure
+
+
 def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, run: Runner, wake_paths: WakePaths) -> str | None:
-    """None if sent, or the reason it was refused; SendResultUnknownError if it can't tell."""
+    """None if sent, or the reason it was refused; ClaudeFailedError if it surely wasn't sent, SendResultUnknownError if it can't tell."""
     try:
         done = run(
             build_send_command(sender, recipient, message, wake_paths),
@@ -179,6 +215,9 @@ def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, r
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SendResultUnknownError(f"the headless claude failed to finish: {type(error).__name__}: {error}") from error
+    failure = read_failure_before_send(done.stdout)
+    if failure:
+        raise ClaudeFailedError(failure)
     try:
         return read_send_result(done.stdout, recipient, message)
     except SendResultUnknownError as error:
@@ -191,14 +230,42 @@ def save_message_file(folder: Path, sender: str, text: str, now: datetime) -> Pa
     return file
 
 
-def send_named_agent_message(sender: str, recipients: list[str], text: str, folder: Path, run: Runner, now: datetime, wake_paths: WakePaths) -> dict[str, Any]:
+def keep_unsent_message(message: WaitingMessage, wake_paths: WakePaths, platform: str) -> str:
+    """Keep a message that claude failed to send, for due_agent_messages_send to send at its next run. Return "" or why it can't be kept."""
+    if platform == "darwin":
+        return "a message can be kept only on ned-box"
+    try:
+        if message.recipient == NN_LEADER or message.recipient not in read_named_agents(wake_paths):
+            return f"no program can send {message.recipient} a kept message"
+        keep_message(message)
+    except (OSError, NnAgentsConfigError) as error:
+        return f"{type(error).__name__}: {error}"
+    return ""
+
+
+def send_named_agent_message(
+    sender: str,
+    recipients: list[str],
+    text: str,
+    folder: Path,
+    run: Runner,
+    now: datetime,
+    wake_paths: WakePaths,
+    state_folder: Path,
+    platform: str,
+    *,
+    never_keep: bool,
+) -> dict[str, Any]:
     file = save_message_file(folder, sender, text, now)
     message = read_prompt_file(RECIPIENT_PROMPT_FILE, sender=sender, file=file)
-    output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "refused": {}, "unknown": {}}
+    output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "kept": [], "refused": {}, "unknown": {}, "claude_failed": []}
+    kept_reasons = []
 
     def send(recipient: str) -> tuple[str, str, str | None]:
         try:
             refusal = send_to_one_agent(sender, recipient, message, folder, run, wake_paths)
+        except ClaudeFailedError as error:
+            return recipient, "claude_failed", str(error)
         except SendResultUnknownError as error:
             return recipient, "unknown", str(error)
         return recipient, "sent" if refusal is None else "refused", refusal
@@ -207,13 +274,33 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
         for recipient, state, reason in pool.map(send, recipients):
             if state == "sent":
                 output["sent"].append(recipient)
+            elif state == "claude_failed":
+                output["claude_failed"].append(recipient)
+                failure = f"claude failed before it sent the message; {reason}"
+                waiting = build_waiting_message(state_folder, sender, recipient, now.astimezone(), file, text.rstrip("\n"), is_due_at_once=True)
+                problem = None if never_keep else keep_unsent_message(waiting, wake_paths, platform)
+                if problem == "":
+                    output["kept"].append(recipient)
+                    kept_reasons.append(
+                        f"{recipient} doesn't have the message yet: {failure}. It is kept, and due_agent_messages_send sends it later, so don't send it again."
+                    )
+                else:
+                    output["refused"][recipient] = f"{failure}." + (f" It couldn't be kept for later: {problem}." if problem else "")
             else:
                 output[state][recipient] = reason
-    output["output_state"] = "error" if output["unknown"] else "not_sent" if output["refused"] else "sent"
-    output["reasons"] = [
-        f"{name} didn't get the message: {reason} The text is in {file}. If you send it again, send it to {name} only."
-        for name, reason in output["refused"].items()
-    ] + [f"Unknown whether {name} got the message: {reason}. The text is in {file}; sending again may repeat it." for name, reason in output["unknown"].items()]
+    states = {"error": output["unknown"], "not_sent": output["refused"], "kept": output["kept"]}
+    output["output_state"] = next((state for state, names in states.items() if names), "sent")
+    output["reasons"] = (
+        kept_reasons
+        + [
+            f"{name} didn't get the message: {reason} The text is in {file}. If you send it again, send it to {name} only."
+            for name, reason in output["refused"].items()
+        ]
+        + [
+            f"Unknown whether {name} got the message: {reason}. The text is in {file}; sending again may repeat it."
+            for name, reason in output["unknown"].items()
+        ]
+    )
     return output
 
 
@@ -238,12 +325,17 @@ def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, w
     }
 
 
-def find_reasons_not_to_keep(recipients: list[str], wake_paths: WakePaths, platform: str) -> list[str]:
-    if platform == "darwin":
-        return ["--can_wait works only on ned-box, so nothing was kept. From the Mac, send the message now, with SendMessage."]
+def read_named_agents(wake_paths: WakePaths) -> dict[str, Any]:
     agents = read_nn_agents_config(wake_paths.config).get("agents")
     if not isinstance(agents, dict):
         raise NnAgentsConfigError(f"{wake_paths.config} needs agents, an object")
+    return agents
+
+
+def find_reasons_not_to_keep(recipients: list[str], wake_paths: WakePaths, platform: str) -> list[str]:
+    if platform == "darwin":
+        return ["--can_wait works only on ned-box, so nothing was kept. From the Mac, send the message now, with SendMessage."]
+    agents = read_named_agents(wake_paths)
     return [
         f"{name} isn't a named agent, so nothing was kept for anyone. Correct the name, or leave it out, and run the command again."
         for name in recipients
@@ -296,7 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=COMMAND,
-        description="Exit 0 if every recipient's session has the message, 1 if any refused it, 2 if it could not tell. "
+        description="Exit 0 if every recipient's session has the message or gets it later, 1 if any refused it, 2 if it could not tell. "
         "Sends a message from a timer or tool to named agents running on this machine. Agents use SendMessage instead, "
         "except for a message that can wait: --can_wait keeps it, and then exit 0 means that it was kept for every recipient, "
         "1 that it was kept for nobody because a recipient or this machine is wrong, and 2 that something failed.",
@@ -314,6 +406,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--can_wait",
         action="store_true",
         help="nobody is held up by this message: keep it for each recipient's next prompt, and start nobody; only on ned-box, for its agents and nn-leader",
+    )
+    parser.add_argument(
+        "--never_keep",
+        action="store_true",
+        help="if claude fails before it has sent the message, count it as refused; without this, it is kept and sent later",
     )
     parser.add_argument("--dry-run", action="store_true", help="show what would be sent or kept; write and send nothing")
     return parser
@@ -336,12 +433,16 @@ def main(
         text = sys.stdin.read() if args.text in (None, "-") else args.text
         if not text.strip():
             parser.error("the message is empty: pass TEXT or pipe it on stdin")
+        if args.can_wait and args.never_keep:
+            parser.error("--can_wait keeps the message, and --never_keep forbids that: use only one of them")
         if args.can_wait:
             output = keep_named_agent_message(args.sender, args.recipients, text, folder, now(), wake_paths, state_folder, platform, dry_run=args.dry_run)
         elif args.dry_run:
             output = plan_named_agent_message(args.recipients, folder, run, wake_paths)
         else:
-            output = send_named_agent_message(args.sender, args.recipients, text, folder, run, now(), wake_paths)
+            output = send_named_agent_message(
+                args.sender, args.recipients, text, folder, run, now(), wake_paths, state_folder, platform, never_keep=args.never_keep
+            )
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
         if args.can_wait:

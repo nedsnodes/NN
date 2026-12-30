@@ -29,8 +29,8 @@ from typing import Any, TypeVar
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, find_usage_limit_line
-from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import write_state_file
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.prompt_file__common import read_prompt_file
 
@@ -207,9 +207,7 @@ class ReconnectAndContinueRun:
         return [session for name in dict.fromkeys([*agents, NN_LEADER]) if (session := read_session(name, self.paths.sessions_folder))]
 
     def save_state(self) -> None:
-        text = json.dumps(asdict(self.state), indent=1) + "\n"
-        if not self.paths.state_file.exists() or self.paths.state_file.read_text(encoding="utf-8") != text:
-            write_file_atomically(self.paths.state_file, text, 0o600)
+        write_state_file(self.paths.state_file, asdict(self.state))
 
     def forget_ended_sessions(self, sessions: list[AgentSession]) -> None:
         running = {session.session_id for session in sessions}
