@@ -519,8 +519,9 @@ def test_when_a_git_command_fails_an_edit_is_still_kept_and_the_programs_own_pag
     assert failing_call > 1
 
 
-@pytest.mark.parametrize("undelivered, expected", [(0, [0, 0, 1, 1]), (1, [0, 0, 0, 1])])
+@pytest.mark.parametrize("undelivered, expected", [(0, [0, 0, 1, 1, 1]), (1, [0, 0, 0, 0, 1])])
 def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: Pages, undelivered: int, expected: list[int]) -> None:
+    """A message that isn't delivered is sent again after an hour, and not by the round half an hour later."""
     pages.put("A", "a__AA", "A.\n")
     pages.undelivered = undelivered
     sent = []
@@ -535,7 +536,7 @@ def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: 
 
         return step
 
-    pages.run(fail, wait(13), wait(3), wait(60), wait(0))
+    pages.run(fail, wait(13), wait(3), wait(30), wait(31), wait(0))
     assert sent == expected
     ((recipient, message),) = pages.messages
     assert recipient == "docs_manager" and "no answer to list-" in message
