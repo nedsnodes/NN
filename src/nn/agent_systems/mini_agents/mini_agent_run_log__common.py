@@ -44,7 +44,7 @@ _COPIED_FIELDS = ("kind", "model", "pack_sha256", "cost_usd", "input_tokens", "c
 
 @dataclasses.dataclass(frozen=True)
 class FolderState:
-    """Which commit the mini-agent's folder was at, for a mini-agent that can read files there."""
+    """Which commit the mini-agent's folder was at when the run began, for a mini-agent that can read files there."""
 
     commit: str | None = None
     has_uncommitted_changes: bool | None = None
@@ -76,7 +76,9 @@ def find_agent_binary_version(agent_binary: str) -> str | None:
     return next((part for part in reversed(parts) if re.fullmatch(r"\d+(\.\d+)+", part)), None)
 
 
-def save_mini_agent_request(record: dict[str, Any], request: dict[str, Any], agent_binary: str, folder_state: FolderState, day: str) -> str:
+def save_mini_agent_request(
+    record: dict[str, Any], request: dict[str, Any], agent_binary: str, agent_binary_version: str | None, folder_state: FolderState, day: str
+) -> str:
     """Save what the mini-agent got and answered; return where, as DAY/ID. request has the arguments setup, pack, brief and cwd of the run."""
     day_folder = Path.home() / SAVED_REQUESTS_FOLDER / day
     texts_folder = day_folder / "texts"
@@ -110,7 +112,7 @@ def save_mini_agent_request(record: dict[str, Any], request: dict[str, Any], age
         "cwd_commit": folder_state.commit,
         "cwd_has_uncommitted_changes": folder_state.has_uncommitted_changes,
         "agent_binary": agent_binary,
-        "agent_binary_version": find_agent_binary_version(agent_binary),
+        "agent_binary_version": agent_binary_version,
     }
     runs_file = day_folder / "runs.jsonl"
     runs_file.touch(mode=0o600)
@@ -146,17 +148,18 @@ def log_mini_agent_run[**P](agent_binary: str) -> Callable[[Callable[P, dict[str
                 return run_job(*args, **kwargs)
             request = inspect.signature(run_job).bind(*args, **kwargs).arguments
             problems: list[tuple[str, Exception]] = []  # a run that was paid for must never fail because of its log
-            folder_state, saved_request = FolderState(), None
-            if request["setup"].tools:
-                try:
+            agent_binary_version, folder_state, saved_request = None, FolderState(), None
+            try:  # before the run, because an update or a commit can come while it goes on
+                agent_binary_version = find_agent_binary_version(agent_binary)
+                if request["setup"].tools:
                     folder_state = read_folder_state(request["cwd"])
-                except Exception as error:  # noqa: BLE001
-                    problems.append(("the commit of this run's folder isn't saved", error))
+            except Exception as error:  # noqa: BLE001
+                problems.append(("the program's version or the commit of this run's folder isn't saved", error))
             began = time.monotonic()
             record = run_job(*args, **kwargs)
             seconds, now = time.monotonic() - began, time.gmtime()
             try:
-                saved_request = save_mini_agent_request(record, request, agent_binary, folder_state, time.strftime("%Y-%m-%d", now))
+                saved_request = save_mini_agent_request(record, request, agent_binary, agent_binary_version, folder_state, time.strftime("%Y-%m-%d", now))
             except Exception as error:  # noqa: BLE001
                 problems.append(("this run's request and answer aren't saved", error))
             try:
