@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -7,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +24,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     build_mini_agent_start_parser,
     parse_mini_agent_answer,
     read_mini_agent_setup,
+    run_job_in_empty_folder,
     run_mini_agent_job,
     run_mini_agent_start_cli,
 )
@@ -694,3 +697,88 @@ def test_runs_that_end_at_the_same_moment_are_each_saved_whole(tmp_path: Path, r
     assert {line["brief"]: line["answer"] for line, _ in lines} == expected
     texts = {file.name: _sha256(gzip.decompress(file.read_bytes())) for file in (run_log_home / SAVED_REQUESTS).glob("*/texts/*")}
     assert len(texts) == 21 and all(name == f"{sha256}.txt.gz" for name, sha256 in texts.items())
+
+
+# --- a job in an empty temporary folder of its own
+
+
+@pytest.fixture
+def temporary_folder(tmp_path: Path, monkeypatch) -> Path:
+    """Python's temporary folder, empty."""
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def _job_arguments(tmp_path: Path) -> tuple:
+    setup = read_mini_agent_setup(_setup(tmp_path))
+    return setup, build_mini_agent_context_pack(setup, tmp_path), "Review this."
+
+
+def test_a_job_gets_an_empty_folder_of_its_own_that_is_deleted_afterwards(tmp_path: Path, temporary_folder: Path) -> None:
+    arguments, packs = _job_arguments(tmp_path), tmp_path / "packs"
+    calls = []
+
+    def run_in_empty_folder() -> dict:
+        return run_job_in_empty_folder(run_job, *arguments, pack_dir=packs, folder_prefix="page_read_")
+
+    def run_job(*given, **options) -> dict:
+        folder = options["cwd"]
+        calls.append((given, options, list(folder.iterdir())))
+        is_first = len(calls) == 1
+        (folder / "a folder").mkdir()
+        files = [folder / "a file", folder / "a folder" / "a file"]
+        for file in files:
+            file.write_text("TEXT", encoding="utf-8")
+        if is_first:  # another job runs meanwhile
+            assert run_in_empty_folder() == {"output_state": "answered", "answer": "of the second"}
+            assert [file.read_text(encoding="utf-8") for file in files] == ["TEXT", "TEXT"] and list(temporary_folder.iterdir()) == [folder]
+        return {"output_state": "answered", "answer": "of the first" if is_first else "of the second"}
+
+    assert run_in_empty_folder() == {"output_state": "answered", "answer": "of the first"}
+    assert list(temporary_folder.iterdir()) == [] and len(calls) == 2
+    folders = [options["cwd"] for _, options, _ in calls]
+    assert calls == [(arguments, {"cwd": folder, "pack_dir": packs}, []) for folder in folders] and folders[0] != folders[1]
+    assert all(isinstance(folder, Path) and folder.parent == temporary_folder and folder.name.startswith("page_read_") for folder in folders)
+
+
+@pytest.mark.parametrize("case", ["no folder can be made", "OSError", "ValueError", "a dict, and the folder stays", "ValueError, and the folder stays"])
+def test_a_folder_problem_in_a_job_never_loses_its_answer_or_raises(tmp_path: Path, temporary_folder: Path, case: str) -> None:
+    arguments, answered, mistake = _job_arguments(tmp_path), {"output_state": "answered", "answer": "yes"}, ValueError("a mistake")
+    folders = []
+
+    def run_job(*given, cwd: Path, **options) -> dict:
+        folders.append(cwd)
+        (cwd / "a file").write_text("TEXT", encoding="utf-8")
+        if "the folder stays" in case:
+            temporary_folder.chmod(0o500)
+        if case == "OSError":
+            raise OSError("the disk is full")
+        if "ValueError" in case:
+            raise mistake
+        return answered
+
+    def run_in_empty_folder() -> dict:
+        return run_job_in_empty_folder(run_job, *arguments, pack_dir=tmp_path / "packs", folder_prefix="page_read_")
+
+    if case == "no folder can be made":
+        temporary_folder.rmdir()
+    try:
+        if "ValueError" in case:
+            with pytest.raises(ValueError) as raised:
+                run_in_empty_folder()
+            assert raised.value is mistake
+        elif case == "a dict, and the folder stays":
+            assert run_in_empty_folder() == {"output_state": "answered", "answer": "yes"}
+        else:
+            result = run_in_empty_folder()
+            [reason] = result["reasons"]
+            assert (result["output_state"], result["state"]) == ("error", "step_malfunctioned") and isinstance(reason, str)
+            assert ("the disk is full" if case == "OSError" else os.strerror(errno.ENOENT)) in reason
+    finally:
+        if temporary_folder.exists():
+            temporary_folder.chmod(0o700)
+    assert len(folders) == (case != "no folder can be made")
+    if case != "no folder can be made":
+        assert list(temporary_folder.iterdir()) == (folders if "the folder stays" in case else [])
