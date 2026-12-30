@@ -24,12 +24,13 @@ from nn.common.json_file__common import read_JSON_file
 
 CUT_NAMES_FILE = Path(__file__).with_name("cut_names.json")
 WATCH_TIME = timedelta(days=60)
-# What a caller is told, in recurrence_patterns' form of a text, in which a line break is a backslash and an n.
+# What a caller is told, in recurrence_patterns' form of a text, in which a line break is a backslash and an n between two spaces.
+# An option stands on the same line as its error, and before the next error, because a log can hold the errors of several programs on one line.
 ERROR_PATTERNS = {
-    "option": r"{program}: error: unrecognized arguments: (?:[^\\]* )?{name}(?![\w-])",
-    "command": r"{program}: error: argument [^\\:]+: invalid choice: '{name}'",
-    "module": r"No module named '?{name}(?!\w)|cannot import name '{last_part}' from '{parent}'",
-    "MCP_tool": r"No such tool available: mcp__\w[\w-]*__{name}(?!\w)",
+    "option": r"(?<![\w-]){program}: error: unrecognized arguments: (?:(?:(?! \\n |: error: ).)* )?{name}(?![\w-])",
+    "command": r"(?<![\w-]){program}: error: argument [^\\:]+: invalid choice: '{name}'",
+    "module": r"No module named ['\"]?{name}(?!\w)|cannot import name '{last_part}' from '{parent}'",
+    "MCP_tool": r"No such tool available: mcp__\w[\w-]*__{name}(?![\w-])",
 }
 
 

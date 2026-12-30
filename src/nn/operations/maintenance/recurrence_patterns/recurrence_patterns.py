@@ -208,8 +208,9 @@ def search_signs(paths: SignPaths, signs: dict[str, tuple[Sign, Window]], job_ru
             for kind, text in list_events(record):
                 for sign in due:
                     if match := sign.matches(kind, text):
-                        # Only the match: what stands beside it can be a password, which has no shape to hide it by.
-                        example = f"{when:%m-%d %H:%MZ} {agent}: {match.group()[:300]}"
+                        # Only the match: what stands beside it can be a password, which has no shape to hide it by. In a cut's match, so can another argument.
+                        shown = sign.problem if sign.search_end else match.group()[:300]
+                        example = f"{when:%m-%d %H:%MZ} {agent}: {shown}"
                         if sign.question:
                             hit = HitToJudge(sign.problem, sign.question, agent, kind, mark_match(text, *match.span()))
                             questions.append((hits[sign.id], when, example, hit))
@@ -281,8 +282,8 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
 
 def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool, job_runner: JobRunner) -> tuple[str, dict[str, int]]:
     """Search the time from since to now, add the hits to the counts, and return the entry for the digest and each sign's hits."""
-    signs = read_signs_and_cuts(paths)
-    # An empty window is fine: a fix of the last hours has nothing to search yet, and a cut nothing any more after its search_end.
+    signs = [sign for sign in read_signs_and_cuts(paths) if not sign.search_end or sign.search_end > since]
+    # An empty window is fine: a fix of the last hours has nothing to search yet.
     windows = {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, min(now, s.search_end or now))) for s in signs}
     hits, unjudged = search_signs(paths, windows, job_runner)
     counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
