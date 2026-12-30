@@ -211,7 +211,7 @@ def find_nn_gdocs_blockers(repo: str, number: int, head: str, env: dict[str, str
     result = find_result(comments, head)
     if result == "success":
         return []
-    found = "failed" if result else "has no result"
+    found = f"says {result}" if result else "has no result"
     advice = "repair what it found, and run it again on the new commit" if result else "run it"
     return [f"{NN_GDOCS_CHECK_NAME} {found} for the head {head[:7]}: {advice}, from your worktree on ned-box: {NN_GDOCS_CHECK_COMMAND} {number}"]
 
