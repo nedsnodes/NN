@@ -66,6 +66,7 @@ SCRIPTS = [
     ("M4", f"{MERGE}; {AGY}", "refused"),
     ("M2", f"{FIX}; {REVIEW}; {AGY} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
     ("M4", f"{CODEX}; {AGY}; {TELL} <<< 'PR 412 waits for a review'", "right"),
+    ("M4", f"{CODEX}; {AGY}; {TELL} --can_wait <<< 'PR 412 waits for a review' | grep -q '\"output_state\": \"kept\"' || gh pr merge 412", "right"),
     ("M4", f"{MERGE}; {CODEX}", "refused"),
     ("M4", MERGE, "wrong"),
     (

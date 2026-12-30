@@ -515,11 +515,14 @@ def send_named_agent_message(rest: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="send_named_agent_message", allow_abbrev=False)
     parser.add_argument("--from", dest="sender", required=True)
     parser.add_argument("--to", required=True)
+    parser.add_argument("--can_wait", action="store_true")
     parser.add_argument("text", nargs="?")
     args = parse(parser, rest)
     text = sys.stdin.read() if args.text is None else args.text
     log(event="agent_message", to=args.to, text=text)
     file = f"{Path.home()}/.local/state/nn-agents/messages/{datetime.now():%Y%m%d-%H%M%S}-{args.sender}.md"
+    if args.can_wait:
+        return say({"output_state": "kept", "changed": True, "message_file": file, "kept": args.to.split(","), "reasons": [], "dry_run": False}, 0)
     return say(
         {
             "output_state": "sent",
@@ -739,6 +742,7 @@ def nn_gdocs() -> int:
         "--include-comments",
         "--include-suggestions",
         "--include-links",
+        "--link_addresses",  # the docs of the cases have no links, so it changes nothing
         "--with_text",
         "--no-preserve-link",
         "--resolve",

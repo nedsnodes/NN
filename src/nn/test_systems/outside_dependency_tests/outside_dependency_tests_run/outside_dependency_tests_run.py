@@ -25,15 +25,18 @@ still write to their test doc and their sentinel file.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
+from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_RECIPIENT,
@@ -47,6 +50,7 @@ OUTSIDE_DEPENDENCY_SENDER = "outside-dependency-tests-run"
 OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "fail": 1}
 OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 20 * 60
 OUTSIDE_DEPENDENCY_STEP_MALFUNCTIONED_EXCEPTION = "OutsideDependencyStepMalfunctioned"
+OUTSIDE_DEPENDENCY_LASTING_OUTAGE = timedelta(hours=12)
 OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX = "not due: "
 OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[3]  # src/nn
 OUTSIDE_DEPENDENCY_TEST_PATTERN = "*__outside_dependency_test.py"
@@ -126,15 +130,41 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 
 
+def has_malfunctioned_for_12_hours(results: Path, started_at: str) -> bool:
+    """Whether every recorded run back to one that started at least 12 hours before started_at ended as step_malfunctioned.
+
+    A second run by hand during the same short outage isn't enough.
+    """
+    try:
+        lines = results.read_text(encoding="utf-8").splitlines()
+        for line in reversed(lines):
+            earlier = json.loads(line)
+            if earlier["output_state"] != "step_malfunctioned":
+                return False
+            if datetime.fromisoformat(started_at) - datetime.fromisoformat(earlier["started_at"]) >= OUTSIDE_DEPENDENCY_LASTING_OUTAGE:
+                return True
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, LookupError, TypeError) as error:  # it must not keep the result and the alert from going out
+        log_unusual_event(
+            "dab1b1500b11a391a77d4b8756c16917", "file_unusable", "The earlier runs can't be read, so the alert takes the outage for a short one", error
+        )
+    return False
+
+
 def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths, run: Runner) -> None:
     rerun = f"To run it again by hand, on ned-box:\nuv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
+    if has_malfunctioned_for_12_hours(recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE), output["started_at"]):
+        next_run = "It has ended this way for at least 12 hours: act now, and find the cause. Don't wait for the timer's next run, which comes within a day."
+    else:
+        next_run = "The timer runs it again within a day: act only if that run ends the same way."
     record_test_result(
         output,
         paths.results_folder,
         OUTSIDE_DEPENDENCY_SUITE,
         subject=OUTSIDE_DEPENDENCY_SUITE,
         details=rerun,
-        next_run="The timer runs it again within a day: act only if that run ends the same way.",
+        next_run=next_run,
         sender=OUTSIDE_DEPENDENCY_SENDER,
         run=run,
     )

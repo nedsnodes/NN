@@ -163,7 +163,7 @@ def read_agent_eval(cases_file: Path, root: Path) -> AgentEval:
     if setup.tools:
         raise AgentEvalError(
             f"{data['setup']} gives the model tools {list(setup.tools)}, with which it could read the right answers in the cases file. "
-            f"{AGENT_EVAL_TOOL_NAME} can't test a prompt that needs its tools. Don't take them out of its setup: that would test another agent than the real one"
+            f"{AGENT_EVAL_TOOL_NAME} can't test a prompt that needs its tools. Don't take them out of its setup: that would test another agent than the real one. Nothing can test such a prompt yet, so it can be merged without an agent_eval"
         )
     brief_files = data.get("brief_files", [])
     if not isinstance(brief_files, list):
