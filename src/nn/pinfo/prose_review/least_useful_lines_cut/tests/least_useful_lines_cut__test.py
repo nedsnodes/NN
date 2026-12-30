@@ -144,6 +144,7 @@ SPECIAL = [
     f"Get some paper. {PATH} Sharpen a pencil.",
     f"Close the book. {PATH_TOO} Go home.",
     f"Dry your hands. {FISH_LIST} Hang up the towel.",
+    "Bring a basket. Pay $20 for the fish at the market. Say thank you.",
 ]
 
 
@@ -175,6 +176,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(elsewhere("Give it the option --cold_water each time."), {}, False, id="elsewhere, with an option"),
         pytest.param(cut("The plan is in /srv/herd/plan.txt as always."), {}, False, id="anyway, with a path"),
         pytest.param(elsewhere("Wait 45 minutes before you feed them again."), {}, False, id="elsewhere, with an amount"),
+        pytest.param(cut("Pay $20 for the fish at the market."), {}, False, id="anyway, with an amount of money"),
         pytest.param(cut("Set the wash to `bubbles` at noon."), {}, False, id="anyway, with text in backticks"),
         pytest.param(elsewhere("The way to feed them is in [[Swimming plan]] for now."), {}, False, id="elsewhere, with a doc link"),
         pytest.param(cut("The wash ends with exit 3."), {}, False, id="anyway, with exit and a number"),
@@ -350,6 +352,7 @@ LEFT_ALONE = {
     "archived_walrus__notes": {"folder": "archived"},
     "walrus_without_header": {"has_header": False},
     "old_walrus__runbook": {"tag": "#archived"},
+    "commented_walrus__runbook": {"comments": ["Feed the herd at noon"]},  # the words were changed after somebody commented on them
 }
 
 

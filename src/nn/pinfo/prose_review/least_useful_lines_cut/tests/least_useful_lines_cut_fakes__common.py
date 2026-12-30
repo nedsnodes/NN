@@ -56,7 +56,7 @@ class Page:
     is_suggest: bool = False
     revision: int = 1
     pending: list[tuple[str, str]] = field(default_factory=list)  # old and new words of each suggestion
-    comments: list[str] = field(default_factory=list)  # the words that each open comment stands on
+    comments: list[str] = field(default_factory=list)  # the words that each open comment quotes: those it was made on, also if they were changed since
     gives_time: bool = True  # check_cold_read says when the page was last changed
     refuses: str | None = None  # nn-gdocs refuses a change of these words
     unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
