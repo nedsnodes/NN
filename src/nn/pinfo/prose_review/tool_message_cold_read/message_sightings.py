@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from nn.agent_systems.named_agents.waiting_messages__common import INTRODUCTION as WAITING_MESSAGES_START
 from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import FILLED_IN
 
@@ -205,7 +206,7 @@ def _list_records_that_count(home: Path, now: datetime) -> Iterator[tuple[dateti
                 elif event.kind == EventKind.CALL and event.tool.startswith(_MCP_TOOL_START):
                     commands[event.call_id] = f"{event.tool} {event.text}"
                 elif event.kind == EventKind.HOOK:
-                    texts[""].append(event.text)
+                    texts[""].append(event.text.partition(WAITING_MESSAGES_START)[0])  # they come last, and only quote, as this job's own notices do
                 elif event.kind in (EventKind.RESULT, EventKind.FAILED) and event.call_id in commands:
                     texts[commands[event.call_id]].append(event.text)
             if not is_copy:

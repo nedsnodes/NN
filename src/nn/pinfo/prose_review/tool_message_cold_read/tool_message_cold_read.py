@@ -1,7 +1,7 @@
-"""Once a day, have AI readers read the messages that NN's programs give agents, and tell each program's owner which ones mislead.
+"""Have AI readers read the messages that NN's programs give agents, and tell each program's owner which ones mislead.
 
 Usage:
-    uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run [--program PATH ...] [--dry_run]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run [--if_due | --program PATH ...] [--dry_run]
     uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read record_decision ID [ID ...] --decision accepted|declined|mistaken [--reason TEXT]
     uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read decisions_report [--days N]
 
@@ -10,6 +10,9 @@ lists the whole messages and the right next step from the code, then one for eac
 message, without the code or the other messages, and then one compares the two. A message that misled its reader goes to
 the program's owner, and so does one that left the reader guessing if agents get it often. With --program it is a trial of
 those programs, which sends nothing and marks nothing as read. The design is tool_message_cold_read__HLD.
+
+A timer starts run --if_due every four hours. That takes batches only if the wait since the last round is over (job_pace__common). During the
+wait it still notes the new pieces, and sends findings whose message an agent has got by now.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.page_owner_find__common import find_owner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
+from nn.pinfo.prose_review.job_pace__common import JobPace, RunningRound, start_round
 from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
     FAILURES_BEFORE_SET_ASIDE,
     Finding,
@@ -41,12 +45,14 @@ from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
     RecordsFolder,
     count_decisions,
     record_decision,
+    write_round_results,
 )
 from nn.pinfo.prose_review.tool_message_cold_read.message_calls import MISLED, PROMPT_FILES, SETUP_FILES, AskModel, BatchReading, read_batch
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program, build_batches, is_program, read_program
 from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
     DAYS_COUNTED,
     Sighting,
+    can_be_counted,
     count_sightings,
     find_missing_transcripts,
     find_rarest_sighting,
@@ -59,6 +65,7 @@ COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 NOTICE_FILE = Path(__file__).with_name("tool_message_notice__prompt.md")
+CHECK_VERSION = 1  # raise it when the prompts or steps change so that they could find more: then all pieces are read again
 DEFAULT_OWNER = "prose_review_system_manager"
 MAX_NEW_BATCHES, MAX_OLD_BATCHES = 8, 2  # a run
 MIN_TIMES_SEEN = 5  # for a guessed finding to be sent
@@ -137,16 +144,23 @@ class Unread:
     """The pieces on main that a run could take, without those set aside."""
 
     new: set[str]
-    old: set[str]
+    old: set[str]  # also those that were read, but under a lower CHECK_VERSION
+
+    def __bool__(self) -> bool:
+        return bool(self.new or self.old)
 
 
 def find_unread(pieces: set[str], records: Records) -> Unread:
-    old = pieces if records.old_pieces is None else pieces & set(records.old_pieces)
-    left = pieces - set(records.read_pieces) - records.set_aside
+    read = set(records.read_pieces)
+    read_again = {piece for piece in read if records.read_versions.get(piece, 1) < CHECK_VERSION}
+    old = pieces if records.old_pieces is None else pieces & (set(records.old_pieces) | read_again)
+    left = pieces - (read - read_again) - records.set_aside
     return Unread(new=left - old, old=left & old)
 
 
-def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict[str, Sighting], now: datetime) -> list[Batch]:
+def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict[str, Sighting], now: datetime) -> tuple[list[Batch], bool]:
+    """The next batches, and whether the limits leave out any."""
+
     def waited_since(program: Program) -> str:
         return min((records.first_seen.get(piece, now.isoformat()) for piece in program.pieces if piece in unread.new), default="")
 
@@ -156,7 +170,7 @@ def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict
     programs = list(main.programs.values())  # by path, which the sorts keep where they find no difference
     new = build_batches(sorted(programs, key=waited_since), unread.new)
     old = build_batches(sorted(programs, key=times_seen, reverse=True), unread.old)
-    return new[:MAX_NEW_BATCHES] + old[:MAX_OLD_BATCHES]
+    return new[:MAX_NEW_BATCHES] + old[:MAX_OLD_BATCHES], len(new) > MAX_NEW_BATCHES or len(old) > MAX_OLD_BATCHES
 
 
 # --- Reading ---
@@ -184,7 +198,7 @@ def build_ask(outside: Outside, main: Main) -> AskModel:
     return ask
 
 
-def list_findings(reading: BatchReading, found_at: str) -> list[Finding]:
+def list_findings(reading: BatchReading, found_at: str, round_id: str) -> list[Finding]:
     findings = []
     for found in reading.findings:
         key = json.dumps([found_at, reading.batch.programs, found.pieces, found.message.id])
@@ -202,6 +216,7 @@ def list_findings(reading: BatchReading, found_at: str) -> list[Finding]:
                 verdict=found.judgment.verdict,
                 reason=found.judgment.reason or "",
                 better_wording=found.judgment.better_wording or "",
+                round_id=round_id,
             )
         )
     return findings
@@ -248,24 +263,51 @@ def is_same_message(one: Finding, other: Finding) -> bool:
     return holds(one, other.pieces) and holds(other, one.pieces)
 
 
-def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[str, Sighting]) -> list[Finding]:
-    """The waiting findings that are due. Of those that share a piece or are on the same message only one is due, and the others are taken out of the
-    records, like those with a piece that is gone from main and those on a message that was sent before."""
+def shares_piece(one: Finding, other: Finding) -> bool:
+    return not set(one.pieces).isdisjoint(other.pieces)
+
+
+def is_due(finding: Finding, sightings: dict[str, Sighting]) -> bool:
+    """Whether agents get the message often enough. A misled reader counts once an agent has got it, or if code can't tell whether one has."""
+    if finding.notice_failed:  # it was due already
+        return True
+    times_seen = count_times_seen(finding, sightings)
+    if finding.verdict == MISLED:
+        return times_seen > 0 or not any(map(can_be_counted, finding.pieces))
+    return times_seen >= MIN_TIMES_SEEN
+
+
+@dataclass(frozen=True)
+class FindingsToSend:
+    chosen: list[Finding]
+    due_ids: set[str]  # also of those that a chosen one covers
+
+
+def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[str, Sighting]) -> FindingsToSend:
+    """Of the waiting findings that are due, those that no other one covers: of several that share a piece or are on the same message, one is chosen.
+    Those with a piece that is gone from main, or on a message that was sent before, are taken out of the records."""
     sent = [finding for finding in records.findings if finding.sent_at is not None]
-    waiting = [finding for finding in records.findings if finding.sent_at is None]
-    here = [f for f in waiting if pieces.issuperset(f.pieces) and not any(is_same_message(f, earlier) for earlier in sent)]
-    due = [f for f in here if f.verdict == MISLED or f.notice_failed or count_times_seen(f, sightings) >= MIN_TIMES_SEEN]
+    records.findings = [
+        f for f in records.findings if f.sent_at is not None or (pieces.issuperset(f.pieces) and not any(is_same_message(f, earlier) for earlier in sent))
+    ]
+    due = [f for f in records.findings if f.sent_at is None and is_due(f, sightings)]
     chosen: list[Finding] = []
+    for finding in sorted(due, key=lambda f: f.verdict != MISLED):
+        if not any(shares_piece(finding, other) or is_same_message(finding, other) for other in chosen):
+            chosen.append(finding)
+    return FindingsToSend(chosen, {finding.id for finding in due})
+
+
+def drop_covered_findings(records: Records, sent_ids: set[str], due_ids: set[str]) -> None:
+    """After a notice has gone out, drop the waiting findings that its findings cover. A misled one that only shares a piece and wasn't due stays,
+    because it can be right when the sent one isn't."""
+    sent = [finding for finding in records.findings if finding.id in sent_ids]
 
     def is_covered(finding: Finding) -> bool:
-        return any(not set(finding.pieces).isdisjoint(other.pieces) or is_same_message(finding, other) for other in chosen)
+        can_go = finding.verdict != MISLED or finding.id in due_ids
+        return any(is_same_message(finding, other) or (can_go and shares_piece(finding, other)) for other in sent)
 
-    for finding in sorted(due, key=lambda f: f.verdict != MISLED):
-        if not is_covered(finding):
-            chosen.append(finding)
-    kept_ids = {f.id for f in chosen} | {f.id for f in here if f not in due and not is_covered(f)}
-    records.findings = [f for f in records.findings if f.sent_at is not None or f.id in kept_ids]
-    return chosen
+    records.findings = [finding for finding in records.findings if finding.sent_at is not None or not is_covered(finding)]
 
 
 def build_notice(findings: list[dict[str, Any]]) -> str:
@@ -291,9 +333,9 @@ def build_notice(findings: list[dict[str, Any]]) -> str:
 
 def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighting], output: dict[str, Any]) -> None:
     """Send each owner one notice. What was sent goes in the output's findings, and what couldn't be in its reasons."""
-    chosen = folder.change(lambda records: choose_findings_to_send(records, main.pieces, sightings))
+    to_send = folder.change(lambda records: choose_findings_to_send(records, main.pieces, sightings))
     by_owner: dict[str, list[dict[str, Any]]] = {}
-    for finding in chosen:
+    for finding in to_send.chosen:
         shown = show_finding(finding, main, sightings)
         by_owner.setdefault(find_owner(shown["program"], main.paths, main.read) or DEFAULT_OWNER, []).append(shown)
     for owner, findings in by_owner.items():
@@ -305,6 +347,8 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
                 if finding.id in sent_ids and finding.sent_at is None:
                     finding.notice_failed = problem is not None
                     finding.sent_at = None if problem else main.outside.now().isoformat()
+            if problem is None:
+                drop_covered_findings(records, sent_ids, to_send.due_ids)
 
         folder.change(note)
         if problem:
@@ -318,7 +362,7 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
 # --- run ---
 
 
-def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> dict[str, Any]:
+def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool, if_due: bool) -> dict[str, Any]:
     output: dict[str, Any] = {
         "output_state": "error",
         **({"dry_run": True} if dry_run else {}),
@@ -333,17 +377,33 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
     }
     folder, started = RecordsFolder(outside.home), outside.now()
     is_trial = bool(program_paths)
+    if not is_trial:
+        output |= {"batches_left_out_because": None, "next_round_at": None}
+    running_round = None
     with ExitStack() as held:
         try:
             if not dry_run:
                 folder.check_writable()
                 if not is_trial and not held.enter_context(hold_lock(folder.run_lock_file)):
+                    if if_due:  # the timer starts it again soon
+                        return output | {"output_state": "clean", "other_run_is_going": True}
                     output["reasons"].append("another run is still going. Nothing was read or sent. Run this again when that one has ended.")
                     return output
-            batches = _read_and_send(outside, folder, program_paths, dry_run, started, output)
+            pace = JobPace(folder.folder)
+            running_round = start_round(started, was_early=not pace.is_wait_over(started))
+            batches = _read_and_send(outside, folder, program_paths, dry_run, if_due, started, pace, running_round, output)
         except Exception as error:  # noqa: BLE001 - so that the run's line and its cost are saved
             output["reasons"].append(describe_error(error))
             batches = []
+        if running_round and not is_trial:
+            try:
+                if not dry_run:
+                    if running_round.has_read:
+                        JobPace(folder.folder).end_round(running_round, outside.now())
+                    write_round_results(folder, outside.now())
+                output["next_round_at"] = JobPace(folder.folder).show_next_round_time()
+            except (OSError, ValueError) as error:
+                output["reasons"].append(f"when the next round may start couldn't be saved or read: {describe_error(error)}")
         if output["reasons"]:
             output["output_state"] = "error"
         elif dry_run:
@@ -354,6 +414,7 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
                 "warnings": output["warnings"],
                 "batches": [{"programs": list(batch.programs), "pieces": len(batch.pieces)} for batch in batches],
                 "findings_to_send": output["findings_to_send"],
+                **({} if is_trial else {key: output[key] for key in ("batches_left_out_because", "next_round_at")}),
             }
         else:
             output["output_state"] = "findings_listed" if output["findings"] else "clean"
@@ -361,6 +422,7 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
         output["changed"] = folder.was_changed
         if not dry_run:
             counts = {key: output[key] for key in ("output_state", "pieces_read", "new_pieces_left", "old_pieces_left", "cost_usd")}
+            counts |= {"if_due": if_due, "batches_left_out_because": output.get("batches_left_out_because")}
             try:
                 folder.add_run({"at": started.isoformat(), "trial": is_trial, **counts, "batches": len(batches), "findings": len(output["findings"])})
             except OSError as error:
@@ -369,8 +431,18 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
     return output
 
 
-def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[str], dry_run: bool, started: datetime, output: dict[str, Any]) -> list[Batch]:
-    """Do the run's work and note it in the output as it goes; return the batches that it took, or that a dry run would take."""
+def _read_and_send(
+    outside: Outside,
+    folder: RecordsFolder,
+    program_paths: list[str],
+    dry_run: bool,
+    if_due: bool,
+    started: datetime,
+    pace: JobPace,
+    running_round: RunningRound,
+    output: dict[str, Any],
+) -> list[Batch]:
+    """Do the run's work and note it in the output and the round as it goes; return the batches that it took, or that a dry run would take."""
     is_trial, is_real = bool(program_paths), not program_paths and not dry_run
     main = Main(outside, warnings=output["warnings"])
     main.fetch()
@@ -387,12 +459,19 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     selected = [program for path, program in main.programs.items() if path in chosen]
     output["warnings"] += find_missing_transcripts(outside.home)
     sightings = count_sightings(pieces, outside.home, started)  # of those already read too: an unread message can hold them
-    batches = build_batches(selected, pieces) if is_trial else choose_batches(main, records, unread, sightings, started)
+    has_more = False
+    if is_trial:
+        batches = build_batches(selected, pieces)
+    elif if_due and running_round.was_early:
+        batches, output["batches_left_out_because"] = [], "wait"
+    else:
+        batches, has_more = choose_batches(main, records, unread, sightings, started)
+        output["batches_left_out_because"] = None if unread else "nothing_unread"
     ask = build_ask(outside, main)
     build_notice([])  # like build_ask, so that a missing or broken file stops the run before any model runs
     if dry_run:
         # Of those that wait since an earlier run. What the batches will bring isn't known yet.
-        output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings)]
+        output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings).chosen]
         output["changed"] = not is_trial and bool(batches or output["findings_to_send"] or records != saved)
         return batches
 
@@ -405,17 +484,22 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
             reading = future.result()
             readings.append(reading)
             output["cost_usd"] += reading.cost_usd
+            running_round.has_read |= reading.model_answered
             if reading.problem:
                 continue
             output["pieces_read"] += len(reading.batch.pieces)
-            findings = list_findings(reading, started.isoformat())
+            findings = list_findings(reading, started.isoformat(), running_round.id)
             if is_trial:
                 trial_findings += findings
             else:
                 folder.change(lambda records, reading=reading, findings=findings: note_batch_read(records, reading.batch, findings))
     failed = [reading for reading in readings if reading.problem]
-    is_outage = not any(reading.model_answered for reading in readings)  # which says nothing about the pieces
-    output["reasons" if is_trial or is_outage else "warnings"] += [
+    is_outage = bool(failed) and not running_round.has_read  # which says nothing about the pieces
+    running_round.left_rest = has_more or bool(failed)
+    is_reported = is_trial
+    if batches and not is_trial:
+        is_reported = bool(pace.choose_failures_to_report({"outage"} if is_outage else set(), started, once_a_day=if_due, save=True))
+    output["reasons" if is_reported else "warnings"] += [
         f"a batch of {len(reading.batch.pieces)} pieces of {', '.join(reading.batch.programs)} wasn't read: {reading.problem}. {next_try}" for reading in failed
     ]
     if is_trial:
@@ -446,7 +530,10 @@ def note_pieces_on_main(records: Records, pieces: set[str], now: datetime) -> Re
 
 
 def note_batch_read(records: Records, batch: Batch, findings: list[Finding]) -> None:
-    records.read_pieces += batch.pieces
+    read_before = set(records.read_pieces)
+    records.read_pieces += [piece for piece in batch.pieces if piece not in read_before]
+    if CHECK_VERSION > 1:
+        records.read_versions |= dict.fromkeys(batch.pieces, CHECK_VERSION)
     records.findings += findings
     for piece in batch.pieces:
         records.failures.pop(piece, None)
@@ -487,7 +574,14 @@ def build_parser() -> ToolArgumentParser:
         "are next, and sends the findings to the programs' owners. A batch of messages whose reading failed is only a warning, unless no model call "
         "gave an answer or this is a trial. With --dry_run: exit 0 if no finding waits to be sent, 1 if at least one does, 2 if anything failed.",
     )
-    run.add_argument(
+    which = run.add_mutually_exclusive_group()
+    which.add_argument(
+        "--if_due",
+        action="store_true",
+        help="for the timer: read only if the wait since the last round is over, which grows while no owner accepts a finding. "
+        "Findings that wait are sent all the same. If another run is going, do nothing and exit 0",
+    )
+    which.add_argument(
         "--program", action="append", default=[], metavar="PATH", help="a trial of this program, from the top of the repo: send and save nothing. Repeatable"
     )
     run.add_argument("--dry_run", action="store_true", help="list the batches that a run would take; run no model, write and send nothing")
@@ -514,7 +608,7 @@ def build_parser() -> ToolArgumentParser:
 
 
 def send_notice(owner: str, text: str) -> str | None:
-    return run_send_named_agent_message(TOOL_NAME, owner, text, subprocess.run).problem
+    return run_send_named_agent_message(TOOL_NAME, owner, text, subprocess.run, can_wait=True).problem
 
 
 def main(
@@ -532,7 +626,7 @@ def main(
     folder = RecordsFolder(outside.home)
     try:
         if args.command == "run":
-            output = run_cold_read(outside, args.program, args.dry_run)
+            output = run_cold_read(outside, args.program, args.dry_run, args.if_due)
         elif args.command == "record_decision":
             unknown = record_decision(folder, args.ids, args.decision, args.reason, now())
             if unknown:
@@ -540,6 +634,13 @@ def main(
                 output = {"output_state": "not_found", "unknown_ids": unknown, "reasons": [reason]}
             else:
                 output = {"output_state": "recorded", "changed": folder.was_changed}
+                try:
+                    write_round_results(folder, now())
+                except (OSError, ValueError) as error:
+                    reason = (
+                        f"the decision is saved, but not yet what it says about the pace of the job: {describe_error(error)}. Run the same command once more."
+                    )
+                    output |= {"output_state": "error", "reasons": [reason]}
         else:
             output = {"output_state": "reported", **count_decisions(folder, DECISIONS, args.days, now())}
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
