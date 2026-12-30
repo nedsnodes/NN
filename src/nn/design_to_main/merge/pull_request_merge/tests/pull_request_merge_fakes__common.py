@@ -58,9 +58,19 @@ def changed_file(filename=NN_GDOCS_FILE, status="modified", **previous):
     return {"filename": filename, "status": status, **previous}
 
 
-def nn_gdocs_run(state="success", context="nn_gdocs_end_to_end_test"):
-    """The commit status of a run of nn_gdocs on real Google."""
-    return {"context": context, "state": state, "description": "a run on a scratch doc"}
+def nn_gdocs_line(state="success", sha=HEAD):
+    return f"nn_gdocs_end_to_end_test: {state} {sha}"
+
+
+def comment(body, login="mac-claude", at="2026-12-08T10:00:00Z", association="COLLABORATOR"):
+    """A comment on the PR, by its author unless a test names someone else, or None for a deleted account."""
+    user = None if login is None else {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
+    return {"user": user, "author_association": association, "created_at": at, "body": body}
+
+
+def nn_gdocs_result(state="success", sha=HEAD, **changes):
+    """The comment with the result of a run of nn_gdocs on real Google."""
+    return comment(f"The run edited a scratch doc.\n\n{nn_gdocs_line(state, sha)}", **changes)
 
 
 def find_path(args):
@@ -81,13 +91,13 @@ def answer_in_pages(args, items, make_page):
 class FakeGh:
     """newest_commits maps each branch to its newest commit, and deleted lists the branches that were deleted. open_prs maps
     the number of each other open PR to its base branch. pulls_error is raised when asked which open PRs have a given base.
-    files maps a PR's number to the files that it changes, if not only README.md. statuses maps a commit to its commit statuses.
-    To ask for those of any other commit is an error, because the tool may ask only when a PR changes nn_gdocs's own code."""
+    files maps a PR's number to the files that it changes, if not only README.md. comments maps a PR's number to its comments.
+    To ask for those of any other PR is an error, because the tool may ask only when a PR changes nn_gdocs's own code."""
 
     def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
         self.open_prs = open_prs or {}
         self.pulls_error = pulls_error
-        self.files, self.statuses = {}, {}
+        self.files, self.comments = {}, {}
         self.responses = {
             f"repos/{REPO}/pulls/7": the_pr,
             f"repos/{REPO}/pulls/7/reviews": [reviews],
@@ -114,8 +124,8 @@ class FakeGh:
             return self.delete_branch(args)
         if found := re.fullmatch(rf"{PULLS}/(\d+)/files(\?.*)?", path):
             return answer_in_pages(args, self.files.get(int(found[1]), [changed_file("README.md")]), list)
-        if found := re.fullmatch(rf"repos/{REPO}/commits/(\w+)/status(\?.*)?", path):
-            return answer_in_pages(args, self.statuses[found[1]], lambda statuses: {"statuses": statuses})
+        if found := re.fullmatch(rf"repos/{REPO}/issues/(\d+)/comments(\?.*)?", path):
+            return answer_in_pages(args, self.comments[int(found[1])], list)
         return json.dumps(self.responses[path])
 
     def delete_branch(self, args):
@@ -163,7 +173,7 @@ class GroupGh(FakeGh):
         for number in numbers:
             self.put(number)
 
-    def put(self, number, base="main", head=None, checks=None, reviews=None, files=None, statuses=None, **changes):
+    def put(self, number, base="main", head=None, checks=None, reviews=None, files=None, comments=None, **changes):
         """Add a ready PR, or replace it, with these changes."""
         head = head or head_of(number)
         its_head = {"sha": head, "ref": f"claude/topic-{number}", "repo": {"full_name": REPO}}
@@ -176,8 +186,8 @@ class GroupGh(FakeGh):
         }
         self.newest_commits[f"claude/topic-{number}"] = head
         self.files[number] = files or [changed_file("README.md")]
-        if statuses is not None:
-            self.statuses[head] = statuses
+        if comments is not None:
+            self.comments[number] = comments
 
     def set_merged(self, number):
         self.responses[f"repos/{REPO}/pulls/{number}"] |= {"state": "closed", "merged": True, "merge_commit_sha": merged_sha_of(number)}

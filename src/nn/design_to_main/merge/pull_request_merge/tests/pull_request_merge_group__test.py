@@ -179,7 +179,7 @@ NOT_GOOD = {
     "check failed": {"checks": [check(conclusion="failure")]},
     "check skipped": {"checks": [check(conclusion="skipped")]},
     "no approval": {"reviews": []},
-    "no run of nn_gdocs": {"files": [changed_file()], "statuses": []},
+    "no run of nn_gdocs": {"files": [changed_file()], "comments": []},
     "new head, approved": {"head": "9" * 40},
     "new base, approved": {"base": "release"},
 }
