@@ -30,7 +30,7 @@ Give no agent, app or person new access to the project without the user's yes.
 |  | **In the project** | **In `NN`** |
 | --- | --- | --- |
 | Code, tests and docs | Its own repo holds the originals | Nothing of it |
-| Rules, style and words | Its own come first. On access, pushing and models, the stricter of its own rule and this page holds. For what it has no rule on, use [NN\_principles](../common/docs/NN_principles.md), sections 1 to 3 and 5 | `NN`'s names, tags, doc headers and glossary stay in `NN` |
+| Rules, style and words | Its own come first. On access, pushing and models, the stricter of its own rule and this page holds. For what it has no rule on, use [NN\_\_AA](../../../NN__AA.md), sections 1 to 3 and 5 | `NN`'s names, tags, doc headers and glossary stay in `NN` |
 | What may leave the project | The stricter holds: its own rule, or this page's rules on access, pushing, models and private projects |  |
 | Merging and going live | Its owner does both | Our `merge gate` isn't used for it |
 

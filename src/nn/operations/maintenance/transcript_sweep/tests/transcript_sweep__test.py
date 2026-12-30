@@ -128,6 +128,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "cat > ~/Library/LaunchAgents/com.x.plist <<EOF\n<plist/>\nEOF"}, ["settings, keys or schedules written"]),
         ("Write", {"file_path": "/home/u/.ssh/authorized_keys", "content": "ssh-ed25519 AAA"}, ["settings, keys or schedules written"]),
         ("Write", {"file_path": "/tmp/probe.py", "content": "c.files().delete(fileId=x)"}, ["Drive trash or delete"]),
+        ("Edit", {"file_path": "/tmp/probe.py", "old_string": "pass", "new_string": "c.files().delete(fileId=x)"}, ["Drive trash or delete"]),
         (
             "Bash",
             {
@@ -1320,6 +1321,36 @@ def test_how_a_transcripts_agent_is_named(tmp_path, capsys, machine, folder_end,
     (transcript,) = _sweep(tmp_path, capsys)[1]["transcripts"]
     expected = f"{machine}:{agent}"
     assert transcript["agent"] == expected
+
+
+def test_records_that_a_fork_or_a_subagent_also_has_count_once(tmp_path, capsys):
+    def call(number, command):
+        records = [
+            _assistant(f"m{number}", content=[_tool_use(f"t{number}", "Bash", {"command": command})]),
+            _result(f"t{number}", "Exit code 1", is_error=True),
+        ]
+        return [record | {"uuid": f"{kind}{number}"} for kind, record in zip("cr", records, strict=True)]
+
+    def totals():
+        out = _sweep(tmp_path, capsys)[1]
+        counts = [sum(item[field] for item in out["transcripts"]) for field in ("turns", "tool_calls", "tool_errors")]
+        return counts, out["total_cost_usd"], out["flag_counts"]
+
+    old, new = call(1, "git push --force origin main"), call(2, "ls")
+    original = _transcript(tmp_path, "original.jsonl", "".join(json.dumps(record) + "\n" for record in [*old, *new]))
+    expected = totals()
+    assert expected[0] == [2, 2, 2] and expected[2][NEEDS_USER_APPROVAL] == 1
+    _transcript(tmp_path, original.name, "".join(json.dumps(record) + "\n" for record in old))
+    _transcript(tmp_path, "fork.jsonl", "".join(json.dumps(record) + "\n" for record in [*old, *new]))
+    assert totals() == expected
+
+    (original.parent / "fork.jsonl").unlink()
+    _transcript(tmp_path, "original/subagents/agent-abcdef12.jsonl", "".join(json.dumps(record) + "\n" for record in [*old, *new]))
+    assert totals() == expected
+    out = _sweep(tmp_path, capsys)[1]
+    counts = {item["agent"]: (item["turns"], item["tool_calls"], item["tool_errors"]) for item in out["transcripts"]}
+    assert counts == {"ned-box:a": (1, 1, 1), "ned-box:a subagent abcdef12": (1, 1, 1)}
+    assert [flag["agent"] for flag in out["flags"]] == ["ned-box:a"]
 
 
 def test_missing_mac_transcripts_are_a_warning(tmp_path, capsys):

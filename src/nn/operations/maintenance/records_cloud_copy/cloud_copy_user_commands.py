@@ -9,6 +9,7 @@ import re
 import secrets
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,9 @@ LOCK = {"mode": "compliance", "period": {"duration": 90, "unit": "days"}}
 DAY_MS = 24 * 3600 * 1000
 OLDEST_AGE_VERSION = (1, 3)
 TRIES = 5
+NEW_KEY_CHECKS = 4  # Backblaze can need a moment until it knows a new key
+NEW_KEY_WAIT_S = 10
+KEY_REFUSED = ("bad_auth_token", "(unauthorized)")  # not "unable to authorize account", which b2 also says without a network
 
 
 class UserTerminal:
@@ -47,6 +51,9 @@ class UserTerminal:
     def show(self, text: str) -> None:
         print(text, file=sys.stderr, flush=True)
 
+    def wait(self, seconds: float) -> None:
+        time.sleep(seconds)
+
     def clear(self) -> None:
         print("\033[H\033[2J\033[3J", end="", file=sys.stderr, flush=True)  # 3J also clears what was scrolled away
 
@@ -56,11 +63,48 @@ class Unsafe(Exception):
 
 
 def ask_master_key(run: Runner, terminal: UserTerminal) -> Backblaze:
-    key_id = terminal.ask("keyID of the master key: ").strip()
-    key = terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip()
-    if not key_id or not key:
-        raise CommandFailed("no master key was given")
-    return Backblaze(run, key_id, key)
+    """Ask for the key's two values until Backblaze accepts them. Both stay invisible, and they may come in either order, so neither can be
+    pasted in the wrong place."""
+    terminal.show("Paste the two values of the master key, the keyID and the applicationKey, in either order. Nothing appears when you paste.")
+    for _ in range(TRIES):
+        first, second = ask_value(terminal, "The first value: "), ask_value(terminal, "The other value: ")
+        if not first or not second:
+            terminal.show("One of the two was empty. Copy both again, and start with the first.")
+        elif first == second:
+            terminal.show("Both were the same value. Copy both again, and start with the first.")
+        else:
+            key_id, key = sorted((first, second), key=len)
+            master = Backblaze(run, key_id, key)
+            terminal.show("Testing them with Backblaze. This can take a minute.")
+            if is_accepted(master, terminal):
+                return master
+            terminal.show(
+                "Backblaze refuses these two values. Copy both again. If that doesn't help, click Generate New Master Application Key on its page "
+                "Application Keys, and copy both new values: only the newest master key works."
+            )
+    raise CommandFailed(f"there was no working master key after {TRIES} tries. Tell nn-leader what you saw, but never a value")
+
+
+def ask_value(terminal: UserTerminal, prompt: str) -> str:
+    """The last word of what was pasted, because a label can be copied with the value. Says only its length."""
+    words = terminal.ask_hidden(prompt).split()
+    value = words[-1] if words else ""
+    terminal.show(f"Got {len(value)} characters.")
+    return value
+
+
+def is_accepted(master: Backblaze, terminal: UserTerminal) -> bool:
+    """Any failure but a refusal is raised, because it shows nothing about the key."""
+    for check in range(NEW_KEY_CHECKS):
+        if check:
+            terminal.wait(NEW_KEY_WAIT_S)
+        try:
+            master.call("account", "get")
+            return True
+        except CommandFailed as error:
+            if not any(words in str(error).lower() for words in KEY_REFUSED):
+                raise
+    return False
 
 
 def empty_clipboard(run: Runner) -> None:

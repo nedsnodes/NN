@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MessageSection
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MessageSection
 
 WRITING_GUIDE_READER = "writing_guide"
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")

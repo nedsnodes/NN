@@ -201,7 +201,7 @@ def edits_of(
 
     def leave(paragraph: str, change: Change, why: str) -> None:
         shown = without_tokens(paragraph)
-        left.add(f"{title}: {shown[change.start : change.end]!r} stays, because {why}, in {shown[:120]!r}")
+        left.add(f"{title}: in {shown[:120]!r}, {shown[change.start : change.end]!r} stays, because {why}")
 
     for paragraph in {hit["paragraph"] for hit in hits}:
         changes, open_hits = changes_in(title, paragraph, matcher, job.decisions, is_code=False)
@@ -270,7 +270,9 @@ def _note_places(paragraphs: Sequence[tuple[str, Sequence[tuple[Change, Edit | N
 def _why_left(hit: dict[str, Any], new: str, ids: Mapping[str, str]) -> str | None:
     """Why this place can't get its new text now, or None."""
     if not _can_change(hit):
-        return "a pending suggestion touches it" if hit["beside_suggestion"] else "it holds a picture or the like"
+        if hit["beside_suggestion"]:
+            return "a pending suggestion touches it; once that is accepted or rejected, run the same command again"
+        return "it holds a picture or the like; change it by hand"
     if hit["holds_link"] and not hit["link"]:
         return "only a part of it is a link, or its link leads to a place in the same doc, and an edit or its undo would lose the link; change it by hand"
     if hit["link"] and new in ids and not _leads_to_doc(hit["link"], ids[new]):
@@ -431,7 +433,11 @@ def undo_doc_steps(docs: Docs, steps: Sequence[dict[str, Any]]) -> tuple[bool | 
             if must_wait:
                 older = [other for other in waiting if (other["doc"], other["tab_id"]) == (step["doc"], step["tab_id"])]
                 waiting = [other for other in waiting if other not in older]
-                left += [f"{step['title']}: the earlier changes in that tab wait for this one; run undo again"] if older else []
+                if older:
+                    left.append(
+                        f"{step['title']}: the earlier changes in that tab aren't undone yet, because this one must be undone first. "
+                        "Clear what the other messages about this doc say is in its way, then run undo again"
+                    )
     return changed, left
 
 

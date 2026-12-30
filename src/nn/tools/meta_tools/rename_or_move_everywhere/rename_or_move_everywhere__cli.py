@@ -55,6 +55,10 @@ EXIT_CODES = {
 PLAN, CHECK = "plan", "check"
 TITLES, TEXT, REPO_FILES, EXPORT_CONFIG, MACHINE = "apply_titles", "apply_text", "apply_repo", "apply_export_config", "apply_machine"
 UNDO = "undo"
+HOW_TO_DECIDE = (
+    'For each, add to decisions in the names file {"find": the text with enough words around it, "new": the new text, or null to leave it, "why", "path"}, '
+    "or put the whole file or doc under keep. Then run plan again"
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -137,7 +141,7 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     left = undecided(plan)
     if args.action == PLAN:
         state = "needs_decisions" if left else "planned"
-        reasons = [f"{len(left)} places need a decision; they are under undecided in {args.plan_file}"] if left else []
+        reasons = [f"{len(left)} places need a decision; they are under undecided in {args.plan_file}. {HOW_TO_DECIDE}"] if left else []
     else:
         still = [place for place in plan.places if not (place.decided or "").startswith("keep")]
         names = len(plan.moves) + len(plan.machine_moves)

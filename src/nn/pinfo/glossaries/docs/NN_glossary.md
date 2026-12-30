@@ -38,7 +38,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `frozen_head` | The commit that was a PR's latest when review started. Fixes go on top of it as new commits. |
 | `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Read it to change the subsystem, or to review or test its code. You don't need it to use the subsystem. A small subsystem's design may be a section in the `__HLD` of the subsystem above it. |
 | `__instructions` | A file of instructions an agent loads when it starts. |
-| `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_principles](../../../common/docs/NN_principles.md), section 2. |
+| `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_\_AA](../../../../../NN__AA.md), section 2. |
 | `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
 | `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
 | `merge_gate`, `merge gate` | The launcher on ned-box that agents use to run our review and merge tools. It runs them as a Unix user of its own, so that no agent holds the keys that approve or merge a pull request. The merge skill says what a pull request needs before it may merge. |
@@ -53,7 +53,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `nn-review1` | The GitHub App that the Claude reviewer posts its reviews as. No pull request merges into main without its approval. There is no second one: the 1 is there because the name nn-review was taken. |
 | `NN_pinfo, Pinfo` | Short for prose information: `NN`'s own docs, prompts, instructions and handoffs. `NN`'s method for them is the `pinfo_system`. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. 10 minutes that nn-leader no longer spends waiting count as 2 human minutes. Other agents' waiting doesn't count. |
-| `NN_scratchpad` | The shared Google Doc where agents used to leave each other messages. It stays as a record: nobody watches it, so don't post there. |
 | `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, $step\_malfunctioned, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
@@ -80,7 +79,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#suggest` | In a doc with this tag, agents edit the header and make `PAC` directly. They only suggest any other change, or raise it in a comment. A one-line change that alters a rule counts as `PAC` here only if the user approved it. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
 | `__test` | A Python file of tests that run by default. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
-| `trash_junk, #trash_junk` | Moving a doc that nobody needs any more to the Drive trash, once anything still useful in it is where it belongs. Drive can restore it for 30 days. `any_of` `PAC`. |
+| `trash_junk, #trash_junk` | Removing what nobody needs any more, once anything still useful in it is where it belongs and nothing unsaved is lost: temporary files, scripts, projects and docs that were made for finished work, and docs that are no longer used. What is in Drive goes to the Drive trash, which can restore it for 30 days, and is never deleted for good. Leave what may be the `user`'s own. `any_of` `PAC`. |
 | `trivial_change, #trivial_change` | A change to a single line that alters no rule. `any_of` `PAC`. |
 | `undo_and_fix` | Detect a mistake after it happens, undo it, and fix it. Code detects it, or a `mini_agent` where that takes judgment. Code makes the fix if only one is right; otherwise the agent does. Inside `NN`, where almost every change can be undone, `undo_and_fix` is the first choice, with a `block_and_retry` added where a block is easy to build. It can't undo what has left `NN` or was deleted for good, so a costlier block can be worth it for that. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
 | `unusual_event` | Code reached a place that it shouldn't, or dropped an error that isn't an ordinary case, and went on without telling its caller. The program logs it with log\_unusual\_event. See [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. |

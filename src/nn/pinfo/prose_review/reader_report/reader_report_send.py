@@ -36,7 +36,7 @@ from nn.pinfo.prose_review.reader_report.report_records__common import (
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 NOTICE_FILE = Path(__file__).with_name("reader_report_notice__prompt.md")
 SENDER = "reader_report"
-MAX_SENT_A_DAY, MAX_SENT = 2, 14  # from each group
+MAX_SENT_A_DAY, MAX_SENT = 5, 14  # from each group
 # What a browser signed in to several accounts adds to a doc's address. nn-gdocs refuses such an address.
 ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/document/)u/\d+/")
 PACIFIC_TIME = ZoneInfo("America/Los_Angeles")

@@ -20,8 +20,7 @@ from nn.pinfo.glossaries.glossary_conflict_check.glossary_entries import Glossar
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import list_lines_with_rows
 
 CONFLICT_CHECK_COMMAND = "uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_conflict_check"
-TIME_LIMIT_S = 30  # for both tries together: the readers of a quick read take about ten seconds, and nobody should wait much longer for advice
-ENTRY_ID = re.compile(r"\be\d+\b")
+TIME_LIMIT_S = 60  # for both tries together. One takes 5 to 60 seconds, and nobody should wait longer for advice
 CELL_BORDER = re.compile(r"(?<!\\)\|")
 
 JobRunner = Callable[..., dict[str, Any]]
@@ -94,6 +93,9 @@ def compare_changed_entries(to_compare: EntriesToCompare, home: Path, job_runner
         conflicts, _, why_failed = find_conflicts(to_compare.entries, to_compare.changed.keys(), read_mini_agent_setup(SETUP_FILE), home, run_in_time)
     except OSError as error:  # such as a full /tmp
         conflicts, why_failed = None, f"it couldn't start: {error}"
+    if conflicts is None and records and records[-1].get("state") == "timed_out":
+        # The mini-agent's own reason says to raise timeout_s, but the time left here decides.
+        why_failed = f"it didn't finish within the {TIME_LIMIT_S} seconds that a quick read gives it"
     cost_usd = sum(record.get("cost_usd") or 0.0 for record in records)
     return ConflictsFound(conflicts or [], cost_usd, why_failed)
 
@@ -110,12 +112,6 @@ def build_failure_warning(found: ConflictsFound, to_compare: EntriesToCompare, f
 
 def list_conflict_findings(found: ConflictsFound, to_compare: EntriesToCompare) -> list[tuple[int, dict[str, Any]]]:
     """For each conflict, the last line of the changed entry that it is listed at, and the finding, without its section."""
-    names = {f"e{entry.number}": entry.names[0] for entry in to_compare.entries}
-
-    def with_names(text: str) -> str:
-        """The mini-agent may call an entry by its ID in the brief, which nobody else knows."""
-        return ENTRY_ID.sub(lambda id_: names.get(id_[0], id_[0]), text.strip())
-
     findings, seen = [], set()
     for conflict in found.conflicts:
         numbers = frozenset(entry.number for entry in conflict.pair)
@@ -127,7 +123,7 @@ def list_conflict_findings(found: ConflictsFound, to_compare: EntriesToCompare) 
         other = next(entry for entry in conflict.pair if entry != this.entry)
         problem = (
             f"glossary_conflict_check: {conflict.verdict}, with the entry {other.names[0]} of {other.glossary}. "
-            f"{with_names(conflict.what_goes_wrong)} Possible fix: {with_names(conflict.fix)}"
+            f"{conflict.what_goes_wrong.strip()} Possible fix: {conflict.fix.strip()}"
         )
         findings.append((this.last_line, {"anchor": this.entry.names[0].replace("\\", ""), "problem": problem, "anchor_found": True}))
     return findings

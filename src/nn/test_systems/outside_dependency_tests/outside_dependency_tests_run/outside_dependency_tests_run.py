@@ -25,7 +25,6 @@ still write to their test doc and their sentinel file.
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 import tempfile
@@ -35,12 +34,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_run_record__common import (
-    TEST_ALERT_KINDS,
     TEST_ALERT_RECIPIENT,
+    record_test_result,
     recorded_results_file,
-    send_test_alert,
-    write_test_result,
 )
 
 OUTSIDE_DEPENDENCY_TOOL_NAME = "outside_dependency_tests_run"
@@ -129,23 +127,23 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
 
 
 def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths, run: Runner) -> None:
-    alert = write_test_result(output, paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)
-    if alert is None:
-        return
-    body = (
-        f"outside_dependency_tests {TEST_ALERT_KINDS[output['output_state']]}: {'; '.join(output['reasons'])}. "
-        f"Results: {recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}. Alert file: {alert}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
+    rerun = f"To run it again by hand, on ned-box:\nuv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
+    record_test_result(
+        output,
+        paths.results_folder,
+        OUTSIDE_DEPENDENCY_SUITE,
+        subject=OUTSIDE_DEPENDENCY_SUITE,
+        details=rerun,
+        next_run="The timer runs it again within a day: act only if that run ends the same way.",
+        sender=OUTSIDE_DEPENDENCY_SENDER,
+        run=run,
     )
-    warning = send_test_alert(body, alert, sender=OUTSIDE_DEPENDENCY_SENDER, run=run)
-    if warning:
-        output["warnings"].append(warning)
 
 
 def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=OUTSIDE_DEPENDENCY_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}",
-        allow_abbrev=False,
         description=(
             "Exit 0 if every outside_dependency_test check passed or wasn't due, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
             f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
@@ -155,14 +153,6 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="list the planned actions; run nothing, write nothing")
     mode.add_argument("--no_record", action="store_true", help="run the outside_dependency_tests and report; record no result, send no alert")
     return parser
-
-
-def print_outside_dependency_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{OUTSIDE_DEPENDENCY_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return OUTSIDE_DEPENDENCY_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, run: Runner = subprocess.run, python: str = sys.executable) -> int:
@@ -182,14 +172,14 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
             files = [str(path.relative_to(paths.outside_dependency_folder)) for path in paths.outside_dependency_test_files()]
         except OutsideDependencyRunError as error:
             output.update({"output_state": "error", "reasons": [str(error)]})
-            return print_outside_dependency_output(output, f"error: {error}")
+            return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
         output["output_state"] = "planned"
         output["planned_actions"] = [
             f"run {', '.join(files)} in {paths.outside_dependency_folder}, some of which write to their test doc and sentinel file",
             f"append a results line to {results_file}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
-        return print_outside_dependency_output(output)
+        return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
     try:
         output.update(run_outside_dependency_tests(paths, run, python))
     except OutsideDependencyRunError as error:
@@ -201,8 +191,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
             record_outside_dependency_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
-    summary = None if output["output_state"] == "pass" else f"{output['output_state']}: {'; '.join(output['reasons'])}"
-    return print_outside_dependency_output(output, summary)
+    return print_tool_output(OUTSIDE_DEPENDENCY_TOOL_NAME, output, OUTSIDE_DEPENDENCY_EXIT_CODES)
 
 
 if __name__ == "__main__":

@@ -32,7 +32,8 @@ EDIT_MODE_HELP = (
 _CHANGE_LIST_COMMAND = "doc_change_list_apply"
 _OPS_WITHOUT_COMMAND = ("table_row_insert", "table_row_delete", "table_cell_set", "insert_before", "paragraph_kind_set")
 _IN_ALL_DOCS = "read DOC --lines_with WORDS (one doc) or docs_text_find TEXT (all docs)"
-_FIXED_ANSWERS = {"list_comments": "read DOC --include-comments", "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
+_READ_COMMENTS = "read DOC --include-comments"
+_FIXED_ANSWERS = {"list_comments": _READ_COMMENTS, "comments": _READ_COMMENTS, "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
 _LEAST_NEARNESS = 0.6
 _SAME_WORDS = {"add": "insert", "remove": "delete"}
 
@@ -57,6 +58,11 @@ def _draft_file(value: str) -> Path:
     if not value.endswith(".md"):
         raise argparse.ArgumentTypeError(f"{value!r} doesn't end in .md, so it can't be the draft's file; for the folder of the files, give --dir")
     return Path(value)
+
+
+def _read_format(value: str) -> str:
+    """Agents guess markdown for the doc's text, which is Markdown."""
+    return "text" if value == "markdown" else value
 
 
 class StoreOnce(argparse.Action):
@@ -300,6 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rd.add_argument(
         "--format",
+        type=_read_format,
         choices=["json", "text"],
         help="'json' gives JSON with --lines_with too: lines (the lines found) and text (what is otherwise printed). 'text' prints only the doc's text, "
         "or the part that --section, --tail-chars or --outline-only asks for. Default: text with --lines_with, else json.",
@@ -627,7 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
             "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
             "so its comments go. In a direct edit, warnings names each open comment that loses all its words. "
-            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt or __instructions. "
+            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt, __instructions or __messages. "
             "If a file of the draft's name with .comments.json for .md (TITLE.comments.json) is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
             "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
         ),
@@ -656,7 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?} (with expect, refused unless the cell reads OLD). '
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
-            "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt or __instructions. For a paragraph that is there already, use paragraph_kind_set. "
+            "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt, __instructions or __messages. For a paragraph that is there already, use paragraph_kind_set. "
             "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),

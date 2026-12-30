@@ -537,10 +537,14 @@ LISTED = [[finding("Kappa lambda")], [finding("nowhere")], [finding("Kappa lambd
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "codex"], "codex")])
-def test_next_gives_the_command_that_applies_a_google_docs_doc_change_list(tool, argv, account, findings):
+def test_next_gives_the_commands_that_count_the_words_of_a_google_docs_doc_change_list_and_apply_it(tool, argv, account, findings):
     code, result = tool.doc(*argv, records={"sentence_restater": answered(*findings)})
-    (command,) = re.findall(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["next"])
-    words = shlex.split(command)
+    (count,) = re.finditer(r"nn\.pinfo\.prose_review\.doc_change_list_words_count ([^`\n]*)", result["next"])
+    (apply,) = re.finditer(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["next"])
+    words = shlex.split(count[1])
+    options = {words[place]: words[place + 1] for place in (words.index("--doc"), words.index("--account"))}
+    assert options == {"--doc": "DOC9", "--account": account} and str(tool.out) in words and len(words) == 5 and count.start() < apply.start()
+    words = shlex.split(apply[0])
     assert code == 1 and words[1:5] == ["--account", account, "doc_change_list_apply", "DOC9"]
     assert words[5:] == ["--changes", str(tool.out)]
 
@@ -550,7 +554,7 @@ def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exporte
     code, result = tool.file(records={"sentence_restater": answered(*findings)})
     assert code == 1 and str(tool.tmp_path / "doc.md") in result["next"]
     assert "yourself" in result["next"] and re.search(r"exported from a Google Doc.*change that doc", result["next"])
-    assert "doc_change_list_apply" not in result["next"]
+    assert "doc_change_list_apply" not in result["next"] and "doc_change_list_words_count" not in result["next"]
 
 
 @pytest.mark.parametrize("findings", LISTED)
@@ -1340,6 +1344,7 @@ STOP_NOW = STOP.replace("walks sideways.", f"walks sideways.\nIt is [+SUGGESTED_
 OLD = without_marks(message_file(GONE, ASK, WAIT, STOP))
 NOW = message_file(WAIT, ASK, STOP_NOW)
 MOVED = message_file(WAIT, ASK, STOP)
+ASK_SWAPPED = "## Ask the heron\n\nIt answers at noon.\nThe heron has long legs."
 ALL = ["ask", "stop", "wait"]
 
 
@@ -1350,6 +1355,8 @@ ALL = ["ask", "stop", "wait"]
         pytest.param(
             [], {"text": without_marks(message_file(ASK + "\nBe brief.", WAIT, STOP))}, message_file(ASK, WAIT, STOP), ["ask"], id="a last line deleted"
         ),
+        pytest.param([], {"text": OLD.replace("long legs.", "long legs.\nIt is grey.")}, MOVED, ["ask"], id="a line in the middle deleted"),
+        pytest.param([], {"text": without_marks(message_file(WAIT, ASK_SWAPPED, STOP))}, MOVED, ["ask"], id="a line moved within its section"),
         pytest.param([], {"text": without_marks(NOW), "full_read_text": OLD}, NOW, [], id="fast, and only a full read hasn't seen the change"),
         pytest.param(["--full"], {"text": without_marks(NOW), "full_read_text": OLD}, NOW, ["stop"], id="full, and only a fast read has seen the change"),
         pytest.param(["--full"], {"text": without_marks(MOVED)}, MOVED, ALL, id="full, and there was no full read"),

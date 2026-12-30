@@ -257,7 +257,7 @@ def test_a_file_that_one_rule_moved_is_judged_once_by_a_rule_that_was_skipped(se
     monkeypatch.setattr(judging, "run_rule_set", run_or_skip)
     rule_sets = (later, *RULE_SETS)
     note = session.call(rule_sets=rule_sets)
-    assert "Moved" in note and "didn't judge" in note and not file.exists()
+    assert "Moved" in note and "didn't judge" not in note and not file.exists()
     assert f"{TOOLS}/sort_lines.py breaks a rule. Why later." in session.call(rule_sets=rule_sets) and session.call(rule_sets=rule_sets) == ""
 
 
@@ -311,7 +311,7 @@ def test_a_file_from_before_the_session_is_not_moved_later_either(made_home: Pat
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 0)
     session = Session(_copy_home(made_home, tmp_path))
     older = session.write(f"{TOOLS}/sort-lines.py")
-    assert "skipped" in session.call()
+    assert session.call() == "" and older.exists()
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 4)
     assert "It was not moved" in session.call() and older.exists()
 
@@ -425,13 +425,6 @@ def test_calls_at_the_same_moment_move_a_file_once_and_lose_no_count(session: Se
     assert (counts["calls"], counts["new_files"]) == (9, 1)
 
 
-@needs_proc
-def test_the_hooks_old_path_still_works_for_worktrees_with_old_settings(session: Session) -> None:
-    file = session.write(f"{TOOLS}/sort-lines.py")
-    old_path = SETTINGS.parents[1] / "src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py"
-    assert "Moved" in _run_script(session, str(old_path)) and not file.exists()
-
-
 @pytest.mark.parametrize("step", ["moved", "staged", "committed"])
 def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Session, step: str) -> None:
     """As in a rename of a subsystem: old names go to new folders, with other text, and Git learns of it only later."""
@@ -534,23 +527,37 @@ def test_a_failure_of_the_hook_is_said_once_with_what_git_said(session: Session)
     assert "Moved" in session.call()
 
 
-def test_when_git_is_too_slow_the_hook_is_silent_and_the_next_call_judges_the_files(
-    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    file = session.write(f"{TOOLS}/sort-lines.py")
+def _call_while_git_is_too_slow(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     slow_git = tmp_path / "slow" / "git"
     slow_git.parent.mkdir()
     slow_git.write_text("#!/bin/sh\nexec sleep 20\n")
     slow_git.chmod(0o755)
     with monkeypatch.context() as patch:
         patch.setenv("PATH", str(slow_git.parent), prepend=os.pathsep)
-        assert session.call() == "" and file.exists()
+        assert session.call(command=command) == ""
     assert [finding["action"] for finding in session.findings()] == ["git_too_slow"]
+
+
+def test_when_git_is_too_slow_the_hook_is_silent_and_the_next_call_judges_the_files(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    _call_while_git_is_too_slow(session, tmp_path, monkeypatch, "x")
+    assert file.exists()
     assert "Moved" in session.call() and not file.exists()
     assert run_command(["rule_counts"], session.worktree, session.home) == 0
     counts = json.loads(capsys.readouterr().out)
     [rule] = [rule for rule in counts["rules"] if rule["rule"] == "path_rules.file_name"]
     assert (counts["unreadable_lines"], rule["put_right_by_the_check"], rule["open"]) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("command", ["tmux new-session -d server", "systemd-run --user server"])
+def test_a_command_whose_processes_cant_be_seen_counts_also_when_git_was_too_slow(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    _call_while_git_is_too_slow(session, tmp_path, monkeypatch, command)
+    assert "It was not moved" in session.call() and file.exists()
 
 
 @pytest.fixture
@@ -596,7 +603,8 @@ def test_rule_sets_skipped_when_the_time_is_up_judge_the_files_at_the_next_call(
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 0.3)
     file = session.write(f"{TOOLS}/sort-lines.py")
     hanging = make_rule_set("while True:\n    pass")
-    assert "path_rules didn't judge your new files (skipped" in session.call(rule_sets=(hanging, *RULE_SETS)) and file.exists()
+    note = session.call(rule_sets=(hanging, *RULE_SETS))
+    assert f"the rules {hanging.name} didn't judge" in note and "path_rules didn't judge" not in note and file.exists()
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 5)
     assert "Moved" in session.call(rule_sets=(hanging, *RULE_SETS)) and not file.exists()
 

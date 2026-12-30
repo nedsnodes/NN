@@ -241,17 +241,17 @@ def test_what_send_leaves_out(trial, own, same):
 # send
 
 
-def test_send_takes_two_from_each_group_a_day_and_nothing_twice(trial):
+def test_send_takes_five_from_each_group_a_day_up_to_14_and_nothing_twice(trial):
     """Three groups have 20 reports, and one has 1. A dry run comes first and changes nothing."""
     groups = {PAGE_A: (RUNBOOK, 20), PAGE_B: (RUNBOOK, 20), CODE_A: (CAR, 20), CODE_B: (CAR, 1)}
     group_of = {one: group for group, (where, count) in groups.items() for one in trial.save_several(count, where, group[1])}
     planned = trial.run("send", "--dry_run", state="sent")
     assert planned["dry_run"] is True and trial.messages == [] and not trial.reports_file.exists()
     sent = []
-    for day in range(8):
+    for day, of_each in enumerate((5, 5, 4, 0)):
         trial.time = START + day * DAY + timedelta(hours=1)
-        now = trial.send(state="sent" if day < 7 else "nothing_to_send")
-        assert Counter(map(group_of.get, now)) == ({PAGE_A: 2, PAGE_B: 2, CODE_A: 2} | ({CODE_B: 1} if day == 0 else {}) if day < 7 else {})
+        now = trial.send(state="sent" if of_each else "nothing_to_send")
+        assert Counter(map(group_of.get, now)) == Counter({PAGE_A: of_each, PAGE_B: of_each, CODE_A: of_each, CODE_B: int(day == 0)})
         trial.time += timedelta(hours=1)
         assert trial.send(state="nothing_to_send") == []
         sent += now
@@ -260,16 +260,16 @@ def test_send_takes_two_from_each_group_a_day_and_nothing_twice(trial):
 
 def test_a_day_is_one_in_pacific_time(trial):
     """The two times are the same day in UTC, and after the end of the week, in which the reports were saved."""
-    trial.save_several(5, CAR)
+    trial.save_several(11, CAR)
     trial.time = END.replace(hour=23, minute=30)
-    assert len(trial.send()) == 2
+    assert len(trial.send()) == 5
     trial.time += timedelta(hours=1)
-    assert len(trial.send()) == 2
+    assert len(trial.send()) == 5
 
 
 @pytest.mark.parametrize("failure", [1, *FAILURES.values()], ids=["exit code 1", *FAILURES])
 def test_a_message_that_fails_is_sent_by_the_next_run(trial, failure):
-    trial.save_several(3, CAR)
+    trial.save_several(6, CAR)
     others = trial.save_several(2, RUNBOOK)
     trial.message_failures["red_manager"] = failure
     assert sorted(trial.send(code=2, state="error")) == sorted(others) and trial.count("sent") == {PAGE_A: 2}
@@ -277,7 +277,7 @@ def test_a_message_that_fails_is_sent_by_the_next_run(trial, failure):
     trial.message_failures.clear()
     trial.messages.clear()
     again = trial.send()
-    assert len(again) == 2 and all(one in failed for one in again) and [owner for owner, _ in trial.messages] == ["red_manager"]
+    assert len(again) == 5 and all(one in failed for one in again) and [owner for owner, _ in trial.messages] == ["red_manager"]
     assert trial.send(state="nothing_to_send") == []
 
 
@@ -371,14 +371,14 @@ def test_who_gets_a_report_on_a_test_on_common_code_or_with_an_odd_owner(trial):
 
 
 def test_decisions_are_counted_also_after_the_week(trial):
-    code, page = trial.save_several(3, CAR), trial.save_several(2, RUNBOOK, "B")
+    code, page = trial.save_several(6, CAR), trial.save_several(2, RUNBOOK, "B")
     sent = trial.send()
-    [first, _], [unsent] = [one for one in code if one in sent], [one for one in code if one not in sent]
+    [first, *_], [unsent] = [one for one in code if one in sent], [one for one in code if one not in sent]
     trial.time = END + DAY
     trial.run("decide", first, page[0], "--decision", "fixed", "--reason", "NN PR 1", state="recorded")
     trial.run("decide", first, "--decision", "mistaken", state="recorded")
     decided = [trial.count(field) for field in ("fixed", "mistaken", "undecided")]
-    assert decided == [{PAGE_B: 1}, {CODE_A: 1}, {CODE_A: 1, PAGE_B: 1}]
+    assert decided == [{PAGE_B: 1}, {CODE_A: 1}, {CODE_A: 4, PAGE_B: 1}]
     assert unsent in " ".join(trial.run("decide", page[1], unsent, "--decision", "mistaken", code=2, state="error")["reasons"])
     with pytest.raises(SystemExit) as stopped:
         trial.call("decide", page[1], "--decision", "fixed")

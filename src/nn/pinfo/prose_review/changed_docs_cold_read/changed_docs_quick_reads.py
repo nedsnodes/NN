@@ -8,6 +8,10 @@ MAX_QUICK_READS, first of docs that the user changed.
 A run starts every 15 minutes, and asking Google about every doc takes minutes. So it remembers, in quick_looks.json, the docs that weren't
 changed_a_little, and looks at each again only once the doc or its cold_read_snapshot has changed.
 
+A check or read that fails is only a warning at first, because Google often refuses a single request and the next run tries again. The run fails
+(exit 2, which sends an alert) for a doc that failed DOC_FAILURES_TO_REPORT times in a row, and then once every REPORT_AGAIN_AFTER while that goes
+on. Such a doc is read again only RETRY_AFTER its last failed read, because each failed read takes a place in MAX_QUICK_READS.
+
 With count_only it reads and sends nothing. It keeps each text that it would have read in quick_reads_counted.json, and counts later changes
 from there, as after a real read. Each such read is also a line in COUNT_LOG. The cold_read_snapshots stay as they are.
 """
@@ -18,7 +22,7 @@ import json
 import sys
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -32,6 +36,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     TOOL_NAME,
     ChangedDocsColdReadError,
     DocRead,
+    FailingDoc,
     KeptText,
     Outside,
     Records,
@@ -43,7 +48,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     send_notices,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "quick_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
@@ -52,6 +57,9 @@ LIMIT_PERIOD = timedelta(hours=24)
 MAX_WORDS_UNREAD = 10  # as in nn-gdocs check_cold_read
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 FAILURES_TO_STOP = 3  # in a row: then the cause is probably not the doc, as when claude has hit its usage limit
+DOC_FAILURES_TO_REPORT = 3  # of the same doc in a row, one a run: then the cause probably doesn't pass by itself
+REPORT_AGAIN_AFTER = timedelta(hours=24)
+RETRY_AFTER = timedelta(hours=4)
 READ_TIMEOUT_S = 900  # more than a quick read needs if each of its readers times out once
 READER = "changed_paragraphs_cold_read"  # stands for all its readers in taken_report
 
@@ -74,6 +82,15 @@ class CountedReads:
 
     texts: dict[str, KeptText] = field(default_factory=dict)  # by doc: the text that would have been read last, and when
     times: list[str] = field(default_factory=list)  # of the counted reads in the last LIMIT_PERIOD
+
+
+@dataclass
+class RunNotes:
+    """What a run notes for report_problems. A doc that is due but waits is in none of these."""
+
+    fine: set[str] = field(default_factory=set)  # the docs that were read, or found not due
+    problems: dict[str, str] = field(default_factory=dict)  # by doc: why its check or read failed
+    read_failed_at: dict[str, str] = field(default_factory=dict)  # by doc, if it was the read
 
 
 Look = list[Any]  # a doc's modifiedTime, and when its cold_read_snapshot was last written, or None if there is none
@@ -135,9 +152,11 @@ def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, 
     return True, QuickDoc(file["id"], file["name"], check["text"], words, by_user, last_activity)
 
 
-def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, reasons: list[str]) -> list[QuickDoc]:
-    """The docs that are due, in the order in which they are read. A doc whose owner still has findings to record waits."""
-    open_docs = {read.doc_id for read in outside.read_records().reads if read.is_open}
+def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, notes: RunNotes) -> list[QuickDoc]:
+    """The docs to read now, in this order. A doc whose owner still has findings to record waits, and so does one that keeps failing."""
+    records = outside.read_records()
+    open_docs = {read.doc_id for read in records.reads if read.is_open}
+    paused_docs = {doc_id for doc_id, failing in records.failing_docs.items() if is_paused(failing, now)}
     looks_before, looks, due = read_looks(outside), {}, []
     with ThreadPoolExecutor(CHECKS_AT_ONCE) as pool:
         checks = {}
@@ -152,11 +171,13 @@ def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, reason
             try:
                 has_changed_a_little, doc = check.result()
             except Exception as error:  # noqa: BLE001 - one doc that can't be checked doesn't stop the others
-                reasons.append(f"{file['name']} couldn't be checked: {error}. The next run tries it again.")
+                notes.problems[file["id"]] = f"{file['name']} couldn't be checked: {str(error).rstrip('.')}."
                 continue
             if not has_changed_a_little:
                 looks[file["id"]] = look
-            if doc:
+            if doc is None:
+                notes.fine.add(file["id"])
+            elif doc.doc_id not in paused_docs:
                 due.append(doc)
     if looks != looks_before:
         save_state(_state_file(outside, "quick_looks.json"), looks)
@@ -230,16 +251,47 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
 # --- The command ---
 
 
-def note_failed_read(records: Records, now: datetime) -> None:
-    records.failed_quick_reads = [time for time in records.failed_quick_reads if now - datetime.fromisoformat(time) < LIMIT_PERIOD]
-    records.failed_quick_reads.append(now.isoformat())
+def note_failed_read(records: Records, failed_at: datetime) -> None:
+    records.failed_quick_reads = [time for time in records.failed_quick_reads if failed_at - datetime.fromisoformat(time) < LIMIT_PERIOD]
+    records.failed_quick_reads.append(failed_at.isoformat())
+
+
+def is_paused(failing: FailingDoc, now: datetime) -> bool:
+    """Whether no read of the doc may start yet, because it keeps failing."""
+    read_failed_at = failing.read_failed_at
+    return failing.failures >= DOC_FAILURES_TO_REPORT and read_failed_at is not None and now - datetime.fromisoformat(read_failed_at) < RETRY_AFTER
+
+
+def report_problems(outside: Outside, notes: RunNotes, output: dict[str, Any]) -> None:
+    """Add each problem to the output's warnings, or to its reasons if the doc keeps failing and that wasn't reported lately."""
+
+    def note(records: Records) -> None:
+        now = outside.now()
+        records.failing_docs = {doc_id: failing for doc_id, failing in records.failing_docs.items() if doc_id not in notes.fine}
+        for doc_id, problem in notes.problems.items():
+            before = records.failing_docs.get(doc_id, FailingDoc(0, None, None))
+            failing = replace(before, failures=before.failures + 1, read_failed_at=notes.read_failed_at.get(doc_id, before.read_failed_at))
+            keeps_failing = failing.failures >= DOC_FAILURES_TO_REPORT
+            is_reported_now = keeps_failing and (failing.reported_at is None or now - datetime.fromisoformat(failing.reported_at) >= REPORT_AGAIN_AFTER)
+            if is_reported_now:
+                failing = replace(failing, reported_at=now.isoformat())
+            if keeps_failing:
+                problem += f" That was failure {failing.failures} in a row, so the cause probably doesn't pass by itself: find it."
+            if is_paused(failing, now):
+                problem += f" Each run checks the doc again, but starts a read of it only {RETRY_AFTER // timedelta(hours=1)} hours after the last failed one."
+            else:
+                problem += " The next run tries it again if it is still due."
+            output["reasons" if is_reported_now else "warnings"].append(problem)
+            records.failing_docs[doc_id] = failing
+
+    output["changed"] |= outside.change_records(note)
 
 
 def run_quick(outside: Outside) -> dict[str, Any]:
     """Make the quick reads that are due, and send the findings."""
     output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
-    now = outside.now()
-    due = find_due_docs(outside, CountedReads(), now, output["reasons"])
+    now, notes = outside.now(), RunNotes()
+    due = find_due_docs(outside, CountedReads(), now, notes)
     records = outside.read_records()
     places = count_places([*(read.at for read in records.reads if read.kind == "quick"), *records.failed_quick_reads], now)
     waiting, failures_in_a_row = due[:places][::-1], 0
@@ -250,33 +302,39 @@ def run_quick(outside: Outside) -> dict[str, Any]:
                 doc = waiting.pop()
                 docs[pool.submit(read_quickly, outside, doc)] = doc
             for future in wait(docs, return_when=FIRST_COMPLETED).done:
-                name = docs.pop(future).name
+                doc = docs.pop(future)
                 try:
                     read, warnings = future.result()
                 except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
                     failures_in_a_row += 1
-                    output["changed"] |= outside.change_records(lambda records: note_failed_read(records, outside.now()))
-                    output["reasons"].append(f"{name} got no quick read: {type(error).__name__}: {error}. The next run tries it again if it is still due.")
+                    failed_at = outside.now()
+                    output["changed"] |= outside.change_records(lambda records, failed_at=failed_at: note_failed_read(records, failed_at))
+                    notes.read_failed_at[doc.doc_id] = failed_at.isoformat()
+                    cause = f"{type(error).__name__}: {str(error).rstrip('.')}"
+                    notes.problems[doc.doc_id] = f"{doc.name} got no quick read: {cause}."
                     continue
                 failures_in_a_row = 0
+                notes.fine.add(doc.doc_id)
                 if read is None:
                     continue
                 output["changed"] |= outside.change_records(lambda records, read=read: records.reads.append(read))
-                output["warnings"] += [f"{name} was read, but {warning}" for warning in warnings]
-                output["docs_read"].append({"doc": name, "read": read.kind, "found": read.found, "to_send": read.sent})
+                output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
+                output["docs_read"].append({"doc": doc.name, "read": read.kind, "found": read.found, "to_send": read.sent})
                 output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
     if waiting:
-        output["reasons"].append(f"{FAILURES_TO_STOP} quick reads failed in a row, so this run started no more. {len(waiting)} docs wait for the next run.")
+        output["warnings"].append(f"{FAILURES_TO_STOP} quick reads failed in a row, so this run started no more. {len(waiting)} docs wait for the next run.")
     send_notices(outside, output)
+    report_problems(outside, notes, output)
     output["output_state"] = "error" if output["reasons"] else "findings_sent" if output["sent"] else "nothing_sent"
     return output
 
 
 def count_quick_reads(outside: Outside) -> dict[str, Any]:
     """Log the quick reads that run_quick would make now, as if it had made them."""
-    now, reasons = outside.now(), []
+    output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": []}
+    now, notes = outside.now(), RunNotes()
     counted = read_counted_reads(outside)
-    docs = find_due_docs(outside, counted, now, reasons)[: count_places(counted.times, now)]
+    docs = find_due_docs(outside, counted, now, notes)[: count_places(counted.times, now)]
     for doc in docs:
         append_json_line(outside.home / COUNT_LOG, {"at": now.isoformat(), "doc": doc.name, "doc_id": doc.doc_id, "words": doc.words, "by_user": doc.by_user})
         counted.texts[doc.doc_id] = KeptText(doc.text, now.isoformat())
@@ -284,12 +342,10 @@ def count_quick_reads(outside: Outside) -> dict[str, Any]:
     if docs:
         counted.times = [time for time in counted.times if now - datetime.fromisoformat(time) < LIMIT_PERIOD]
         save_state(_state_file(outside, "quick_reads_counted.json"), asdict(counted))
-    return {
-        "output_state": "error" if reasons else "counted",
-        "changed": bool(docs),
-        "reasons": reasons,
-        "would_read": [{"doc": doc.name, "words": doc.words, "by_user": doc.by_user} for doc in docs],
-    }
+    output["changed"] = bool(docs)
+    report_problems(outside, notes, output)
+    output["output_state"] = "error" if output["reasons"] else "counted"
+    return output | {"would_read": [{"doc": doc.name, "words": doc.words, "by_user": doc.by_user} for doc in docs]}
 
 
 if __name__ == "__main__":

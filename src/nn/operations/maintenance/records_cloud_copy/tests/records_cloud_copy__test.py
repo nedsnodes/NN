@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -32,6 +33,7 @@ from nn.operations.maintenance.records_cloud_copy.tests.cloud_copy_fakes__common
 SMALL, SAME_TIME, LARGE = ".codex/sessions/2026-12-27T113000Z.tar.zst", ".local/state/2026-12-27T113000Z.tar.zst", "nedsnodes-logs/large logs.tar.zst"
 KEY_COMMANDS = ["storage_set_up", "encryption_key_make", "restore_test", "restore_all"]
 OK, TOLD, ERROR = (0, "uploaded"), (1, "differences"), (2, "error")
+NO_NETWORK = "unable to authorize account: Connection error: HTTPSConnectionPool(host='api.backblazeb2.com', port=443): Max retries exceeded"
 
 
 @pytest.fixture
@@ -151,7 +153,10 @@ def test_a_damaged_upload_is_told_and_then_sent_again(ready: Mac, name: str, dif
     ready.ned_box_is_off = False
     assert _upload(ready) == TOLD
     assert ready.cloud.uploads() == [f"{name}.age"]
-    assert name in " ".join(ready.messages)
+    told = " ".join(ready.messages)
+    advised = {"gone": "gone", "hidden": "hide"}.get(difference, "changed")
+    assert name in told and re.search(rf"\b{advised}\b.*nn-leader.*identity_and_security_manager", told)  # in one line
+    assert "that is all" not in told and "needs nothing" not in told  # the storage key may be stolen
     assert _upload(ready) == OK
     assert not ready.messages and not ready.cloud.uploads()
 
@@ -230,11 +235,41 @@ def test_storage_set_up_makes_a_locked_bucket_and_a_narrow_key(mac: Mac, earlier
     assert sorted(rights) == RIGHTS and key_bucket == name
     assert {name, key_id, key} <= set(json.loads(mac.storage_key_file.read_text()).values())
     assert MASTER_ID not in mac.storage_key_file.read_text() and mac.clipboard == ""
-    assert mac.terminal_calls.count("hidden") == 1
+    assert mac.terminal_calls.count("hidden") == 2
 
     before = mac.files()
     assert _run(mac, "storage_set_up") == (1, "exists")
     assert mac.files() == before and len(mac.cloud.keys) == 1 and not mac.asked
+
+
+@pytest.mark.parametrize("command", ["storage_set_up", "restore_all"])
+def test_the_master_key_is_tested_before_it_is_used_and_asked_for_again_up_to_five_times(mac: Mac, command: str) -> None:
+    mac.cloud.add_bucket()
+    mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
+    argv = [command, *(["--to", str(mac.home / "restored")] if command == "restore_all" else [])]
+    test, unusable, refused = ["account", "get"], [MASTER_ID, "", MASTER_KEY, MASTER_KEY], [MASTER_ID, "K005" + "w" * 27]
+
+    def run() -> int:
+        mac.cloud.calls.clear()
+        code, output = mac.run(*argv)
+        seen = json.dumps(output) + "".join(mac.asked + mac.shown)
+        assert not any(value in seen for value in (MASTER_ID, MASTER_KEY, refused[1])) and not mac.answers and mac.clipboard == ""
+        return code
+
+    mac.answers = [*unusable, *refused * 3]
+    assert run() == 2
+    assert (mac.cloud.calls, mac.waits) == ([test] * 12, [10] * 9)
+
+    mac.cloud.failing["account get"] = NO_NETWORK
+    mac.answers = [MASTER_ID, MASTER_KEY]
+    code, _ = mac.run(*argv)
+    assert (code, mac.waits, len(mac.asked)) == (2, [], 2)
+    mac.cloud.failing.clear()
+
+    mac.cloud.refusing_sign_in = ["(bad_auth_token)", "unable to authorize account:  (unauthorized)", "(bad_auth_token)"]
+    mac.answers = [*unusable, *refused[::-1], f"applicationKey: {MASTER_KEY} ", f"keyID {MASTER_ID}", *([SECRET] if command == "restore_all" else [])]
+    assert run() == 0
+    assert mac.cloud.calls[:8] == [test] * 8 and mac.waits == [10] * 6
 
 
 @pytest.mark.parametrize(
@@ -268,10 +303,22 @@ def test_storage_that_is_not_safe_is_not_used(mac: Mac, bucket: dict[str, Any], 
 
 
 @pytest.mark.parametrize(
-    "step", ["bucket list", "bucket create", "bucket update", "key create", "account get", "file upload", "file download", "file info", "delete-file-version"]
+    "step",
+    [
+        "bucket list",
+        "bucket create",
+        "bucket update",
+        "key create",
+        "account get",
+        "storage key: account get",
+        "file upload",
+        "file download",
+        "file info",
+        "delete-file-version",
+    ],
 )
 def test_a_failed_step_is_not_taken_for_a_refusal(mac: Mac, step: str) -> None:
-    mac.cloud.failing[step] = "connection lost"
+    mac.cloud.failing[step] = NO_NETWORK
     mac.answers = [MASTER_ID, MASTER_KEY]
     assert _run(mac, "storage_set_up") == ERROR
     assert not mac.cloud.keys and not mac.storage_key_file.exists() and mac.clipboard == ""
@@ -450,7 +497,8 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     assert _run(mac, "restore_all", "--to", str(folder)) == (0, "all_restored")
     assert len([call for call in mac.cloud.calls if call[:2] == ["file", "download"]]) == 1
     assert _restored(folder) == {SMALL: good, LARGE: large}
-    assert mac.clipboard == "" and "uvx" not in mac.programs[: mac.programs.index("pbcopy")]
+    assert mac.clipboard == "" and mac.cloud.calls[0] == ["account", "get"]
+    assert mac.programs[: mac.programs.index("pbcopy")].count("uvx") == 1  # only the test of the master key
 
 
 @pytest.mark.parametrize("fault", ["wrong key", "no list", "age stops halfway"])

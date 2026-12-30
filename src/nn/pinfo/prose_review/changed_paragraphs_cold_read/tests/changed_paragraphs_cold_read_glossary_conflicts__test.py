@@ -153,7 +153,7 @@ def test_a_check_that_fails_once_is_started_again_with_the_time_that_is_left(too
     ran = tool.run(NEW, OLD, "--title", NAME)
     assert ran.code == 1 and [one["anchor"] for one in ran["findings"]] == ["walrus_whisker"] and ran["cost_usd"] == pytest.approx(0.7)
     first, second = tool.conflict_timeouts
-    assert first <= 30 and second <= 29
+    assert first <= 60 and second <= 59
 
 
 def unknown_entry(brief):

@@ -370,6 +370,22 @@ def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(w
 
 
 @pytest.mark.parametrize(("second", "wholes"), SAME_MESSAGE, ids=["the same text", "another filled-in value"])
+def test_a_message_that_two_batches_of_one_run_give_is_sent_once(world, second, wholes):
+    """Each batch is a program of its own with one piece of the message, so the two findings share none."""
+    world.commit({tool_path("a"): source([FIRST, *texts("a", 39)]), tool_path("b"): source([second, *texts("b", 39)])})
+    world.verdicts = dict.fromkeys(wholes, "misled")
+    world.spoil(LIST, "it", lambda answer: answer["messages"][0].update(text=wholes[answer["messages"][0]["text"] != FIRST]))
+    ran = world.run()
+    assert sorted(text for call in world.calls if call.kind == COMPARE for text in call.given.values() if text in wholes) == sorted(wholes)
+    [found] = ran["findings"]
+    [(_, notice)] = world.notices
+    assert ran.code == 1 and found["message"] in wholes and found["id"] in notice and notice.count("SHOWN-WHEN") == 1
+    for _ in range(2):
+        world.now += timedelta(days=1)
+        assert world.run().code == 0 and world.notices == []
+
+
+@pytest.mark.parametrize(("second", "wholes"), SAME_MESSAGE, ids=["the same text", "another filled-in value"])
 def test_a_message_that_was_sent_is_not_sent_again_when_its_second_piece_comes_later(world, second, wholes):
     """The first finding is saved with only one of the two pieces, so the lists of pieces differ."""
     sent = []

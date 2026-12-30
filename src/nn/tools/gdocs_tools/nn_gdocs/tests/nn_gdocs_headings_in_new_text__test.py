@@ -310,7 +310,7 @@ def test_marks_stay_as_typed_in_a_table_cell(google, apply, op, typed) -> None:
     assert doc.lines() == [("text", words) for words in ("Text.", "Key", "State", "a", typed, "End.")]
 
 
-@pytest.mark.parametrize("title", ["NN review__prompt", "NN merge SKILL.md__instructions"])
+@pytest.mark.parametrize("title", ["NN review__prompt", "NN merge SKILL.md__instructions", "path_rules__messages"])
 def test_only_edit_replace_all_makes_headings_in_a_doc_that_holds_a_files_source(google, run_ok, apply, title) -> None:
     doc = google.add(google.text("Text.\n"), title=title)
     run_ok("edit-append", "--text", "\n# one")

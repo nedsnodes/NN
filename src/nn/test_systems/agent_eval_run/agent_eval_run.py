@@ -35,6 +35,8 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 
 AGENT_EVAL_TOOL_NAME = "agent_eval_run"
 AGENT_EVAL_SUITE = "agent_eval"
@@ -159,7 +161,10 @@ def read_agent_eval(cases_file: Path, root: Path) -> AgentEval:
     except MiniAgentStartError as error:
         raise AgentEvalError(str(error)) from error
     if setup.tools:
-        raise AgentEvalError(f"{data['setup']} gives the model tools {list(setup.tools)}, with which it could read the right answers in the cases file")
+        raise AgentEvalError(
+            f"{data['setup']} gives the model tools {list(setup.tools)}, with which it could read the right answers in the cases file. "
+            f"{AGENT_EVAL_TOOL_NAME} can't test a prompt that needs its tools. Don't take them out of its setup: that would test another agent than the real one"
+        )
     brief_files = data.get("brief_files", [])
     if not isinstance(brief_files, list):
         raise AgentEvalError("brief_files must be a list")
@@ -261,12 +266,6 @@ def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int
     return {"cases": cases, "runs": done, "cost_usd": round(sum(result["cost_usd"] for result in done), 4)}
 
 
-class AgentEvalArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{AGENT_EVAL_TOOL_NAME}: {message}\n")
-
-
 def _positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -275,9 +274,9 @@ def _positive_int(value: str) -> int:
 
 
 def build_agent_eval_run_parser() -> argparse.ArgumentParser:
-    parser = AgentEvalArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=AGENT_EVAL_TOOL_NAME,
         prog=f"uv run python -m nn.test_systems.{AGENT_EVAL_TOOL_NAME}",
-        allow_abbrev=False,
         description=(
             f"Put each case to the prompt's real model several times. A case passes if at least {AGENT_EVAL_PASS_PERCENT}% of its runs are right. "
             "Exit 0 if every case passed (or, with --rule_out, if every run got a verdict), 1 if one failed, 2 if there is no verdict. "
@@ -305,7 +304,10 @@ def _select_cases(evaluation: AgentEval, names: list[str] | None, *, rule_out: b
             raise AgentEvalError(f"--rule_out: these cases have no rule_out: {without}")
         chosen = [case for case in chosen if case.rule_out]
         if not chosen:
-            raise AgentEvalError("--rule_out: no case in the file has a rule_out")
+            raise AgentEvalError(
+                '--rule_out: no case in the file has a rule_out. To see whether a rule matters, add "rule_out": {"file": PATH, "text": THE RULE\'S EXACT TEXT} '
+                "to a case that tests it, and run this again"
+            )
     return chosen
 
 
@@ -339,8 +341,7 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
     output.update({"cases": done["cases"], "cost_usd": done["cost_usd"], "results_file": str(results_file)})
     output["reasons"] = [f"{result['case']}: {result['verdict']}: {result['reason']}" for result in done["runs"] if result["verdict"] != "right"]
     try:
-        with results_file.open("a", encoding="utf-8") as results:
-            results.write(json.dumps({**output, "runs": done["runs"]}, ensure_ascii=False) + "\n")
+        append_json_line(results_file, {**output, "runs": done["runs"]})
     except OSError as error:
         output["warnings"].append(f"couldn't record the result in {results_file}: {error}")
 
@@ -369,11 +370,7 @@ def main(
         output.update({"output_state": "error", "reasons": [str(error)]})
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update({"output_state": "error", "reasons": [f"unexpected {type(error).__name__}: {error}"]})
-    code = AGENT_EVAL_EXIT_CODES.get(output["output_state"], 2)
-    if code:
-        print(f"{AGENT_EVAL_TOOL_NAME}: {output['output_state']}: {' '.join('; '.join(output['reasons']).split())}", file=sys.stderr)
-    print(json.dumps(output, indent=2, ensure_ascii=False))
-    return code
+    return print_tool_output(AGENT_EVAL_TOOL_NAME, output, AGENT_EVAL_EXIT_CODES)
 
 
 if __name__ == "__main__":

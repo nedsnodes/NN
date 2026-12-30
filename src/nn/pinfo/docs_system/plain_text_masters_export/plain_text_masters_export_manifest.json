@@ -79,5 +79,6 @@
   "path_rules__messages": "src/nn/pinfo/directory_structure/path_rules/path_rules__messages.md",
   "program_file_length__messages": "src/nn/tools/program_file_length/program_file_length__messages.md",
   "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
-  "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md"
+  "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md",
+  "due_agent_messages_send_date_question__prompt": "src/nn/agent_systems/agent_tasks/due_agent_messages_send/due_agent_messages_send_date_question__prompt.md"
 }

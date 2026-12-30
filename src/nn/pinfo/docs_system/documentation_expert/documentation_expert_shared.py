@@ -29,11 +29,11 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 DOCUMENTATION_EXPERT_ASK_COMMAND = "ask_docs"
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh"
-# Rebuild from scratch rather than add a diff that would take the warm context past this line. 400,000 is the user's guess at the
-# best size for every named agent (2026-12-24, in place of 800,000), not yet tested; to change it, change only this number. It
+# Rebuild from scratch rather than add a diff that would take the warm context past this line. It has to stay well above the
+# size of the corpus (443,000 tokens on 2026-12-29), or every changed doc forces a rebuild. The best size isn't tested. It
 # holds only with EXPERT_ENVIRONMENT below: by default Claude Code compacts a headless session on a 1M-token model at about 367,000
 # tokens, and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
-DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 400_000
+DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 600_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5
 # A compacted expert answers from a summary, so the expert's sessions turn Claude Code's auto-compaction off (tested 2026-12-24
