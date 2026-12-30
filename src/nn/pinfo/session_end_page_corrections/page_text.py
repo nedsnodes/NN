@@ -18,7 +18,7 @@ _LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
 _LINK_TO_FILE = re.compile(r"\[([^\[\]]*)\]\((?!https?://)[^()\s]*\)")
 _EXPORT_MARKS = re.compile(r"\*\*|`|\\(?=[\\`*_\[\]<>~|#.()+!-])")
 _LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a heading or a list item is shown
-_NOT_PLAIN = re.compile(r"\]\(|\*\*|[`\\\n|]")
+_NOT_PLAIN = re.compile(r"\]\(|[*`\\\n|]")
 
 
 @dataclass(frozen=True)
