@@ -22,7 +22,7 @@ EXACT_FACTS = (
     re.compile(r"`([^`]+)`"),
     re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*(?:=[^\s`]+)?)"),  # an option, with its value if it has one
     re.compile(r"([\w$#~./-]*[A-Za-z]\w*_\w[\w./-]*)"),  # a name with _
-    re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
+    re.compile(r"([\w.~-]*/[\w./-]{3,})"),  # a path
     re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
     re.compile(rf"({_NUMBER}[ -]?(?:[\w-]+ )?{_THING})", re.IGNORECASE),  # an amount with its unit, also with a word between, as in 4 Fable runs
     re.compile(rf"{_LIMIT} ({_COUNT}[ -][a-z][\w-]*)", re.IGNORECASE),  # any number behind such words, with the word after it
