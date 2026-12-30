@@ -29,7 +29,9 @@ def _fetch_folder(folder: Path, source: str, ssh: str, run: Runner, now: datetim
 
     folder.mkdir(mode=0o700, exist_ok=True)  # the pages are private
     git("-c", f"init.defaultBranch={BRANCH}", "init", "--quiet")
-    git("-c", f"core.sshCommand={ssh}", "fetch", "--quiet", source, "+refs/heads/*:refs/remotes/ned-box/*")
+    # BRANCH by its name too, so that the fetch fails if ned-box has lost it.
+    branches = (f"+refs/heads/{name}:refs/remotes/ned-box/{name}" for name in (BRANCH, "*"))
+    git("-c", f"core.sshCommand={ssh}", "fetch", "--quiet", source, *branches)
     if git("rev-list", "--max-count=1", "--exclude=kept/*", "--branches", "--not", "--remotes=ned-box"):
         git("fetch", "--quiet", ".", f"refs/heads/*:refs/heads/kept/{now:%Y-%m-%dT%H%M%S}/*", "^refs/heads/kept/*")
     git("fetch", "--quiet", "--update-head-ok", ".", "+refs/remotes/ned-box/*:refs/heads/*")
