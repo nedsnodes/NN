@@ -52,7 +52,7 @@ SHOWN_FINDING = """{place}. {title}
    Should happen: {expected}
    Happened: {happened}
    Harm: {harm}"""
-OLDER_FAULT = "\n   The test fails without your change too, so the fault was there before, unless the program is new."
+ALSO_WITHOUT_CHANGE = "\n   The test fails without your change too."
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -109,7 +109,7 @@ def make_checkout(run: Runner, repo: Path, commit: str, checkout: Path, changed_
     folders = {folder for file in changed_files for folder in PurePosixPath(file).parents}
     for folder in sorted(folders):
         if (checkout / folder / "pyproject.toml").exists():
-            run_program(run, ["uv", "sync", "--frozen", "--project", str(checkout / folder)], cwd=checkout / folder)
+            run_program(run, [*JAILED_RUN, "--sync", str(checkout / folder), "--checkout", str(checkout)])
 
 
 def find_contract_titles(checkout: Path, changed_files: list[str]) -> list[str]:
@@ -174,7 +174,10 @@ def run_proof(run: Runner, proof: Path, checkout: Path) -> bool | None:
 
 
 def build_message(pull_request: dict, shown: list[dict], proofs: Path) -> str:
-    texts = [SHOWN_FINDING.format(place=place, **finding) + (OLDER_FAULT if finding["fails_without_change"] else "") for place, finding in enumerate(shown, 1)]
+    texts = [
+        SHOWN_FINDING.format(place=place, **finding) + (ALSO_WITHOUT_CHANGE if finding["fails_without_change"] else "")
+        for place, finding in enumerate(shown, 1)
+    ]
     return MESSAGE.format(
         count="1 fault" if len(shown) == 1 else f"{len(shown)} faults",
         number=pull_request["number"],
@@ -270,4 +273,4 @@ def main(
         output = run_due_pull_request(run, home or Path.home(), now, dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(PLAIN_TESTER_TOOL_NAME, output, dict.fromkeys(("nothing_due", "over_day_limit", "planned", "tested", "no_result"), 0))
+    return print_tool_output(PLAIN_TESTER_TOOL_NAME, output, dict.fromkeys(("nothing_due", "over_day_limit", "planned", "tested"), 0))

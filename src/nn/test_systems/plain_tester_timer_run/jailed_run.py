@@ -1,11 +1,13 @@
-"""Run codex as a plain tester, or one of its proofs, in a jail (test_systems__contract, section 10).
+"""Run codex as a plain tester, one of its proofs, or uv sync for a checkout, in a jail (test_systems__contract, section 10).
 
 Usage: python -m nn.test_systems.plain_tester_timer_run.jailed_run --codex --handin FOLDER < BRIEF
        python -m nn.test_systems.plain_tester_timer_run.jailed_run --proof FILE --checkout FOLDER
+       python -m nn.test_systems.plain_tester_timer_run.jailed_run --sync PROJECT_FOLDER --checkout FOLDER
 
 The jail has no home folder and sees of the disk only the system and what it is given. It sees a checkout as an overlay: what it changes
 there is gone when it ends. codex finds before/, after/ and in/ beside FOLDER, and reaches only the hosts of its own model. A proof has no
-network: exit code 1 is a failed test, 0 a passed one, and 3 means that it couldn't run.
+network: exit code 1 is a failed test, 0 a passed one, and any other means that it couldn't run.
+uv sync makes the environment of one project; it has network, and may write to the checkout.
 """
 
 from __future__ import annotations
@@ -32,9 +34,12 @@ MODEL = "gpt-6.3-astra"
 MODEL_HOSTS = ("openai.com", "chatgpt.com")
 CODEX_LIMIT_S = 40 * 60
 PROOF_LIMIT_S = 120
+SYNC_LIMIT_S = 540
+LAUNCH_ENVIRONMENT = {"PATH": "/usr/local/bin:/usr/bin:/bin"}  # a jail can read the environment of the bwrap that made it
 COULD_NOT_RUN = 3
 TESTING_PAGES = "src/nn/test_systems/docs"  # a plain tester gets none of our pages on testing
 JAIL_VARIABLES = {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
+JAIL_PATH = "/tmp/bin:/usr/local/bin:/usr/bin:/bin"  # /tmp/bin holds uv
 BRIDGE_TO_PROXY = 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/proxy.sock & sleep 0.5; exec "$@"'
 
 
@@ -47,19 +52,27 @@ def mount_checkout(checkout: Path) -> list[str]:
 
 
 def mount_python() -> list[str]:
-    """The Python versions that uv installed, which the checkouts' environments link to."""
-    return mount_read_only(Path.home() / ".local/share/uv/python")
+    """uv, and the Python versions that it installed, which the checkouts' environments link to."""
+    return [*mount_read_only(Path.home() / ".local/share/uv/python"), "--ro-bind", str(Path.home() / ".local/bin/uv"), "/tmp/bin/uv"]
+
+
+def sync_project(project: Path, checkout: Path) -> int:
+    """Make the project's environment in a jail with network but without logins, because a build runs code of the pull request."""
+    variables = {"PATH": JAIL_PATH, "UV_CACHE_DIR": "/tmp/uv_cache", "UV_LINK_MODE": "copy", "LANG": "C.UTF-8"}
+    mounts = [*mount_python(), "--bind", str(checkout), str(checkout)]
+    command = [*build_reviewer_jail(checkout, project, mounts, variables), "uv", "sync", "--frozen", "--project", str(project)]
+    return subprocess.run(command, check=False, timeout=SYNC_LIMIT_S, env=LAUNCH_ENVIRONMENT).returncode
 
 
 def build_codex_command(case: Path, handin: Path, codex_home: Path, socket: Path) -> list[str]:
-    mounts = [*mount_python(), "--ro-bind", str(Path.home() / ".local/bin/uv"), "/tmp/bin/uv", "--unshare-net"]
+    mounts = [*mount_python(), "--unshare-net"]
     for checkout in (case / "before", case / "after"):
         mounts += mount_checkout(checkout)
         if (checkout / TESTING_PAGES).is_dir():
             mounts += ["--tmpfs", str(checkout / TESTING_PAGES)]
     mounts += ["--bind", str(handin), str(handin), "--bind", str(codex_home), "/tmp/codex_home", "--ro-bind", str(socket), "/tmp/proxy.sock"]
     proxy = "http://127.0.0.1:3128"
-    variables = {**JAIL_VARIABLES, "CODEX_HOME": "/tmp/codex_home", "HTTPS_PROXY": proxy, "https_proxy": proxy, "PATH": "/tmp/bin:/usr/local/bin:/usr/bin:/bin"}
+    variables = {**JAIL_VARIABLES, "CODEX_HOME": "/tmp/codex_home", "HTTPS_PROXY": proxy, "https_proxy": proxy, "PATH": JAIL_PATH}
     command = ["codex", "exec", "-m", MODEL, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never", "-c", "project_doc_max_bytes=0"]
     # The login brings the account's connectors, such as Gmail, which no jail keeps out.
     command += ["--web-search", "disabled", "--ignore-user-config", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
@@ -85,10 +98,9 @@ def run_codex(handin: Path, brief: str) -> dict:
                 time.sleep(0.05)
             command = build_codex_command(handin.parent, handin, codex_home, socket)
             with events.open("w") as stdout, errors.open("w") as stderr:
-                environment = {"PATH": "/usr/local/bin:/usr/bin:/bin"}  # the jail can read bwrap's own environment
                 try:
                     exit_code = subprocess.run(
-                        command, check=False, input=brief, text=True, stdout=stdout, stderr=stderr, timeout=CODEX_LIMIT_S, env=environment
+                        command, check=False, input=brief, text=True, stdout=stdout, stderr=stderr, timeout=CODEX_LIMIT_S, env=LAUNCH_ENVIRONMENT
                     ).returncode
                 except subprocess.TimeoutExpired:
                     exit_code = None
@@ -122,7 +134,12 @@ def run_proof(proof: Path, checkout: Path) -> int:
     command = [str(project / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "0", "-p", "no:cacheprovider", "--tb=no", place]
     try:
         done = subprocess.run(
-            [*build_reviewer_jail(checkout, folder, mounts, JAIL_VARIABLES), *command], check=False, capture_output=True, text=True, timeout=PROOF_LIMIT_S
+            [*build_reviewer_jail(checkout, folder, mounts, {**JAIL_VARIABLES, "PATH": JAIL_PATH}), *command],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=PROOF_LIMIT_S,
+            env=LAUNCH_ENVIRONMENT,
         )
     except subprocess.TimeoutExpired:
         return COULD_NOT_RUN
@@ -134,19 +151,26 @@ def run_proof(proof: Path, checkout: Path) -> int:
 
 
 def main(arguments: list[str]) -> int:
-    parser = ToolArgumentParser(tool_name="jailed_run", description="Run codex as a plain tester, or one of its proofs, in a jail.")
+    parser = ToolArgumentParser(tool_name="jailed_run", description="Run codex as a plain tester, one of its proofs, or uv sync, in a jail.")
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--codex", action="store_true", help="run codex with the brief on stdin; needs --handin")
     what.add_argument("--proof", type=Path, help="run this pytest file; needs --checkout")
+    what.add_argument("--sync", type=Path, help="make the environment of the project in this folder; needs --checkout")
     parser.add_argument("--handin", type=Path, help="the folder for what codex hands in, beside in/, before/ and after/")
-    parser.add_argument("--checkout", type=Path, help="the code to run the proof on")
+    parser.add_argument("--checkout", type=Path, help="the code to run the proof on, or that holds the project")
     options = parser.parse_args(arguments)
-    if options.codex and options.handin:
-        print(json.dumps(run_codex(options.handin.resolve(), sys.stdin.read())))
-        return 0
-    if options.proof and options.checkout:
-        return run_proof(options.proof.resolve(), options.checkout.resolve())
-    parser.error("--codex needs --handin, and --proof needs --checkout")
+    try:
+        if options.codex and options.handin:
+            print(json.dumps(run_codex(options.handin.resolve(), sys.stdin.read())))
+            return 0
+        if options.proof and options.checkout:
+            return run_proof(options.proof.resolve(), options.checkout.resolve())
+        if options.sync and options.checkout:
+            return sync_project(options.sync.resolve(), options.checkout.resolve())
+    except Exception as error:  # noqa: BLE001 - Python's own exit code for it is 1, which would count as a failed test
+        print(f"jailed_run: {type(error).__name__}: {error}", file=sys.stderr)
+        return COULD_NOT_RUN
+    parser.error("--codex needs --handin, and --proof and --sync need --checkout")
 
 
 if __name__ == "__main__":
