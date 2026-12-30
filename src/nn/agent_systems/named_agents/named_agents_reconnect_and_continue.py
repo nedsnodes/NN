@@ -252,6 +252,7 @@ class ReconnectAndContinueRun:
     state: RunState
     enlarged: list[AgentSession] = field(default_factory=list)  # whose windows this run made larger
     at_question: list[str] = field(default_factory=list)  # the agents whose session this run saw at the account question
+    started: float = field(default_factory=time.monotonic)
 
     def read_agents(self) -> dict[str, Any]:
         agents = read_nn_agents_config(self.paths.config).get("agents", {})  # the Mac may have none
@@ -413,12 +414,18 @@ class ReconnectAndContinueRun:
         def type_line(session: AgentSession) -> bool:
             return self.press(session, "-l", lines[session])
 
-        def still_holds_line(session: AgentSession) -> bool:
-            current = read_session(session.name, self.paths.sessions_folder)
+        def holds_line(session: AgentSession) -> bool:
             prompt = read_prompt(self.show_screen(session))
             if prompt is None:
-                self.is_at_question(session)  # which the line can have brought up
-            return bool(current and current.status in STATUSES_WITHOUT_A_TURN) and is_same_text(prompt, lines[session])
+                self.is_at_question(session)  # which the line, or a message that came meanwhile, can have brought up
+            return is_same_text(prompt, lines[session])
+
+        def enter_line(session: AgentSession) -> bool:
+            return holds_line(session) and self.press(session, "Enter")
+
+        def still_holds_line(session: AgentSession) -> bool:
+            current = read_session(session.name, self.paths.sessions_folder)
+            return holds_line(session) and bool(current and current.status in STATUSES_WITHOUT_A_TURN)
 
         def press_if_held(session: AgentSession, *keys: str) -> bool:
             if not self.use_pane(session, still_holds_line):
@@ -434,7 +441,10 @@ class ReconnectAndContinueRun:
             return [], []
         self.output["changed"] = True
         self.sleep(PAUSE_BEFORE_ENTER_S)
-        entered = [session for session in typed if self.use_pane(session, lambda session: self.press(session, "Enter"))]
+        entered = [session for session in typed if self.use_pane(session, enter_line)]
+        self.name_waiting(
+            [session for session in typed if session not in entered], "its prompt changed while this program typed into it, so Enter wasn't pressed"
+        )
         stuck = entered
         for keys in [*[["Enter"]] * FURTHER_ENTERS, ["C-u"] * LINES_TO_DELETE]:
             if not stuck:
@@ -551,7 +561,9 @@ class ReconnectAndContinueRun:
                 self.output["planned_actions"].append(f"alert {recipient} that the user must answer the account question in {', '.join(self.at_question)}")
                 continue
             problem = self.find_alert_failure(recipient)
-            state.is_sent, state.failed_at = not problem, self.now.isoformat() if problem else None
+            # Not self.now, when the run started: a command can take longer than the wait before the next try.
+            ended_at = self.now + timedelta(seconds=int(time.monotonic() - self.started))
+            state.is_sent, state.failed_at = not problem, ended_at.isoformat() if problem else None
             if problem:
                 self.output["reasons"].append(
                     f"{recipient} couldn't be told that the user must answer the account question in {', '.join(self.at_question)}: {problem}. "
