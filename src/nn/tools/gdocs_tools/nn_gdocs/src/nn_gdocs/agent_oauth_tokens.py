@@ -405,20 +405,6 @@ def list_accounts() -> list[str]:
     return sorted(accounts)
 
 
-def read_token_metadata(account: str) -> dict[str, object]:
-    """Read non-secret metadata about a stored token."""
-    path = token_path(account)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise TypeError(f"Token file at {path} is not a JSON object.")
-    return {
-        "account": account,
-        "token_path": str(path),
-        "scopes": raw.get("scopes", []),
-        "has_refresh_token": bool(raw.get("refresh_token")),
-    }
-
-
 if __name__ == "__main__":
     sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
     sys.exit(2)
