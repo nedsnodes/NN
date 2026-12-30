@@ -60,7 +60,7 @@ def test_name_pattern_matches_named_agent_create():
 @pytest.mark.parametrize(("agent", "limit"), LIMITS.items())
 def test_each_kind_of_agent_is_reminded_just_above_its_limit(home, agent, limit):
     assert run(home, write_transcript(home, assistant(limit * 10_000 - 1)), project=agent) == ""
-    assert run(home, write_transcript(home, assistant(limit * 10_000 + 1)), project=agent) != ""
+    assert run(home, write_transcript(home, assistant(limit * 10_000)), project=agent) != ""
 
 
 @pytest.mark.parametrize(("agent", "limit"), LIMITS.items())
@@ -100,7 +100,7 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
 
 def test_an_entry_with_several_requests_counts_only_the_last_one(home):
     assert run(home, write_transcript(home, assistant_after_advice(283_355, 284_175))) == ""
-    assert run(home, write_transcript(home, assistant_after_advice(449_999, 450_001))) != ""
+    assert run(home, write_transcript(home, assistant_after_advice(449_999, 450_000))) != ""
 
 
 def test_past_threshold_reminds_once_per_session(home):
