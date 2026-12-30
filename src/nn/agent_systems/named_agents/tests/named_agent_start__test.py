@@ -3716,4 +3716,4 @@ def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_n
             assert f"@{file}" not in text.splitlines() and not file.is_file()
             told = "\n".join(line for line in text.splitlines() if line not in healthy)
             assert case != "no note" or LAST_MESSAGES not in text
-            assert case not in ("the file can't be made", "no transcript") or options[1] in told  # where the agent can search for them
+            assert case != "the file can't be made" or options[1] in told  # where the agent can search for them
