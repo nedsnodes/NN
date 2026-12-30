@@ -437,7 +437,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "suggestions_pending": sum(found["suggestion_pending"] for found in differences),
         "folders_with_no_main_page": tree.unclear_folders,
         "differences": differences,
-        **({"next_step": NEXT_STEP} if needs_decision else {}),
+        **({"next_step": NEXT_STEP} if needs_decision and not unread else {}),
         "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell docs_manager." for line in unread],
     }
 
