@@ -101,7 +101,7 @@ def remove_finished_entries(
             refused.append({"doc_id": doc_id, "doc_title": title, "why": why})
             continue
         if not dry_run:
-            command = ["read", doc_id, "--include-closed"]
+            command = ["read", doc_id, "--include-closed", "--pending_suggestions", "mark"]
             try:
                 fresh = run_gdocs(command)
                 if fresh.get("notified_agents") is None:

@@ -5,11 +5,13 @@ and the new session's first prompt tells it to read that file (named_agent_sessi
 
 read_session_dialog reads the whole dialog, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
 SendMessage texts. Queued messages that the old session never read come last. It leaves out tool calls and results,
-thinking, subagents, task notifications, skill texts, compaction summaries, launch prompts and other lines that a program typed.
+thinking, subagents, task notifications, skill texts, compaction summaries, launch prompts and other lines that a program typed or that the desktop app put in.
+It also leaves out messages that could wait (waiting_messages__common.py), because no record of the transcript holds those that the agent sent.
 
 The file holds only the talk between the user and the agent (keep_user_talk), because the messages between agents distract the new session from what
 the user wants; named_agent_last_agent_messages.py writes the beginnings of the newest of those to a file of their own. If the old session left a note and there is no such
-talk, there is no file. If it left no note, there is always a file, with the whole dialog. Of a long dialog, the oldest messages are left out.
+talk, there is no file. If it left no note, there is always a file, with the whole dialog and the messages that could wait. Of a long dialog, the oldest
+messages are left out.
 
 It is a helper of named_agent_start, not a command.
 """
@@ -20,6 +22,7 @@ import json
 import math
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -98,27 +101,42 @@ def read_typed_text(text: str) -> str:
     return "" if not IMAGE_MARKER_PATTERN.sub("", typed).strip() or BARE_SLASH_COMMAND_PATTERN.fullmatch(typed) else typed
 
 
-def read_incoming_turn(text: str, timestamp: str, agent_turn: int = 0, *, is_human: bool = False) -> Turn | None:
-    """The turn for text that reached the session from outside: the user's or another agent's; None for text that a program wrote.
+def read_incoming_turns(text: str, timestamp: str, agent_turn: int = 0, *, is_human: bool = False) -> list[Turn]:
+    """The turns for text that reached the session from outside: the user's or, one for each message, other agents'; none for text that a program wrote.
 
     is_human: Claude Code recorded that the user typed it, so text they pasted from a program or an agent stays theirs.
     """
-    peer = PEER_MESSAGE_PATTERN.search(text) if text.startswith(("<cross-session-message", "Another Claude session sent a message:")) and not is_human else None
-    if peer:
-        attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', peer.group(1)))
-        return Turn(f"MESSAGE FROM {attributes.get('from-name') or attributes.get('from', 'an agent')}", peer.group(2).strip(), timestamp, agent_turn)
+    may_be_from_agents = text.startswith(("<cross-session-message", "Another Claude session sent a message:")) and not is_human
+    peers = list(PEER_MESSAGE_PATTERN.finditer(text)) if may_be_from_agents else []  # Claude Code sometimes joins several
+    if peers:
+        turns = []
+        for peer in peers:
+            attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', peer[1]))
+            sender = attributes.get("from-name") or attributes.get("from", "an agent")
+            turns.append(Turn(f"MESSAGE FROM {sender}", peer[2].strip(), timestamp, agent_turn))
+        return turns
     if text.startswith(("<command-name>", "<command-message>")):
         name, arguments = SLASH_COMMAND_PATTERN.search(text), SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
         text = f"{name.group(1).strip() if name else ''} {arguments.group(1).strip() if arguments else ''}".strip()
     if not text or PROGRAM_TEXT_ENDING.search(text) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
-        return None
-    return Turn("USER", text, timestamp, agent_turn)
+        return []
+    return [Turn("USER", text, timestamp, agent_turn)]
+
+
+def was_put_in_by_app(record: dict[str, Any]) -> bool:
+    """Whether the desktop app, and not the user, wrote this record's text, such as the brief of a session that another one started."""
+    return record.get("hostSaysNotTyped") is True or record.get("turnOrigin") == "host_synthetic"
+
+
+def format_transcript_time(time: datetime) -> str:
+    """The time as a transcript writes it, so that the texts of two times sort like the times."""
+    return time.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def read_sent_time(record: dict[str, Any]) -> str:
     """When a message was sent, as a transcript writes times. Its record's own time is that of the delivery, which can be minutes later."""
     if isinstance(sent_ms := record.get("sentAtMs"), int):
-        return datetime.fromtimestamp(sent_ms / 1000, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return format_transcript_time(datetime.fromtimestamp(sent_ms / 1000, UTC))
     return str(record.get("timestamp") or "")
 
 
@@ -147,11 +165,9 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             if kind == "queue-operation":
                 if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
                     dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
-                is_enqueued = record.get("operation") == "enqueue"
-                turn = read_incoming_turn(join_text(record.get("content")), timestamp) if is_enqueued else None
-                if turn:
-                    dialog.unread.append(turn)
-                    queued_since_user_turn += [turn] if turn.speaker == "USER" else []
+                queued_turns = read_incoming_turns(join_text(record.get("content")), timestamp) if record.get("operation") == "enqueue" else []
+                dialog.unread += queued_turns
+                queued_since_user_turn += [turn for turn in queued_turns if turn.speaker == "USER"]
                 continue
             attachment = record.get("attachment")
             if kind == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command":  # sent while the agent worked
@@ -166,12 +182,18 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 stopped = True
             elif stopped and text:  # also a program's text, such as a task notification, or what the agent then writes would pass for its answer to the user
                 agent_turn, stopped = agent_turn + 1, False
+            if origin.get("kind") != "peer" and was_put_in_by_app(record):
+                # It was queued like a text of the user's, sometimes without the lines that the app put around it.
+                parts = [queued for queued in dialog.unread if queued.speaker == "USER" and f"\n{queued.text}\n" in f"\n{text}\n"]
+                app_text = max(parts, key=lambda queued: len(queued.text), default=None)
+                dialog.unread = [queued for queued in dialog.unread if queued is not app_text]
+                continue
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
-            turn = read_incoming_turn(text, timestamp, agent_turn, is_human=origin.get("kind") == "human")
+            turns = read_incoming_turns(text, timestamp, agent_turn, is_human=origin.get("kind") == "human")
             if origin.get("kind") == "peer" and origin.get("name"):  # also from a subagent's report, which is no turn
                 peer_names[str(origin.get("from"))] = str(origin["name"])
-            if turn:
+            for turn in turns:
                 dialog.turns.append(turn)
                 delivered = [queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)][:1]
                 if turn.speaker == "USER":
@@ -195,6 +217,14 @@ def add_agent_turns(dialog: SessionDialog, content: object, timestamp: str, peer
         if block.get("name") == "SendMessage" and isinstance(tool_input, dict) and tool_input.get("message"):
             to = str(tool_input.get("to"))
             dialog.turns.append(Turn(f"AGENT TO {peer_names.get(to, to)}", str(tool_input["message"]).strip(), timestamp, agent_turn))
+
+
+def insert_by_time(dialog: SessionDialog, added: Iterable[Turn]) -> SessionDialog:
+    """The dialog with each added turn before the first turn that is later than it."""
+    turns = list(dialog.turns)
+    for new in sorted(added, key=lambda turn: turn.timestamp):
+        turns.insert(next((index for index, turn in enumerate(turns) if turn.timestamp > new.timestamp), len(turns)), new)
+    return replace(dialog, turns=turns)
 
 
 def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
@@ -260,9 +290,9 @@ def format_previous_dialog(dialog: SessionDialog, transcript: Path, *, has_note:
     return format_session_dialog(talk, transcript, USER_TALK_HEADER) if talk.turns or talk.unread else ""
 
 
-def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool) -> tuple[SessionDialog, int]:
+def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool, messages_that_could_wait: Iterable[Turn] = ()) -> tuple[SessionDialog, int]:
     """Write what format_previous_dialog returns to dialog_file, or remove that file if it is ""; return the whole dialog and the text's length in characters."""
-    dialog = read_session_dialog(transcript)
+    dialog = insert_by_time(read_session_dialog(transcript), messages_that_could_wait)
     text = format_previous_dialog(dialog, transcript, has_note=has_note)
     if text:
         write_file_atomically(dialog_file, text, 0o600)  # readable only by its owner, like the transcript that it comes from

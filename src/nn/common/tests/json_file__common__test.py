@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.common.json_file__common import append_json_line, read_JSON_file
+from nn.common.json_file__common import append_json_line, read_JSON_file, read_JSON_lines
 
 APPEND_AT_THE_SAME_TIME = """
 import sys, time
@@ -93,3 +93,22 @@ def test_read_JSON_file_refuses_a_bad_file_and_says_what_to_do(tmp_path: Path, c
     with pytest.raises(error) as refused:
         read_JSON_file(path, shape, "delete it to start fresh")
     assert str(path) in str(refused.value) and str(refused.value).endswith("delete it to start fresh")
+
+
+def test_read_JSON_lines_gives_the_records_in_order(tmp_path: Path) -> None:
+    path = tmp_path / "log.jsonl"
+    assert read_JSON_lines(path) == []
+    text = "a\u2028b\u2029c\u0085d é"
+    append_json_line(path, {"first": text})
+    with path.open("a", encoding="utf-8", newline="") as log:
+        log.write("\n" + json.dumps({"second": text}, ensure_ascii=False) + "\n\n" + '{"third": 3}')
+    assert read_JSON_lines(path) == [{"first": text}, {"second": text}, {"third": 3}]
+
+
+@pytest.mark.parametrize("damaged", ['{"text": "cut o', '{"a": 1}{"b": 2}'], ids=["cut off", "two records"])
+def test_read_JSON_lines_refuses_a_damaged_line_and_says_which(tmp_path: Path, damaged: str) -> None:
+    path = tmp_path / "log.jsonl"
+    path.write_text("\n" * 40 + '{"a": 1}\n' + damaged + '\n{"c": 3}\n')
+    with pytest.raises(ValueError) as refused:
+        read_JSON_lines(path)
+    assert "42" in str(refused.value).replace(str(path), "") and str(path) in str(refused.value)

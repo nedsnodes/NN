@@ -7,7 +7,7 @@ import re
 import pytest
 
 from nn.pinfo.prose_review.page_growth_check.page_growth_check import main
-from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import MARKS, nn_gdocs_result
 
 COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five words"}
 NUMBERS = ("words_now", "words_added", "words_limit", "over_limit")
@@ -36,7 +36,7 @@ QUOTED = f"{words(180)}[+SUGGESTED_INS: ...] [-SUGGESTED_DEL: {' '.join(['quoted
 
 
 class Tool:
-    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read marks unless it is told to apply them. Page E only quotes such marks."""
+    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read applies unless it is told to mark them. Page E only quotes such marks."""
 
     def __init__(self, folder, capsys):
         self.folder, self.capsys = folder, capsys
@@ -55,7 +55,7 @@ class Tool:
         for title, (doc_id, text) in self.docs.items():
             if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
                 answer = {"output_state": "ok", "text": text, "title": title, "document_id": doc_id, "suggestions": []}
-                if "--pending_suggestions apply" in " ".join(cmd):
+                if " ".join(MARKS) not in " ".join(cmd):
                     answer["text"] = text.replace(f"[+SUGGESTED_INS:{INSERTED}]", INSERTED).replace(f"[-SUGGESTED_DEL:{DELETED}]", "")
                 elif text == MARKED:
                     answer["suggestions"] = SUGGESTIONS

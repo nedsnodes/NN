@@ -21,10 +21,13 @@ from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
     FOUND_DOC_FIELDS,
     GoogleDocsClient,
+    PendingSuggestions,
     add_threads_awaiting_agent,
     agent_account_matcher,
     find_doc_id_of_title,
     found_by_title,
+    note_found_by_title,
+    read_doc_by_ID_or_title,
 )
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
@@ -96,11 +99,11 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         found_by_title.set({})
         try:
-            if (doc_ref := kwargs.get("doc_id_or_url")) and fn is not gdocs_doc_change_list_apply:  # it finds the docs of its changes itself
+            if (doc_ref := kwargs.get("doc_id_or_url")) and fn not in (gdocs_doc_change_list_apply, gdocs_read):  # they find their docs themselves
                 doc_id, title = find_doc_id_of_title(doc_ref, _client)
                 if title:
                     kwargs["doc_id_or_url"] = doc_id
-                    found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (title, doc_id), strict=True)))
+                    note_found_by_title(title, doc_id)
             result = fn(*args, **kwargs)
             return {**found_by_title.get(), **result}
         except ToolError:
@@ -164,10 +167,14 @@ def gdocs_read(
     section: str | None = None,
     outline_only: bool = False,
     tail_chars: int | None = None,
+    pending_suggestions: PendingSuggestions | None = None,
 ) -> dict[str, Any]:
-    """Read a Google Doc's text (pending suggestions shown inline) plus counts of open comments and suggestion threads.
+    """Read a Google Doc's text (pending suggestions applied) plus counts of open comments and suggestion threads.
 
-    Follow a page with its pending suggestions in it, as if they were accepted, unless anyone with its link can open it. That isn't the user's approval.
+    By default the text is as if every pending suggestion were accepted ("apply"), because agents follow a page that way. That isn't the user's approval.
+    A doc that anyone with its link can open, or for which Drive doesn't say who can, comes without them ("exclude"). pending_suggestions_note says how
+    many there are and which of the two it was. Before you change such a page, read it with pending_suggestions="mark", which shows them as
+    [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. include_suggestions alone means "mark", and doesn't go with the other two.
 
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on.
@@ -184,8 +191,18 @@ def gdocs_read(
     file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
+    if include_suggestions and pending_suggestions in ("apply", "exclude"):
+        raise ValueError(f'include_suggestions lists the marked suggestions, and pending_suggestions="{pending_suggestions}" leaves no marks. Use one of them.')
     with _client() as client:
-        result = add_threads_awaiting_agent(client.read_doc(doc_id_or_url, tab_id=tab_id, short_links=not include_links, drive_values=True))
+        result = read_doc_by_ID_or_title(
+            client,
+            doc_id_or_url,
+            tab_id=tab_id,
+            short_links=not include_links,
+            drive_values=True,
+            pending_suggestions=pending_suggestions or ("mark" if include_suggestions else None),
+        )
+        result = add_threads_awaiting_agent(result)
     return trim_doc_read(
         result,
         include_comments=include_comments,
