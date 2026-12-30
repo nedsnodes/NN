@@ -24,6 +24,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     MAIN,
     REPO,
     GroupGh,
+    changed_file,
     check,
     find_path,
     head_of,
@@ -178,6 +179,7 @@ NOT_GOOD = {
     "check failed": {"checks": [check(conclusion="failure")]},
     "check skipped": {"checks": [check(conclusion="skipped")]},
     "no approval": {"reviews": []},
+    "no run of nn_gdocs": {"files": [changed_file()], "statuses": []},
     "new head, approved": {"head": "9" * 40},
     "new base, approved": {"base": "release"},
 }

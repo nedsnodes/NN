@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import re
 
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError
 
@@ -50,18 +51,43 @@ def check(name="lint-and-test", status="completed", conclusion="success"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
+NN_GDOCS_FILE = "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/google_docs_client.py"
+
+
+def changed_file(filename=NN_GDOCS_FILE, status="modified", **previous):
+    return {"filename": filename, "status": status, **previous}
+
+
+def nn_gdocs_run(state="success", context="nn_gdocs_end_to_end_test"):
+    """The commit status of a run of nn_gdocs on real Google."""
+    return {"context": context, "state": state, "description": "a run on a scratch doc"}
+
+
 def find_path(args):
     """What gh api is asked for: a path in the repo, or graphql."""
     return next(a for a in args if a.startswith("repos/") or a == "graphql")
 
 
+def answer_in_pages(args, items, make_page):
+    """As GitHub does: 30 items per page, or as many as per_page asks, up to 100."""
+    asked = " ".join(args)
+    size = min(int(found[1]) if (found := re.search(r"\bper_page=(\d+)", asked)) else 30, 100)
+    first = int(found[1]) if (found := re.search(r"\bpage=(\d+)", asked)) else 1
+    last = max(first, -(-len(items) // size)) if "--paginate" in args else first
+    pages = [make_page(items[(n - 1) * size : n * size]) for n in range(first, last + 1)]
+    return json.dumps(pages) if "--slurp" in args else "".join(json.dumps(page) for page in pages)
+
+
 class FakeGh:
     """newest_commits maps each branch to its newest commit, and deleted lists the branches that were deleted. open_prs maps
-    the number of each other open PR to its base branch. pulls_error is raised when asked which open PRs have a given base."""
+    the number of each other open PR to its base branch. pulls_error is raised when asked which open PRs have a given base.
+    files maps a PR's number to the files that it changes, if not only README.md. statuses maps a commit to its commit statuses.
+    To ask for those of any other commit is an error, because the tool may ask only when a PR changes nn_gdocs's own code."""
 
     def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
         self.open_prs = open_prs or {}
         self.pulls_error = pulls_error
+        self.files, self.statuses = {}, {}
         self.responses = {
             f"repos/{REPO}/pulls/7": the_pr,
             f"repos/{REPO}/pulls/7/reviews": [reviews],
@@ -86,6 +112,10 @@ class FakeGh:
             return self.list_open_prs(args)
         if path == "graphql":
             return self.delete_branch(args)
+        if found := re.fullmatch(rf"{PULLS}/(\d+)/files(\?.*)?", path):
+            return answer_in_pages(args, self.files.get(int(found[1]), [changed_file("README.md")]), list)
+        if found := re.fullmatch(rf"repos/{REPO}/commits/(\w+)/status(\?.*)?", path):
+            return answer_in_pages(args, self.statuses[found[1]], lambda statuses: {"statuses": statuses})
         return json.dumps(self.responses[path])
 
     def delete_branch(self, args):
@@ -133,7 +163,7 @@ class GroupGh(FakeGh):
         for number in numbers:
             self.put(number)
 
-    def put(self, number, base="main", head=None, checks=None, reviews=None, **changes):
+    def put(self, number, base="main", head=None, checks=None, reviews=None, files=None, statuses=None, **changes):
         """Add a ready PR, or replace it, with these changes."""
         head = head or head_of(number)
         its_head = {"sha": head, "ref": f"claude/topic-{number}", "repo": {"full_name": REPO}}
@@ -145,6 +175,9 @@ class GroupGh(FakeGh):
             f"repos/{REPO}/commits/{head}/check-runs": {"check_runs": [check()] if checks is None else checks},
         }
         self.newest_commits[f"claude/topic-{number}"] = head
+        self.files[number] = files or [changed_file("README.md")]
+        if statuses is not None:
+            self.statuses[head] = statuses
 
     def set_merged(self, number):
         self.responses[f"repos/{REPO}/pulls/{number}"] |= {"state": "closed", "merged": True, "merge_commit_sha": merged_sha_of(number)}
