@@ -828,10 +828,9 @@ def test_an_agents_words_from_before_the_users_newer_ones_bring_the_warning_too(
     assert "every rule" in second and "can be an agent's" in second
 
 
-@pytest.mark.parametrize("by, failing, told", [(USER, set(), 1), (AGENT, set(), 0), (USER, {"probe-doc"}, 0)], ids=["user", "agent", "no answer"])
-def test_a_change_that_a_look_at_the_whole_folder_finds_first_counts_as_its_authors(pages: Pages, by: str, failing: set[str], told: int) -> None:
+@pytest.mark.parametrize("by, told", [(USER, 1), (AGENT, 0)], ids=["user", "agent"])
+def test_a_change_that_a_look_at_the_whole_folder_finds_first_counts_as_its_authors(pages: Pages, by: str, told: int) -> None:
     page(pages)
-    pages.failing = failing
 
     def type_unreported() -> None:
         pages.put("A", text=PAGE.replace("short words", "plain words"), by=by, named=False)
@@ -842,6 +841,30 @@ def test_a_change_that_a_look_at_the_whole_folder_finds_first_counts_as_its_auth
     assert "plain words" in pages.read("a__AA.md") and "b__AA.md" in pages.files()
     assert [recipient for recipient, _ in pages.messages] == ["a_manager"] * told
     assert all("Write plain words." in message for _, message in pages.messages)
+
+
+@pytest.mark.parametrize("reported", [True, False], ids=["Google reports it", "the next look finds it"])
+def test_a_change_whose_author_is_not_known_at_first_is_told_once_the_author_is(pages: Pages, reported: bool) -> None:
+    page(pages)
+    pages.failing = {"probe-doc"}
+    seen = []
+
+    def type_unreported() -> None:
+        pages.put("A", text=PAGE.replace("short words", "plain words"), by=USER, named=False)
+        pages.put("B", "b__AA", "B.\n", named=False)
+        pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
+
+    def end_the_wait() -> None:
+        seen.append((pages.count("probe-doc") > 0, "b__AA.md" in pages.files(), "short words" in pages.read("a__AA.md")))
+        if reported:
+            pages.name_change("A")
+        else:
+            pages.failing = set()
+
+    pages.follow({90: type_unreported, 200: end_the_wait, 260: lambda: seen.append("plain words" in pages.read("a__AA.md"))}, until=700)
+    assert seen == [(True, True, True), reported]
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "Write plain words." in message and "plain words" in pages.read("a__AA.md")
 
 
 def test_words_that_come_with_a_new_title_are_told_without_the_files_first_line(pages: Pages) -> None:
@@ -968,20 +991,47 @@ def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pag
     assert "plain words" in message and "can be an agent's" in message
 
 
-def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: Pages) -> None:
+@pytest.mark.parametrize("second_export_fails", [False, True])
+def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: Pages, second_export_fails: bool) -> None:
     page(pages)
+
+    def mark() -> None:
+        pages.mark("A")
+        pages.failing = {"A"} if second_export_fails else set()
 
     def write() -> None:
         pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)
-        pages.before_second_look = lambda: pages.mark("A")
+        pages.before_second_look = mark
+
+    def recover() -> None:
+        assert pages.before_second_look is None
+        pages.failing = set()
 
     def type_unreported() -> None:
-        assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
+        assert "a saw" in pages.read("a__AA.md")
         pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=USER, named=False)  # the agent's mark doesn't cover this
 
-    pages.follow({30: change(pages, "short words", "plain words"), 60: write, 67: type_unreported}, until=400)
+    pages.follow({30: change(pages, "short words", "plain words"), 60: write, 67: recover, 90: type_unreported}, until=400)
     ((_, message),) = pages.messages
     assert "plain words" in message and "Ask Bob" in message and "a saw" not in message and "can be an agent's" not in message
+
+
+def test_the_users_text_stays_theirs_when_an_agent_writes_a_moment_later(pages: Pages) -> None:
+    page(pages)
+
+    def write() -> None:
+        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), by=AGENT, named=False)
+        pages.mark("A")
+
+    def type_unreported() -> None:
+        pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
+        pages.before_second_look = write
+
+    pages.follow({30: change(pages, "short words", "plain words"), 60: type_unreported, 150: lambda: pages.name_change("A")}, until=500)
+    assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "Test every rule." in message
+    assert "a saw" not in message and "can be an agent's" not in message
 
 
 def test_an_agents_change_in_the_line_next_to_the_users_is_not_in_the_message(pages: Pages) -> None:
