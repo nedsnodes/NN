@@ -540,7 +540,10 @@ def apply_doc_change_list(
                 doc, key = ref, extract_doc_and_tab(ref)
         groups.setdefault(key, (doc, []))[1].append(i)
     if expected_revision_id is not None and not expected_revision_id.strip():
-        raise ValueError("the expected revision ID is empty, so there is nothing to check the doc against; leave the option out to write without that check.")
+        raise ValueError(
+            "--expected-revision-id is empty, so there is nothing to check the doc against, and nothing was written. "
+            "Give the doc's revision_id from a read, or leave the option out to write without that check."
+        )
     if expected_revision_id is not None and len(groups) > 1:
         raise ValueError("the expected revision ID is one doc's, but the list has changes to more than one doc or tab.")
     if len(groups) == 1:

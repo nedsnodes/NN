@@ -471,7 +471,7 @@ class _Settler:
                 f"{_shown([later])} goes on with the numbers below other lines, and only part of them would be a list. Put the numbered lines right below each other.",
             )
         if self.raw is not None and _keeps_marks_as_typed(self.raw):
-            return "", "in a doc whose title ends in __prompt or __instructions, only edit-replace-all makes a new list."
+            return "", "in a doc whose title ends in __prompt, __instructions or __messages, only edit-replace-all makes a new list."
         return _NEW_LIST, ""
 
 
