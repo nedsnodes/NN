@@ -287,11 +287,12 @@ class PagesFolderUpdate:
         last = self._state.messaged.get(kind)
         if last and self._now() - datetime.fromisoformat(last) < TIME_BETWEEN_MESSAGES:
             return
-        self._state.messaged[kind] = format_time(self._now())
         try:
             self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}")
         except RuntimeError as error:
             print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
+        else:
+            self._state.messaged[kind] = format_time(self._now())
 
 
 def find_closed_kind(title: str) -> ClosedKind | None:
