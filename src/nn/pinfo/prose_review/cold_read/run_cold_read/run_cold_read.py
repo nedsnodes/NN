@@ -77,7 +77,7 @@ docs that aren't public, so never put them in Git.
 
 A read that saves a cold_read_snapshot, has a context pack and is run by a named agent in a Claude session also adds a line to the log of rounds,
 COLD_READ_ROUNDS_LOG, which counts the agent's reads in a row of a doc that find problems (cold_read_rounds.py). In the third
-one, next begins by naming the root-cause skill.
+one, steps_after_the_read begins by naming the root-cause skill.
 
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
