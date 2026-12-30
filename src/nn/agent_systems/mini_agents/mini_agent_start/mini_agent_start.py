@@ -76,6 +76,11 @@ MiniAgentEffort = Literal["low", "medium", "high", "xhigh", "max"]  # claude --e
 MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 CLAUDE_CACHE_TTL_VARIABLE = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 MINI_AGENT_TMUX_TIMEOUT_S = 30
+# Only for an agent that runs the command: a program can't judge a reply, and passes run_mini_agent_job's reasons on beside its own advice.
+UNPARSED_ANSWER_ADVICE = (
+    "Read result first: if it holds what you need, use it, and don't run the job again. "
+    "Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again"
+)
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
 # The whole pack of a setup without files.
@@ -349,12 +354,7 @@ def run_mini_agent_job(
             "output_state": "unparsed_answer",
             "state": "step_malfunctioned",
             "result": claude.result,
-            "reasons": [
-                (
-                    "the mini-agent's reply holds no JSON object with an output_state that isn't blank. Read result first: if it holds what you need, use it, "
-                    "and don't run the job again. Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again"
-                )
-            ],
+            "reasons": ["the mini-agent's reply holds no JSON object with an output_state that isn't blank"],
         }
     return {**record, "output_state": "answered", "state": "pass", "answer": answer, "result": claude.result}
 
@@ -446,6 +446,8 @@ def run_mini_agent_start_cli(
         result = {"output_state": "error", "state": "step_malfunctioned", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "state": "step_malfunctioned", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+    if result["output_state"] == "unparsed_answer":
+        result["reasons"] = [f"{reason}. {UNPARSED_ANSWER_ADVICE}" for reason in result["reasons"]]
     if not args.detach and not args.dry_run:
         _write_answer_file(args.answer_file.resolve(), result)
     if result["state"] != "pass":
