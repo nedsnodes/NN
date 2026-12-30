@@ -38,6 +38,7 @@ REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "
 CLOCK = 1_800_000_000.0
 CACHE_LASTS = 55 * 60
 STDERR = "START" + "." * 473 + "claude is out of paper"  # exactly 500 characters
+SAID = "claude is out of ink" + "." * 280  # exactly 300 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
@@ -135,6 +136,9 @@ class World:
             during()
         if self.slow and kind == "copy":
             raise subprocess.TimeoutExpired(command, options["timeout"])
+        if self.fails == kind == "copy":
+            said = {"type": "result", "is_error": True, "result": f"{SAID}CUT OFF"}
+            return subprocess.CompletedProcess(command, 1, json.dumps(said), "a mere note")
         if self.fails == kind:
             return subprocess.CompletedProcess(command, 1, "", f"CUT OFF{STDERR}")
         session = f"session-{next(self.sessions)}"
@@ -658,7 +662,7 @@ def failed_git(world: World) -> None:
     "cause, words",
     [
         (no_session, STDERR),
-        (failed_question, STDERR),
+        (failed_question, SAID),
         (slow_question, "no answer within 5s"),
         (no_answer, "no structured answer"),
         (compacted_session, STDERR),  # why the rebuild failed
@@ -676,7 +680,8 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     reasons = " ".join(output["reasons"])
     assert code == 2
     assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
-    assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
+    assert words in reasons
+    assert f"F{STDERR}" not in reasons and f"{SAID}C" not in reasons  # not a character more than 500 or 300
 
 
 @pytest.mark.parametrize("kind, code, state", [("answered", 0, "answered"), ("not-in-docs", 1, "not_in_docs"), ("docs-conflict", 1, "docs_conflict")])

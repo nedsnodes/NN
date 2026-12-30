@@ -1,4 +1,6 @@
-"""Section 17 of agent_systems__contract: messages that can wait, from the command that keeps them to the prompt or the run that delivers them."""
+"""Section 17 of agent_systems__contract: messages that can wait, from the command that keeps them to the prompt or the run that delivers them.
+
+Also the part of section 7 on a message that is kept because claude failed."""
 
 import io
 import json
@@ -7,6 +9,7 @@ import re
 import stat
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +30,34 @@ SESSIONS = {name: f"6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d{number}" for number, nam
 SSH_DESTINATION = "someone@ned-box"
 SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "due_agent_messages_send", "--to"]
 TABLE_HEAD = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
+
+
+LIMIT = "You've hit your 5-hour limit"
+FAILS = {"type": "result", "subtype": "success", "is_error": True, "result": LIMIT}
+FAILS_WITHOUT_RESULT = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [LIMIT]}
+ENDS_WELL = {"type": "result", "subtype": "success", "is_error": False, "result": "Done."}
+CALLS, SUCCEEDS, IS_REFUSED = "a call of SendMessage", "its good answer", "its refusal"  # each stands for a line that a fake claude prints
+
+
+def fake_claude(answers: dict):
+    """What send_named_agent_message gets in place of subprocess.run: for each NAME, what its headless claude prints after its first line, or raises."""
+
+    def run(command, **options):
+        to, message = re.search(r'to "([^"]+)" and message "([^"]+)"', command[command.index("-p") + 1]).groups()
+        if isinstance(answers[to], Exception):
+            raise answers[to]
+        call = {"type": "tool_use", "id": "toolu_1", "name": "SendMessage", "input": {"to": to, "message": message}}
+        result = {"type": "tool_result", "tool_use_id": "toolu_1"}
+        lines = {
+            CALLS: {"type": "assistant", "message": {"content": [call]}},
+            SUCCEEDS: {"type": "user", "message": {"content": [result | {"content": json.dumps({"success": True})}]}},
+            IS_REFUSED: {"type": "user", "message": {"content": [result | {"content": json.dumps({"success": False, "message": "No such agent."})}]}},
+        }
+        printed = [{"type": "system", "subtype": "init", "tools": ["Bash", "SendMessage"]}]
+        printed += [lines[each] if isinstance(each, str) else each for each in answers[to]]
+        return subprocess.CompletedProcess(command, int(printed[-1].get("is_error", False)), "\n".join(json.dumps(line) for line in printed), "")
+
+    return run
 
 
 def refuse(command, **options):
@@ -50,15 +81,34 @@ class Home:
         self.table_can_be_read = True
         self.send_failure: tuple | Exception | None = None
         self.while_sending = lambda: None
+        self.claude: list | None = None  # what claude prints when due_agent_messages_send runs the real send_named_agent_message; without it, a fake answers
+        self.now = KEPT_AT
+        self.never_keep: list[bool] = []  # whether each of those messages went with --never_keep
         self.attempts: list[tuple[str, str]] = []  # recipient and text of each message that due_agent_messages_send tried to send
 
     def write_config(self, *agents: str, **more: str) -> None:
         self.config.write_text(json.dumps({"agents": {name: {"github_account": "nn-claude"} for name in agents}} | more))
 
     def command(self, *arguments: str, at: datetime = KEPT_AT, platform: str = "linux") -> int:
+        return self.send(*arguments, "--can_wait", run=refuse, at=at, platform=platform)
+
+    def send(self, *arguments: str, run, at: datetime = KEPT_AT, platform: str = "linux") -> int:
         paths = WakePaths(config=self.config, requests=self.state / "wake-requests", sessions=self.folder / ".claude/sessions")
         places = {"folder": self.state / "messages", "state_folder": self.state, "wake_paths": paths}
-        return send_named_agent_message.main([*arguments, "--can_wait"], run=refuse, platform=platform, now=lambda: at, **places)
+        return send_named_agent_message.main(list(arguments), run=run, platform=platform, now=lambda: at, **places)
+
+    def send_for_real(self, arguments: list[str], text: str) -> tuple[int, str, str]:
+        """Exit code, stdout and stderr of the real command, whose claude is a fake."""
+        printed, errors, stdin = io.StringIO(), io.StringIO(), sys.stdin
+        sys.stdin = io.StringIO(text)
+        try:
+            with redirect_stdout(printed), redirect_stderr(errors):
+                code = self.send(*arguments, run=fake_claude({"trial": self.claude}), at=self.now)
+        except SystemExit as stopped:  # it refused an argument
+            code = stopped.code
+        finally:
+            sys.stdin = stdin
+        return code, printed.getvalue(), errors.getvalue()
 
     def keep(self, text: str, to: str = "trial", *, sender: str = "timer", at: datetime = KEPT_AT) -> Path:
         """Keeps a message, and returns the file in which it waits."""
@@ -110,19 +160,23 @@ class Home:
             answer = (0, "{}", "")
         elif Path(command[0]).name == "gh":
             answer = (1, "", "no network")
-        elif command[:-1] == SEND:
-            self.attempts.append((command[-1], options["input"]))
+        elif [part for part in command if part != "--never_keep"][:-1] == SEND:
+            self.attempts.append((command[command.index("--to") + 1], options["input"]))
+            self.never_keep.append("--never_keep" in command)
             self.while_sending()
             if isinstance(self.send_failure, Exception):
                 raise self.send_failure
-            answer = self.send_failure or (0, "{}", "")
+            if self.claude:
+                answer = self.send_for_real(command[3:], options["input"])
+            else:
+                answer = self.send_failure or (0, "{}", "")
         else:
             refuse(command)
         return subprocess.CompletedProcess(command, *answer)
 
     def check(self, now: datetime, **options) -> tuple[dict, list[tuple[str, str]]]:
         """One run of due_agent_messages_send: its result, and the messages that it tried to send."""
-        self.attempts = []
+        self.attempts, self.never_keep, self.now = [], [], now
         paths = DueAgentMessagesSendPaths(config=self.config, state_folder=self.folder / "due_agent_messages_send", agents_state_folder=self.state)
         return run_due_agent_messages_send(paths, now, run=self.run, **options), self.attempts
 
@@ -177,6 +231,55 @@ def test_a_message_that_is_not_kept_leaves_nothing_behind(home, capsys, to, opti
     assert (code, output["output_state"]) == expected and (output["message_file"], output["kept"]) == (None, [])
     assert "trail" not in to or any("trail" in reason for reason in output["reasons"])
     assert home.files() == before and home.prompt() == ""
+
+
+# --- when claude fails before it has sent the message
+
+
+@pytest.mark.parametrize("failure", [FAILS, FAILS_WITHOUT_RESULT], ids=["with a result", "with only errors"])
+def test_a_message_is_kept_when_claude_fails_before_it_has_sent_it(home, capsys, failure):
+    claude = fake_claude({"trial": [failure], "other": [CALLS, SUCCEEDS, ENDS_WELL], "trial_manager": [CALLS, IS_REFUSED, ENDS_WELL]})
+    code = home.send("--from", "sender_one", "--to", "trial,other", "A text", run=claude)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["output_state"], output["kept"], output["sent"]) == (0, "kept", ["trial"], ["other"])
+    assert (output["claude_failed"], output["refused"], output["unknown"]) == (["trial"], {}, {})
+    assert any("trial" in reason for reason in output["reasons"]) and LIMIT in " ".join(output["reasons"])
+    text = home.prompt()
+    assert text.count("A text") == 1 and "sender_one" in text and home.prompt() == "" and home.prompt("other") == ""
+
+    code = home.send("--from", "sender_one", "--to", "trial,trial_manager", "A second text", run=claude)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["output_state"], output["kept"], list(output["refused"])) == (1, "not_sent", ["trial"], ["trial_manager"])
+    assert "A second text" in home.prompt()
+
+
+NOT_KEPT = {  # NAME, what claude prints or raises, options, platform, the field that names NAME, and the exit code
+    "sent before claude failed": ("trial", [CALLS, SUCCEEDS, FAILS], [], "linux", "sent", 0),
+    "a call without an answer": ("trial", [CALLS, FAILS], [], "linux", "unknown", 2),
+    "no end in time": ("trial", subprocess.TimeoutExpired("claude", 90), [], "linux", "unknown", 2),
+    "no line of type result": ("trial", [], [], "linux", "unknown", 2),
+    "no error and no call": ("trial", [ENDS_WELL], [], "linux", "unknown", 2),
+    "--never_keep": ("trial", [FAILS], ["--never_keep"], "linux", "refused", 1),
+    "nn-leader": ("nn-leader", [FAILS], [], "linux", "refused", 1),
+    "not in the config": ("trail", [FAILS], [], "linux", "refused", 1),
+    "on the Mac": ("trial", [FAILS], [], "darwin", "refused", 1),
+    "a config that isn't JSON": ("trial", [FAILS], [], "linux", "refused", 1),
+}
+
+
+@pytest.mark.parametrize("case", NOT_KEPT)
+def test_a_message_is_not_kept_when_it_may_have_gone_or_cannot_be_kept(home, capsys, case):
+    name, answer, options, platform, field, expected_code = NOT_KEPT[case]
+    config = home.config.read_text()
+    if case == "a config that isn't JSON":
+        home.config.write_text("{")
+    code = home.send("--from", "timer", "--to", name, *options, "A text", run=fake_claude({name: answer}), platform=platform)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["kept"]) == (expected_code, [])
+    assert {each: list(output[each]) for each in ("sent", "refused", "unknown")} == {"sent": [], "refused": [], "unknown": []} | {field: [name]}
+    assert output["claude_failed"] == ([name] if field == "refused" else []) and (field != "refused" or LIMIT in output["refused"][name])
+    home.config.write_text(config)
+    assert not [path for path in (home.state / "waiting_messages").rglob("*") if path.is_file()] and home.prompt() == ""
 
 
 # --- delivery at a prompt
@@ -374,7 +477,7 @@ from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_sen
 def run(command, **options):
     if "read" in command and command[command.index("--pending_suggestions") + 1] == "mark":
         return subprocess.CompletedProcess(command, 0, json.dumps({"text": sys.argv[1]}), "")
-    print(json.dumps([command[-1], options["input"]]), file=sys.stderr)
+    print(json.dumps([command[command.index("--to") + 1], options["input"]]), file=sys.stderr)
     return subprocess.CompletedProcess(command, 0, "{}", "")
 sys.exit(main([], run=run))
 """
@@ -484,3 +587,35 @@ def test_a_dry_run_after_a_day_only_says_what_it_would_send(home):
     assert attempts == [] and home.files() == before
     assert (result["output_state"], result["changed"], result["waiting_sent"]) == ("would_tell", True, [])
     assert any(re.search(r"\btrial\b", action) for action in result["planned_actions"])
+
+
+# --- after claude failed: the message is due at once
+
+
+@pytest.mark.parametrize("fails_again", [False, True], ids=["claude works again", "claude fails again"])
+def test_a_message_kept_because_claude_failed_is_sent_at_the_next_run_with_all_that_wait(home, fails_again):
+    now = KEPT_AT + 60 * MINUTE
+    home.keep("The old text", sender="sender_one")
+    assert home.send("--from", "sender_two", "--to", "trial", "The young text", run=fake_claude({"trial": [FAILS]}), at=now - MINUTE) == 0
+    if fails_again:
+        home.claude = [FAILS]
+        result, attempts = home.check(now)
+        assert (result["output_state"], result["exit_code"], result["waiting_sent"], len(attempts)) == ("nothing_to_do", 0, [], 1)
+        assert any("trial" in warning for warning in result["warnings"])
+        home.claude = [CALLS, SUCCEEDS, ENDS_WELL]
+        assert home.check(now + 59 * MINUTE)[1] == []
+        now += 61 * MINUTE
+    home.claude = [CALLS, SUCCEEDS, ENDS_WELL]
+    result, [(recipient, text)] = home.check(now)
+    assert (recipient, home.never_keep, result["waiting_sent"], result["exit_code"]) == ("trial", [True], ["trial"], 0)
+    assert in_order(text, "sender_one", "The old text", "sender_two", "The young text")
+    assert re.search(r"10:05[^\n]*PST", text) and re.search(r"11:04[^\n]*PST", text)
+    assert home.check(now + 2 * A_DAY)[1] == [] and home.prompt() == ""
+
+
+def test_a_message_about_a_row_that_is_kept_because_claude_failed_counts_as_told(home):
+    home.rows = {"a-row": "2027-01-03"}
+    home.claude = [FAILS]
+    result, [(recipient, text)] = home.check(KEPT_AT)
+    assert (recipient, home.never_keep, result["told"], result["exit_code"]) == ("trial", [False], ["a-row"], 0)
+    assert home.rows == {"a-row": "none"} and home.prompt().count(text.strip()) == 1 and home.prompt() == ""

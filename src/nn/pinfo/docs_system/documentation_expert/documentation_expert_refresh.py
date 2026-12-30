@@ -40,7 +40,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
+from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import context_tokens_or_none
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
@@ -134,7 +135,7 @@ def rebuild_expert(paths: DocumentationExpertPaths, config: SystemExpertConfig, 
         "corpus_commit": target,
         "model": model,
         "fingerprint": fingerprint_expert(config, model),
-        "context_tokens": measure_transcript_context_tokens(transcript) if transcript.is_file() else None,
+        "context_tokens": context_tokens_or_none(transcript),
         "corpus_files": len(files),
         "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -209,7 +210,7 @@ def diff_refresh_expert(
     return {
         **new_state,
         "warm_session_id": fork_output["fork_session_id"],
-        "context_tokens": measure_transcript_context_tokens(transcript) if transcript.is_file() else state.get("context_tokens"),
+        "context_tokens": context_tokens_or_none(transcript) or state.get("context_tokens"),
         "corpus_files": len(snapshot),
         "cost_usd": price_new_model_calls(transcript, source),
     }

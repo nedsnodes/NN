@@ -62,7 +62,8 @@ USER_TALK_HEADER = (
 )
 WHOLE_DIALOG_HEADER = (
     "The dialog of session {session}, written by a program from {transcript}.\n"
-    "Left out: tool calls and results, thinking, task notifications, and what {subagent_calls} subagent and workflow calls were asked and reported. "
+    "Left out: tool calls and results, thinking, task notifications, messages from programs that could wait for a prompt, "
+    "and what {subagent_calls} subagent and workflow calls were asked and reported. "
     "AGENT TO shows a message the agent tried to send; the transcript says whether it was refused. "
 )
 
