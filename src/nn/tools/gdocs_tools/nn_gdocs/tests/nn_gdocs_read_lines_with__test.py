@@ -83,13 +83,16 @@ def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, read, l
         "Old[-SUGGESTED_DEL: beta][+SUGGESTED_INS: new].",
         "The last beta.",
     ]
-    assert lines("beta") == lines("bEtA") == expected
-    assert set(expected) <= set(run_command("read", google.doc_id).out["text"].split("\n"))
-    assert lines("beta", options=("--link_addresses",)) == [expected[0].replace("[[some_page]]", f"[some_page]({PAGE_URL})"), *expected[1:]]
-    applied = ("--pending_suggestions", "apply")
-    assert lines("old NEW.", options=applied) == ["Old new."]
-    assert lines("beta", options=applied) == [expected[0], expected[1], expected[3]]
-    assert read("old beta", options=applied)[:2] == (1, "")
+    applied, mark, exclude = (("--pending_suggestions", how) for how in ("apply", "mark", "exclude"))
+    assert lines("beta", options=mark) == lines("bEtA", options=mark) == expected
+    assert set(expected) <= set(run_command("read", google.doc_id, *mark).out["text"].split("\n"))
+    assert lines("beta", options=("--link_addresses", *mark)) == [expected[0].replace("[[some_page]]", f"[some_page]({PAGE_URL})"), *expected[1:]]
+    for options in ((), applied):
+        assert lines("old NEW.", options=options) == ["Old new."]
+        assert lines("beta", options=options) == [expected[0], expected[1], expected[3]]
+        assert read("old beta", options=options)[:2] == (1, "")
+    assert read("old new.", options=mark)[:2] == (1, "")
+    assert lines("old beta.", options=exclude) == ["Old beta."] and read("new", options=exclude)[:2] == (1, "")
 
 
 @pytest.mark.parametrize(
