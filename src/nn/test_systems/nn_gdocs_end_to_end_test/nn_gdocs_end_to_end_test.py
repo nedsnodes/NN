@@ -57,6 +57,10 @@ class EndToEndTestError(Exception):
     """git, GitHub or uv failed, or the pull request can't be tried, so there is no result."""
 
 
+def lock_file(home: Path) -> Path:
+    return home / ".local/state/nn-tests" / f"{CHECK_NAME}.lock"
+
+
 def read_head(number: int, run: Runner) -> str:
     fields = "headRefOid,isCrossRepository,state"
     asked = run_command(["gh", "pr", "view", str(number), "--repo", GITHUB_REPO, "--json", fields], run, timeout=60, error=EndToEndTestError)
@@ -139,7 +143,7 @@ def run_end_to_end_test(number: int, home: Path, run: Runner, edits: Callable[..
     repo = Path.cwd()
     run_command(["git", "-C", str(repo), "fetch", "--quiet", "origin", "main", head], run, timeout=120, error=EndToEndTestError)
     log = home / ".local/state/NN_logs/test_systems" / f"{CHECK_NAME}.jsonl"
-    with hold_lock(home / ".local/state/nn-tests" / f"{CHECK_NAME}.lock", LOCK_WAIT_S) as is_mine:
+    with hold_lock(lock_file(home), LOCK_WAIT_S) as is_mine:
         if not is_mine:
             raise EndToEndTestError(f"another run has held the scratch docs for {LOCK_WAIT_S // 60} minutes; run this again")
         with tempfile.TemporaryDirectory(prefix="nn-gdocs-end-to-end-test-") as folder:

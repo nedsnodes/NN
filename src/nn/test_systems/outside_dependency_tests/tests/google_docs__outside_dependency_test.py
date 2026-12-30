@@ -1,7 +1,6 @@
-"""outside_dependency_test: nn-gdocs still logs in, reads, writes and posts entries, and its MCP server still answers.
+"""outside_dependency_test: nn-gdocs still logs in and changes real docs as it should, and its MCP server still answers.
 
-Writes only to the one outside_dependency_test doc named by outside_dependency_test_doc_id in the test config; its body below the rule is
-replaced on every run, so it doesn't grow.
+It writes only to the scratch docs of nn_gdocs_end_to_end_test, and takes turns with that command.
 """
 
 from __future__ import annotations
@@ -10,24 +9,32 @@ import subprocess
 import time
 from pathlib import Path
 
+from nn.common.file_lock__common import hold_lock
+from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import LANES, LOCK_WAIT_S, lock_file
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import run_random_edits
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
-    read_outside_dependency_test_doc_settings,
+    OutsideDependencyFailed,
+    OutsideDependencyStepMalfunctioned,
     validate_mcp_whoami,
     validate_nn_gdocs_accounts,
-    validate_nn_gdocs_doc_round_trip,
 )
 
 NN_GDOCS_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin"
-TEST_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents__test.json"
 
 
 def test_nn_gdocs_logins() -> None:
     validate_nn_gdocs_accounts(NN_GDOCS_BIN / "nn-gdocs", subprocess.run)
 
 
-def test_nn_gdocs_doc_round_trip() -> None:
-    doc_id, account = read_outside_dependency_test_doc_settings(TEST_CONFIG)
-    validate_nn_gdocs_doc_round_trip(NN_GDOCS_BIN / "nn-gdocs", account, doc_id, time.strftime("%Y-%m-%dT%H:%M:%S%z"), subprocess.run)
+def test_nn_gdocs_random_edits() -> None:
+    with hold_lock(lock_file(Path.home()), LOCK_WAIT_S) as is_mine:
+        if not is_mine:
+            raise OutsideDependencyStepMalfunctioned("another run has held the scratch docs all the time")
+        report = run_random_edits([str(NN_GDOCS_BIN / "nn-gdocs")], LANES, time.strftime("%Y-%m-%d"), range(9), limit_s=120)
+    if report.unavailable:
+        raise OutsideDependencyStepMalfunctioned(report.unavailable)
+    if report.failures:
+        raise OutsideDependencyFailed(f"seed {report.seed}: {report.failures}")
 
 
 def test_nn_gdocs_mcp_server_whoami() -> None:
