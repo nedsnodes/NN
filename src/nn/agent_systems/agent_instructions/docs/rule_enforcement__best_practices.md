@@ -4,7 +4,7 @@ Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
 To use or change agent\_instructions, read: [NN\_\_AA](../../../../../NN__AA.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md)
 
-To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · changed\_files\_check\_\_HLD (Drive only)
+To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md)
 
 ---
 
@@ -38,11 +38,11 @@ Fix. If only one result is right, code makes it: it moves the file to its right 
 
 Undo the same mistake in the same place only once. If it is back, the agent wants it so, or didn't understand the message. If the check undid it again, the two would fight. So then it only tells the agent the rule, and how to give a reason for an exception (next point). If the agent does neither, the commit check or the reviewer still stops it before main, if it is a file in the repo.
 
-**Exceptions.** Every rule meets a case that it doesn't fit. Give the agent a command that brings its version back and takes a reason, in one sentence. The check saves the reason, and from then on that rule leaves that thing alone. Other rules still hold for it. This is like a `block_until_agent_complies`, but it comes after the undo: code states the rule and asks for the reason, and nobody judges the reason: having to write it makes the agent think about the rule, and that is what helps. Keep the reasons where the rule's owner reads them. If several agents give the same one, the rule is probably wrong.
+**Exceptions.** Every rule meets a case that it doesn't fit. Give the agent a command that takes a reason, in one sentence, and brings its version back if the check has undone it. The check saves the reason with the rules that it answers and the one place that it is for, such as a file or a sentence. From then on those rules leave that place alone. All other rules still hold there. This is like a `block_until_agent_complies`, but it comes after the undo: code states the rule and asks for the reason, and nobody judges the reason: having to write it makes the agent think about the rule, and that is what helps. Keep the reasons where the rule's owner reads them. If several agents give the same one, the rule is probably wrong.
 
 **Tell.** Every undo sends the agent a message: what was done, by which rule, what to do now, and how to reverse it. How to write one: [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 4. Without a message the agent makes the same mistake again, or looks for its file in vain.
 
-When the check itself fails or takes too long, let the agent's work go on, and say so in one line, so that nobody takes silence for a pass. If the check does the same work again at the next call and nothing was lost, as when the machine was busy for a moment, only log it: the agent can do nothing about it.
+When the check itself fails or takes too long, let the agent's work go on, and say so in one line, so that nobody takes silence for a pass. Only log it if nothing was lost and a later check is sure to do the same work before it matters, such as the one at the commit: then the agent need do nothing about it.
 
 ## 3. Who detects it: code or a mini\_agent
 
@@ -75,4 +75,4 @@ changed\_files\_check is live for Claude agents. Its first rule set, path\_rules
 - Undo and fix: if one path alone is right, it moves the file there: live-trial.py becomes live\_trial.py. It never overwrites a file. If Git tracks the file, or a command that may be using it still runs, the check moves nothing and only tells the agent.
 - **Tell:** the agent gets the old path, the new path, the rule and the command that moves the file back.
 
-If a file is surely in the wrong place but code can't tell the right one, the check sets it aside in temp/wrong\_place/. keep\_file PATH --reason TEXT --rule RULE keeps a file against one rule: PATH is where the agent made it, and the command brings it back there if the check moved it. Without --rule, the reason counts for every rule about its path that the file breaks. Other subsystems can add their own rules to the same hook, so don't build a hook of your own for a rule about new or changed files in the repo: add a rule set there. changed\_files\_check\_\_HLD (Drive only) says how, and which parts are live.
+If a file is surely in the wrong place but code can't tell the right one, the check sets it aside in temp/wrong\_place/. keep\_file PATH --reason TEXT --rule RULE keeps a file against one rule: PATH is where the agent made it, and the command brings it back there if the check moved it. Without --rule, the reason counts for every rule about its path that the file breaks, or, if it breaks none, for every reminder about it, such as the one on its length. So give --rule if your reason doesn't fit them all. Other subsystems can add their own rules to the same hook, so don't build a hook of your own for a rule about new or changed files in the repo: add a rule set there. [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md) says how, and which parts are live.

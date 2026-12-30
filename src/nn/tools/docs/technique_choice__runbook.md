@@ -2,7 +2,7 @@ Owner: meta_tools_manager
 
 Parent: [tools\_\_AA](../tools__AA.md)
 
-Read to use: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [agent\_context\_loading\_\_best\_practices](../../agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md) · [efficiency\_\_AA](../../operations/efficiency/efficiency__AA.md)
+Read to use: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [meta\_tools\_\_AA](../meta_tools/meta_tools__AA.md) · [mini\_agent\_kind\_change\_\_runbook](../../agent_systems/mini_agents/docs/mini_agent_kind_change__runbook.md)
 
 Read to change: [meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md)
 
@@ -14,29 +14,122 @@ When to read this: you have a job, a rule or a fact to write down for NN, and yo
 
 Who does it: any agent. meta\_tools\_manager keeps this page current.
 
-Done when: one of the first three steps has ended the search, or you have named one form, checked that it pays, and opened the page that says how to write it, or you have found that nothing pays.
+Done when: the tree has ended at "stop", and you have done what the lines that you took say. If that was to write something, section 7 names the page that says how.
 
-## Steps
+## The decision tree
 
-The first three steps can end the search. If they don't, list the job's steps, which is the fourth, and take the first of the next three that fits: each one names a form. Then do the last two, whichever form you chose.
+Start at 1. In each step, take the first line that fits. The sections below have the details of each step.
 
-1. Look for one that exists. Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) and the repo (git grep), and ask documentation-expert. If something does the job, use it and stop. If something does nearly the same job, agree with its owner to extend it (a tool gets an option, a doc gets a section), and stop. Two similar things drift apart, and every fix is then needed twice.
-2. Is it a rule or a fact, and not a job? If following the rule takes several steps, or the rule only says how one job's result must look, it is part of a job: go to the next step. A fact or definition goes in the one doc that owns its subject, and you stop there; if you can't tell which doc, ask pinfo\_manager. For a rule, ask whether code can tell that it was broken. If code can, let code enforce it, by refusing the action or by undoing it afterwards: [agent\_context\_loading\_\_best\_practices](../../agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md), section 3, says which way. If code can't, write the rule as an instruction: [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md), section 2, says where. If code can catch only some breaches, do both. Then do the last two steps.
-3. It is a job. Will it come up again? If not, write nothing lasting. Do it now with the tools you have, and put the mechanical part in one throwaway script, because every separate tool call you make reads your whole context again.
-4. List the job's steps and mark each one mechanical or judgment. A step is mechanical if you could write down a rule that gives the right answer every time: counting, parsing, committing, moving files, retrying. Any other step is judgment, such as deciding whether a comment was really answered.
-5. Every step is mechanical: write a plain tool or a `meta_tool`, with no model in it. It is a `meta_tool` if an agent would otherwise do the job in several calls of its own. It is a plain tool if the agent would need only one call, or if no agent does the job at all, such as a cleanup run by a timer. The rules for writing both are in [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md).
-6. There are steps of both kinds, and the calling agent needs only the result, not what happens between the steps: write a `smart_meta_tool`, in which code does the mechanical steps and joins them up ([tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md)). If you are turning an existing prompt or skill into code plus focused prompts, the result is a `CPC` (`__CPC`) instead, built the same way. For each judgment step, ask what the model needs to see:
-   1. Code can collect all of it beforehand: use a `CPC` step, which is one focused prompt between two pieces of code.
-   2. The model has to search or read around to find it: use a `mini_agent` step with read-only tools. If a change is needed, the model writes the new text and code puts it in place.
-   3. Only the calling agent or the user knows it: don't guess inside the tool. End the run there and return the question. The caller runs the tool again with the answer as an argument, so make a second run safe. If a timer runs the tool, send the question to the agent that owns the tool, who runs it again.
-7. Every step is judgment, or the agent doing the job has to follow it from step to step: write instructions. Put any mechanical steps in a command that the instructions name. Take the first of these that fits:
-   1. The job can be done from a short brief, without knowing what the agent that needs it has been doing: a prompt for a `mini_agent`. [mini\_agent\_kind\_change\_\_runbook](../../agent_systems/mini_agents/docs/mini_agent_kind_change__runbook.md) has the steps for adding a kind.
-   2. Some doc or tool message that the agent sees anyway can point to the steps at the right moment: a runbook ([runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md)). Agents load it only when they need it.
-   3. Nothing would point to it, so the agent has to notice the moment itself: a skill. Named agents have its description in front of them on every turn, which is how they notice, and which costs tokens on every turn. [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md), section 2, compares a skill with the other kinds of instruction.
-8. If you chose a tool of any kind, does it branch or loop? This changes how you build it, not which kind it is. If the steps run in one order, write them as ordinary code; skipping a step, trying one again or stopping at a failure doesn't change that. If a result chooses between different next steps, or sends the run back to an earlier one, lay the job out as a `state_machine`: small steps that each do one job and report one state, with the paths between them listed apart from the steps. Then a step can be replaced or moved without rewriting the others. Give every loop a limit, and report reaching it as a result of its own, never as success. Use the states that [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) defines wherever one fits. NN has no shared program that runs a `__state_machine` JSON file yet, so for now list the paths in one table in the tool's own Python.
-9. Check that it pays before you build it. Whatever you write must save more, in work or in harm avoided, than it costs to write, read and maintain. For a check or a refusal in code, use the test in [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md), section 6. For a `meta_tool` of either kind, see [meta\_tools\_\_AA](../meta_tools/meta_tools__AA.md), section 3. If a tool doesn't pay, do the job by hand. If enforcing a rule in code doesn't pay, write the rule as an instruction. If even the instruction doesn't pay, leave the rule out.
+\`\`\`
 
-Code comes before a prompt in these steps because it is cheaper, can be tested, and gives the same answer every time. If you can't decide, ask meta\_tools\_manager.
+1\. Does something do this already?
+
+yes -\> use it; stop
+
+nearly, and its owner agrees to an extension that pays -\> extend it; stop
+
+no, or it can't be extended -\> 2
+
+2\. What do you want to write down?
+
+a rule for more than one job: what agents must do or must not do -\> 3
+
+a fact or a definition -\> put it in the one doc that owns its subject; stop
+
+a job -\> 4
+
+3\. A rule. Which is the first of these that is possible?
+
+code follows it for the agents, or stops or undoes the mistake -\> 7
+
+code sends the agent a message at the moment when the rule matters -\> 7
+
+the command's --help says it -\> 7
+
+a page says it -\> 7
+
+4\. A job. Will it come up again?
+
+no -\> do it now, without writing a tool or instructions for it; stop
+
+yes -\> list its steps, mark each one mechanical or judgment -\> 5
+
+5\. Does the agent that needs the job done need only its result?
+
+yes, and every step is mechanical -\> a plain tool or a meta\_tool -\> 7
+
+yes, and there are steps of both kinds -\> a smart\_meta\_tool or a CPC -\> 7
+
+yes, and every step is judgment -\> a prompt for a mini\_agent -\> 7
+
+no, it has to do or follow the steps itself -\> instructions -\> 6
+
+6\. Instructions. Does something that the agent reads at that moment anyway point to them, or can you make it do so?
+
+yes -\> a runbook -\> 7
+
+no, the agent has to notice the moment by itself -\> a skill -\> 7
+
+7\. Does it save more than it costs?
+
+yes -\> write it; stop
+
+no, and it is a rule -\> take the next way in 3, or leave the rule out if none is left; stop
+
+no, and it is a job -\> write nothing; do the job by hand, or not at all; stop
+
+\`\`\`
+
+If you can't decide, ask meta\_tools\_manager.
+
+## 1. Look for one that exists
+
+Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) and the repo (git grep), and ask the docs (the ask-docs skill). A near match is worth extending, for example with an option or a new section, because two similar things drift apart. Unless the extension is small, both to make and to maintain, ask first whether it pays, as in step 7.
+
+## 2. Rule, fact or job
+
+- A rule that is only about one job is part of that job. A rule that takes several steps to follow is a job itself.
+- If no doc owns the subject of a fact, or you can't tell which one does, ask pinfo\_manager.
+
+## 3. A rule
+
+[pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), under Get Agents to Follow a Rule, explains the four ways and says which page a rule goes on. If code can catch only some of the mistakes, ask step 7 about the code, and write the rule on a page whatever the answer.
+
+## 4. The steps of a job
+
+A step is mechanical if you could write down a rule that gives the right answer every time: counting, parsing, committing, moving files, trying again. Any other step is judgment, such as deciding whether a comment was really answered. Split a step that is partly both.
+
+## 5. A tool, a prompt or instructions
+
+If the agent needs only the result, choose between the tools by what they replace. [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) defines them.
+
+- A plain tool replaces a single call, or does a job that no agent does, such as a cleanup run by a timer.
+- A `meta_tool` replaces several tool calls that an agent would otherwise make. If at least one of its steps asks a model for a judgment, it is a `smart_meta_tool`.
+- A `CPC` replaces a prompt or skill that agents follow, also one that tells them to make several tool calls.
+
+It is a sign that a judgment fits in a tool if it needs detailed rules of its own but hardly anything about the rest of `NN`. The tool then holds those rules, and the agents that call it needn't read them. Where the judgment's information comes from decides how the tool gets it:
+
+- Code can collect all of it: one focused prompt between two pieces of code.
+- The model has to search for it: a `mini_agent` with read-only tools.
+- Only the calling agent or the `user` knows it: the tool returns the question before it changes anything, and is run again with the answer.
+
+If the agent has to follow the steps itself, still put the mechanical ones in commands that the instructions name.
+
+## 6. A runbook or a skill
+
+- Runbook: agents read it when a page, a tool's message or another skill points to it at the right moment.
+- Skill: named agents have its description in front of them on every turn. That is how they notice the moment, and it costs tokens on every turn.
+
+A tool that agents start has to be found too. Name its command in what they read at the moment when they need it, such as a step of a skill or the output of the tool that they run before it. Agents seldom think of a tool from a list. If they read nothing at that moment, write a short skill that names the command.
+
+## 7. Does it pay, and how to write it
+
+It pays if its `NN_value` over 1000 days, with the harm that it avoids, is clearly more than it costs to write ([NN\_\_AA](../../../../NN__AA.md), "Do the most valuable work first").
+
+- Tool of any kind, or a check, a message or a --help in code: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md). Its section 6 has the test for a check, and [meta\_tools\_\_AA](../meta_tools/meta_tools__AA.md), section 3, says which meta-tools don't pay. If results in the tool choose between different next steps, or send it back to an earlier one, write it as a `state_machine` ([meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md), section 5). Trying a failed step again, or ending the run at a failure, doesn't count as a choice: ordinary code is enough for that.
+- Prompt for a `mini_agent`: [mini\_agent\_kind\_change\_\_runbook](../../agent_systems/mini_agents/docs/mini_agent_kind_change__runbook.md).
+- Runbook: [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md).
+- Skill, or a rule on a page: [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md).
 
 ## Gotchas
 

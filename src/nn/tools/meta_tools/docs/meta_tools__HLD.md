@@ -16,7 +16,7 @@ Scope: what a meta-tool is, when it pays, what the one generic runner must do, w
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. A `meta_tool` doesn't need an AI step: its steps can all be plain code and other tools. A `smart_meta_tool` is a `meta_tool` in which at least one step asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means both. The definitions of `meta_tool` and `smart_meta_tool` are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), and that of `meta_tool_node` is in [tools\_\_glossary](../../docs/tools__glossary.md). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. A `meta_tool` doesn't need an AI step: its steps can all be plain code and other tools. A `smart_meta_tool` is a `meta_tool` in which at least one step asks a model for a judgment: a `CPC_node` or a mini-agent. In this doc, "meta-tool" means both. The definitions of `meta_tool` and `smart_meta_tool` are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), and that of `meta_tool_node` is in [tools\_\_glossary](../../docs/tools__glossary.md). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
 
 The design: one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -28,7 +28,7 @@ The design: one generic meta-tool framework, plus project-specific meta-tools.
 
 [tools\_\_list](../../tools__list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design.
 
-Why a meta-tool saves money: every agent turn re-reads the agent's whole context. An NN Opus tool turn re-reads about 189K tokens and costs $0.09. Removing it saves that much, or $0.07 if the agent has to write the same commands or text anyway, in its call to the meta-tool (ned-box, 2026-12-26; measure the Mac too when its share of the work grows). On top of either figure, what the turn leaves in the context costs about $0.02, because later turns re-read it. A meta-tool removes the calling agent's turns between steps. A `CPC` step on a small model with a small context costs about $0.0005; handing a whole job to a mini-agent costs far more (§2.1).
+Why a meta-tool saves money: every agent turn re-reads the agent's whole context. An NN Opus tool turn re-reads about 189K tokens and costs $0.09. Removing it saves that much, or $0.07 if the agent has to write the same commands or text anyway, in its call to the meta-tool (ned-box, 2026-12-26; measure the Mac too when its share of the work grows). On top of either figure, what the turn leaves in the context costs about $0.02, because later turns re-read it. A meta-tool removes the calling agent's turns between steps. A `CPC_node` on a small model with a small context costs about $0.0005; handing a whole job to a mini-agent costs far more (§2.1).
 
 Why it also makes fewer mistakes: an agent that works with plain tools alternates between tool calls and thinking, and each result and its own thinking are added to its context. So each step makes all the later steps cost more and go wrong more often. With a meta-tool, the steps in between stay out of its context.
 
@@ -36,7 +36,7 @@ How a `smart_meta_tool` works inside: code and tools do the mechanical parts, an
 
 What makes meta-tools last: in Claude Code's Code Mode, an agent writes new code for each task. A meta-tool is saved, so it can be designed, linted, reviewed, tested, tuned and shared, like a good Unix tool. It can combine the best external tools, `NN`'s own tools, AI models and state machines, with strong type checking and small parts that fit together. A compiler that builds meta-tools from such parts, ahead of time or just when needed, is an idea for later; `NN` has none yet.
 
-`CPC` and `CPC` steps. A `CPC` is a prompt or skill turned into code plus focused prompts, and it is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC` step: deterministic code around one focused prompt, so natural-language rules scale like code. Code does the mechanical work: git, file I/O, counting, branching, grep and glob matches, schema checks, and calls to other tools. The model does only the judgment and returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, `CPC` steps are written in Python, tested, documented and available to every agent.
+`CPC` and `CPC_node`. A `CPC` is a prompt or skill turned into code plus focused prompts, and it is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC_node`: deterministic code around one focused prompt, so natural-language rules scale like code. Code does the mechanical work: git, file I/O, counting, branching, grep and glob matches, schema checks, and calls to other tools. The model does only the judgment and returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, CPC\_nodes are written in Python, tested, documented and available to every agent.
 
 ## 2. When a Meta-Tool Pays
 
@@ -60,7 +60,7 @@ Build the runner only when a meta-tool worth building can't be written as a shor
 
 A plain pipe isn't enough, because most chains need a small state machine. The full runner needs:
 
-1. Typed steps: shell command, tool call, mini-agent. Plain code runs as a shell command. A `CPC` step becomes a mini-agent step with command steps around it. Every step has a time limit.
+1. Typed steps: shell command, tool call, mini-agent. Plain code runs as a shell command. A `CPC_node` becomes a mini-agent step with command steps around it. Every step has a time limit.
 2. Named values that later steps can read.
 3. Guards that branch on a step's status or output. After an error the next step is usually a different one, so a chain must stop or branch there.
 4. A for-each loop and a bounded until loop. An until loop that reaches its limit returns a problem.

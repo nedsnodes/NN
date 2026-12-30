@@ -29,7 +29,7 @@ For whoever changes, reviews or tests our own tools, such as gdocs\_tools\_coder
 | [meta\_tool\_adoption\_\_HLD](../meta_tools/docs/meta_tool_adoption__HLD.md) | How an agent finds and picks a meta-tool when it needs one |
 | [doc\_change\_watcher\_\_HLD](../gdocs_tools/docs/doc_change_watcher__HLD.md) | How our checks run on a Google Doc soon after it changes |
 | program\_run\_log\_\_HLD (Drive only) | How every run of an `NN` program is logged and summed up, how the log of unusual events works, and what the logs can't see |
-| changed\_files\_check\_\_HLD (Drive only) | How plain code checks the files that an agent has just made or changed |
+| [changed\_files\_check\_\_HLD](../changed_files_check/docs/changed_files_check__HLD.md) | How plain code checks the files that an agent has just made or changed |
 | changed\_files\_database\_\_HLD (Drive only) | A proposal: a database of files, and a daemon, for changed\_files\_check |
 
 ## Which Page a Subject Belongs In
