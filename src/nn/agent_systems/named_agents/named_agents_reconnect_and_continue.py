@@ -574,7 +574,9 @@ class ReconnectAndContinueRun:
         text = build_question_alert(socket.gethostname(), self.at_question)
         if recipient == NN_LEADER:
             return [*build_send_named_agent_message_command(TOOL_NAME, NN_LEADER, can_wait=True), text]
-        about = AGENT_SYSTEMS_MANAGER if self.would_stop_at_question(AGENT_SYSTEMS_MANAGER) else ""
+        # At the question it stays until the user answers, also if the machine is signed in to its own account again meanwhile.
+        is_manager_stopped = AGENT_SYSTEMS_MANAGER in self.at_question or self.would_stop_at_question(AGENT_SYSTEMS_MANAGER)
+        about = AGENT_SYSTEMS_MANAGER if is_manager_stopped else ""
         return build_alert_command(TOOL_NAME, text, self.paths.config, about=about)
 
     def would_stop_at_question(self, name: str) -> bool:
