@@ -12,7 +12,7 @@ the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sh
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review_replay
 instead tests main's code with the gate's own sign-in.
-  --prompts FOLDER    holds all five pull_request_mini_agent_review*__prompt.md files.
+  --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files.
   --review_rules_commit REF    the commit whose rules the second pass gets, instead of origin/main. Its setup file also sets the model,
                       effort, tools and time limit of both passes.
   --find_only         only the first pass.
@@ -53,7 +53,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
-    PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,
@@ -180,19 +179,19 @@ def replay_review(
             prompts=prompts,
         )
         setup = replace(job.setup, effort=effort or job.setup.effort)
-        result |= {"model": setup.model, "effort": setup.effort, "claude_version": read_claude_version(run_claude)}
+        result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(run_claude)}
 
         def run_pass(pack: MiniAgentContextPack, brief: str) -> dict:
             return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=run_claude)
 
         if not find_only:  # so that a fault in these prompts shows before the first pass is paid for
-            role = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH.name)
-            build_check_brief(job.brief, [], role, prompts)
+            role = read_pull_request_mini_agent_review_prompt(prompts / job.focus.check_role_prompt)
+            build_check_brief(job.brief, [], role, job.focus, prompts)
         if candidates is None:
             last = result["find"] = run_find_pass(run_pass, job.find_brief, prompts)
-        if not find_only and (candidates is not None or last["output_state"] == "answered"):
-            found = last["answer"]["findings"] if candidates is None else candidates
-            last = result["check"] = run_check_pass(run_pass, job.pack, job.brief, found, prompts)
+        found = candidates if candidates is not None else last["answer"]["findings"] if last["output_state"] == "answered" else None
+        if not find_only and found is not None and (found or not job.focus.ends_if_nothing_found):
+            last = result["check"] = run_check_pass(run_pass, job.pack, job.brief, found, job.focus, prompts)
         answered = last["output_state"] == "answered"
         result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
         if "check" in result and not result["reasons"]:

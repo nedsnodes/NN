@@ -50,6 +50,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import ReviewFocus, choose_review_focus
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
@@ -135,6 +136,7 @@ class ReviewerOutcome:
     family: str
     model: str
     find_model: str  # ran the first pass; model ran the second
+    focus: str = "code"  # what it was told to look for (review_focus__common)
     output_state: str = "error"  # approve, request_changes, timeout or error
     wall_s: float = 0.0
     usage: dict | None = None  # the CLI's own token counts of both passes, the quota a flat-rate plan spends
@@ -309,9 +311,9 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     return argv, "", {"PATH": REVIEWER_JAIL_PATH}
 
 
-def build_reviewer_check_brief(brief: str, findings: list[dict]) -> str:
+def build_reviewer_check_brief(brief: str, findings: list[dict], focus: ReviewFocus) -> str:
     """The second pass's brief: check the first pass's findings."""
-    return build_check_brief(brief, findings, read_reviewer_prompt(CHECK_ROLE_PROMPT_FILE))
+    return build_check_brief(brief, findings, read_reviewer_prompt(CHECK_ROLE_PROMPT_FILE), focus)
 
 
 def write_agy_pass(review_dir: Path, pack: str, brief: str) -> None:
@@ -400,8 +402,9 @@ def review_pull_request(
         return result
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for page in pages for item in page)
+    focuses = [choose_review_focus(diff, reviewer.family) for reviewer in reviewers]
     try:
-        find_brief, brief = build_review_briefs(repo, pr, head, diff, diff_stat)
+        briefs = [build_review_briefs(repo, pr, head, diff, diff_stat, focus) for focus in focuses]
     except PullRequestMiniAgentReviewError as exc:
         raise PullRequestReviewError(str(exc)) from exc
     try:
@@ -413,7 +416,7 @@ def review_pull_request(
         tarball = gh(["api", f"repos/{repo}/tarball/{head}"])
         started_at = datetime.now(UTC).isoformat(timespec="seconds")
         jobs = []
-        for reviewer in reviewers:
+        for reviewer, (find_brief, brief) in zip(reviewers, briefs, strict=True):
             review_dir = workspace / reviewer.family
             (review_dir / "tree").mkdir(parents=True)
             extract_tarball(tarball, review_dir / "tree")
@@ -424,7 +427,7 @@ def review_pull_request(
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         # Before the reviews, because codex_update can switch codex to a new version while they run.
         versions = [read_codex_version() if reviewer.family == "gpt" else None for reviewer in reviewers]
-        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
+        outcomes = run_reviewers_in_parallel(jobs, focuses, runner, timeout_s, clock, pr.get("body"))
     for outcome, version in zip(outcomes, versions, strict=True):
         outcome.codex_version = version
     result.reviewers = outcomes
@@ -437,7 +440,7 @@ def review_pull_request(
 
 
 def run_reviewers_in_parallel(
-    jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float], description: str | None
+    jobs: list[tuple], focuses: list[ReviewFocus], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float], description: str | None
 ) -> list[ReviewerOutcome]:
     """Run each (reviewer, review_dir, argv, stdin, env) job in its own thread; return their outcomes in job order."""
     from concurrent.futures import ThreadPoolExecutor
@@ -477,10 +480,10 @@ def run_reviewers_in_parallel(
         outcome.findings = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         return True
 
-    def run_one(job: tuple) -> ReviewerOutcome:
+    def run_one(job: tuple, focus: ReviewFocus) -> ReviewerOutcome:
         reviewer, review_dir, argv, _, env = job
         find_model = reviewer.find_model or reviewer.model
-        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model, find_model=find_model)
+        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model, find_model=find_model, focus=focus.name)
         pack, brief, find_brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md", "find-brief.md"))
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
@@ -493,7 +496,7 @@ def run_reviewers_in_parallel(
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
         outcome.candidates, outcome.suspected = len(candidates), build_candidates(candidates)
-        check_brief = build_reviewer_check_brief(brief, candidates)
+        check_brief = build_reviewer_check_brief(brief, candidates, focus)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
             stdin_text = ""
@@ -508,7 +511,7 @@ def run_reviewers_in_parallel(
         return outcome
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:
-        return list(pool.map(run_one, jobs))
+        return list(pool.map(run_one, jobs, focuses))
 
 
 def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResult, started_at: str) -> None:

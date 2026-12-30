@@ -259,7 +259,7 @@ def review_pull_request_with_mini_agent(
             return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
 
         if past_commit:
-            record = run_two_pass_review(run_pass, pack, find_brief, brief)
+            record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
             result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
             result.replay.pop("suspected", None)  # pull_request_review_replay prints the first pass
             answered = record["output_state"] == "answered"
@@ -279,7 +279,7 @@ def review_pull_request_with_mini_agent(
                 f"append a cost line to {log_path}",
             ]
             return result
-        record = run_two_pass_review(run_pass, pack, find_brief, brief)
+        record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
         result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
         log_entry = {
             "time": now().isoformat(timespec="seconds"),
@@ -292,6 +292,7 @@ def review_pull_request_with_mini_agent(
             "model": record.get("model"),
             "effort": setup.effort,
             "pack": "small" if small_pack else "full",
+            "focus": job.focus.name,
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
