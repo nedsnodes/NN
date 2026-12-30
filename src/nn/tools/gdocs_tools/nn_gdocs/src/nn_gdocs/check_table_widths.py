@@ -13,7 +13,7 @@ import sys
 from typing import Any, Protocol
 
 from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE
-from nn_gdocs.plan_table_column_widths__common import WIDE_MAX_TABLE_WIDTH_PT, _validate_positive_pt
+from nn_gdocs.plan_table_column_widths__common import WIDE_MAX_TABLE_WIDTH_PT
 
 # format-tables rounds each column to 0.1 PT, so a formatted table can total a hair over the cap.
 WIDTH_SLACK_PT = 1.0
@@ -45,8 +45,8 @@ def table_width_pt(table: dict[str, Any]) -> float:
     return round(sum(float((p.get("width") or {}).get("magnitude") or 0.0) for p in props[:ncols]), 1)
 
 
-def wide_tables(raw_doc: dict[str, Any], *, max_width_pt: float) -> list[dict[str, Any]]:
-    """List the top-level tables in Pageless tabs whose width exceeds max_width_pt."""
+def wide_tables(raw_doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """List the top-level tables in Pageless tabs wider than WIDE_MAX_TABLE_WIDTH_PT."""
     found: list[dict[str, Any]] = []
     for tab in _all_tabs(raw_doc.get("tabs") or []):
         doc_tab = tab.get("documentTab") or {}
@@ -59,7 +59,7 @@ def wide_tables(raw_doc: dict[str, Any], *, max_width_pt: float) -> list[dict[st
                 continue
             table_index += 1
             width = table_width_pt(element["table"])
-            if width > max_width_pt + WIDTH_SLACK_PT:
+            if width > WIDE_MAX_TABLE_WIDTH_PT + WIDTH_SLACK_PT:
                 props = tab.get("tabProperties") or {}
                 found.append(
                     {
@@ -73,23 +73,17 @@ def wide_tables(raw_doc: dict[str, Any], *, max_width_pt: float) -> list[dict[st
     return found
 
 
-def check_table_widths(
-    client: _DocsReader,
-    folder_id_or_url: str,
-    *,
-    max_width_pt: float = WIDE_MAX_TABLE_WIDTH_PT,
-) -> dict[str, Any]:
+def check_table_widths(client: _DocsReader, folder_id_or_url: str) -> dict[str, Any]:
     """Read every Google Doc in the folder and the folders below it, and report its over-wide Pageless tables."""
-    _validate_positive_pt("max_width_pt", max_width_pt)
     docs = [f for f in client.list_folder(folder_id_or_url) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE]
     offenders: list[dict[str, Any]] = []
     for f in docs:
-        tables = wide_tables(client.get_raw_doc(f["id"], include_comments=False), max_width_pt=max_width_pt)
+        tables = wide_tables(client.get_raw_doc(f["id"], include_comments=False))
         if tables:
             offenders.append({"document_id": f["id"], "title": f.get("name"), "tables": tables})
     return {
         "output_state": "ok" if not offenders else "wide_tables_found",
-        "max_width_pt": max_width_pt,
+        "max_width_pt": WIDE_MAX_TABLE_WIDTH_PT,
         "docs_checked": len(docs),
         "docs_with_wide_tables": offenders,
     }

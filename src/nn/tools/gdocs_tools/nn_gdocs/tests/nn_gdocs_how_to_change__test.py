@@ -25,14 +25,9 @@ WRITES = {
 }
 MCP_WRITES = {
     "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
-    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
-    "gdocs_edit_insert": {"after": "beta", "text": " NEW"},
     "gdocs_suggest_insert": {"after": "beta", "text": " NEW"},
     "gdocs_edit_append": {"text": "NEW"},
-    "gdocs_edit_link": {"text": "beta", "url": "https://example.com/"},
     "gdocs_overwrite_body_below_rule": {"text": "NEW", "expected_revision_id": "rev-1"},
-    "gdocs_format_tables": {},
-    "gdocs_comment": {"quote": "beta", "text": "Why?"},
     "gdocs_doc_change_list_apply": {"changes": [{"op": "replace", "find": "beta", "text": "NEW"}]},
 }
 TEXT_CHANGE = {"op": "replace", "find": "beta", "text": "NEW"}

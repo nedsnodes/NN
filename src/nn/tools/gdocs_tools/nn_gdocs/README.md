@@ -75,9 +75,9 @@ OAuth token JSON files are OS-independent. On a headless Linux server:
 
 ## 3. Wire Into Antigravity, Claude Code, and Codex
 
-Each agent runs the same local MCP server binary, locked to its own Gmail identity via `NN_GDOCS_ACCOUNT` (and defaulting folder listing / doc creation to `NN_GDOCS_DEFAULT_FOLDER`; without that variable, the command and the server use `folder_id` in `~/.config/nn-agents/nn-agents.json`, and the variable set to nothing means no folder). Optional env vars:
+Each agent runs the same local MCP server binary, locked to its own Gmail identity via `NN_GDOCS_ACCOUNT` (and defaulting folder listing to `NN_GDOCS_DEFAULT_FOLDER`; without that variable, the command and the server use `folder_id` in `~/.config/nn-agents/nn-agents.json`, and the variable set to nothing means no folder). Optional env vars:
 - `NN_GDOCS_CONFIG_DIR`: custom config/token directory (default `~/.config/nn-gdocs`).
-- `NN_GDOCS_EXPORT_DIR`: enables writing exported Markdown files over MCP strictly inside this directory (when unset, `gdocs_export_md` returns Markdown inline only). `gdocs_trash` with `junk` or `approved_by_user` doesn't use it: it always saves the text of the doc's first tab in `~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/`, unless the title is a throwaway one.
+- `NN_GDOCS_EXPORT_DIR`: enables writing exported Markdown files over MCP strictly inside this directory (when unset, `gdocs_export_md` returns Markdown inline only).
 
 ### Antigravity (`~/.gemini/config/mcp_config.json`)
 ```json
@@ -119,9 +119,8 @@ NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 # and anything with mode="edit", which is only for `PAC`. If `NN_AGENT_NAME` is
 # set, a suggestion or a question also notes that agent in the doc's Drive
 # properties.
-# Creating, trashing and renaming docs, overwriting a whole body, replacing
-# everywhere, formatting tables, and accepting, rejecting or deleting
-# suggestions aren't approved:
+# Overwriting a whole body, and accepting, rejecting or deleting suggestions
+# aren't approved:
 [mcp_servers.nn-gdocs.tools.gdocs_whoami]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_list_folder]
@@ -132,21 +131,13 @@ approval_mode = "approve"
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_export_md]
 approval_mode = "approve"
-[mcp_servers.nn-gdocs.tools.gdocs_comment]
-approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_reply]
-approval_mode = "approve"
-[mcp_servers.nn-gdocs.tools.gdocs_suggest_replace]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_insert]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_edit_replace]
 approval_mode = "approve"
-[mcp_servers.nn-gdocs.tools.gdocs_edit_insert]
-approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_edit_append]
-approval_mode = "approve"
-[mcp_servers.nn-gdocs.tools.gdocs_edit_link]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_doc_change_list_apply]
 approval_mode = "approve"
@@ -156,7 +147,7 @@ approval_mode = "approve"
 
 ### MCP reads are trimmed to save agent context
 
-Whatever an MCP tool returns stays in the agent's context for the rest of the session, so `gdocs_read` returns the doc's text (pending suggestions inline) plus `counts` of open comments, open suggestion threads and inline suggestion ranges, and `threads_awaiting_agent`, and nothing else by default, except `code_blocks` when the doc has any of Google's own code blocks: the [start, end] of each in the text. `threads_awaiting_agent` lists every open comment or suggestion thread in the whole doc whose last message is from a person: its `kind`, `id`, the text it is `on`, `last_message`, `author` and `time`. The CLI's `read` prints it too, above the text. When a count is nonzero and you'll act on the doc, read again with `include_comments=true` and/or `include_suggestions=true` (open threads only); `include_links=true` adds link targets. Narrow the text with `section` (words from a heading), `outline_only` or `tail_chars`. `gdocs_probe_doc` (CLI `probe-doc`) runs a lightweight Drive metadata probe (`version`, `modified_time`, `last_modifying_user`), fetching comments only when `since_modified_time` or `include_comments=true` is passed. `gdocs_list_folder` returns `{"output_state": "ok", "folder_id": "...", "files": [...]}` for the folder and every folder below it, where each item in `files` holds `id`, `name`, `folder` (its path below the listed folder) and `modifiedTime`; `include_links=true` adds `mimeType` and `webViewLink`. The CLI's `read` prints the full result, except closed threads (a resolved comment, an accepted or rejected suggestion). Every read says in `closed_threads_left_out` how many of those it doesn't show; only the CLI can add them, with `--include-closed`.
+Whatever an MCP tool returns stays in the agent's context for the rest of the session, so `gdocs_read` returns the doc's text (pending suggestions inline) plus `counts` of open comments, open suggestion threads and inline suggestion ranges, and `threads_awaiting_agent`, and nothing else by default, except `code_blocks` when the doc has any of Google's own code blocks: the [start, end] of each in the text. `threads_awaiting_agent` lists every open comment or suggestion thread in the whole doc whose last message is from a person: its `kind`, `id`, the text it is `on`, `last_message`, `author` and `time`. The CLI's `read` prints it too, above the text. When a count is nonzero and you'll act on the doc, read again with `include_comments=true` and/or `include_suggestions=true` (open threads only); `include_links=true` adds link targets. Narrow the text with `section` (words from a heading), `outline_only` or `tail_chars`. `gdocs_probe_doc` (CLI `probe-doc`) runs a lightweight Drive metadata probe (`version`, `modified_time`, `last_modifying_user`), fetching comments only when `include_comments=true` is passed. `gdocs_list_folder` returns `{"output_state": "ok", "folder_id": "...", "files": [...]}` for the folder and every folder below it, where each item in `files` holds `id`, `name`, `folder` (its path below the listed folder) and `modifiedTime`; `include_links=true` adds `mimeType` and `webViewLink`. The CLI's `read` prints the full result, except closed threads (a resolved comment, an accepted or rejected suggestion). Every read says in `closed_threads_left_out` how many of those it doesn't show; only the CLI can add them, with `--include-closed`.
 
 ## 4. CLI Quick Reference
 
@@ -189,7 +180,7 @@ nn-gdocs -a agy read <DOC_ID> --section "Reviews" --format text
 nn-gdocs -a claude read <DOC_ID> --include-closed > threads.json
 nn-gdocs -a claude delete-dead-threads <DOC_ID> --comment-id <ID> --not-newer-than <TIME> --dry-run
 
-# Lightweight Drive version/author probe (omits comments unless --since-modified-time or --include-comments is passed):
+# Lightweight Drive version/author probe (omits comments unless --include-comments is passed):
 nn-gdocs -a agy probe-doc <DOC_ID>
 
 # Read a doc as it was at a time in the past (Pacific time, or with Z or an offset): the text of the newest version up to then of those that Google lists.
@@ -243,7 +234,7 @@ nn-gdocs -a agy link_doc_names <DOC_ID>
 nn-gdocs -a agy format-tables <DOC_ID> --dry-run
 nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 
-# List Pageless tables wider than 648 PT (or --max-width) in every doc in a folder and the folders below it (read-only; exit 1 if any):
+# List Pageless tables wider than 648 PT in every doc in a folder and the folders below it (read-only; exit 1 if any):
 nn-gdocs -a agy check-table-widths <FOLDER_ID>
 
 # A doc's owner, last full review and approval are in Drive's file properties, not in its text; read shows them. Each command also changes the old header field if there still is one:
@@ -257,9 +248,9 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 
 > **`edit-replace-all` concurrency guard:** `--expected-revision-id` (MCP `expected_revision_id`) is required and pinned via Docs API `writeControl.requiredRevisionId` so any edit since your last read is refused cleanly. The extra Drive `revisions.list` sole-editor check is **not** a safety guarantee on its own because Drive merges Google Docs revisions and can miss recent edits by others.
 
-> **Inline link syntax & link preservation:** `suggest-replace`, `edit-replace`, `suggest-insert`, `edit-insert`, and `edit-append` (CLI & MCP) automatically convert inline `[Title](https://...)` Markdown links into native clickable Google Docs hyperlinks (including inside Suggested Edits). Replacing a uniformly linked span preserves its existing hyperlink by default (`preserve_link=True` in MCP); pass `preserve_link=False` or an inline `[Title](url)` when changing the link target. When only some words of a link are changed, or given another address with `edit-link`, its other words keep their link.
+> **Inline link syntax & link preservation:** `suggest-replace`, `edit-replace`, `suggest-insert`, `edit-insert`, and `edit-append` automatically convert inline `[Title](https://...)` Markdown links into native clickable Google Docs hyperlinks (including inside Suggested Edits). Replacing a uniformly linked span preserves its existing hyperlink by default (`preserve_link=True` in MCP); pass `preserve_link=False` or an inline `[Title](url)` when changing the link target. When only some words of a link are changed, or given another address with `edit-link`, its other words keep their link.
 
-> **Edit commands follow the doc's tag:** `edit-replace-all` and `format-tables` (MCP `gdocs_overwrite_body_below_rule`, `gdocs_format_tables`) can't make suggestions, so on a #suggest doc they are refused unless `--mode edit` is passed. A #suggest tag in the first tab covers every tab. `edit-replace`, `edit-insert`, `edit-append` and `edit-link` (MCP `gdocs_edit_replace`, `gdocs_edit_insert`, `gdocs_edit_append`, `gdocs_edit_link`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, unless the change lies wholly inside one header line (Parent, Index, Owner, Exports To, Status, Related, cold_read_frequency, Read to use, Read to change, To use or change SYSTEM, or To change how SYSTEM itself works, or a line of only tags) and leaves the #edit or #suggest tag alone; then the edit is direct. The result's `write_mode` and `mode_reason` say which, and after a suggestion `mode_reason` also says what to do if the change was PAC. (`edit-append` adds to the end of the doc, so there it always suggests without `--mode edit`.) `doc_change_list_apply` follows the same rule for each change, and `accept-suggestion` accepts an agent's suggestion on a #suggest doc only when all of it is such a header change. `--mode edit` (MCP `mode="edit"`) forces a direct edit. On a #suggest doc it is only for PAC (pre-approved changes, defined in NN_glossary); a change that alters a rule is PAC there only if the user approved it. The tool can't check that. `how_to_change` gives these rules, by the doc's tag and not by `--mode`: the command prints it with `read`, and in the result of each command that places a change or a comment in a doc's text; the MCP tools leave it out.
+> **Edit commands follow the doc's tag:** `edit-replace-all` (MCP `gdocs_overwrite_body_below_rule`) and `format-tables` can't make suggestions, so on a #suggest doc they are refused unless `--mode edit` is passed. A #suggest tag in the first tab covers every tab. `edit-replace`, `edit-insert`, `edit-append` and `edit-link` (of these, MCP has `gdocs_edit_replace` and `gdocs_edit_append`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, unless the change lies wholly inside one header line (Parent, Index, Owner, Exports To, Status, Related, cold_read_frequency, Read to use, Read to change, To use or change SYSTEM, or To change how SYSTEM itself works, or a line of only tags) and leaves the #edit or #suggest tag alone; then the edit is direct. The result's `write_mode` and `mode_reason` say which, and after a suggestion `mode_reason` also says what to do if the change was PAC. (`edit-append` adds to the end of the doc, so there it always suggests without `--mode edit`.) `doc_change_list_apply` follows the same rule for each change, and `accept-suggestion` accepts an agent's suggestion on a #suggest doc only when all of it is such a header change. `--mode edit` (MCP `mode="edit"`) forces a direct edit. On a #suggest doc it is only for PAC (pre-approved changes, defined in NN_glossary); a change that alters a rule is PAC there only if the user approved it. The tool can't check that. `how_to_change` gives these rules, by the doc's tag and not by `--mode`: the command prints it with `read`, and in the result of each command that places a change or a comment in a doc's text; the MCP tools leave it out.
 >
 > #kiss: if someone changes the tag while a write is under way, the write may land as an edit instead of a suggestion. That is fine.
 >
@@ -292,7 +283,7 @@ A `reply` event has `comment_id` for a reply on a comment, or `suggestion_id` fo
 
 When Drive's `version` coalesces a human `Answer:` edit with a nearby ignored-agent edit (so `lastModifyingUser` reports the agent), `human-edits-watch` still emits the answer event tagged with `"coalesced_with_agent_edit": true` so downstream consumers know an agent edited the doc in the same window.
 
-Each read uses a fresh client, so the one-hour OAuth access token refreshes during long watches. If the first read fails (wrong doc ID, account or login), `human-edits-watch` prints an error line and exits 1 at once; after that, it exits 1 with an error line once `--max-errors` reads in a row fail (default 10), so a dead watcher never looks like a quiet doc. Error lines go to stdout so watch-line harnesses see them.
+Each read uses a fresh client, so the one-hour OAuth access token refreshes during long watches. If the first read fails (wrong doc ID, account or login), `human-edits-watch` prints an error line and exits 1 at once; after that, it exits 1 with an error line once 10 reads in a row fail, so a dead watcher never looks like a quiet doc. Error lines go to stdout so watch-line harnesses see them.
 
 ### Output and Exit Codes
 

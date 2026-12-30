@@ -54,20 +54,12 @@ TOOLS: dict[str, dict[str, Any]] = {
     "gdocs_read": {},
     "gdocs_probe_doc": {},
     "gdocs_export_md": {},
-    "gdocs_create": {"title": "NN Test — new"},
-    "gdocs_suggest_replace": FIND,
     "gdocs_edit_replace": FIND,
     "gdocs_suggest_insert": INSERT,
-    "gdocs_edit_insert": INSERT,
     "gdocs_edit_append": {"text": "NEW"},
     "gdocs_overwrite_body_below_rule": {"text": "NEW", "expected_revision_id": "rev-1"},
     "gdocs_doc_change_list_apply": {"changes": CHANGES},
-    "gdocs_edit_link": {"text": "beta", "url": "https://example.com/"},
-    "gdocs_format_tables": {},
-    "gdocs_comment": {"quote": "beta", "text": "Why?"},
     "gdocs_reply": {"comment_id": "comment.a", "text": "Done"},
-    "gdocs_rename": {"title": "NN Test — new"},
-    "gdocs_trash": {},
     "gdocs_accept_suggestion": {"suggestion_ids": ["suggest.a"]},
     "gdocs_reject_suggestion": {"suggestion_id": "suggest.a"},
     "gdocs_delete_suggestion": {"suggestion_id": "suggest.a"},
@@ -87,11 +79,11 @@ ONLY_READ = {
 # Their stdout has a form of its own, so stderr says which doc it is. In the test they end at the first failed read.
 SAYS_IT_ON_STDERR = {
     "read": ["--lines_with", "beta"],
-    "human-edits-watch": ["--once", "--no-state-file", "--interval", "1", "--max-errors", "1"],
+    "human-edits-watch": ["--once", "--no-state-file", "--interval", "0.01"],
 }
-# These take no single doc: a folder, a draft's file, texts to look for, or nothing. gdocs_replace_all only names the tool that took its place.
+# These take no single doc: a folder, a draft's file, texts to look for, or nothing.
 WITHOUT_A_DOC = {"auth", "list-folder", "check-table-widths", "list-changes", "doc_draft_apply", "docs_text_find", "docs_text_save"}
-TOOLS_WITHOUT_A_DOC = {"gdocs_list_folder", "gdocs_whoami", "gdocs_replace_all"}
+TOOLS_WITHOUT_A_DOC = {"gdocs_list_folder", "gdocs_whoami"}
 
 
 @pytest.fixture
@@ -127,14 +119,14 @@ def test_every_command_takes_an_exact_title_and_never_guesses(google, add_docs, 
 
     def run(doc: str) -> dict[str, Any]:
         if name in TOOLS:
-            return run_mcp_tool(name, **{"beside" if name == "gdocs_create" else "doc_id_or_url": doc}, **TOOLS[name])
+            return run_mcp_tool(name, doc_id_or_url=doc, **TOOLS[name])
         folder = next(folders)
         folder.mkdir()
         (folder / "changes.json").write_text(json.dumps(CHANGES))
         argv = [word.replace("{folder}", str(folder)) for word in COMMANDS[name]]
         return run_command(name, *(["--beside"] if name == "create" else []), doc, *argv).out
 
-    is_create = name in ("create", "gdocs_create")
+    is_create = name == "create"
     found = {"beside_resolved_from_title": TITLE, "beside_document_id": PAGE} if is_create else {"resolved_from_title": TITLE, "document_id": PAGE}
 
     states = []
@@ -227,7 +219,7 @@ def test_a_watch_by_title_and_one_by_id_share_their_state(google, run_with_own_s
     for number, doc in ((1, TITLE), (2, PAGE), (3, TITLE)):
         if number > 1:
             _comment(page, number)
-        exit_code, out, err = run_with_own_stdout("human-edits-watch", doc, "--interval", "0.01", "--once", "--max-errors", "1")
+        exit_code, out, err = run_with_own_stdout("human-edits-watch", doc, "--interval", "0.01", "--once")
         assert (exit_code, re.findall(r"Message \d", out)) == (0, [f"Message {number}"]), (exit_code, out, err)
         assert TITLE not in out and "nn-gdocs:" not in out and ((TITLE in err and PAGE in err) if doc == TITLE else TITLE not in err), (out, err)
 

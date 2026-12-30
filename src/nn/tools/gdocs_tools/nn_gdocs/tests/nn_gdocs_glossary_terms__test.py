@@ -335,13 +335,15 @@ def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becom
     assert shown(doc) == f"{header}\nRead to use: one tester, {link}\nRead to change: tester or {link}\nText {{tester}}\n"
 
 
-@pytest.mark.parametrize(("way", "first"), [("create", "Parent: x · #not_user_approved\n"), ("gdocs_create", ""), ("edit-replace-all", "")])
-def test_a_term_in_the_header_lines_on_what_to_read_of_a_new_text_stays_plain(google, terms, create, run_ok, run_mcp_tool, way, first) -> None:
+@pytest.mark.parametrize(
+    ("way", "first"),
+    [("create", "Parent: x · #not_user_approved\n"), ("create", ""), ("edit-replace-all", "")],
+    ids=["create_with_a_first_header_line", "create", "edit-replace-all"],
+)
+def test_a_term_in_the_header_lines_on_what_to_read_of_a_new_text_stays_plain(google, terms, create, run_ok, way, first) -> None:
     text = f"{first}Read to use: tester, tools__contract\nRead to change: a tester\nText tester\n"
     if way == "create":
         doc, _ = create(text)
-    elif way == "gdocs_create":
-        doc = google.docs[run_mcp_tool("gdocs_create", title="Fresh page", markdown=text)["document_id"]]
     else:
         doc = google.add(google.text("Old.\n"))
         google.is_replacing_all = True

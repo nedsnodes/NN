@@ -150,7 +150,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            report = check_table_widths(client, folder, max_width_pt=args.max_width)
+            report = check_table_widths(client, folder)
             _print_json({"folder_id": folder, **report})
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
@@ -208,15 +208,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 sys.stderr.write(f"nn-gdocs: can't tell whether the doc needs a cold read: {'; '.join(checked['reasons'])}\n")
             return {"current": 0, "exempt": 0, "unknown": 2}.get(checked["output_state"], 1)
         elif args.command == "probe-doc":
-            _print_json(
-                _with_output_state(
-                    client.probe_doc(
-                        args.doc,
-                        since_modified_time=args.since_modified_time,
-                        include_comments=args.include_comments,
-                    )
-                )
-            )
+            _print_json(_with_output_state(client.probe_doc(args.doc, include_comments=args.include_comments)))
         elif args.command == "export":
             _print_json(
                 _with_output_state(
@@ -344,8 +336,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     client.format_tables(
                         args.doc,
                         tab_id=args.tab,
-                        max_width_pt=args.max_width,
-                        min_col_pt=args.min_col,
                         expected_revision_id=args.expected_revision_id,
                         pageless=not args.no_pageless,
                         write_mode=_edit_write_mode(args.mode),

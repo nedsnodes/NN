@@ -123,43 +123,38 @@ def test_lines_with_finds_and_shows_the_number(google, add, capsys) -> None:
 
 # Text to find.
 
-# A command -> its options for text to find, those of its MCP tool, and what it makes of the words "two" of an item. {} stands for the text to find.
+# A command or an MCP tool -> its options for text to find, and what it makes of the words "two" of an item. {} stands for the text to find.
 FINDING = {
-    "edit-replace": (["--find", "{}", "--replace", "NEW"], {"find": "{}", "replace": "NEW"}, "NEW"),
-    "suggest-replace": (["--find", "{}", "--replace", "NEW"], {"find": "{}", "replace": "NEW"}, "NEW"),
-    "edit-insert": (["--after", "{}", "--text", " NEW"], {"after": "{}", "text": " NEW"}, "two NEW"),
-    "suggest-insert": (["--after", "{}", "--text", " NEW"], {"after": "{}", "text": " NEW"}, "two NEW"),
-    "edit-link": (["--text", "{}", "--url", URL], {"text": "{}", "url": URL}, f"[two]({URL})"),
-    "comment": (["--quote", "{}", "--text", "Why?"], {"quote": "{}", "text": "Why?"}, "{two: Why?}two"),
+    "edit-replace": ({"find": "{}", "replace": "NEW"}, "NEW"),
+    "suggest-replace": ({"find": "{}", "replace": "NEW"}, "NEW"),
+    "edit-insert": ({"after": "{}", "text": " NEW"}, "two NEW"),
+    "gdocs_suggest_insert": ({"after": "{}", "text": " NEW"}, "two NEW"),
+    "edit-link": ({"text": "{}", "url": URL}, f"[two]({URL})"),
+    "comment": ({"quote": "{}", "text": "Why?"}, "{two: Why?}two"),
 }
 
 
 @pytest.fixture
 def find(google, run_command, run_mcp_tool):
-    """Run one of FINDING with this text to find, as a command or as an MCP tool. Gives output_state."""
+    """Run one of FINDING with this text to find. Gives output_state."""
 
-    def run(name: str, words: str, *, through_mcp: bool = False) -> str:
-        options, arguments, _ = FINDING[name]
-        if not through_mcp:
-            return run_command(name, google.doc_id, *(part.replace("{}", words) for part in options)).state
-        tool = "gdocs_" + name.replace("-", "_")
-        out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **{key: value.replace("{}", words) for key, value in arguments.items()})
-        return out.get("output_state", str(out))
+    def run(name: str, words: str) -> str:
+        options = {key: value.replace("{}", words) for key, value in FINDING[name][0].items()}
+        if name.startswith("gdocs_"):
+            out = run_mcp_tool(name, doc_id_or_url=google.doc_id, **options)
+            return out.get("output_state", str(out))
+        return run_command(name, google.doc_id, *(part for key, value in options.items() for part in (f"--{key}", value))).state
 
     return run
 
 
-@pytest.mark.parametrize(
-    ("name", "through_mcp"),
-    [(name, number % 2 == 1) for number, name in enumerate(FINDING)],
-    ids=["edit-replace", "gdocs_suggest_replace", "edit-insert", "gdocs_suggest_insert", "edit-link", "gdocs_comment"],
-)
-def test_a_line_with_its_number_finds_the_real_item(add, find, name, through_mcp) -> None:
+@pytest.mark.parametrize("name", FINDING)
+def test_a_line_with_its_number_finds_the_real_item(add, find, name) -> None:
     doc = add("Say two.", ("one", "number"), ("two", "number"), ("three", "number"), "End.")
     before = doc.snapshot()
-    assert find(name, "3. two", through_mcp=through_mcp) == "not_found" and doc.snapshot() == before
-    assert find(name, "2. two", through_mcp=through_mcp) == "ok"
-    assert doc.view() == f"{HEADER}Say two.\none\n{FINDING[name][2]}\nthree\nEnd.\n"
+    assert find(name, "3. two") == "not_found" and doc.snapshot() == before
+    assert find(name, "2. two") == "ok"
+    assert doc.view() == f"{HEADER}Say two.\none\n{FINDING[name][1]}\nthree\nEnd.\n"
     assert [kind for kind, _ in doc.lines()[1:]] == ["text", "number", "number", "number", "text"], doc.lines()
 
 
@@ -188,8 +183,8 @@ def test_an_item_whose_words_start_with_a_space_or_a_tab_is_found_as_read_shows_
     assert doc.view() == f"{HEADER}one\n{{{words}: Why?}}{words}\nEnd.\n"
 
 
-@pytest.mark.parametrize(("kind", "mark", "through_mcp"), [("number", "2.", False), ("bullet", "-", True)], ids=["number", "bullet_gdocs_comment"])
-def test_an_item_whose_words_a_suggestion_replaces_is_found_by_its_new_words(google, find, read, run_command, kind, mark, through_mcp) -> None:
+@pytest.mark.parametrize(("kind", "mark"), [("number", "2."), ("bullet", "-")], ids=["number", "bullet"])
+def test_an_item_whose_words_a_suggestion_replaces_is_found_by_its_new_words(google, find, read, run_command, kind, mark) -> None:
     def make():
         parts = [google.text("two", deleted_by="suggest.a"), google.text("better two", inserted_by="suggest.a"), google.text("\n", bullet=kind)]
         doc = google.add(google.text(HEADER), google.text("one\n", bullet=kind), *parts, google.text("three\n", bullet=kind), google.text("End.\n"))
@@ -199,7 +194,7 @@ def test_an_item_whose_words_a_suggestion_replaces_is_found_by_its_new_words(goo
     doc = make()
     assert read()[1] == f"{mark} [-SUGGESTED_DEL:two][+SUGGESTED_INS:better two]"
     assert kind == "bullet" or find("comment", "3. better two") == "not_found"
-    assert find("comment", f"{mark} better two", through_mcp=through_mcp) == "ok"
+    assert find("comment", f"{mark} better two") == "ok"
     assert doc.view() == f"{HEADER}one\n{{better two: Why?}}better two\nthree\nEnd.\n"
     doc = make()
     before = doc.snapshot()

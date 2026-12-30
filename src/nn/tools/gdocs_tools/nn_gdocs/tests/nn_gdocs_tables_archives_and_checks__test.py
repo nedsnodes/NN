@@ -904,19 +904,17 @@ def test_read_takes_what_could_be_an_id_as_an_id_and_the_rest_as_a_title(folder,
 
 
 @pytest.mark.parametrize(
-    ("width", "options", "mode", "below", "state", "exit_code"),
+    ("width", "mode", "below", "state", "exit_code"),
     [
-        (324.4, [], "PAGELESS", False, "ok", 0),
-        (325, [], "PAGELESS", False, "wide_tables_found", 1),
-        (325, [], "PAGELESS", True, "wide_tables_found", 1),
-        (330, [], "PAGES", False, "ok", 0),
-        (330, [], "PAGES", True, "ok", 0),
-        (330, ["--max-width", "700"], "PAGELESS", False, "ok", 0),
-        (150, ["--max-width", "200"], "PAGELESS", False, "wide_tables_found", 1),
+        (324.4, "PAGELESS", False, "ok", 0),
+        (325, "PAGELESS", False, "wide_tables_found", 1),
+        (325, "PAGELESS", True, "wide_tables_found", 1),
+        (330, "PAGES", False, "ok", 0),
+        (330, "PAGES", True, "ok", 0),
     ],
-    ids=["within_a_point", "too_wide", "in_a_tab_under_another", "with_pages", "with_pages_in_a_tab_under_another", "within_max_width", "over_max_width"],
+    ids=["within_a_point", "too_wide", "in_a_tab_under_another", "with_pages", "with_pages_in_a_tab_under_another"],
 )
-def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, options, mode, below, state, exit_code) -> None:
+def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, mode, below, state, exit_code) -> None:
     doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
     if below:
         folder.add_tab(doc, folder.text("Text.\n"), parent="t.0")
@@ -926,7 +924,7 @@ def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, 
     for token in tab.tokens:
         if token["kind"] == "table":
             token["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 2
-    result = run_command("check-table-widths", *options)
+    result = run_command("check-table-widths")
     assert (result.state, result.exit_code) == (state, exit_code), result
     assert (doc.doc_id in json.dumps(result.out)) == (state != "ok")
 
@@ -1230,7 +1228,7 @@ COLD_READ_COMMANDS = {
 COLD_READ_TOOLS = {
     "gdocs_read": {},
     "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
-    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_suggest_insert": {"after": "beta", "text": "NEW"},
     "gdocs_doc_change_list_apply": {"changes": [{"op": "replace", "find": "beta", "text": "NEW"}]},
 }
 
@@ -1394,7 +1392,6 @@ def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(goo
     without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "docs_text_find", "link_doc_names", "list_changes"}
     without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}
     assert all(name.startswith("gdocs_") for name in tools) and not tools.keys() & {f"gdocs_{name}" for name in without_one}, tools
-    assert "changes" not in str(tools["gdocs_rename"].input_schema["properties"].keys())  # rename --changes has no MCP form
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:

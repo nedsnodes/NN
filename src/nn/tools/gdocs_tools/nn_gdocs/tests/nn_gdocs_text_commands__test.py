@@ -313,8 +313,8 @@ CODE_BLOCK = "Intro\n\ue907uv sync\nls\n\ue907\nAfter.\n"  # Google puts a hidde
     ("command", "tool", "find"),
     [
         ("edit-replace", "gdocs_edit_replace", "Intro\nuv"),
-        ("suggest-replace", "gdocs_suggest_replace", "ls\n\nAfter"),
-        ("comment", "gdocs_comment", "Intro\nuv"),
+        ("suggest-replace", None, "ls\n\nAfter"),
+        ("comment", None, "Intro\nuv"),
         ("edit-replace", "gdocs_edit_replace", "ls\n\nAfter"),
     ],
     ids=["edit_first_edge", "suggestion_last_edge", "comment_first_edge", "edit_last_edge"],
@@ -325,9 +325,10 @@ def test_a_match_across_the_edge_of_a_code_block_is_an_error(google, run_command
     options = ["--quote", find, "--text", "Why?"] if command == "comment" else ["--find", find, "--replace", "NEW"]
     result = run_command(command, google.doc_id, *options)
     assert (result.state, result.exit_code) == ("error", 2) and re.search(r"\bone side\b", result.reasons), result
-    arguments = {"quote": find, "text": "Why?"} if command == "comment" else {"find": find, "replace": "NEW"}
-    out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **arguments)
-    assert re.search(r"\bone side\b", out.get("raised", "")) and doc.snapshot() == before, out
+    if tool:
+        out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, find=find, replace="NEW")
+        assert re.search(r"\bone side\b", out.get("raised", "")), out
+    assert doc.snapshot() == before
     change = {"op": "comment" if command == "comment" else "replace", "find": find, "text": "NEW"}
     mode = {"mode": "suggest"} if command == "suggest-replace" else {}
     out = _apply(run_mcp_tool, google, change, {"op": "replace", "find": "sync", "text": "run"}, dry_run=True, **mode)
@@ -953,23 +954,6 @@ def _assert_overwriting_writes_nothing(google, overwrite, doc, tab: str, revisio
     out = overwrite("NEW", revision_id, tab_id=tab)
     assert out.get("output_state") == state and out["reasons"], out
     assert google.writes_received == 0 and doc.snapshot() == before
-
-
-OLD_ARGUMENTS = {"text": "NEW", "expected_revision_id": "rev-1", "tab_id": "t.0", "mode": "edit", "dry_run": True}
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [{}, *({name: value} for name, value in OLD_ARGUMENTS.items()), {"text": "NEW", "expected_revision_id": "rev-1"}, OLD_ARGUMENTS],
-    ids=["only_the_doc", *OLD_ARGUMENTS, "the_usual_ones", "all"],
-)
-def test_the_old_name_of_the_overwriting_tool_only_names_the_new_ones(google, run_mcp_tool, arguments) -> None:
-    doc = google.add(google.text(HEADER + "Old text.\n"))
-    before = doc.snapshot()
-    out = run_mcp_tool("gdocs_replace_all", doc_id_or_url=google.doc_id, **arguments)
-    assert out.get("output_state") == "refused", out
-    assert all(name in "\n".join(out["reasons"]) for name in ("gdocs_overwrite_body_below_rule", "gdocs_edit_replace")), out
-    assert google.requests_received == 0 and doc.snapshot() == before
 
 
 # doc_change_list_apply.

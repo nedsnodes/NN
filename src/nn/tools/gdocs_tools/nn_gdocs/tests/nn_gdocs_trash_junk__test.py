@@ -96,18 +96,14 @@ def junk(google, monkeypatch):
     return doc
 
 
-@pytest.fixture(params=["command", "mcp"])
-def run_junk(request, google, junk, run_command, run_mcp_tool):
-    """Run trash --junk, or its MCP tool. A tool error of MCP is given in the command's form."""
+@pytest.fixture
+def run_junk(google, junk, run_command):
+    """Run trash --junk, and give its result."""
 
     def run(*, dry_run: bool = False, doc: str = google.doc_id, reason: str = REASON, title: str = TITLE) -> dict:
         before, lines, copies = {doc_id: found.snapshot() for doc_id, found in google.docs.items()}, _log_lines(), _copies()
         writes = google.writes_received
-        if request.param == "command":
-            out = run_command("trash", doc, "--junk", reason, "--expect-title", title, *(["--dry-run"] if dry_run else [])).out
-        else:
-            out = run_mcp_tool("gdocs_trash", doc_id_or_url=doc, junk=reason, expect_title=title, dry_run=dry_run)
-            out = {"output_state": "error", "reasons": [out["raised"]]} if "raised" in out else out
+        out = run_command("trash", doc, "--junk", reason, "--expect-title", title, *(["--dry-run"] if dry_run else [])).out
         if out["output_state"] == "trashed" and out["changed"]:
             assert not dry_run and google.writes_received == writes + 1 and junk.drive["trashed"] is True, out
             assert len(_log_lines()) == len(lines) + 1
@@ -241,13 +237,11 @@ def test_a_doc_in_the_trash_gives_changed_false_and_no_other_check(google, junk,
     [["--junk", REASON], ["--junk", REASON, "--approved-by-user", "Yes, trash it", "--expect-title", TITLE]],
     ids=["no_title", "with_an_approval"],
 )
-def test_wrong_usage(google, junk, run_command, run_mcp_tool, capsys, options) -> None:
+def test_wrong_usage(google, junk, run_command, capsys, options) -> None:
     before = junk.snapshot()
     with pytest.raises(SystemExit) as wrong_usage:
         run_command("trash", google.doc_id, *options)
     assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
-    arguments = {name.removeprefix("--").replace("-", "_"): value for name, value in zip(options[::2], options[1::2], strict=True)}
-    assert "raised" in run_mcp_tool("gdocs_trash", doc_id_or_url=google.doc_id, **arguments)
     assert junk.snapshot() == before and not _log_lines()
 
 

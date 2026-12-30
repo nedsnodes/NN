@@ -1792,18 +1792,15 @@ def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], 
     return run
 
 
-@pytest.fixture(params=["command", "mcp"])
-def create(request, google: FakeGoogle, run_command, run_mcp_tool, tmp_path: Path) -> Callable[..., tuple[FakeDoc, dict[str, Any]]]:
-    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
+@pytest.fixture
+def create(google: FakeGoogle, run_command, tmp_path: Path) -> Callable[..., tuple[FakeDoc, dict[str, Any]]]:
+    """Make a doc from Markdown, and give the doc and the result."""
 
     def run(markdown: str, title: str = "Fresh page") -> tuple[FakeDoc, dict[str, Any]]:
-        if request.param == "mcp":
-            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
-        else:
-            page = tmp_path / "page.md"
-            page.write_text(markdown)
-            out = run_command("create", "--title", title, "--from-md", str(page)).out
-        assert out.get("output_state") == "ok", out
+        page = tmp_path / "page.md"
+        page.write_text(markdown)
+        out = run_command("create", "--title", title, "--from-md", str(page)).out
+        assert out["output_state"] == "ok", out
         return google.docs[out["document_id"]], out
 
     return run

@@ -19,7 +19,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
-    FOUND_BESIDE_FIELDS,
     FOUND_DOC_FIELDS,
     GoogleDocsClient,
     add_threads_awaiting_agent,
@@ -34,7 +33,6 @@ from nn_gdocs.nn_gdocs_errors import (
     ExportTargetExistsError,
     HeaderLossRefusedError,
     PendingSuggestionRefusedError,
-    RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
@@ -44,8 +42,6 @@ from nn_gdocs.nn_gdocs_errors import (
     ThreadSettleRefusedError,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
-from nn_gdocs.plan_table_column_widths__common import DEFAULT_MIN_COL_PT
-from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 
@@ -75,7 +71,6 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
             AmbiguousTextError,
             SoleEditorRefusedError,
             HeaderLossRefusedError,
-            RenameRefusedError,
             SuggestionAcceptRefusedError,
             SuggestTagRefusedError,
             PendingSuggestionRefusedError,
@@ -101,12 +96,11 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         found_by_title.set({})
         try:
-            for parameter, fields in (("doc_id_or_url", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
-                if (doc_ref := kwargs.get(parameter)) and fn is not gdocs_doc_change_list_apply:  # it finds the docs of its changes itself
-                    doc_id, title = find_doc_id_of_title(doc_ref, _client)
-                    if title:
-                        kwargs[parameter] = doc_id
-                        found_by_title.set(found_by_title.get() | dict(zip(fields, (title, doc_id), strict=True)))
+            if (doc_ref := kwargs.get("doc_id_or_url")) and fn is not gdocs_doc_change_list_apply:  # it finds the docs of its changes itself
+                doc_id, title = find_doc_id_of_title(doc_ref, _client)
+                if title:
+                    kwargs["doc_id_or_url"] = doc_id
+                    found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (title, doc_id), strict=True)))
             result = fn(*args, **kwargs)
             return {**found_by_title.get(), **result}
         except ToolError:
@@ -116,9 +110,10 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
             for kinds, state in _REFUSALS:
                 if isinstance(exc, kinds):
                     return {**found_by_title.get(), "output_state": state, "reasons": [msg]}
-            found = found_by_title.get()
-            which_docs = [f" ({found[title]!r} is the doc {found[doc_id]}.)" for title, doc_id in (FOUND_DOC_FIELDS, FOUND_BESIDE_FIELDS) if title in found]
-            raise ToolError(msg + "".join(which_docs)) from exc
+            if found := found_by_title.get():
+                title, doc_id = (found[field] for field in FOUND_DOC_FIELDS)
+                msg += f" ({title!r} is the doc {doc_id}.)"
+            raise ToolError(msg) from exc
 
     return wrapper
 
@@ -139,10 +134,6 @@ def _without_how_to_change(result: dict[str, Any]) -> dict[str, Any]:
     return {**kept, "docs": [_without_how_to_change(d) for d in kept["docs"]]} if "docs" in kept else kept
 
 
-def _folder(folder_id_or_url: str | None) -> str | None:
-    return folder_id_or_url or nn_folder()
-
-
 @_tool
 def gdocs_whoami() -> dict[str, Any]:
     """Return the agent handle and Google email currently active for this MCP server."""
@@ -153,7 +144,7 @@ def gdocs_whoami() -> dict[str, Any]:
 @_tool
 def gdocs_list_folder(folder_id_or_url: str | None = None, include_links: bool = False) -> dict[str, Any]:
     """List files in the shared folder (default: the NN folder) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
-    folder = _folder(folder_id_or_url)
+    folder = folder_id_or_url or nn_folder()
     if not folder:
         raise ValueError("Provide folder_id_or_url or set NN_GDOCS_DEFAULT_FOLDER.")
     with _client() as client:
@@ -209,20 +200,11 @@ def gdocs_read(
 @_tool
 def gdocs_probe_doc(
     doc_id_or_url: str,
-    since_modified_time: str | None = None,
     include_comments: bool = False,
 ) -> dict[str, Any]:
-    """Lightweight Drive probe returning version, modified_time, last_modifying_user, and optionally comments.
-
-    Pass ``since_modified_time`` (RFC 3339 UTC timestamp) to include only comments modified since then,
-    or ``include_comments=True`` to return all comments. By default, returns only file version metadata.
-    """
+    """Lightweight Drive probe returning version, modified_time, last_modifying_user, and with ``include_comments=True`` all comments."""
     with _client() as client:
-        return client.probe_doc(
-            doc_id_or_url,
-            since_modified_time=since_modified_time,
-            include_comments=include_comments,
-        )
+        return client.probe_doc(doc_id_or_url, include_comments=include_comments)
 
 
 @_tool
@@ -258,56 +240,6 @@ def gdocs_export_md(
 
 
 @_tool
-def gdocs_create(
-    title: str,
-    markdown: str | None = None,
-    folder_id_or_url: str | None = None,
-    pageless: bool = True,
-    beside: str | None = None,
-) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID, URL or exact title) (Pageless + tables fitted to the fewest lines by default). writing_guide in the result, if there, links the guide for that kind of page."""
-    with _client() as client:
-        return client.create_doc(
-            title,
-            folder_id_or_url=folder_id_or_url if beside is not None else _folder(folder_id_or_url),
-            beside_doc_id_or_url=beside,
-            markdown=markdown,
-            pageless=pageless,
-        )
-
-
-@_tool
-def gdocs_suggest_replace(
-    doc_id_or_url: str,
-    find: str,
-    replace: str,
-    occurrence: int | None = None,
-    tab_id: str | None = None,
-    preserve_link: bool = True,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Submit a Suggested Edit replacing ``find`` with ``replace``.
-
-    Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
-    replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
-    doc, except in code and in __prompt, __instructions and __messages docs; [[TITLE]] links to it everywhere.
-    """
-    with _client() as client:
-        res = client.replace_text(
-            doc_id_or_url,
-            find=find,
-            replace=replace,
-            write_mode="SUGGEST",
-            occurrence=occurrence,
-            tab_id=tab_id,
-            preserve_link=preserve_link,
-            dry_run=dry_run,
-        )
-        return note_calling_agent_after(client, res).to_dict()
-
-
-@_tool
 def gdocs_suggest_insert(
     doc_id_or_url: str,
     after: str,
@@ -340,7 +272,7 @@ def gdocs_doc_change_list_apply(
 ) -> dict[str, Any]:
     """Apply many changes to one doc in one call: one read, one write pinned to that read, one verify.
 
-    Prefer this over several gdocs_edit_* / gdocs_suggest_* / gdocs_comment / gdocs_reply calls, and
+    Prefer this over several gdocs_edit_* / gdocs_suggest_insert / gdocs_reply calls, and
     skip the read-back: each applied text change returns its edited ``paragraph``. Each change is
     {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes),
     {"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without a mark or a number are normal text),
@@ -416,36 +348,6 @@ def gdocs_edit_replace(
 
 
 @_tool
-def gdocs_edit_insert(
-    doc_id_or_url: str,
-    after: str,
-    text: str,
-    occurrence: int | None = None,
-    tab_id: str | None = None,
-    mode: Literal["auto", "edit"] = "auto",
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Insert live text directly after ``after``.
-
-    ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
-    Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
-    ``write_mode`` and ``mode_reason`` in the result say which. On a #suggest doc, pass ``mode="edit"``
-    only for PAC (NN_glossary).
-    """
-    with _client() as client:
-        res = client.insert_after(
-            doc_id_or_url,
-            after=after,
-            text=text,
-            write_mode="AUTO" if mode == "auto" else "EDIT",
-            occurrence=occurrence,
-            tab_id=tab_id,
-            dry_run=dry_run,
-        )
-        return note_calling_agent_after(client, res).to_dict()
-
-
-@_tool
 def gdocs_edit_append(
     doc_id_or_url: str,
     text: str,
@@ -493,73 +395,6 @@ def gdocs_overwrite_body_below_rule(
 
 
 @_tool
-def gdocs_replace_all(
-    doc_id_or_url: str,
-    text: str | None = None,
-    expected_revision_id: str | None = None,
-    tab_id: str | None = None,
-    mode: str | None = None,
-    dry_run: bool | None = None,
-) -> dict[str, Any]:
-    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_doc_change_list_apply."""
-    reason = (
-        "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
-        "the first horizontal line, or the whole tab if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_doc_change_list_apply for more than one change."
-    )
-    return {"output_state": "refused", "reasons": [reason]}
-
-
-@_tool
-def gdocs_edit_link(
-    doc_id_or_url: str,
-    text: str,
-    url: str,
-    occurrence: int | None = None,
-    tab_id: str | None = None,
-    mode: Literal["auto", "edit"] = "auto",
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Make an existing text span in the doc a clickable hyperlink.
-
-    Words of an old link outside the span keep theirs. If all of the span has this link already, nothing is written.
-
-    mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
-    one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
-    """
-    with _client() as client:
-        res = client.link_text(
-            doc_id_or_url,
-            text=text,
-            url=url,
-            occurrence=occurrence,
-            tab_id=tab_id,
-            write_mode="AUTO" if mode == "auto" else "EDIT",
-            dry_run=dry_run,
-        )
-        return note_calling_agent_after(client, res).to_dict()
-
-
-@_tool
-def gdocs_comment(
-    doc_id_or_url: str,
-    quote: str,
-    text: str,
-    occurrence: int | None = None,
-    tab_id: str | None = None,
-) -> dict[str, Any]:
-    """Add a native inline comment anchored to the exact highlighted ``quote`` text."""
-    with _client() as client:
-        res = client.comment(
-            doc_id_or_url,
-            quote=quote,
-            text=text,
-            occurrence=occurrence,
-            tab_id=tab_id,
-        )
-        return note_calling_agent_after(client, res, post=text).to_dict()
-
-
-@_tool
 def gdocs_reply(
     doc_id_or_url: str,
     text: str,
@@ -584,50 +419,6 @@ def gdocs_reply(
             reopen=reopen,
         )
         return note_calling_agent_after(client, res, post=text).to_dict()
-
-
-@_tool
-def gdocs_rename(
-    doc_id_or_url: str,
-    title: str,
-    expect_title: str | None = None,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Rename a doc in Drive, and change the words of links to it in other NN docs that are exactly the old title (half a minute).
-
-    links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. Links that are only in
-    a pending suggestion aren't listed. output_state unfinished: docs_failed names docs whose links may still show the old
-    title; to finish them, rename again with the doc's ID and expect_title OLD.
-    expect_title (the exact current title) refuses the rename if the title differs, unless the doc is
-    titled `title` already. Refused for a trashed file or one Drive says you cannot
-    rename. dry_run runs every check without renaming.
-    """
-    with _client() as client:
-        return rename_doc_and_links(client, doc_id_or_url, title=title, expect_title=expect_title, dry_run=dry_run)
-
-
-@_tool
-def gdocs_trash(
-    doc_id_or_url: str,
-    dry_run: bool = False,
-    approved_by_user: str | None = None,
-    expect_title: str | None = None,
-    junk: str | None = None,
-) -> dict[str, Any]:
-    """Move a doc you created, and only you have edited, to Drive Trash (restorable for 30 days).
-
-    Refused unless the calling account owns it, every Drive revision is its own, and it is
-    in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
-    "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
-    (its exact title), are logged first, and save the text of the doc's first tab in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless the title
-    starts with one of those three. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
-    published, linked from other NN docs (folders named archived aside), has an unanswered comment or pending
-    suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
-    approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.
-    dry_run runs every check without trashing.
-    """
-    with _client() as client:
-        return client.trash_doc(doc_id_or_url, dry_run=dry_run, approved_by_user=approved_by_user, junk=junk, expect_title=expect_title)
 
 
 @_tool
@@ -670,41 +461,6 @@ def gdocs_delete_suggestion(
             doc_id_or_url,
             suggestion_id=suggestion_id,
         ).to_dict()
-
-
-@_tool
-def gdocs_format_tables(
-    doc_id_or_url: str,
-    tab_id: str | None = None,
-    max_width_pt: float | None = None,
-    min_col_pt: float = DEFAULT_MIN_COL_PT,
-    expected_revision_id: str | None = None,
-    pageless: bool = True,
-    mode: Literal["auto", "edit"] = "auto",
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.
-
-    No table is wider than ``max_width_pt``, and one that needs less stays narrower. The default is 468 PT, or up
-    to 648 PT for a table that would otherwise split words; on a paged doc with ``pageless=False`` it is the
-    printable page width. Tables with the same header row
-    share identical widths. Empty columns, jagged rows, and nested tables are reported as
-    warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
-    pin the revision before applying. On a #suggest doc a change, or its dry run, is refused unless ``mode="edit"``,
-    which is only for PAC (NN_glossary), such as a cosmetic_change.
-    """
-    with _client() as client:
-        result = client.format_tables(
-            doc_id_or_url,
-            tab_id=tab_id,
-            max_width_pt=max_width_pt,
-            min_col_pt=min_col_pt,
-            expected_revision_id=expected_revision_id,
-            pageless=pageless,
-            write_mode="AUTO" if mode == "auto" else "EDIT",
-            dry_run=dry_run,
-        )
-    return _without_how_to_change(result)
 
 
 def run_nn_gdocs_mcp_server() -> None:
