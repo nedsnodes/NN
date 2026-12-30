@@ -36,6 +36,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
+from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_RECIPIENT,
@@ -142,8 +143,12 @@ def has_malfunctioned_for_12_hours(results: Path, started_at: str) -> bool:
                 return False
             if datetime.fromisoformat(started_at) - datetime.fromisoformat(earlier["started_at"]) >= OUTSIDE_DEPENDENCY_LASTING_OUTAGE:
                 return True
-    except (OSError, ValueError, LookupError, TypeError):
-        pass
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, LookupError, TypeError) as error:  # it must not keep the result and the alert from going out
+        log_unusual_event(
+            "dab1b1500b11a391a77d4b8756c16917", "file_unusable", "The earlier runs can't be read, so the alert takes the outage for a short one", error
+        )
     return False
 
 
