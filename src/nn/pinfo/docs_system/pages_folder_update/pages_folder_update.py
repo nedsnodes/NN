@@ -35,6 +35,7 @@ TOOL_NAME = "pages_folder_update"
 MESSAGES_RECIPIENT = "docs_manager"
 TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
 TIME_BETWEEN_LOOKS_FOR_MOVES = timedelta(minutes=5)
+TIME_BETWEEN_LOOKS_FOR_NEW_DOCS = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=1)
 MARK_IS_NEAR_S = 60.0  # a mark so near to Google's time of a change is of that change
 BEHIND_FOR = timedelta(minutes=15)
@@ -174,7 +175,7 @@ class PagesFolderUpdate:
                 self._prepare_folder(folder, done)
             self._state.is_writing = False  # what an unfinished round left is committed
             self._marks = self._read_marks()
-            if asks_google or any(mark > self._state.newest_mark for doc_id, mark in self._marks.items() if doc_id not in self._state.pages):
+            if asks_google or self._has_new_doc():
                 self._note_changes()
             done.knows_changes = True
             due, old_files = self._find_due_pages(), self._find_old_files()
@@ -251,6 +252,11 @@ class PagesFolderUpdate:
             return {}
         return {mark.name: mark.stat().st_mtime_ns for mark in self._marks_folder.iterdir()}
 
+    def _has_new_doc(self) -> bool:
+        """Whether nn-gdocs wrote to a doc that isn't known here. Tests make many docs outside the folder, so this counts at most once a minute."""
+        is_look_old = not self._state.full_look_at or self._now() - datetime.fromisoformat(self._state.full_look_at) >= TIME_BETWEEN_LOOKS_FOR_NEW_DOCS
+        return is_look_old and any(mark > self._state.newest_mark for doc_id, mark in self._marks.items() if doc_id not in self._state.pages)
+
     def _note_changes(self) -> None:
         """Ask Google what changed, and note it in the state."""
         state = self._state
@@ -258,7 +264,7 @@ class PagesFolderUpdate:
         needs_full_look = (
             not self._has_looked_at_whole_folder
             or not state.full_look_at
-            or any(mark > state.newest_mark for doc_id, mark in self._marks.items() if doc_id not in state.pages)
+            or self._has_new_doc()
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
         )
         for change in changes["changes"]:
@@ -358,7 +364,9 @@ class PagesFolderUpdate:
                     self._note_typing(doc_id, page, text)
                     write_file_atomically(path, text, 0o444)
                     done.written.append(page.title)
-                    append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
+                    mark = self._marks.get(doc_id, 0)
+                    changed_at = format_time(datetime.fromtimestamp(mark / 1e9, UTC)) if mark > page.written_mark else page.changed_at
+                    append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": changed_at})
                 page.written_version = page.changed_at
                 page.written_mark = max(self._marks.get(doc_id, 0), page.written_mark)  # read before the export
                 page.linked_docs = list_linked_docs(exported["markdown"])
