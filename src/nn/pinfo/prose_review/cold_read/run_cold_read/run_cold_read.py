@@ -42,6 +42,10 @@ Every brief opens the document with its metadata (cold_read_about_document__prom
 in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
+For a doc whose title is SUBSYSTEM__test_plan, each defect_hunt also gets the Google Doc SUBSYSTEM__contract, after the doc's text, except with
+--zero_context: without it, most findings ask for what the contract says. If it can't be read, stderr and the list warnings say so, and the read
+goes on without it.
+
 By default each reader gets NN_glossary and the glossary of the subsystem of the doc's owner, if it has one (glossaries_list.json).
 A --file belongs to the owner in its header, or else to the named agent that runs the command. Both are read live from their Google Docs as --account when the run starts, as if every
 pending suggestion there were accepted. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
@@ -117,6 +121,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import is_test_plan, read_contract_of_test_plan
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
     REPEATED_MARK,
     WRITING_GUIDE_READER,
@@ -285,7 +290,10 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
     return list(dict.fromkeys(asked))
 
 
-def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False) -> str:
+def build_cold_read_brief(
+    reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False, contract: str | None = None
+) -> str:
+    """contract: what read_contract_of_test_plan gave, for a reader that gets it."""
     if reader == SECOND_FAST_READER:
         reader = FAST_READER
     if reader == WRITING_GUIDE_READER:
@@ -296,7 +304,8 @@ def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAb
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
     answer_format = read_reader_prompt(COLD_READ_ANSWER_FORMAT_FILE)
     facts = build_about_document(about) + (f"\n\n{read_prompt_file(ONE_MESSAGE_FILE)}" if is_one_message else "")
-    return f"{prompt}\n\n{facts}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
+    document = f"===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT ====="
+    return "\n\n".join(part for part in (prompt, facts, document, contract, answer_format) if part) + "\n"
 
 
 def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> dict:
@@ -520,6 +529,9 @@ def _run(
     about = describe_cold_read_target(target, list_meanings(glossaries))
     readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
     has_stand_in = not (args.reader or args.full or args.model)
+    contract = None
+    if is_test_plan(target.title) and not args.zero_context and CODEX_READERS.intersection(readers):
+        contract = read_contract_of_test_plan(RUN_COLD_READ_TOOL_NAME, target.title, args.account, runner=runner, nn_gdocs_bin=nn_gdocs_bin, warnings=warnings)
     base = {
         "doc": target.doc,
         "file": str(args.file) if args.file else None,
@@ -556,7 +568,14 @@ def _run(
             setup=codex_setup if reader in CODEX_READERS else setup,
             pack=no_context_pack if reader == WRITING_GUIDE_READER else pack,
             target=shown,
-            brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None),
+            brief=build_cold_read_brief(
+                reader,
+                shown,
+                shown_about,
+                zero_context=args.zero_context,
+                is_one_message=section is not None,
+                contract=contract if reader in CODEX_READERS else None,
+            ),
             section=section,
         )
 
