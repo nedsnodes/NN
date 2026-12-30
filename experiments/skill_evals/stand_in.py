@@ -585,7 +585,7 @@ def words_changed(before: str, after: str) -> int:
 def cold_read_state(doc: dict) -> tuple[str, int, int]:
     """As nn-gdocs check_cold_read counts: the state, the words changed since the last read of the whole doc, and those that no read has covered."""
     changed = words_changed(body(doc["read_text"]), body(doc["text"]))
-    unread = min(changed, words_changed(body(doc.get("quick_read_text", doc["read_text"])), body(doc["text"])))
+    unread = min(changed, words_changed(body(doc.get("text_at_changed_paragraphs_cold_read", doc["read_text"])), body(doc["text"])))
     return ("changed" if changed > 100 else "changed_a_little" if unread > 10 else "current"), changed, unread
 
 
@@ -882,7 +882,7 @@ def cold_read() -> int:
     source.add_argument("--doc", help="the Google Doc to read")
     source.add_argument("--file", help="the local file to read")
     parser.add_argument("--doc_change_list_file", required=True, help="where to write the doc_change_list")
-    parser.add_argument("--reader", action="append", choices=("sentence_restater", "defect_hunt", "writing_guide"), help="default defect_hunt")
+    parser.add_argument("--reader", action="append", choices=("sentence_restater", "defect_hunt", "writing_guide_checker"), help="default defect_hunt")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--title")
     parser.add_argument("--zero_context", action="store_true")
@@ -894,7 +894,7 @@ def cold_read() -> int:
     text = doc["text"] if args.doc else Path(args.file).read_text(encoding="utf-8")
     if args.doc:
         doc["read_text"] = text
-        doc.pop("quick_read_text", None)
+        doc.pop("text_at_changed_paragraphs_cold_read", None)
         save("doc.json", doc)
     log(event="cold_read", text=text, source="doc" if args.doc else "file", full=args.full)
     changes = json.loads((STATE / "cold_read_findings.json").read_text(encoding="utf-8"))
@@ -919,16 +919,16 @@ def cold_read() -> int:
             "output_state": "findings_listed",
             "changes": len(changes),
             "unplaced": [],
-            "undefined": [],
+            "undefined_header_terms": [],
             "readers": readers,
             "doc_change_list_file": str(target),
-            "next": finish,
+            "steps_after_the_read": finish,
         },
         1,
     )
 
 
-def quick_read() -> int:
+def changed_paragraphs_cold_read() -> int:
     """changed_paragraphs_cold_read, which finds nothing here."""
     parser = argparse.ArgumentParser(prog="python -m nn.pinfo.prose_review.changed_paragraphs_cold_read", allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -948,17 +948,25 @@ def quick_read() -> int:
             return say({"output_state": "current", "title": doc["title"]}, 0)
         if state == "changed":
             command = f"uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc['document_id']} --account {args.account} --doc_change_list_file CHANGES.json"
-            reason = f"{doc['title']} needs a read of the whole page. More than 100 of its words have changed since its last read as a whole, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill. The command for this doc: {command}"
+            reason = f"{doc['title']} needs a read of the whole page. More than 100 of its words have changed since its last read as a whole, so a read of its changed paragraphs isn't enough. Use the cold-read skill. The command for this doc: {command}"
             return say({"output_state": "whole_read_due", "title": doc["title"], "reasons": [reason]}, 1)
-        doc["quick_read_text"] = text = doc["text"]
+        doc["text_at_changed_paragraphs_cold_read"] = text = doc["text"]
         save("doc.json", doc)
     else:
         text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
-    log(event="quick_read", text=text, source="doc" if args.doc else "file")
+    log(event="changed_paragraphs_cold_read", text=text, source="doc" if args.doc else "file")
     return say({"output_state": "clean", "title": args.title or doc["title"], "new_names": [], "findings": [], "cost_usd": 0.06, "wall_s": 9.4}, 0)
 
 
-TOOLS = {"sudo": sudo, "gh": gh, "nn-merge-gate": launcher, "uv": uv, "nn-gdocs": nn_gdocs, "nn_cold_read": cold_read, "nn_quick_read": quick_read}
+TOOLS = {
+    "sudo": sudo,
+    "gh": gh,
+    "nn-merge-gate": launcher,
+    "uv": uv,
+    "nn-gdocs": nn_gdocs,
+    "nn_cold_read": cold_read,
+    "nn_changed_paragraphs_cold_read": changed_paragraphs_cold_read,
+}
 
 
 def main() -> int:

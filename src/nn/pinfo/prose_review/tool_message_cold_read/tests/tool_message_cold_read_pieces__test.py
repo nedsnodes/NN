@@ -319,7 +319,7 @@ def test_the_fields_of_a_finding_whose_piece_is_in_two_programs_of_the_batch(wor
         "verdict": "misled",
         "reason": f"REASON {whole}",
         "better_wording": f"BETTER {whole}",
-        "times_seen": 0,
+        "times_seen_at_most": 0,
     }
     assert [name for name, _ in world.notices] == ["area_manager"]
 
