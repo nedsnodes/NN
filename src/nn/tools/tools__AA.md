@@ -2,7 +2,7 @@ Owner: tools_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Read to change: [tools\_\_HLD](./docs/tools__HLD.md) · [tools\_manager\_\_runbook](./docs/tools_manager__runbook.md)
+Read to change: [tools\_\_HLD](./docs/tools__HLD.md) · [tools\_manager\_\_runbook](./docs/tools_manager__runbook.md) · [changed\_files\_check\_\_HLD](./changed_files_check/docs/changed_files_check__HLD.md) · program\_run\_log\_\_HLD (Drive only) · [doc\_change\_watcher\_\_HLD](./gdocs_tools/docs/doc_change_watcher__HLD.md)
 
 ---
 

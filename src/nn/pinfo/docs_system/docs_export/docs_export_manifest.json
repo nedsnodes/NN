@@ -1,9 +1,7 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.nhxzm4yyiqjz"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
       "applied_suggestion_ids": []
@@ -208,12 +206,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.8r8fcoi4aifh",
-        "suggest.91d1bkgan9cb",
-        "suggest.tssw7sx186fu",
-        "suggest.uj6pu9tl8zra"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
       "applied_suggestion_ids": []
@@ -258,6 +251,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/browser_use/docs/browser_use__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/changed_files_check/docs/changed_files_check__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/tools/docs/technique_choice__runbook.md": {

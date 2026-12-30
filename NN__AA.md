@@ -1,4 +1,4 @@
-Owner: docs_manager
+Owner: pinfo_manager
 
 **#live · #suggest**
 
@@ -45,7 +45,6 @@ When code, a doc, an agent or the `user` is wrong or weak, say so and propose a 
 
 ## 4. Give each step to whoever does it best
 
-- Humans set direction and make decisions, advised by agents.
 - Code does what is mechanical. It is far faster, cheaper and more reliable than a prompt, and it can be fully tested. So find the mechanical steps in prompts, other than simple sequences or a simple pass or fail, and move them into code (`CPC`).
 - A `mini_agent` or a `smart_meta_tool` does what needs judgment.
 

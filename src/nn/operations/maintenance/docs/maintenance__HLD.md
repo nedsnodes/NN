@@ -18,7 +18,7 @@ What had to be swept once probably has to be swept regularly. So the set of main
 
 Find. A one-time sweep or cleanup is the best sign that a job is missing. Whoever does one says at its end what it becomes, in its pull request or, if there is none, in a message to maintenance\_manager:
 
-- a rule in changed\_files\_check, the program that checks agents' files as they make them and commit them. changed\_files\_check\_\_HLD (Drive only) says which files it checks, and when. Of the three, this is the first choice, because it catches the problem when it is made.
+- a rule in changed\_files\_check, the program that checks agents' files as they make them and commit them. [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md) says which files it checks, and when. Of the three, this is the first choice, because it catches the problem when it is made.
 - a regular job, or a line in the weekly or monthly checks that maintenance\_manager does itself. This is only a proposal, so send it to maintenance\_manager even if it is in a pull request.
 - nothing, with the reason, such as that the cause is gone
 
@@ -66,7 +66,7 @@ The failed-calls digest sets its own pace (maintenance\_\_contract (Drive only),
 - Only maintenance\_manager can say whether a repeat was worth fixing, so a round that sent new repeats stays open, and the wait as it is, until --judged is run. A round without any closes by itself as empty.
 - The model gets only what it hasn't judged in 14 days. If it got every repeat of the last 24 hours in each round, an hourly pace would pay up to 24 times for the same answers.
 - It looks back at least 24 hours in each search, and to the last search if that was longer ago, because the two calls of a repeat can be hours apart.
-- The signs of solved root causes keep a daily pace of their own, and run also while the digest waits, because their search asks no model, counts hits per day, and each message about them has to be judged by hand.
+- The signs of recurring problems keep a daily pace of their own, and run also while the digest waits, because their search counts hits per day, and each message about them has to be judged by hand. A sign whose pattern also finds much else has a question, which a cheap model (Sonnet) answers for each hit, for about 10 cents a day in all. Haiku missed 2 or 3 of 19 known cases in a trial, and Sonnet none.
 
 The failed-calls digest's prompt is changed only in its Google Doc, failed\_calls\_digest\_\_prompt (Drive only), which is then exported with plain\_text\_masters\_export and a pull request.
 
