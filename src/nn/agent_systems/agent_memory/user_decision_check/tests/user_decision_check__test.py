@@ -428,7 +428,9 @@ def test_only_what_the_user_typed_counts(world, record):
 
 
 def test_with_only_texts_of_the_desktop_app_there_is_nothing_to_check(world):
-    queued_first = queues("NOT TYPED, QUEUED", OLD), desktop_app_puts_in("NOT TYPED, QUEUED", OLD, **NOT_TYPED_MARK, **HOST_ORIGIN)
+    whole, some_lines = "NOT TYPED, QUEUED", "NOT TYPED, LINE TWO\nNOT TYPED, LINE THREE"
+    texts = whole, f"LINE ONE\n{some_lines}\nLINE FOUR"
+    queued_first = queues(whole, OLD), queues(some_lines, OLD), *(desktop_app_puts_in(text, OLD, **NOT_TYPED_MARK, **HOST_ORIGIN) for text in texts)
     world.chat(*queued_first, *OF_DESKTOP_APP.values())
     assert world.check()["output_state"] == "nothing_to_check"
 
