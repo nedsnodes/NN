@@ -371,9 +371,10 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json
 def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
     """One pass over a page. Return the page's part of the output."""
     outside = run.outside
-    if not by_hand and not is_quiet(outside, doc):  # it can have waited long for its turn
-        raise PageChangedError("somebody changed it in the last hour")
     page, about = read_page(run, doc)
+    # It can have waited long for its turn. Asked after the read: a change before it shows up here, and one after it makes nn-gdocs refuse the cuts.
+    if not by_hand and not is_quiet(outside, doc):
+        raise PageChangedError("somebody changed it in the last hour")
     owner = find_doc_owner(about)
     cuts, refused = choose_cuts(run, page)
     text_after = cut_text(page, cuts)
@@ -468,7 +469,9 @@ def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
                 pages.append(future.result())
                 failed_pages.pop(doc["id"], None)
             except PageLeftOutError as error:
-                return {"output_state": "refused", "changed": False, "reasons": [f"{doc['name']} isn't cut: {error}."]}
+                if title is not None:
+                    return {"output_state": "refused", "changed": False, "reasons": [f"{title} isn't cut: {error}."]}
+                changed.append(f"{doc['name']} had no pass: {error}.")  # it was due when the run began
             except PageChangedError as error:
                 changed.append(f"{doc['name']} had no pass, and stays due: {error}.")
             except Exception as error:  # noqa: BLE001 - one page that fails doesn't stop the others
