@@ -12,12 +12,20 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.compare_draft_lines__common import _ComparedLine, _numbers_as_marks, _without_added_blank_lines, merge_lines
+from nn_gdocs.compare_draft_lines__common import (
+    _TYPED_NUMBER_RE,
+    _ComparedLine,
+    _is_row,
+    _numbers_as_marks,
+    _row_cells,
+    _without_added_blank_lines,
+    merge_lines,
+)
 from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
@@ -27,6 +35,7 @@ from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.find_draft_changes import _ChangeFinder
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.page_words__common import words_changed_between
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -131,6 +140,12 @@ def _comments_that_cannot_be_posted(
     return found
 
 
+def _write_alike(lines: Iterable[str]) -> list[str]:
+    """The lines with what is only typed or stored in another way made alike, so that it doesn't count as words: the space beside the | of a table's row, and
+    the number of a list item, which Google counts itself."""
+    return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else _TYPED_NUMBER_RE.sub("1. ", line.replace(_NUMBER, "1. ")) for line in lines]
+
+
 def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False) -> dict[str, Any]:
     """Make the changes that were made in a draft, all of them or none, and keep what others have changed in the doc since it was saved.
 
@@ -161,7 +176,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     for attempt in range(1, _ATTEMPTS + 1):
         raw = client.get_raw_doc(doc_id, include_comments=True)
         apply = functools.partial(
-            apply_doc_change_list, client, default_doc=doc_id, mode=mode, tab_id=tab, expected_revision_id=str(raw.get("revisionId") or "")
+            apply_doc_change_list,
+            client,
+            default_doc=doc_id,
+            mode=mode,
+            tab_id=tab,
+            expected_revision_id=str(raw.get("revisionId") or ""),
         )
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
@@ -205,6 +225,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             ),
         ]
         changes = [*found.changes, *comments]
+        words = words_changed_between(*(_write_alike(version) for version in ([line.text for line in lines], merged)))
         if changes and not raw.get("revisionId"):
             options = (f" --mode {mode}" if mode != "auto" else "") + (" --dry-run" if dry_run else "")
             again = f"nn-gdocs --account NAME doc_draft_apply {shlex.quote(str(draft))}{options}"
@@ -215,7 +236,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             )
         if changes:
             try:
-                planned = apply(changes, dry_run=True)
+                planned = apply(changes, dry_run=True, word_change=words)
             except RevisionConflictError:
                 if attempt == _ATTEMPTS:
                     raise busy from None
@@ -237,7 +258,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         if dry_run:
             return {**planned, "not_made": [], "conflicts": [], "warnings": list(dict.fromkeys([*planned["warnings"], *warnings]))}
         try:
-            result = apply(changes, dry_run=False)
+            result = apply(changes, dry_run=False, word_change=words)
             break
         except RevisionConflictError:
             if attempt == _ATTEMPTS:

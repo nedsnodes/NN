@@ -87,6 +87,12 @@ def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, r
         assert (result.state, result.exit_code) == (state, exit_code), (account, result)
         statuses = {"claude": "ok", "codex": "error", "agy": "ok"}
         assert {a["account"]: a["status"] for a in result.out["accounts"]} == ({account: statuses[account]} if account else statuses), result
+    _add_account("claude")
+    for refused in ("agy", "claude"):  # with codex above, each account fails once, so also the one that is tested first
+        sign_in_server.refused = [f"made-up-{refused}"]
+        result = run_command("auth", "status", account=None)
+        tested = {a["account"]: a["status"] for a in result.out["accounts"]}
+        assert result.state == "unhealthy" and tested == {name: "error" if name == refused else "ok" for name in statuses}, result
     for path in _tokens_folder().iterdir():
         path.unlink()
     result = run_command("auth", "status", account=None)

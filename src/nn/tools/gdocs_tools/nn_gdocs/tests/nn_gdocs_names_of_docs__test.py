@@ -1654,14 +1654,14 @@ def test_link_doc_names_is_refused_on_a_suggest_doc(google, titles, run_command)
     assert "edit-link" in result.reasons and google.doc_id in result.reasons, result
 
 
-@pytest.mark.parametrize("why", ["no_folder", "no_list"])
+@pytest.mark.parametrize("why", ["no_folder", 503, 403])
 def test_link_doc_names_without_a_folder_or_its_titles_is_an_error(google, folder, run_command, monkeypatch, why) -> None:
     doc = google.add(google.text(f"{NEW}\n"), title=OWN_TITLE)
     before = doc.snapshot()
     if why == "no_folder":
         monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
     else:
-        google.list_failure = 503
+        google.list_failure = why
     result = run_command("link_doc_names", google.doc_id)
     assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
 

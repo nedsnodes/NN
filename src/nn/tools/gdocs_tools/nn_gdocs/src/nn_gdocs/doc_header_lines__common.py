@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any, Literal
 
 from nn_gdocs.doc_body_elements__common import select_tab
@@ -106,6 +107,12 @@ def is_tag_line(text: str) -> bool:
 def is_field_line(text: str) -> bool:
     """Whether a line belongs to the header when it stands directly below a header line."""
     return _FIELD_LINE_RE.match(text) is not None or is_tag_line(text)
+
+
+def has_header_line(lines: Iterable[str]) -> bool:
+    """Whether one of the first few lines with text starts a header: with "Parent:", "Index:" or "Owner:", with or without a #tag, or with only tags."""
+    first = itertools.islice((line.strip() for line in lines if line.strip()), _MAX_HEADER_PARAGRAPHS)
+    return any(_HEADER_LINE_START_RE.match(line) or is_tag_line(line) for line in first)
 
 
 def is_tagged_start_line(text: str) -> bool:
