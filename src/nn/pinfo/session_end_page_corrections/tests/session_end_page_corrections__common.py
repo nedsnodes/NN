@@ -35,7 +35,7 @@ class Page:
     tag: str
     text: str
     suggested_text: str | None = None
-    revision: int = 1
+    revision: int | None = 1
     drive_values_error: str | None = None
 
 
@@ -78,6 +78,7 @@ class World:
     refusing_owner: str | None = None
     calls: list[list[str]] = field(default_factory=list)
     copies_made: int = 0
+    copies_leave_transcripts: bool = False
     briefs: list[str] = field(default_factory=list)
     writes: list[list[dict[str, Any]]] = field(default_factory=list)
     messages: list[tuple[str, str]] = field(default_factory=list)  # owner and text
@@ -129,22 +130,22 @@ class World:
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         """Called like subprocess.run, in text mode."""
         self.calls.append(command)
-        exit_code, stdout = self._answer(command, options.get("input") or "")
+        exit_code, stdout = self._answer(command, options.get("input") or "", options)
         if options.get("check") and exit_code:
             raise subprocess.CalledProcessError(exit_code, command, stdout, "")
         return subprocess.CompletedProcess(command, exit_code, stdout, "")
 
-    def _answer(self, command: list[str], text: str) -> tuple[int, str]:
+    def _answer(self, command: list[str], text: str, options: dict[str, Any]) -> tuple[int, str]:
         if "--fork-session" in command:
             assert "--resume" in command
-            return self._copy()
+            return self._copy(Path(options["cwd"]))
         if "--system-prompt-file" in command:
             self.briefs.append(text)
             if self.stop_at and self.stop_at in text:
                 raise ProgramStopped
             if self.edited_meanwhile:
                 page, page.text = self.edited_meanwhile
-                page.revision += 1
+                page.revision = 2
             return 0, claude_output(self.reader_answer, session_id="reader", total_cost_usd=0.5)
         if any("send_named_agent_message" in part for part in command):
             assert "--can_wait" in command
@@ -158,12 +159,16 @@ class World:
         assert "read" in command, f"unknown program: {command}"
         return self._read(command)
 
-    def _copy(self) -> tuple[int, str]:
+    def _copy(self, folder: Path) -> tuple[int, str]:
         self.copies_made += 1
+        if self.copies_leave_transcripts:  # as claude names the folder for the one that it runs in
+            transcript = self.home / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder)) / f"copy-{self.copies_made}.jsonl"
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(json.dumps({"type": "user", "sessionId": transcript.stem, "message": {"role": "user", "content": "Look back."}}) + "\n")
         answer = self.copy_answers.pop(0)
         if answer is None:
             return 1, ""
-        # No transcript has this session ID, so the copy's price isn't known.
+        # No transcript with this session ID has a price.
         return 0, claude_output(answer, session_id=f"copy-{self.copies_made}")
 
     def _find_page(self, command: list[str]) -> Page | None:
@@ -179,7 +184,13 @@ class World:
             return 1, json.dumps({"output_state": "not_found", "reasons": ["No Google Doc has that title."]})
         text = page.suggested_text if page.suggested_text and "apply" in command else page.text
         header = page.text.split("# How it works")[0]
-        result = {"output_state": "ok", "title": page.title, "document_id": f"id-{page.title}", "revision_id": f"r{page.revision}", "text": text}
+        result = {
+            "output_state": "ok",
+            "title": page.title,
+            "document_id": f"id-{page.title}",
+            "revision_id": page.revision and f"r{page.revision}",
+            "text": text,
+        }
         result |= {"owner": page.owner} | ({"drive_values_error": page.drive_values_error} if page.drive_values_error else {})
         return 0, json.dumps(result | {"how_to_change": f"{page.tag} doc: the rules.", "header_before_first_hr": header})
 
@@ -191,8 +202,8 @@ class World:
         self.writes.append(changes)
         text = page.suggested_text or page.text
         finds = [find_pattern(change["find"], text) for change in changes]
-        # The mark of a heading or a list item is no text, so it can't be found.
-        has_mark = any(re.match(r"(#+|-|\d+\.) ", change["find"]) for change in changes)
+        # The mark of a heading or a bullet is no text, so it can't be found.
+        has_mark = any(re.match(r"(#+|-) ", change["find"]) for change in changes)
         if has_mark or any(len(find.findall(text)) != 1 for find in finds):
             return 1, json.dumps({"output_state": "refused", "changed": False, "changes": [{"index": 0, "op": "replace", "status": "not_found"}]})
         for change, find in zip(changes, finds, strict=True):

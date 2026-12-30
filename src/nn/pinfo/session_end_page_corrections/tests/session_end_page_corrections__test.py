@@ -47,12 +47,13 @@ def test_a_change_is_made_and_its_owner_told_once(world: World) -> None:
     exit_code, output = world.daily()
 
     assert (exit_code, output["output_state"], output["owners"]) == (0, "sent", ["other_manager"])
+    assert output["changed"] is True
     [(owner, text)] = world.messages
     assert owner == "other_manager"
     assert all(part in text for part in (NOTES, SENTENCE, NEW_TEXT, "demo_manager"))
 
     exit_code, output = world.daily()
-    assert (exit_code, output["output_state"], len(world.messages)) == (0, "nothing_to_send", 1)
+    assert (exit_code, output["output_state"], output["changed"], len(world.messages)) == (0, "nothing_to_send", False, 1)
 
 
 @pytest.mark.parametrize(("command", "switch"), [("propose", None), ("propose", "true"), ("daily", None), ("daily", False)])
@@ -209,6 +210,7 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     ("agent", "title", "owner", "op"),
     [
         ("demo_manager", "held__notes", "demo_manager", "change"),
+        ("demo_manager", "What is NedsNodes (NN)", "demo_manager", "change"),
         ("demo_manager", NOTES, "demo_manager", "add"),
         ("demo_manager", "AGENTS", "demo_manager", "change"),
         ("demo_manager", "demo__prompt", "demo_manager", "change"),
@@ -224,7 +226,8 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     ],
 )
 def test_kept_for_the_owner(world: World, agent: str, title: str, owner: str | None, op: str) -> None:
-    world.set_config(held_pages=["held__notes"])
+    if title == "held__notes":
+        world.set_config(held_pages=[title])
     world.add_page(title, owner=owner)
 
     world.propose(proposal(title, op=op), agent=agent)
@@ -276,28 +279,55 @@ def test_the_place_that_has_the_sentence_letter_for_letter_is_changed(world: Wor
     assert page.text == before.replace("Run it twice.", "Run it once.")
 
 
-def test_a_deletion_is_made_and_its_owner_told(world: World) -> None:
-    page = world.add_page(NOTES, owner="other_manager")
+@pytest.mark.parametrize(
+    ("sentence", "new_text", "written"),
+    [
+        (SENTENCE, "Keep **the list** in the `cabinet`, as demo\\_notes says.", "Keep the list in the cabinet, as demo_notes says."),
+        ("Run `it` twice.", "Run `them` twice.", "Run `them` twice."),
+    ],
+)
+def test_the_marks_of_an_export_are_written_only_if_the_page_has_them(world: World, sentence: str, new_text: str, written: str) -> None:
+    page = world.add_page(NOTES, body=sentence)
     before = page.text
 
-    world.propose(proposal(NOTES, op="delete", new_text=""))
+    world.propose(proposal(NOTES, sentence=sentence, new_text=new_text))
+
+    assert world.outcomes() == ["changed"]
+    assert page.text == before.replace(sentence, written)
+
+
+@pytest.mark.parametrize("number", ["", "3. "])
+def test_a_deletion_is_made_and_its_owner_told(world: World, number: str) -> None:
+    page = world.add_page(NOTES, owner="other_manager", body=number + SENTENCE)
+    before = page.text
+
+    world.propose(proposal(NOTES, op="delete", sentence=number + SENTENCE, new_text=""))
     world.daily()
 
     assert world.outcomes() == ["changed"]
     assert SENTENCE not in page.text
-    assert [line for line in page.text.splitlines() if line] == [line for line in before.splitlines() if line and line != SENTENCE]
+    assert [line for line in page.text.splitlines() if line] == [line for line in before.splitlines() if line and line != number + SENTENCE]
     [(owner, text)] = world.messages
     assert owner == "other_manager" and SENTENCE in text
 
 
-def test_a_page_edited_since_it_was_read_is_not_changed(world: World) -> None:
+@pytest.mark.parametrize(("old", "new"), [("This line stays.", "The drawer is the right place."), (SENTENCE, NEW_TEXT)])
+def test_a_page_edited_since_it_was_read_is_not_changed(world: World, old: str, new: str) -> None:
     page = world.add_page(NOTES)
-    edited = page.text.replace("This line stays.", "The drawer is the right place.")
+    edited = page.text.replace(old, new)
     world.edited_meanwhile = (page, edited)
 
     world.propose(proposal(NOTES))
 
     assert (world.outcomes(), page.text) == (["for_owner"], edited)
+
+
+def test_a_page_without_a_revision_id_is_not_written(world: World) -> None:
+    world.add_page(NOTES).revision = None
+
+    world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), world.writes) == (["for_owner"], [])
 
 
 def test_a_direct_change_of_a_suggest_page_is_called_a_change(world: World) -> None:
@@ -349,15 +379,46 @@ def test_the_write_fails(world: World, write_fault: Any, reads_fail: bool, new_t
     world.write_fault = write_fault
     world.reads_fail_after_write = reads_fail
 
-    world.propose(proposal(NOTES, new_text=new_text))
+    _, output = world.propose(proposal(NOTES, new_text=new_text))
 
     assert world.outcomes() == [outcome]
+    if outcome == "for_owner":
+        assert output["warnings"] and world.log("proposal")[0]["failure"]
     assert page.text == (before.replace(SENTENCE, new_text) if outcome == "changed" else before)
     if reads_fail:
         write_problem = world.log("proposal")[0]["write_problem"]
         world.daily()
         [(_, text)] = world.messages
         assert write_problem and write_problem in text
+
+
+@pytest.mark.parametrize(("write_fault", "outcome"), [("after_writing", "changed"), ("before_writing", "for_owner")])
+def test_the_write_of_a_new_address_fails(world: World, write_fault: Any, outcome: str) -> None:
+    """Old and new sentence have the same words, so only the letters tell whether the change is there."""
+    world.add_page(NOTES, body="See [Rules](http://old).")
+    world.write_fault = write_fault
+
+    world.propose(proposal(NOTES, sentence="See [Rules](http://old).", new_text="See [Rules](http://new)."))
+
+    assert world.outcomes() == [outcome]
+
+
+@pytest.mark.parametrize("answers", [[copy_answer(), copy_answer()], [None, "I have nothing to say."]])
+def test_only_the_transcripts_of_the_copies_are_deleted(world: World, answers: list[str | None]) -> None:
+    def transcripts() -> dict[Path, str]:
+        return {path: path.read_text() for path in (world.home / ".claude/projects").rglob("*") if path.is_file()}
+
+    world.propose()  # another session, which stays too
+    own = world.home / ".claude/projects/demo" / f"{session_id(2)}.jsonl"
+    before = transcripts()
+    world.copies_leave_transcripts = True
+
+    world.propose(session=session_id(2), answers=answers)
+
+    after = transcripts()
+    assert world.copies_made == 4
+    assert after.pop(own)
+    assert after == before
 
 
 @pytest.mark.parametrize("failed_answer", [None, "I have nothing to say."])
