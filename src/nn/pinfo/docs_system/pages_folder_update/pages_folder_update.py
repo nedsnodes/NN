@@ -325,10 +325,10 @@ class PagesFolderUpdate:
         since_look = self._now() - datetime.fromisoformat(state.full_look_at) if state.full_look_at else TIME_BETWEEN_FULL_LOOKS
         needs_full_look |= state.may_have_moved and since_look >= TIME_BETWEEN_LOOKS_FOR_MOVES
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
+            state.may_have_moved = False
             self._look_at_whole_folder()
             state.full_look_at = format_time(self._now())
             self._has_looked_at_whole_folder = True
-            state.may_have_moved = False
             state.newest_mark = max(self._marks.values(), default=0)
         state.page_token = changes["next_token"]
 
@@ -358,9 +358,14 @@ class PagesFolderUpdate:
                 page.written_title = old.written_title or old.title
                 page.needs_rewrite = old.needs_rewrite or (old.title, old.owner, old.open_to_anyone) != (page.title, page.owner, page.open_to_anyone)
                 is_same = old.changed_at == page.changed_at
-                page.is_changed_by_user = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
-                if not is_same:
+                is_users = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
+                if is_users is None:  # the change waits for list-changes, which names who made it, or for the next look
+                    page.changed_at, is_users = old.changed_at, old.is_changed_by_user
+                    self._state.may_have_moved = True  # so that this look comes in 5 minutes
+                elif not is_same:
+                    page.is_changed_by_user = is_users
                     self._check_report(file["id"], page)
+                page.is_changed_by_user = is_users
             pages[file["id"]] = page
         old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
@@ -369,14 +374,14 @@ class PagesFolderUpdate:
                 page.needs_rewrite = True  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
 
-    def _was_changed_by_user(self, doc_id: str) -> bool:
-        """For a change that the listing of the folder shows before list-changes names who made it."""
+    def _was_changed_by_user(self, doc_id: str) -> bool | None:
+        """For a change that the listing of the folder shows before list-changes names who made it. None: Google didn't say."""
         if not self._user_permission_ids:
             return False
         try:
             user = self._run_gdocs(["probe-doc", doc_id]).get("last_modifying_user") or {}
         except NnGdocsError:
-            return False  # the pages matter more than this message
+            return None
         return user.get("permission_id") in self._user_permission_ids
 
     def _find_due_pages(self) -> list[str]:
@@ -420,7 +425,7 @@ class PagesFolderUpdate:
                 is_new_text = not path.is_file() or path.read_text(encoding="utf-8") != text
                 if is_new_text:
                     if self.path_of(page.written_title or page.title) not in written_paths:  # else that file now has another doc's text
-                        self._note_typing(doc_id, page, text)
+                        self._note_typing(doc_id, page, exported, text)
                     write_file_atomically(path, text, 0o444)
                     written_paths.add(path)
                     done.written.append(page.title)
@@ -431,7 +436,7 @@ class PagesFolderUpdate:
                 page.written_mark = max(self._marks.get(doc_id, 0), page.written_mark)  # read before the export
                 page.linked_docs = list_linked_docs(exported["markdown"])
 
-    def _note_typing(self, doc_id: str, page: Page, text: str) -> None:
+    def _note_typing(self, doc_id: str, page: Page, exported: dict[str, Any], text: str) -> None:
         """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
         has just been in, is theirs too."""
         path = self.path_of(page.written_title or page.title)
@@ -443,8 +448,11 @@ class PagesFolderUpdate:
         is_only_rewritten = page.needs_rewrite and not is_reported and not is_marked
         if not is_marked and not is_only_rewritten and doc_id in state.user_active_at:  # an agent's text can be there a moment before its mark
             self._pause(MARK_IS_LATE_S)
-            self._marks[doc_id] = self._read_marks().get(doc_id, 0)
-            is_marked = self._marks[doc_id] > page.written_mark
+            mark = self._read_marks().get(doc_id, 0)
+            # If the doc reads as before, the mark is of this text. Else the agent wrote after it, and the next round takes that in.
+            again = self._export(doc_id) if mark > page.written_mark else None
+            if again and (isinstance(again, str) or again["markdown"] == exported["markdown"]):
+                self._marks[doc_id], is_marked = mark, True
         # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
         is_active = doc_id in state.user_active_at
         # A late report on a change of the user's that is long in the file can come together with an agent's new mark.

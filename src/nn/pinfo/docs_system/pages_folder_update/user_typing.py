@@ -114,7 +114,7 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
             "What to do, within minutes, because the user may still be in the page:\n"
             "- Take each change as the user's decision, and carry it on where it follows: the same thing elsewhere in this page or in others, a contradiction that it makes, a "
             "spelling mistake. A suggestion that the user rejected can be among the changes; then only leave it out.\n"
-            "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. Don't ask first whether "
+            "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. On a #suggest page, only its header and PAC are changed directly (in AGENTS not even these). Don't ask first whether "
             "you should. Change the user's own words only by a suggestion. Other pages you change as their #edit or #suggest tag says.\n"
             "- Few and good suggestions, the most important first.\n"
             "- Read the page right before you suggest. If the paragraph in which the user typed last has changed again since this message, leave it alone: another "
