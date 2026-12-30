@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
@@ -70,6 +71,7 @@ class UpdateState:
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
+    export_errors: dict[str, str] = field(default_factory=dict)  # by doc ID, for those in not_before
     is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
     behind_since: str = ""  # since when each round had a failure
     told_behind_at: str = ""
@@ -92,6 +94,7 @@ def load_update_state(path: Path) -> UpdateState:
     except FileNotFoundError:
         return UpdateState()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
+        log_unusual_event("cdd0cfe345d3af9cc5f6e1063461cc22", "file_unusable", "The state file can't be used, so all pages are exported again", error)
         print(f"{TOOL_NAME}: {path} can't be used ({type(error).__name__}: {error}), so all pages are exported again.", file=sys.stderr, flush=True)
         return UpdateState()
 
@@ -156,9 +159,8 @@ class PagesFolderUpdate:
                     done.removed.append(path.stem)
                 self._commit()
                 self._state.is_writing = False
-            done.reasons += self._state.left_out
             done.reasons += [
-                f"{self._state.pages[doc_id].title}: its last export failed, and the next try is after {time}"
+                f"{self._state.pages[doc_id].title}: {self._state.export_errors.get(doc_id, 'its last export failed')} (next try after {time})"
                 for doc_id, time in self._state.not_before.items()
                 if doc_id not in due
             ]
@@ -168,6 +170,7 @@ class PagesFolderUpdate:
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
         self._note_if_behind(done)
+        done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
         self.save()
         return done
 
@@ -284,6 +287,7 @@ class PagesFolderUpdate:
                 page = state.pages[doc_id]
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
+                    state.export_errors[doc_id] = exported
                     state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
                     continue
                 kind = find_closed_kind(page.title)
@@ -337,6 +341,7 @@ class PagesFolderUpdate:
         try:
             self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}", can_wait)
         except RuntimeError as error:
+            log_unusual_event("3e1a6803f11078f6863c3e3f72f8fab9", "program_failed", "A message to an agent wasn't delivered", error)
             print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
             return False
         return True
