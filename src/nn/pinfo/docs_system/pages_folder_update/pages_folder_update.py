@@ -42,7 +42,7 @@ RETRY_AFTER = timedelta(minutes=1)
 TIME_BETWEEN_WATCHES = timedelta(seconds=10)  # each read counts for the quota of 60 a minute that all agents of the account share
 MARK_IS_LATE_S = 2.0
 CLOCKS_DIFFER_S = 2.0  # how much earlier than Google's time of a change its mark can be
-MARK_COMES_WITHIN_S = 15.0  # after the change, when nn-gdocs has finished
+MARK_IS_NEAR_S = 15.0  # then the change can be in the version that the mark is of
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
@@ -213,7 +213,8 @@ class PagesFolderUpdate:
             done.reasons.append(str(error))
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
-        self._tell_typing()
+        if done.knows_changes:
+            self._tell_typing()
         if asks_google:
             self._note_if_behind(done)
         done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
@@ -272,7 +273,7 @@ class PagesFolderUpdate:
         if not page.is_changed_by_user:
             if typing and self._is_unmarked_change_by_agent(doc_id, page):
                 typing.may_hold_agents_words = True  # the agent wrote without a mark, and its words were taken for the user's
-        elif agents and -CLOCKS_DIFFER_S <= agents.mark / 1e9 - changed_at <= MARK_COMES_WITHIN_S:
+        elif agents and abs(agents.mark / 1e9 - changed_at) <= MARK_IS_NEAR_S:
             # The version that was taken for an agent's holds words of the user too.
             now = format_time(self._now())
             started_at, not_before = (typing.started_at, typing.not_before) if typing else (now, "")
@@ -375,7 +376,9 @@ class PagesFolderUpdate:
         now = self._now()
         state = self._state
         state.user_active_at = {i: at for i, at in state.user_active_at.items() if now - datetime.fromisoformat(at) < WATCH_AFTER_TYPING}
-        state.agents_versions = {doc_id: version for doc_id, version in state.agents_versions.items() if doc_id in state.user_active_at}
+        state.agents_versions = {
+            doc_id: version for doc_id, version in state.agents_versions.items() if now.timestamp() - version.mark / 1e9 < WATCH_AFTER_TYPING.total_seconds()
+        }
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
         return [
             doc_id
@@ -451,7 +454,9 @@ class PagesFolderUpdate:
             page = self._state.pages.get(doc_id)
             if page and (page.title in LEFT_OUT_TITLES or page.open_to_anyone):
                 page = None
-            is_out_of_date = page and (page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before)
+            is_out_of_date = page and (
+                page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before or not self.path_of(page.title).is_file()
+            )
             if page and (is_out_of_date or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
             passages = list_passages(typing.text_without_it, remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8"))) if page else []
@@ -460,12 +465,14 @@ class PagesFolderUpdate:
             if page and may_read:
                 if not self._send(build_typing_message(page.title, doc_id, passages, typing, owner=page.owner or "", recipient=recipient), recipient=recipient):
                     typing.not_before = format_time(now + RETRY_MESSAGE_AFTER)
+                    self.save()
                     continue
                 told = {"at": format_time(self._now()), "title": page.title, "doc_id": doc_id, "typed_from": typing.started_at, "typed_until": typing.last_at}
                 append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
             del self._state.user_typing[doc_id]
             if agents := self._state.agents_versions.get(doc_id):
                 agents.text_before = agents.file_before  # what came before it is told
+            self.save()  # after each message, because the next can take long, and a stop would send this one again
 
     def _export(self, doc_id: str) -> dict[str, Any] | str:
         """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
