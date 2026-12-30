@@ -725,7 +725,7 @@ def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: R
         subject=f"end_to_end_test {END_TO_END_TEST_SUITE}, on {sha[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},",
         details=details,
         next_run=(
-            "The timer runs it again only after a merge that changes what it tests, or 7 days after its last run. "
+            "The timer runs it again only after a merge that changes what it tests, or 7 days after the timer's own last run. "
             "If that is too late, run it again as soon as what was unavailable is back."
         ),
         sender=END_TO_END_TEST_SENDER,
