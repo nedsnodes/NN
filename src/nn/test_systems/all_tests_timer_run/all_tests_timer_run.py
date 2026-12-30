@@ -25,6 +25,7 @@ from pathlib import Path
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.test_systems.affected_tests_run.affected_tests_run import AFFECTED_TESTS_MAX_PROCESSES, NN_GDOCS_PROJECT
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
@@ -239,6 +240,8 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
     try:
         once = find_failing_tests(paths.checkout, main_sha, run)
         failing = find_failing_tests(paths.checkout, main_sha, run, once) & once if once else set()
+        chance = sorted(once - failing)
+        output |= {"failing": sorted(failing), "chance_failures": chance}
         new = failing - set(state.get("failing", []))
         if new and last_sha:
             breaks = find_breaking_merges(paths.checkout, last_sha, main_sha, new, run)
@@ -248,16 +251,13 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
         output["breaks"] = []
         for sha, tests in breaks:
             output["breaks"].append(report_break(paths.checkout, sha, tests, reason, run, fetch, output))
-        chance = sorted(once - failing)
         chance_told = not chance or send(ALL_TESTS_OWNER, CHANCE_REPORT.format(sha=main_sha, tests=list_tests(chance), owner=ALL_TESTS_OWNER), run, output)
     finally:
         output["seconds"] = round(clock() - started)
         save(seconds=output["seconds"])
     save(last_sha=main_sha, failing=sorted(failing))
-    output |= {"output_state": "failed" if failing else "passed", "failing": sorted(failing), "chance_failures": chance}
-    paths.results.parent.mkdir(parents=True, exist_ok=True)
-    with paths.results.open("a", encoding="utf-8") as results:
-        results.write(json.dumps({"started_at": datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"), **output}) + "\n")
+    output["output_state"] = "failed" if failing else "passed"
+    append_json_line(paths.results, {"started_at": datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"), **output})
     if not chance_told:
         raise AllTestsTimerError(
             f"nobody is known to have the report that these tests fail by chance: {', '.join(chance[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}"

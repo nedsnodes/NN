@@ -68,12 +68,22 @@ class DocRead:
         return self.sent > 0 and self.taken is None
 
 
+@dataclass(frozen=True)
+class FailingDoc:
+    """A doc whose last check or quick read by run_quick failed."""
+
+    failures: int  # in a row, checks and reads together
+    read_failed_at: str | None  # when a read of it last failed, if any of these failures was a read
+    reported_at: str | None  # when it last made a run fail
+
+
 @dataclass
 class Records:
     due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
     reads: list[DocRead] = field(default_factory=list)
     failed_full_reads: list[str] = field(default_factory=list)  # when each failed
     failed_quick_reads: list[str] = field(default_factory=list)
+    failing_docs: dict[str, FailingDoc] = field(default_factory=dict)  # by doc, of run_quick alone
 
 
 @dataclass(frozen=True)
@@ -120,7 +130,8 @@ class Outside:
         if not self.records_file.exists():
             return Records()
         data = json.loads(self.records_file.read_text(encoding="utf-8"))
-        return Records(**{**data, "reads": [DocRead(**read) for read in data["reads"]]})
+        failing_docs = {doc_id: FailingDoc(**failing) for doc_id, failing in data.get("failing_docs", {}).items()}
+        return Records(**{**data, "reads": [DocRead(**read) for read in data["reads"]], "failing_docs": failing_docs})
 
     def change_records(self, change: Callable[[Records], None]) -> bool:
         """Read the records, change and save them, while no other process does. Return whether anything changed."""

@@ -54,11 +54,10 @@ from nn.agent_systems.named_agents.named_agent_park import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.send_named_agent_message import SEND_COMMAND_TIMEOUT_S
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_run_record__common import (
-    TEST_ALERT_KINDS,
+    record_test_result,
     recorded_results_file,
-    send_test_alert,
-    write_test_result,
 )
 
 END_TO_END_TEST_TOOL_NAME = "named_agent_lifecycle_end_to_end_test"
@@ -712,25 +711,32 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
 
 
 def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner) -> None:
-    """Append the results line; on fail, step_malfunctioned or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
-    alert = write_test_result(output, paths.results_folder, END_TO_END_TEST_SUITE)
-    if alert is None:
-        return
-    body = (
-        f"end_to_end_test {END_TO_END_TEST_SUITE} {TEST_ALERT_KINDS[output['output_state']]} on {output.get('sha', '')[:12] or 'an unknown SHA'}, "
-        f"at step {output.get('failed_step')}: {'; '.join(output['reasons'])}. Results: {paths.results()}. Alert file: {alert}. "
-        f"Park log: {paths.park_log(output['name'])}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config {output['config']}"
+    sha = output.get("sha", "")
+    command = f"python -m nn.test_systems.{END_TO_END_TEST_TOOL_NAME} --config {output['config']}"
+    details = (
+        f"Park log: {paths.park_log(output['name'])}.\n"
+        f"To run it again on the newest main, on ned-box:\nuv run --project ~/NN {command}\n"
+        f"To test a commit that isn't merged, push it, and run in its worktree on ned-box:\nuv run {command} --sha $(git rev-parse HEAD)"
     )
-    warning = send_test_alert(body, alert, sender=END_TO_END_TEST_SENDER, run=run)
-    if warning:
-        output["warnings"].append(warning)
+    record_test_result(
+        output,
+        paths.results_folder,
+        END_TO_END_TEST_SUITE,
+        subject=f"end_to_end_test {END_TO_END_TEST_SUITE}, on {sha[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},",
+        details=details,
+        next_run=(
+            "The timer runs it again only after a merge that changes what it tests, or 7 days after its last run. "
+            "If that is too late, run it again as soon as what was unavailable is back."
+        ),
+        sender=END_TO_END_TEST_SENDER,
+        run=run,
+    )
 
 
 def build_named_agent_lifecycle_end_to_end_test_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=END_TO_END_TEST_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.{END_TO_END_TEST_TOOL_NAME}",
-        allow_abbrev=False,
         description=(
             "Exit 0 if every lifecycle step passed (with --dry-run: if the preflight checks passed), 1 if a step failed, "
             "2 if it could not reach a verdict. Runs the named-agent lifecycle end_to_end_test against a trial agent on ned-box."
@@ -749,14 +755,6 @@ def build_named_agent_lifecycle_end_to_end_test_parser() -> argparse.ArgumentPar
     return parser
 
 
-def print_end_to_end_test_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{END_TO_END_TEST_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return END_TO_END_TEST_EXIT_CODES.get(output["output_state"], 2)
-
-
 def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: Runner = subprocess.run, clock: Clock | None = None) -> int:
     paths = paths or EndToEndTestPaths()
     args = build_named_agent_lifecycle_end_to_end_test_parser().parse_args(arguments)
@@ -764,9 +762,8 @@ def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: 
     try:
         output = run_named_agent_lifecycle_end_to_end_test(settings, paths, run, clock or Clock(), dry_run=args.dry_run)
     except EndToEndTestBusy as error:
-        return print_end_to_end_test_output(
-            {"output_state": "busy", "suite": END_TO_END_TEST_SUITE, "changed": False, "reasons": [str(error)]}, f"busy: {error}"
-        )
+        busy = {"output_state": "busy", "suite": END_TO_END_TEST_SUITE, "changed": False, "reasons": [str(error)]}
+        return print_tool_output(END_TO_END_TEST_TOOL_NAME, busy, END_TO_END_TEST_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         reason = f"unexpected {type(error).__name__}: {error}. Check tmux ls for sessions named {args.name} or {args.name}-SOMETHING and kill any left running"
         output = {
@@ -784,8 +781,7 @@ def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: 
             record_end_to_end_test_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
-    summary = None if output["output_state"] == "pass" else f"{output['output_state']}: {'; '.join(output['reasons'])}"
-    return print_end_to_end_test_output(output, summary)
+    return print_tool_output(END_TO_END_TEST_TOOL_NAME, output, END_TO_END_TEST_EXIT_CODES)
 
 
 if __name__ == "__main__":

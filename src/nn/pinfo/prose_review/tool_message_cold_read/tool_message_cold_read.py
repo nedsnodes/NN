@@ -231,7 +231,7 @@ def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -
         "verdict": finding.verdict,
         "reason": finding.reason,
         "better_wording": finding.better_wording,
-        "times_seen": count_times_seen(finding, sightings),
+        "times_seen_at_most": count_times_seen(finding, sightings),
     }
 
 
@@ -277,7 +277,7 @@ def build_notice(findings: list[dict[str, Any]]) -> str:
         lines += [
             f"- Message: {finding['message']}",
             f"- When an agent gets it: {finding['shown_when']}",
-            f"- How often agents got it in the last {DAYS_COUNTED} days, as far as code can count it: {finding['times_seen']}",
+            f"- How often agents got it in the last {DAYS_COUNTED} days, as far as code can count it: {finding['times_seen_at_most']}",
             f"- Right next step, judged from the code: {finding['right_step']}",
             f"- What the AI reader would have done: {finding['reader_step']}",
         ]

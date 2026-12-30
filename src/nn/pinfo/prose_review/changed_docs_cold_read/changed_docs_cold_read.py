@@ -70,7 +70,13 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     save_findings,
     send_notices,
 )
-from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_quick_reads import COUNT_LOG, MAX_QUICK_READS, count_quick_reads, run_quick
+from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_quick_reads import (
+    COUNT_LOG,
+    DOC_FAILURES_TO_REPORT,
+    MAX_QUICK_READS,
+    count_quick_reads,
+    run_quick,
+)
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
 
@@ -238,8 +244,8 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
     return chosen
 
 
-def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
-    """The read, whether another reader stood in for one that failed, and the warnings of run_cold_read."""
+def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
+    """The read, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id))
     with tempfile.TemporaryDirectory() as folder:
@@ -269,8 +275,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
         readers=list(dict.fromkeys(reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered")),
         kind=doc.kind,
     )
-    has_stand_in = doc.kind == "fast" and any(reader["output_state"] != "answered" for reader in output["readers"])
-    return read, has_stand_in, output.get("warnings") or []
+    return read, output.get("warnings") or []
 
 
 def record_in_drive(outside: Outside, read: DocRead) -> None:
@@ -343,13 +348,13 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         outside.save_kept_texts(kept_texts)
         output["changed"] = True
 
-    def note_read(doc: DueDoc, read: DocRead, has_stand_in: bool, warnings: list[str]) -> None:
+    def note_read(doc: DueDoc, read: DocRead, warnings: list[str]) -> None:
         def add(records: Records) -> None:
             records.reads.append(read)
             records.due_since.pop(doc.doc_id, None)
 
         output["changed"] |= outside.change_records(add)
-        output["reasons" if has_stand_in else "warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
+        output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
         output["docs_read"].append({"doc": read.name, "read": read.kind, "found": read.found, "to_send": read.sent})
         output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
 
@@ -490,9 +495,10 @@ def build_parser() -> ToolArgumentParser:
     run_quick_parser = commands.add_parser(
         "run_quick",
         help="read what changed a little in docs that have been quiet for an hour, and send the findings",
-        description="Exit 0 if no findings were sent, 1 if some were, 2 if anything failed. "
+        description="Exit 0 if no findings were sent, 1 if some were, 2 if something failed. "
+        f"A doc that can't be checked or read is only a warning until its failure number {DOC_FAILURES_TO_REPORT} in a row. "
         f"Makes at most {MAX_QUICK_READS} quick reads in 24 hours, each only of the changed paragraphs of a doc. "
-        "While another run or run_quick is going, it does nothing: exit 0, with other_run_is_going true. With --count_only: exit 0 if it could check every doc, else 2.",
+        "While another run or run_quick is going, it does nothing: exit 0, with other_run_is_going true. With --count_only: exit 0 if it could log what it would read, else 2.",
     )
     run_quick_parser.add_argument(
         "--count_only",

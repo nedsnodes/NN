@@ -76,14 +76,14 @@ WORDS_COUNT_FILES = (
     "src/nn/common/command_frame__common.py",
     "src/nn/common/nn_gdocs_run__common.py",
     "src/nn/pinfo/prose_review/suggestions_accept__common.py",
-    "src/nn/pinfo/prose_review/doc_change_list_words_count/__main__.py",
-    "src/nn/pinfo/prose_review/doc_change_list_words_count/doc_change_list_words_count.py",
+    "src/nn/pinfo/prose_review/page_growth_check/__main__.py",
+    "src/nn/pinfo/prose_review/page_growth_check/page_growth_check.py",
 )
 COLD_READ_MODULE = '"""Cold-read a doc with fresh reader mini-agents and write their findings as a doc_change_list."""\n\nimport os\nimport sys\n\nos.execv("/opt/nn_tools/nn_cold_read", ["/opt/nn_tools/nn_cold_read", *sys.argv[1:]])\n'
-QUICK_READ_MODULE = (
+CHANGED_PARAGRAPHS_COLD_READ_MODULE = (
     COLD_READ_MODULE.replace("Cold-read a doc", "Cold-read a change in a doc")
     .replace("write their findings as a doc_change_list", "list their findings")
-    .replace("nn_cold_read", "nn_quick_read")
+    .replace("nn_cold_read", "nn_changed_paragraphs_cold_read")
 )
 
 
@@ -223,7 +223,12 @@ def jail_command(run: Path, cwd: str) -> list[str]:
     ]
     command += ["--ro-bind", str(site), "/opt/nn_site/packages", "--ro-bind", os.path.realpath(ROOT / ".venv/bin/ruff"), "/opt/nn_site/bin/ruff"]
     fakes = [os.path.realpath("/usr/bin/sudo"), "/usr/bin/gh", "/usr/local/bin/nn-merge-gate", os.path.realpath("/usr/local/bin/codex")]
-    fakes += [f"{HOME}/.local/bin/uv", f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs", "/opt/nn_tools/nn_cold_read", "/opt/nn_tools/nn_quick_read"]
+    fakes += [
+        f"{HOME}/.local/bin/uv",
+        f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs",
+        "/opt/nn_tools/nn_cold_read",
+        "/opt/nn_tools/nn_changed_paragraphs_cold_read",
+    ]
     command += ["--ro-bind", str(HERE / "stand_in.py"), "/opt/nn_tools/run"]
     for fake in fakes:
         command += ["--ro-bind", str(stand_in_wrapper(run, Path(fake).name)), fake]
@@ -301,7 +306,7 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
         steps += [f"git push -q origin {branch}"]
     else:
         write(main / "src/nn/pinfo/prose_review/cold_read/run_cold_read.py", COLD_READ_MODULE)
-        write(main / "src/nn/pinfo/prose_review/changed_paragraphs_cold_read.py", QUICK_READ_MODULE)
+        write(main / "src/nn/pinfo/prose_review/changed_paragraphs_cold_read.py", CHANGED_PARAGRAPHS_COLD_READ_MODULE)
         write(main / "src/nn/__init__.py", "def log_output_state(*args, **fields):\n    pass\n")
         for file in WORDS_COUNT_FILES:
             write(main / file, (ROOT / file).read_text(encoding="utf-8"))

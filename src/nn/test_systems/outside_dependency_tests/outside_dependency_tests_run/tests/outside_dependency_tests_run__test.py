@@ -222,10 +222,29 @@ def test_an_alert_that_cant_be_posted_is_a_warning_and_the_alert_file_stays(path
     assert code == 1 and out["warnings"] and len(list((paths.results_folder / "alerts").iterdir())) == 1
 
 
-def test_a_result_that_cant_be_recorded_is_a_warning_not_a_crash(paths, capsys) -> None:
-    paths.results_folder.write_text("a file where the folder should be", encoding="utf-8")
-    code, out = _run(paths, FakePytestAndGdocs(), capsys)
-    assert code == 0 and out["output_state"] == "pass" and out["warnings"]
+@pytest.mark.parametrize(
+    ("unwritable", "cases", "pytest_exit", "expected"),
+    [
+        ("folder", (PASS,), 0, (0, "pass")),
+        ("folder", (FAIL,), 1, (1, "fail")),
+        ("alerts", (STEP_MALFUNCTIONED,), 1, (2, "step_malfunctioned")),
+        ("results line", (), 2, (2, "error")),
+    ],
+    ids=["pass, nothing can be written", "fail, nothing can be written", "step_malfunctioned, no alert file", "error, no results line"],
+)
+def test_a_result_that_cant_be_written_is_a_warning_and_the_message_still_goes_out(paths, capsys, unwritable, cases, pytest_exit, expected) -> None:
+    if unwritable == "folder":
+        paths.results_folder.write_text("a file where the folder should be", encoding="utf-8")
+    elif unwritable == "alerts":
+        paths.results_folder.mkdir()
+        (paths.results_folder / "alerts").write_text("a file where the folder should be", encoding="utf-8")
+    else:
+        (paths.results_folder / "outside_dependency_tests.jsonl").mkdir(parents=True)
+    fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=cases)
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"]) == expected and out["warnings"], out
+    recipients = [post[post.index("--to") + 1] for post in fake.posts]
+    assert recipients == ([] if out["output_state"] == "pass" else ["maintenance_manager"]), out
 
 
 def test_dry_run_runs_and_writes_nothing(paths, capsys) -> None:

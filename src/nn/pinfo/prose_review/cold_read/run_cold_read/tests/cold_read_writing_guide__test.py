@@ -1,4 +1,4 @@
-"""The reader writing_guide (prose_review__contract, section 1), on a copy of the repo that has guides for made-up subtypes."""
+"""The reader writing_guide_checker (prose_review__contract, section 1), on a copy of the repo that has guides for made-up subtypes."""
 
 import json
 import re
@@ -25,7 +25,7 @@ Follow the {GUIDE_MARK}. Keep {{title}}, {{}}, $title and %s as they stand here.
 - The last rule: stop.
 """
 OTHER_GUIDE = f"# How to write an __otherkind page\n\nAnother {GUIDE_MARK}, for the other kind.\n"
-ONLY = ("--reader", "writing_guide")
+ONLY = ("--reader", "writing_guide_checker")
 ALL = ("--reader", "sentence_restater", "--reader", "defect_hunt", *ONLY)
 PROMPT = "cold_read_writing_guide__prompt.md"
 EARLIER = json.dumps({"doc_id": "DOC9", "revision_id": "EARLIER", "readers": ["defect_hunt"], "findings": []})  # a snapshot
@@ -86,17 +86,17 @@ def tool(copy_with_guides, tmp_path):
 @pytest.mark.parametrize(
     ("source", "argv", "title", "readers"),
     [
-        ("file", [], GUIDED, ["defect_hunt", "writing_guide"]),
-        ("doc", [], GUIDED, ["defect_hunt", "writing_guide"]),
+        ("file", [], GUIDED, ["defect_hunt", "writing_guide_checker"]),
+        ("doc", [], GUIDED, ["defect_hunt", "writing_guide_checker"]),
         ("doc", [], UNGUIDED, ["defect_hunt"]),
-        ("doc", ["--full"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater", "writing_guide"]),
+        ("doc", ["--full"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater", "writing_guide_checker"]),
         ("file", ["--full", "--zero_context"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater"]),
         ("file", ["--zero_context"], GUIDED, ["defect_hunt"]),
         ("doc", ["--reader", "sentence_restater"], GUIDED, ["sentence_restater"]),
         ("file", ["--reader", "defect_hunt"], GUIDED, ["defect_hunt"]),
-        ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing_guide"]),
-        ("file", [*ONLY, *ONLY], GUIDED, ["writing_guide"]),
-        ("doc", ALL, GUIDED, ["defect_hunt", "sentence_restater", "writing_guide"]),
+        ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing_guide_checker"]),
+        ("file", [*ONLY, *ONLY], GUIDED, ["writing_guide_checker"]),
+        ("doc", ALL, GUIDED, ["defect_hunt", "sentence_restater", "writing_guide_checker"]),
     ],
 )
 def test_which_readers_run(tool, source, argv, title, readers):
@@ -124,9 +124,9 @@ def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
 def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     """The title comes from --title, and not from the file's name, which has a guide."""
     run = tool.file("--title", title)
-    assert run.started == ["defect_hunt"] + ["writing_guide"] * (guide is not None)
+    assert run.started == ["defect_hunt"] + ["writing_guide_checker"] * (guide is not None)
     if guide:
-        brief = tool.beside("writing_guide", "brief")
+        brief = tool.beside("writing_guide_checker", "brief")
         assert guide.strip() in brief and brief.count(GUIDE_MARK) == 1
 
 
@@ -142,12 +142,12 @@ def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
         ((*ONLY, "--dry_run"), "some page", "subtype"),
     ],
 )
-def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, argv, title, reason):
+def test_writing_guide_checker_without_a_guide_is_an_error_before_any_reader_runs(tool, argv, title, reason):
     tool.out.write_text(EARLIER, encoding="utf-8")
     run = tool.file(*argv, title=title)
     assert run.code == 2 and run.started == [] and set(run.result) == {"output_state", "reasons"}
     reasons = " ".join(run.result["reasons"])
-    assert re.search(reason, reasons, re.IGNORECASE) and "without --reader writing_guide" in reasons
+    assert re.search(reason, reasons, re.IGNORECASE) and "without --reader writing_guide_checker" in reasons
     assert tool.out.read_text(encoding="utf-8") == EARLIER
 
 
@@ -167,11 +167,11 @@ def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
 
 
 @pytest.mark.parametrize("argv", [[], ["--zero_context"]])
-def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool, argv):
+def test_writing_guide_checker_gets_its_guide_and_the_document_and_no_context_file(tool, argv):
     run = tool.file(*ONLY, *argv)
-    assert run.started == ["writing_guide"]
+    assert run.started == ["writing_guide_checker"]
     (call,) = run.calls
-    brief = tool.beside("writing_guide", "brief")
+    brief = tool.beside("writing_guide_checker", "brief")
     assert call["input"] in brief and brief.count(GUIDE.strip()) == 1
     before, after = brief.split(GUIDE.strip())
     opening, closing = before.strip().splitlines()[-1], after.strip().splitlines()[0]
@@ -182,11 +182,11 @@ def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool,
     assert checkout_texts_in(given) == [] and UNUSED_MEANING not in given
 
 
-def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero_context(tool):
+def test_writing_guide_checkers_prompt_stands_before_the_guide_and_is_the_same_with_zero_context(tool):
     prompts = []
     for argv in ([], ["--zero_context"]):
         run = tool.file(*ONLY, *argv)
-        assert run.started == ["writing_guide"]
+        assert run.started == ["writing_guide_checker"]
         prompt, _ = run.calls[0]["input"].split(GUIDE.strip())
         prompts.append(prompt)
     assert prompts[0] == prompts[1]
@@ -196,11 +196,11 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
     assert lines and all(line in prompts[0] for line in lines)
 
 
-def test_writing_guide_gets_the_header_the_meanings_of_the_subtype_and_tags_and_the_answer_format(tool):
+def test_writing_guide_checker_gets_the_header_the_meanings_of_the_subtype_and_tags_and_the_answer_format(tool):
     meanings = [LIVE_MEANINGS[term] for term in ("__contract", "#not_user_approved")]
     text = f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}"
-    assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing_guide"]
-    _, after = tool.beside("writing_guide", "brief").split(GUIDE.strip())
+    assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing_guide_checker"]
+    _, after = tool.beside("writing_guide_checker", "brief").split(GUIDE.strip())
     assert all(part in after for part in ("Owner: someone", *meanings, '"findings"', "anchor", "problem", "confidence"))
 
 
@@ -210,7 +210,7 @@ def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
     for reader in ("sentence_restater", "defect_hunt"):
         brief = tool.beside(reader, "brief")
         assert GUIDE_MARK not in brief and all(meaning in brief for meaning in LIVE_MEANINGS.values())
-    assert UNUSED_MEANING not in tool.beside("writing_guide", "brief")
+    assert UNUSED_MEANING not in tool.beside("writing_guide_checker", "brief")
 
 
 # A reader like the others
@@ -219,29 +219,29 @@ def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
 def test_its_findings_row_and_files_are_like_the_others(tool):
     tool.snapshot.parent.mkdir()
     answers = {
-        "writing_guide": [finding("Delta epsilon", "guided"), finding("Kappa", "alone"), finding("nowhere", "lost")],
+        "writing_guide_checker": [finding("Delta epsilon", "guided"), finding("Kappa", "alone"), finding("nowhere", "lost")],
         "defect_hunt": [finding("epsilon zeta", "unclear")],
     }
     run = tool.file(answers=answers)
     assert run.code == 1 and run.result["changes"] == 2
     merged, alone = tool.changes()
     assert merged["find"] == "Delta epsilon zeta"
-    assert sorted(merged["text"].split("\n\n")) == ["Cold read (writing_guide): guided", "Cold read: unclear"]
-    assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing_guide): alone")
+    assert sorted(merged["text"].split("\n\n")) == ["Cold read (writing_guide_checker): guided", "Cold read: unclear"]
+    assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing_guide_checker): alone")
     assert [(item["from_writing_guide"], item["problem"]) for item in run.result["unplaced"]] == [(True, "lost")]
-    row = run.rows["writing_guide"]
+    row = run.rows["writing_guide_checker"]
     assert (row["output_state"], row["findings"], row["cost_usd"]) == ("answered", 3, 0.1)
-    assert [row[f"{kind}_file"] for kind in ("brief", "report")] == [str(tool.home / f"cl__writing_guide__{kind}.md") for kind in ("brief", "report")]
-    report = tool.beside("writing_guide", "report")
+    assert [row[f"{kind}_file"] for kind in ("brief", "report")] == [str(tool.home / f"cl__writing_guide_checker__{kind}.md") for kind in ("brief", "report")]
+    report = tool.beside("writing_guide_checker", "report")
     assert report.index(TEXT.strip()) < report.index('"guided"')
-    (log,) = (tool.home / "cold_read_reports").glob("*__some_page__madeup__writing_guide.md")
+    (log,) = (tool.home / "cold_read_reports").glob("*__some_page__madeup__writing_guide_checker.md")
     assert log.read_text(encoding="utf-8") == report
 
 
 def test_its_comment_with_zero_context(tool):
-    run = tool.file(*ONLY, "--zero_context", answers={"writing_guide": [finding("Kappa", "why")]})
-    assert run.code == 1 and "doc_full_review_record" not in run.result["next"]  # it isn't a cold read, so the page isn't reviewed yet
-    assert [change["text"] for change in tool.changes()] == ["Cold read (writing_guide, zero-context): why"]
+    run = tool.file(*ONLY, "--zero_context", answers={"writing_guide_checker": [finding("Kappa", "why")]})
+    assert run.code == 1 and "doc_full_review_record" not in run.result["steps_after_the_read"]  # it isn't a cold read, so the page isn't reviewed yet
+    assert [change["text"] for change in tool.changes()] == ["Cold read (writing_guide_checker, zero-context): why"]
 
 
 @pytest.mark.parametrize(
@@ -257,9 +257,9 @@ def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(too
     """warned_of is how many readers the warning names: the failed defect_hunt, and the one that stood in for it."""
     tool.snapshot.parent.mkdir()
     tool.snapshot.write_text(EARLIER, encoding="utf-8")
-    run = tool.doc(*argv, answers={"writing_guide": None, **answers})
-    assert run.code == 2 and "writing_guide" in " ".join(run.result["reasons"])
-    assert (run.rows["writing_guide"]["output_state"], run.rows["writing_guide"]["findings"]) == ("error", None)
+    run = tool.doc(*argv, answers={"writing_guide_checker": None, **answers})
+    assert run.code == 2 and "writing_guide_checker" in " ".join(run.result["reasons"])
+    assert (run.rows["writing_guide_checker"]["output_state"], run.rows["writing_guide_checker"]["findings"]) == ("error", None)
     assert [change["text"] for change in tool.changes()] == ["Cold read: kept"]
     assert tool.snapshot.read_text(encoding="utf-8") == EARLIER
     failed_hunts = [reader for reader, row in run.rows.items() if reader.startswith("defect_hunt") and row["output_state"] != "answered"]
@@ -278,8 +278,8 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     if earlier:
         tool.snapshot.write_text(earlier, encoding="utf-8")
     run = tool.doc(*ONLY)
-    assert run.code == 0 and run.started == ["writing_guide"] and run.result.get("cold_read_snapshot_file") is None
-    assert "undefined" in run.result["next"] and "doc_full_review_record" not in run.result["next"]
+    assert run.code == 0 and run.started == ["writing_guide_checker"] and run.result.get("cold_read_snapshot_file") is None
+    assert "undefined_header_terms" in run.result["steps_after_the_read"] and "doc_full_review_record" not in run.result["steps_after_the_read"]
     assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
 
@@ -292,10 +292,10 @@ def test_alone_it_marks_what_is_in_the_snapshot_when_it_has_ended(tool):
     )
     tool.snapshot.parent.mkdir()
     tool.snapshot.write_text(earlier, encoding="utf-8")
-    run = tool.doc(*ONLY, answers={"writing_guide": [at_the_start, at_the_end]}, snapshot_meanwhile=meanwhile)
+    run = tool.doc(*ONLY, answers={"writing_guide_checker": [at_the_start, at_the_end]}, snapshot_meanwhile=meanwhile)
     assert run.code == 1 and [change["text"] for change in tool.changes()] == [
-        "Cold read (writing_guide): The guide wants one line here.",
-        "Cold read (writing_guide): The last rule is missing. (The last read reported this too.)",
+        "Cold read (writing_guide_checker): The guide wants one line here.",
+        "Cold read (writing_guide_checker): The last rule is missing. (The last read reported this too.)",
     ]
     assert tool.snapshot.read_text(encoding="utf-8") == meanwhile
 
@@ -305,11 +305,11 @@ def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
     run = tool.doc("--reader", beside, *ONLY)
     assert run.code == 0 and run.result["cold_read_snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
-    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing_guide"]
+    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing_guide_checker"]
 
 
 @pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero_context"], "zero")])
 def test_context_and_pack_sha256_are_those_of_a_run_of_sentence_restater(tool, argv, context):
-    dry, dry_restater = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide", "sentence_restater"))
+    dry, dry_restater = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide_checker", "sentence_restater"))
     assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_restater["pack_sha256"]
     assert dry["context"] == tool.file(*ONLY, *argv).result["context"] == context
