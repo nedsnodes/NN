@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
@@ -37,6 +38,7 @@ RETRY_AFTER = timedelta(minutes=1)
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
+WATCH_AFTER_TYPING = timedelta(minutes=30)  # so long after the user's last change, their page is read each round, because Google reports late
 EXPORTS_AT_ONCE = 2  # more would use up the quota that all agents of the account share
 _GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 _TEST_DOC_PREFIXES = ("NN Test —", "trial_")
@@ -66,6 +68,7 @@ class Page:
     title: str
     changed_at: str  # Drive's time of the newest change that is known
     written_version: str = ""  # changed_at of the version in the file; empty until the first one is written
+    written_mark: int = 0  # the time of nn-gdocs' newest mark on this doc before the version in the file was read
     is_changed_by_user: bool = False  # whether the user made the newest change that is known
     owner: str | None = None
     linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the version in the file links to
@@ -79,7 +82,10 @@ class UpdateState:
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     user_typing: dict[str, UserTyping] = field(default_factory=dict)  # by doc ID, until the owner has heard of it
+    user_active_at: dict[str, str] = field(default_factory=dict)  # by doc ID: the user's last change, for WATCH_AFTER_TYPING
+    newest_mark: int = 0  # the newest that a look at the whole folder has covered
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
+    export_errors: dict[str, str] = field(default_factory=dict)  # by doc ID, for those in not_before
     is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
     behind_since: str = ""  # since when each round had a failure
     told_behind_at: str = ""
@@ -104,6 +110,7 @@ def load_update_state(path: Path) -> UpdateState:
     except FileNotFoundError:
         return UpdateState()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
+        log_unusual_event("cdd0cfe345d3af9cc5f6e1063461cc22", "file_unusable", "The state file can't be used, so all pages are exported again", error)
         print(f"{TOOL_NAME}: {path} can't be used ({type(error).__name__}: {error}), so all pages are exported again.", file=sys.stderr, flush=True)
         return UpdateState()
 
@@ -130,6 +137,7 @@ class PagesFolderUpdate:
         run_git: RunGit,
         now: Callable[[], datetime],
         send_message: Callable[[str, str, bool], None],
+        marks_folder: Path | None = None,
         user_permission_ids: frozenset[str] = frozenset(),
         find_recipient: Callable[[str], str] = lambda owner: owner,
     ) -> None:
@@ -141,6 +149,8 @@ class PagesFolderUpdate:
         self._run_git = run_git
         self._now = now
         self._send_message = send_message
+        self._marks_folder = marks_folder
+        self._marks: dict[str, int] = {}  # by doc ID: when nn-gdocs last wrote to it on this machine
         self._user_permission_ids = user_permission_ids
         self._find_recipient = find_recipient
         self._state = load_update_state(state_path)
@@ -153,14 +163,16 @@ class PagesFolderUpdate:
             write_file_atomically(self._state_path, text, 0o600)
             self._saved_text = text
 
-    def run_round(self) -> Round:
+    def run_round(self, *, asks_google: bool = True) -> Round:
         """Raises OSError if the folders can't be written; a failure of Google or Git is in the round's reasons."""
         done = Round()
         try:
             for folder in (self._pages_folder, self._closed_folder):
                 self._prepare_folder(folder, done)
             self._state.is_writing = False  # what an unfinished round left is committed
-            self._note_changes()
+            self._marks = self._read_marks()
+            if asks_google or any(mark > self._state.newest_mark for doc_id, mark in self._marks.items() if doc_id not in self._state.pages):
+                self._note_changes()
             done.knows_changes = True
             due, old_files = self._find_due_pages(), self._find_old_files()
             if due or old_files:
@@ -172,9 +184,8 @@ class PagesFolderUpdate:
                     done.removed.append(path.stem)
                 self._commit()
                 self._state.is_writing = False
-            done.reasons += self._state.left_out
             done.reasons += [
-                f"{self._state.pages[doc_id].title}: its last export failed, and the next try is after {time}"
+                f"{self._state.pages[doc_id].title}: {self._state.export_errors.get(doc_id, 'its last export failed')} (next try after {time})"
                 for doc_id, time in self._state.not_before.items()
                 if doc_id not in due
             ]
@@ -184,7 +195,9 @@ class PagesFolderUpdate:
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
         self._tell_typing()
-        self._note_if_behind(done)
+        if asks_google:
+            self._note_if_behind(done)
+        done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
         self.save()
         return done
 
@@ -226,6 +239,12 @@ class PagesFolderUpdate:
             f"git -C {folder} show {commit}. Files: {', '.join(paths[:10])}. If the change is wanted, make it in the Google Doc, or ask the agent that made it to.",
         )
 
+    def _read_marks(self) -> dict[str, int]:
+        """nn-gdocs touches a file named for the doc after each write, about 160 seconds before Google reports the change."""
+        if not self._marks_folder or not self._marks_folder.is_dir():
+            return {}
+        return {mark.name: mark.stat().st_mtime_ns for mark in self._marks_folder.iterdir()}
+
     def _note_changes(self) -> None:
         """Ask Google what changed, and note it in the state."""
         state = self._state
@@ -233,6 +252,7 @@ class PagesFolderUpdate:
         needs_full_look = (
             not self._has_looked_at_whole_folder
             or not state.full_look_at
+            or any(mark > state.newest_mark for doc_id, mark in self._marks.items() if doc_id not in state.pages)
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
         )
         for change in changes["changes"]:
@@ -247,10 +267,14 @@ class PagesFolderUpdate:
             else:
                 page.changed_at = change["modified_time"]
                 page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
+                typing = state.user_typing.get(change["doc_id"])
+                if typing and not page.is_changed_by_user and change["doc_id"] not in self._marks:
+                    typing.may_hold_agents_words = True  # an agent wrote from another machine, and its words came with the user's
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
             self._look_at_whole_folder()
             state.full_look_at = format_time(self._now())
             self._has_looked_at_whole_folder = True
+            state.newest_mark = max(self._marks.values(), default=0)
         state.page_token = changes["next_token"]
 
     def _look_at_whole_folder(self) -> None:
@@ -274,7 +298,7 @@ class PagesFolderUpdate:
                 open_to_anyone=file.get("open_to_anyone") is not False,  # null: Drive doesn't say
             )
             if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
-                page.written_version, page.linked_docs = old.written_version, old.linked_docs
+                page.written_version, page.linked_docs, page.written_mark = old.written_version, old.linked_docs, old.written_mark
             if old and old.changed_at == page.changed_at:
                 page.is_changed_by_user = old.is_changed_by_user
             pages[file["id"]] = page
@@ -289,11 +313,18 @@ class PagesFolderUpdate:
         """The IDs of the docs whose file is missing or old."""
         now = self._now()
         state = self._state
+        state.user_active_at = {i: at for i, at in state.user_active_at.items() if now - datetime.fromisoformat(at) < WATCH_AFTER_TYPING}
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
         return [
             doc_id
             for doc_id, page in state.pages.items()
-            if doc_id not in state.not_before and (page.changed_at != page.written_version or not self.path_of(page.title).is_file())
+            if doc_id not in state.not_before
+            and (
+                page.changed_at != page.written_version
+                or self._marks.get(doc_id, 0) > page.written_mark
+                or doc_id in state.user_active_at
+                or not self.path_of(page.title).is_file()
+            )
         ]
 
     def _write_pages(self, due: list[str], done: Round) -> None:
@@ -304,25 +335,39 @@ class PagesFolderUpdate:
                 page = state.pages[doc_id]
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
+                    state.export_errors[doc_id] = exported
                     state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
                     continue
                 kind = find_closed_kind(page.title)
                 text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
-                self._note_typing(doc_id, page, text)
-                write_file_atomically(self.path_of(page.title), text, 0o444)
+                path = self.path_of(page.title)
+                is_new_text = not path.is_file() or path.read_text(encoding="utf-8") != text
+                if is_new_text:
+                    self._note_typing(doc_id, page, text)
+                    write_file_atomically(path, text, 0o444)
+                    done.written.append(page.title)
+                    append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
                 page.written_version = page.changed_at
+                page.written_mark = max(self._marks.get(doc_id, 0), page.written_mark)  # read before the export
                 page.linked_docs = list_linked_docs(exported["markdown"])
-                done.written.append(page.title)
-                append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
 
     def _note_typing(self, doc_id: str, page: Page, text: str) -> None:
+        """Google's name for the last editor comes late, and an agent's edit can hide the user's. So a new text without a mark, in a page that the user
+        has just been in, is theirs too."""
         path = self.path_of(page.title)
         if not page.written_version or page.title in LEFT_OUT_TITLES or not path.is_file():
             return  # it is new here, or written again because of a link or a new title
-        before = path.read_text(encoding="utf-8")
-        typing = note_version(self._state.user_typing.get(doc_id), before, text, is_users=page.is_changed_by_user, changed_at=page.changed_at)
+        state = self._state
+        is_marked = self._marks.get(doc_id, 0) > page.written_mark
+        is_reported = page.changed_at != page.written_version
+        is_users = page.is_changed_by_user if is_reported else not is_marked and doc_id in state.user_active_at
+        changed_at = page.changed_at if is_reported else format_time(self._now())
+        typing = note_version(state.user_typing.get(doc_id), path.read_text(encoding="utf-8"), text, is_users=is_users, changed_at=changed_at)
         if typing:
-            self._state.user_typing[doc_id] = typing
+            typing.may_hold_agents_words |= is_users and is_marked
+            state.user_typing[doc_id] = typing
+        if is_users:
+            state.user_active_at[doc_id] = changed_at
 
     def _tell_typing(self) -> None:
         """Tell the owner of each page in which the user has been quiet for a while. If the message fails, the next round tries again after an hour."""
@@ -384,6 +429,7 @@ class PagesFolderUpdate:
         try:
             self._send_message(recipient, f"{TOOL_NAME}: {text}", can_wait)
         except RuntimeError as error:
+            log_unusual_event("3e1a6803f11078f6863c3e3f72f8fab9", "program_failed", "A message to an agent wasn't delivered", error)
             print(f"{TOOL_NAME}: couldn't tell {recipient}: {error}. The message was: {text}", file=sys.stderr, flush=True)
             return False
         return True

@@ -25,6 +25,7 @@ from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_r
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
+LOOK_INTERVAL_S = 5.0
 EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
 
@@ -107,7 +108,18 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         default=HOME / ".config/nedsnodes/comment-thread-sweep.json",
         help="The JSON file whose human_permission_ids lists the user's Google accounts (default: %(default)s). A page's owner is told what they typed.",
     )
-    parser.add_argument("--interval_s", type=float, default=20.0, help="Seconds between two rounds (default: %(default)s).")
+    parser.add_argument(
+        "--interval_s",
+        type=float,
+        default=20.0,
+        help="Seconds between two questions to Google (default: %(default)s). In between, it looks every 5 seconds for docs that nn-gdocs changed on this machine.",
+    )
+    parser.add_argument(
+        "--marks_folder",
+        type=Path,
+        default=HOME / ".local/state/nn-gdocs/doc_writes",
+        help="Where nn-gdocs marks each doc that it changed (default: %(default)s).",
+    )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     return parser
 
@@ -146,12 +158,15 @@ def run_pages_folder_update_cli(
                 run_git=with_sign_of_life(run_git, tell_alive),
                 now=now,
                 send_message=with_sign_of_life(send_message, tell_alive),
+                marks_folder=args.marks_folder,
                 user_permission_ids=read_user_permission_ids(args.people_config),
                 find_recipient=find_owner_recipient,
             )
+            seconds_to_question = 0.0
             while True:
                 tell_alive()
-                done = update.run_round()
+                asks_google = seconds_to_question <= 0
+                done = update.run_round(asks_google=asks_google)
                 state = "incomplete" if done.reasons else "up_to_date"
                 changed = bool(done.written or done.removed or done.restored)
                 output = {
@@ -164,11 +179,15 @@ def run_pages_folder_update_cli(
                 }
                 if args.once:
                     return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
-                if changed or done.reasons:
+                if changed or (done.reasons and asks_google):
                     print_json(output)
                 if loaded_code.is_new_code_ready():
                     replace(TOOL_NAME)
-                sleep(args.interval_s)
+                if asks_google:
+                    seconds_to_question = args.interval_s
+                pause = min(LOOK_INTERVAL_S, seconds_to_question) if args.marks_folder.is_dir() else seconds_to_question
+                seconds_to_question -= pause
+                sleep(pause)
     except KeyboardInterrupt:  # Ctrl-C, or systemd's SIGTERM: the next start does what this round left
         return 0
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
