@@ -19,13 +19,14 @@ INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 
 
-def accepted_visible_text(text: str, suggestions: list[dict] | None) -> tuple[str, tuple[tuple[int, int], ...]]:
+def accepted_visible_text(text: str, suggestions: list[dict] | None, *, keeps_heading_marks: bool = False) -> tuple[str, tuple[tuple[int, int], ...]]:
     """The visible text with every pending suggestion accepted, and where it is only suggested (ColdReadTarget.suggested).
 
     suggestions: the field of that name that nn-gdocs read gave, or None if it gave none.
     """
     shown, suggested = "", []
-    text = TABLE_ROW.sub(lambda row: row[0].replace(r"\|", "|"), HEADING_MARK.sub("", text))  # read writes a cell's own | as \|
+    text = text if keeps_heading_marks else HEADING_MARK.sub("", text)
+    text = TABLE_ROW.sub(lambda row: row[0].replace(r"\|", "|"), text)  # read writes a cell's own | as \|
     for part in split_at_suggestions(text, None if suggestions is None else [suggestion["text"] for suggestion in suggestions]):
         start = len(shown)
         shown += INLINE_LINK.sub(r"\1", part.text)
