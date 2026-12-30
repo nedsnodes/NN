@@ -45,7 +45,7 @@ If only the title of a Google Doc changes, nothing exports the doc, no code name
 
 ## 3. Change the code
 
-Skip this part if neither plan.json (exported files aside) nor step 4 of part 2 has anything to change in the repo.
+Skip this part if plan.json has no moves and no places in the repo except in exported files, and step 4 of part 2 found nothing to change in the repo.
 
 1. On a new branch, `TOOL apply_repo names.json` changes and moves the files. Repo files that are exported from Google Docs keep their text until the next export. If it puts a workflow into .github/workflows-staged/, section 1 of git_and_github_rules (src/nn/design_to_main/git_and_github/git_and_github_rules.md) says how that goes live.
 2. Run all tests: `uv run python -m nn.test_systems.affected_tests_run --then-others -- --tb=no -rN --disable-warnings`. Then get the pull request reviewed and merged with the merge skill.

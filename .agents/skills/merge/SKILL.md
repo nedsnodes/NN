@@ -18,7 +18,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
   - run_reviews ended with output_state approve for the head, and you have done what its next_step says, such as answering a late request by agy.
   - The findings that are left were declined before, and codex's approval, the tie-break or nn-leader has decided on them for you, as next_step and step 4 below say.
   - agy requested changes on the head after run_reviews had ended: you have done what the message with its findings says.
-- If agy requests changes after the merge, fix a real bug in a new PR.
+- You don't wait for agy's review. If agy requests changes after the merge, fix a real bug in a new PR.
 - Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of the late request by agy above may have a follow-up instead.
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes.
 - Tool: CI is green on the head.
