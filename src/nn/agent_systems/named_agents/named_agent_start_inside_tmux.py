@@ -44,8 +44,8 @@ from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VAR
 
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 GH_CONFIG_TIMEOUT_S = 10
-# With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 in ~/.claude/settings.json, Claude Code compacts at 80% of this less 20,000: about 500,000 tokens.
-AUTOCOMPACT_WINDOW_TOKENS = 645_000
+# With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 in ~/.claude/settings.json, Claude Code compacts at 80% of what is left of this after 20,000: 650,000 tokens.
+AUTOCOMPACT_WINDOW_TOKENS = 832_500
 CLAUDE_AI_PLUGINS_AGENTS_KEY = "claude_ai_plugins_agents"
 CLAUDE_AI_ARTIFACTS_AGENTS_KEY = "claude_ai_artifacts_agents"
 # What the user's claude.ai account syncs to Claude Code. NN's own skills load all the same.
@@ -59,6 +59,8 @@ UNUSED_CLAUDE_TOOLS_OFF_SETTINGS = {
     "permissions": {"deny": ["ReportFindings", "ScheduleWakeup", "Agent(Plan)", "Agent(statusline-setup)"]},
 }
 CLAUDE_AI_ARTIFACTS_OFF_SETTINGS = {"disableArtifact": True}
+# Else Claude Code compacts a session with more than 200,000 tokens that has been idle for almost an hour.
+IDLE_COMPACTION_OFF_SETTINGS = {"idleCompaction": False}
 
 
 def read_inside_tmux_arguments(arguments: Sequence[str]) -> tuple[str, str, SessionPlan]:
@@ -218,14 +220,14 @@ def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, sess
 
 
 def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str, object], list[str]]:
-    """(the settings that turn off what NAME's sessions don't use, a warning for each key of the config that is wrong, so that it counts for no agent)."""
+    """(the settings that turn off idle compaction and what NAME doesn't use, a warning for each key of the config that is wrong, so that it counts for no agent)."""
     keeps_plugins, plugins_warning = read_is_agent_in_config_list(
         name, config, CLAUDE_AI_PLUGINS_AGENTS_KEY, "no agent loads the plugins and skills of the user's claude.ai account"
     )
     keeps_artifacts, artifacts_warning = read_is_agent_in_config_list(
         name, config, CLAUDE_AI_ARTIFACTS_AGENTS_KEY, "no agent but nn-leader keeps the tools for claude.ai artifacts"
     )
-    settings: dict[str, object] = {}
+    settings: dict[str, object] = {**IDLE_COMPACTION_OFF_SETTINGS}
     if not keeps_plugins:
         settings |= CLAUDE_AI_PLUGINS_OFF_SETTINGS
     if name != NN_LEADER:

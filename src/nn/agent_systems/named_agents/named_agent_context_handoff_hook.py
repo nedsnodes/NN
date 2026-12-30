@@ -8,7 +8,7 @@ On each prompt (a user message or a background-task notification) it:
      roster name (so mini-agent reviews, agent_session_fork forks and test folders stay silent);
   2. reads the context in use from the last main-thread assistant entry of the transcript
      (input + cache read + cache creation tokens of the last request that the entry covers) over a 1M-token window;
-  3. once that passes 36% (33% for nn-leader, 50% for an expert), prints a reminder as additionalContext,
+  3. once that passes 45% (50% for an expert), prints a reminder as additionalContext,
      once per session, and records the session under
      ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated;
   4. while a park or hand-off of NAME waits, says so at every prompt, in NAME's own session only: a claude that NAME runs,
@@ -52,8 +52,7 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 NAMED_AGENT_EXPERT_PATTERN = re.compile(r".*[-_]expert(?:[-_]\d+)?")
 NAMED_AGENT_CODER_PATTERN = re.compile(r".*_coder(?:_\d+)?")  # a test_coder too
 CONTEXT_WINDOW_TOKENS = 1_000_000
-HANDOFF_THRESHOLD = 0.36
-NN_LEADER_HANDOFF_THRESHOLD = 0.33
+HANDOFF_THRESHOLD = 0.45
 EXPERT_HANDOFF_THRESHOLD = 0.50
 TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
@@ -92,8 +91,6 @@ def is_coder(name: str) -> bool:
 
 
 def handoff_threshold(name: str) -> float:
-    if name == waiting_messages.NN_LEADER:
-        return NN_LEADER_HANDOFF_THRESHOLD
     return EXPERT_HANDOFF_THRESHOLD if NAMED_AGENT_EXPERT_PATTERN.fullmatch(name) else HANDOFF_THRESHOLD
 
 

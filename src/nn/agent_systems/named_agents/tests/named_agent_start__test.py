@@ -1016,12 +1016,13 @@ def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compac
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
     has_high_effort = is_coder or agent_name == "nn-leader"
     assert [part for part in command[:-1] if part.startswith("--effort")] == ["--effort=high"] * has_high_effort
-    assert [part for part in command[:-1] if part.startswith("--autocompact")] == ["--autocompact=645000"]
+    assert [part for part in command[:-1] if part.startswith("--autocompact")] == ["--autocompact=832500"]
     # A resumed session gets the newest standing text with it. A coder's parked session is often reopened, and keeps its prompt cache only if both starts had it.
     has_no_snapshot = is_coder or is_resume
     assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"] * has_no_snapshot
 
 
+NO_IDLE_COMPACTION = {"idleCompaction": False}  # every agent has it, whatever the config gives it
 NO_CLAUDE_AI_PLUGINS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
 NO_UNUSED_TOOLS = {
     "disableClaudeAiConnectors": True,
@@ -1051,16 +1052,22 @@ def test_claude_loads_only_the_plugins_and_tools_that_the_config_gives_the_agent
         box.write_config(claude_ai_plugins_agents=plugins_agents, claude_ai_artifacts_agents=artifacts_agents)
         found[case] = read_settings(launch(session=SessionPlan(NEW_ID, is_resume=is_resume))[0])
     if agent_name == "nn-leader":  # it keeps every tool
-        without_plugins = [NO_CLAUDE_AI_PLUGINS]
-        assert found == {"no keys": without_plugins, "another agent": without_plugins, "plugins": [], "artifacts": without_plugins, "both": []}
+        without_plugins = [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS]
+        assert found == {
+            "no keys": without_plugins,
+            "another agent": without_plugins,
+            "plugins": [NO_IDLE_COMPACTION],
+            "artifacts": without_plugins,
+            "both": [NO_IDLE_COMPACTION],
+        }
     else:
-        nothing_given = [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
+        nothing_given = [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
         assert found == {
             "no keys": nothing_given,
             "another agent": nothing_given,
-            "plugins": [NO_UNUSED_TOOLS | NO_ARTIFACTS],
-            "artifacts": [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS],
-            "both": [NO_UNUSED_TOOLS],
+            "plugins": [NO_IDLE_COMPACTION | NO_UNUSED_TOOLS | NO_ARTIFACTS],
+            "artifacts": [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS],
+            "both": [NO_IDLE_COMPACTION | NO_UNUSED_TOOLS],
         }
 
 
@@ -3088,7 +3095,7 @@ def test_an_unusable_list_of_agents_in_the_config_is_a_warning_at_every_start(op
     for key in ("start_docs_agents", "claude_ai_plugins_agents"):
         assert any(key in warning for warning in output["warnings"])
     if not case.startswith("--"):
-        assert read_settings(read_command(output["tmux_command"])) == [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
+        assert read_settings(read_command(output["tmux_command"])) == [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
 
 
 @pytest.mark.parametrize(
