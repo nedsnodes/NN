@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import fcntl
+import io
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import main
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport
+
+HEAD = "0123456789abcdef" * 2 + "01234567"
+ALL = list(range(24))
+DOWN = "Google said 503 in private words"
+REASON, STEP = "the doc says private words", "insert private words"
+
+
+def _tar() -> bytes:
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w") as tar:
+        text = b"[project]\nname = 'nn-gdocs'\n"
+        member = tarfile.TarInfo("src/nn/tools/gdocs_tools/nn_gdocs/pyproject.toml")
+        member.size = len(text)
+        tar.addfile(member, io.BytesIO(text))
+    return packed.getvalue()
+
+
+class FakeWorld:
+    """GitHub, git, uv, the message command, and the random edits.
+
+    head and main hold what each run on that commit gives, in turn: the episodes that fail, or DOWN. After the last one, every episode passes.
+    """
+
+    def __init__(self, home: Path, *, head=(), main=(), pull_request=None, broken: str = "", error: Exception | None = None):
+        self.home, self.outcomes = home, {"head": list(head), "main": list(main)}
+        self.pull_request = {"headRefOid": HEAD, "isCrossRepository": False, "state": "OPEN"} | (pull_request or {})
+        self.broken, self.error = broken, error
+        self.programs: list[str] = []
+        self.comments: list[list[str]] = []
+        self.messages: list[list[str]] = []
+        self.edit_runs: list[tuple[str, list[int]]] = []
+        self.seeds: set[str] = set()
+
+    def run(self, cmd, **kwargs):
+        cmd = [str(part) for part in cmd]
+        words = ("pr view", "pr comment", "fetch", "archive", "uv sync", "send_named_agent_message")
+        [name] = [word for word in words if word in " ".join(cmd[:8])]
+        self.programs.append(name)
+        if name == self.broken:
+            if self.error:
+                raise self.error
+            if kwargs.get("check"):
+                raise subprocess.CalledProcessError(1, cmd, "", "broken")
+            return subprocess.CompletedProcess(cmd, 1, b"" if name == "archive" else "", b"" if name == "archive" else "broken")
+        if name == "pr comment":
+            self.comments.append(cmd)
+        if name == "send_named_agent_message":
+            self.messages.append(cmd)
+        stdout = {"pr view": json.dumps(self.pull_request), "archive": _tar()}.get(name, "")
+        return subprocess.CompletedProcess(cmd, 0, stdout, b"" if name == "archive" else "")
+
+    def edits(self, nn_gdocs, lanes, seed, episodes, limit_s):
+        with (self.home / ".local/state/nn-tests/nn_gdocs_end_to_end_test.lock").open("a") as lock, pytest.raises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        [path] = nn_gdocs
+        [commit] = [name for name, text in (("head", HEAD), ("main", "origin_main")) if text in path]
+        self.edit_runs.append((commit, list(episodes)))
+        self.seeds.add(seed)
+        outcome = self.outcomes[commit].pop(0) if self.outcomes[commit] else ()
+        if outcome == DOWN:
+            return RandomEditsReport(seed, unavailable=DOWN)
+        failures = [{"episode": episode, "reason": REASON, "steps": [STEP]} for episode in episodes if episode in outcome]
+        return RandomEditsReport(seed, episodes=len(episodes), seconds=1.0, failures=failures)
+
+    def start(self, capsys, *options: str) -> tuple[int, dict]:
+        code = main(["7", *options], home=self.home, run=self.run, edits=self.edits)
+        return code, json.loads(capsys.readouterr().out)
+
+
+def _episodes(failures: list[dict]) -> list[int]:
+    return [failure["episode"] for failure in failures]
+
+
+@pytest.mark.parametrize(
+    ("head", "on_main", "state", "lists", "runs", "is_told"),
+    [
+        pytest.param([], [], "passed", ([], [], []), [("head", ALL)], False, id="nothing fails"),
+        pytest.param(
+            [{3, 5, 7}, {3, 5}],
+            [{5}],
+            "failed",
+            ([3], [5], [7]),
+            [("head", ALL), ("head", [3, 5, 7]), ("main", [3, 5])],
+            True,
+            id="one counts, one fails on main too, one fails once",
+        ),
+        pytest.param([{3}, {3}], [], "failed", ([3], [], []), [("head", ALL), ("head", [3]), ("main", [3])], False, id="one counts"),
+        pytest.param([{3}, {3}], [{3}], "passed", ([], [3], []), [("head", ALL), ("head", [3]), ("main", [3])], True, id="main fails too"),
+        pytest.param([{3}], [], "passed", ([], [], [3]), [("head", ALL), ("head", [3])], True, id="fails once"),
+        pytest.param([DOWN], [], "passed", ([], [], []), [("head", ALL)] * 2, None, id="Google is back in the repetition"),
+        pytest.param([DOWN, DOWN], [], "google_unavailable", ([], [], []), [("head", ALL)] * 2, True, id="Google stays away"),
+        pytest.param(
+            [{3}, DOWN, {3}],
+            [DOWN],
+            "failed",
+            ([3], [], []),
+            [("head", ALL), *[("head", [3])] * 2, *[("main", [3])] * 2],
+            None,
+            id="Google is away for a moment in the later runs",
+        ),
+    ],
+)
+def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, lists, runs, is_told) -> None:
+    world = FakeWorld(tmp_path, head=head, main=on_main)
+    code, out = world.start(capsys)
+    assert (code, out["output_state"]) == (int(state == "failed"), state), out
+    assert (_episodes(out["failures"]), _episodes(out["also_on_main"]), _episodes(out["only_once"])) == lists
+    assert world.edit_runs == runs and world.seeds == {HEAD[:12]}
+    [comment] = world.comments
+    body = comment[comment.index("--body") + 1]
+    assert comment[: comment.index("--body")][:4] == ["gh", "pr", "comment", "7"]
+    assert body.splitlines()[-1] == f"nn_gdocs_end_to_end_test: {'failure' if state == 'failed' else 'success'} {HEAD}"
+    assert "private words" not in body
+    assert (out["pull_request"], out["head"], out["seed"], out["warnings"]) == (7, HEAD, HEAD[:12], [])
+    [line] = (tmp_path / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line).items() >= {key: out[key] for key in ("output_state", "head", "failures", "also_on_main", "only_once")}.items()
+    if is_told is not None:
+        assert len(world.messages) == int(is_told)
+    for message in world.messages:
+        assert message[message.index("--to") + 1] == "test_systems_manager" and "--can_wait" in message
+
+
+def test_no_comment_posts_nothing(tmp_path, capsys) -> None:
+    world = FakeWorld(tmp_path, head=[{3}, {3}])
+    code, out = world.start(capsys, "--no_comment")
+    assert (code, out["output_state"]) == (1, "failed") and not world.comments and "pr comment" not in world.programs
+
+
+def test_a_message_that_cant_be_sent_is_a_warning(tmp_path, capsys) -> None:
+    world = FakeWorld(tmp_path, head=[{3}], broken="send_named_agent_message")
+    code, out = world.start(capsys)
+    assert (code, out["output_state"], len(world.comments)) == (0, "passed", 1) and out["warnings"], out
+
+
+@pytest.mark.parametrize("change", [{"isCrossRepository": True}, {"state": "MERGED"}, {"state": "CLOSED"}], ids=str)
+def test_a_pull_request_from_a_fork_or_not_open_is_never_fetched_or_run(tmp_path, capsys, change) -> None:
+    world = FakeWorld(tmp_path, pull_request=change)
+    code, out = world.start(capsys)
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"] and world.programs == ["pr view"] and not world.edit_runs, out
+
+
+@pytest.mark.parametrize("error", [None, subprocess.TimeoutExpired("x", 1), FileNotFoundError("x")], ids=["exits 1", "too slow", "missing"])
+@pytest.mark.parametrize("broken", ["pr view", "fetch", "archive", "uv sync", "pr comment"])
+def test_a_program_that_fails_is_an_error_without_a_comment(tmp_path, capsys, broken, error) -> None:
+    world = FakeWorld(tmp_path, broken=broken, error=error)
+    code, out = world.start(capsys)
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"] and not world.comments, out
+
+
+def test_main_that_cant_be_built_gives_no_result(tmp_path, capsys) -> None:
+    world = FakeWorld(tmp_path, head=[{3}, {3}])
+    syncs = []
+
+    def run(cmd, **kwargs):
+        answer = world.run(cmd, **kwargs)
+        if world.programs[-1] == "uv sync":
+            syncs.append(cmd)
+            if len(syncs) == 2:
+                raise subprocess.TimeoutExpired("uv", 1)
+        return answer
+
+    code = main(["7"], home=tmp_path, run=run, edits=world.edits)
+    out = json.loads(capsys.readouterr().out)
+    assert (code, out["output_state"]) == (2, "error") and not world.comments, out
