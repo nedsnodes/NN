@@ -63,6 +63,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs i
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
+from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
 from nn.pinfo.prose_review.cold_read.run_cold_read.reader_jobs import usable_findings
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK, HEADING_MARK
@@ -577,6 +578,10 @@ def read_change(
         "cost_usd": round(sum((result.cost_usd for result in [*results, name_result, page_result]), conflicts_found.cost_usd), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
+    if (shares or page_reader) and not reasons:
+        file = Path(args.file) if args.file and args.file != "-" else None
+        if reminder := build_kept_cases_reminder(title, home=home, account=args.account or "claude", doc=args.doc, file=file):
+            output["steps_after_the_read"] = reminder
     problems = [write_log(output, [part for parts in shown for part in parts], home)] if shares or page_reader else []
     if to_compare and conflicts_found.why_failed:
         problems.append(build_failure_warning(conflicts_found, to_compare, [] if doc else list_glossary_files(title, args.file, glossaries)))
@@ -612,7 +617,11 @@ def build_parser() -> ToolArgumentParser:
     source.add_argument("--file", metavar="NEW", help="a UTF-8 file with the text as it will be, or - for stdin")
     parser.add_argument("--account", metavar="ACCOUNT", help="for --doc: the Google account that reads the doc: claude, codex or agy (default: claude)")
     parser.add_argument("--old_file", metavar="OLD", help="a UTF-8 file with the text as it was, or - for stdin (default: all of NEW counts as changed)")
-    parser.add_argument("--title", help="the page's title, for the reader (default: NEW's file name without .md)")
+    parser.add_argument(
+        "--title",
+        help="the page's title, for the reader (default: NEW's file name without .md). For a draft of a Google Doc, or its export under another name, such as "
+        "SKILL.md, give the doc's whole title: the cases kept for a text that once misled an agent are found only by it",
+    )
     parser.add_argument("--dry_run", action="store_true", help="count what would be read; run no reader and write nothing")
     return parser
 
