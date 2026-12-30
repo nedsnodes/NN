@@ -105,9 +105,14 @@ def build_find_brief_template(template: str, prompts: Path = PULL_REQUEST_MINI_A
     return f"{template[:start]}{find}\n\n{template[end:]}"
 
 
+def build_candidates(findings: list[dict]) -> list[dict]:
+    """The first pass's findings as the second pass gets them: without a severity, which the first pass doesn't judge."""
+    return [{key: finding.get(key) for key in REVIEW_FINDING_KEYS if key != "severity"} for finding in findings]
+
+
 def build_check_brief(brief: str, findings: list[dict], role: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
     """The second pass's brief: the whole brief, then the first pass's findings to check, and role, what this reviewer does beyond that."""
-    candidates = json.dumps([{key: finding.get(key) for key in REVIEW_FINDING_KEYS if key != "severity"} for finding in findings], indent=1)
+    candidates = json.dumps(build_candidates(findings), indent=1)
     check = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH.name, candidates=candidates, role=role)
     return f"{brief}\n\n{check}"
 
@@ -216,7 +221,8 @@ def run_check_pass(
 
 
 def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pack: MiniAgentContextPack, find_brief: str, brief: str) -> dict:
-    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs.
+    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs
+    and suspected, the find pass's findings.
 
     A pass that fails ends the review with its record, so unchecked findings are never returned as an answer."""
     first = run_find_pass(run_job, find_brief)
@@ -225,7 +231,7 @@ def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pa
     candidates = first["answer"]["findings"]
     second = run_check_pass(run_job, pack, brief, candidates)
     totals = {k: (first.get(k) or 0) + (second.get(k) or 0) for k in PASS_TOTAL_KEYS if first.get(k) is not None or second.get(k) is not None}
-    return {**second, **totals, "candidates": len(candidates)}
+    return {**second, **totals, "candidates": len(candidates), "suspected": build_candidates(candidates)}
 
 
 if __name__ == "__main__":

@@ -54,6 +54,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PullRequestMiniAgentReviewError,
+    build_candidates,
     build_check_brief,
     build_review_briefs,
 )
@@ -142,6 +143,8 @@ class ReviewerOutcome:
     findings: list[dict] = field(default_factory=list)
     candidates: int | None = None  # how many findings the first pass handed to the second
     dropped: list[dict] = field(default_factory=list)  # findings whose evidence isn't there, for the log only
+    suspected: list[dict] | None = None  # the first pass's findings, as the second got them, for the log only
+    codex_version: str | None = None  # for the log only
     problems: list[str] = field(default_factory=list)
 
 
@@ -167,6 +170,25 @@ def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Pat
             out, err = proc.communicate()
             return None, out, err
         return proc.returncode, out, err
+
+
+def read_codex_version() -> str | None:
+    """The version of the installed codex, for the log (None if it can't say), since a review can change with it.
+
+    There is none for agy, because agy can update itself whenever it starts, and the merge gate's copy must not."""
+    try:
+        proc = subprocess.run(
+            [shutil.which("codex", path=REVIEWER_JAIL_PATH) or "codex", "--version"],
+            env={"PATH": REVIEWER_JAIL_PATH, "HOME": str(Path.home())},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (proc.stdout.strip() or None) if proc.returncode == 0 else None
 
 
 def extract_tarball(data: bytes, dest: Path) -> None:
@@ -365,6 +387,7 @@ def review_pull_request(
     log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
     environ: dict[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    read_codex_version: Callable[[], str | None] = read_codex_version,
 ) -> PullRequestReviewResult:
     """Run every reviewer on the PR's head commit in parallel and report what each found."""
     result = PullRequestReviewResult(output_state="error", repo=repo, number=number)
@@ -399,7 +422,11 @@ def review_pull_request(
             (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
+        # Before the reviews, because codex_update can switch codex to a new version while they run.
+        versions = [read_codex_version() if reviewer.family == "gpt" else None for reviewer in reviewers]
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
+    for outcome, version in zip(outcomes, versions, strict=True):
+        outcome.codex_version = version
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -465,7 +492,7 @@ def run_reviewers_in_parallel(
             outcome.output_state = "approve"
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
-        outcome.candidates = len(candidates)
+        outcome.candidates, outcome.suspected = len(candidates), build_candidates(candidates)
         check_brief = build_reviewer_check_brief(brief, candidates)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
