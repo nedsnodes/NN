@@ -345,10 +345,11 @@ CHANGES: dict[str, tuple[Callable[[Pages], object], set[str]]] = {
 
 
 @pytest.mark.parametrize("change, files", CHANGES.values(), ids=CHANGES.keys())
-def test_the_folder_follows_drive(pages: Pages, change: Callable[[Pages], object], files: set[str]) -> None:
+def test_the_folder_follows_drive_in_the_next_round_or_after_5_minutes_for_a_move(pages: Pages, change: Callable[[Pages], object], files: set[str]) -> None:
     pages.put("A", "a__AA", "A.\n")
     pages.put("B", "b__AA", "B.\n")
-    code, _ = pages.run(lambda: change(pages), lambda: pages.later(minutes=5))  # a page that was only moved is noticed after 5 minutes
+    only_moved = change in (CHANGES["a page moved to archived, without another change"][0], CHANGES["a page moved out of the NN folder"][0])
+    code, _ = pages.run(lambda: change(pages), *([lambda: pages.later(minutes=5)] if only_moved else []))
     assert (code, pages.files()) == (0, files)
     assert git(pages.folder, "status", "--porcelain") == ""
 
@@ -746,7 +747,7 @@ def page(pages: Pages, title: str = "a__AA", owner: str | None = "a_manager") ->
     pages.mark("A")
 
 
-def change(pages: Pages, old: str, new: str, by: str = USER, *, marked: bool = False) -> Step:
+def change(pages: Pages, old: str, new: str, by: str | None = USER, *, marked: bool = False) -> Step:
     """Someone changes words of the page, and Google reports it at once."""
 
     def step() -> None:
@@ -803,6 +804,7 @@ def test_words_that_the_user_goes_on_typing_are_the_users_before_google_reports_
 SILENT: dict[str, dict[int, Callable[[Pages], object]]] = {
     "an agent's change with a mark": {30: lambda p: change(p, "short", "plain", AGENT, marked=True)()},
     "an agent's change without a mark": {30: lambda p: change(p, "short", "plain", AGENT)()},
+    "a change by nobody known": {30: lambda p: change(p, "short", "plain", None)()},
     "the user puts everything back": {30: lambda p: change(p, "short", "plain")(), 80: lambda p: change(p, "plain", "short")()},
     "the user accepts a suggestion": {30: lambda p: p.put("A", text=PAGE, by=USER)},
     "a doc that is open to anyone": {10: lambda p: p.put("A", open=True), 340: lambda p: p.name_change("A"), 380: lambda p: change(p, "short", "plain")()},
@@ -815,6 +817,25 @@ def test_nobody_is_told_when_no_known_page_has_new_words_of_the_users(pages: Pag
     page(pages)
     pages.follow({second: lambda step=step: step(pages) for second, step in events.items()}, until=max(events) + 300)
     assert pages.messages == []
+
+
+def test_an_agents_change_half_an_hour_after_the_users_is_not_the_users(pages: Pages) -> None:
+    pages.put("A", "a__AA", PAGE, owner="a_manager")
+    pages.follow({30: change(pages, "short words", "plain words"), 2400: change(pages, "Ann", "Bob", AGENT)}, until=3000, interval=60)
+    ((_, message),) = pages.messages
+    assert "Bob" in pages.read("a__AA.md") and "Bob" not in message
+
+
+def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pages) -> None:
+    page(pages)
+
+    def both() -> None:
+        change(pages, "a hammer", "a saw", AGENT, marked=True)()
+        change(pages, "short words", "plain words")()
+
+    pages.follow({30: change(pages, "each rule", "every rule"), 100: both}, until=400)
+    ((_, message),) = pages.messages
+    assert "plain words" in message and "can be an agent's" in message
 
 
 def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
@@ -865,12 +886,12 @@ def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> No
     assert str(20 - len(shown)) in message.replace("New passage", "").replace("Part", "")
 
 
-@pytest.mark.parametrize("config", [None, {}, {"human_permission_ids": []}])
-def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: Pages, config: dict[str, Any] | None) -> None:
+@pytest.mark.parametrize("config", [None, "{}", '{"human_permission_ids": []}', "{not JSON"])
+def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: Pages, config: str | None) -> None:
     page(pages)
     pages.people.unlink()
     if config is not None:
-        pages.people.write_text(json.dumps(config))
+        pages.people.write_text(config)
         code, outputs = pages.run(once=True)
         assert (code, outputs[-1]["output_state"]) == (2, "error")
         return
