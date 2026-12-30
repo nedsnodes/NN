@@ -823,6 +823,17 @@ def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
     assert pages.messages == [] and "plain" in pages.read("user_tasks__list.md")
 
 
+def test_the_next_message_has_only_what_is_new_and_a_new_title_of_a_linked_page_is_no_typing(pages: Pages) -> None:
+    pages.put("B", "b__AA", "B.\n")
+    pages.put("A", "a__AA", PAGE + f"\nSee {link('B', 'b__AA')}.\n", owner="a_manager")
+    events = {30: change(pages, "short words", "plain words"), 300: lambda: pages.put("B", "new__AA"), 600: change(pages, "each rule", "every rule")}
+    pages.follow(events, until=900)
+    assert "new__AA" in pages.read("a__AA.md")
+    first, second = [message for _, message in pages.messages]
+    assert "plain words" in first and "every rule" in second
+    assert not any(words in second for words in ("plain words", "short words", "new__AA"))
+
+
 def test_what_the_user_typed_is_told_after_a_restart(pages: Pages) -> None:
     page(pages)
     pages.follow({30: change(pages, "short words", "plain words")}, until=80)
