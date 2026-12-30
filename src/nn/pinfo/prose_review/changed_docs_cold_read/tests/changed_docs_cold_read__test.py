@@ -909,7 +909,8 @@ def test_a_run_whose_only_read_failed_is_a_round_if_a_reader_had_answered(world,
     if read == "full":
         add_doc_due_for_full_only(world, name)
     else:
-        world.add_doc(name, 120, full_read_text=OLD_LINE)
+        world.add_doc(name, 120)
+    if name == "only_fast__HLD":
         world.save_drive(name, FIRST_READ, world.texts[name])  # so that no full read is due
     world.failing, world.unparsed = {(name, read): failed}, {*unparsed}
     world.start()
