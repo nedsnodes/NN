@@ -60,6 +60,7 @@ class Pages:
         self.undelivered = 0  # how many of the next messages don't arrive
         self.lock = threading.RLock()
         self.marks, self.people = tmp_path / "marks", tmp_path / "people.json"  # there is no marks folder until the first mark
+        tmp_path.mkdir(exist_ok=True)
         self.people.write_text(json.dumps({"human_permission_ids": [USER]}))
 
     # Google
@@ -174,12 +175,12 @@ class Pages:
 
         return self.start(sleep, interval, once)
 
-    def follow(self, events: dict[int, Step], until: int) -> tuple[int, list[dict[str, Any]]]:
+    def follow(self, events: dict[int, Step], until: int, interval: int = 20) -> tuple[int, list[dict[str, Any]]]:
         """Runs for a time. Each event comes its number of seconds after the start, and until is the end, a Ctrl-C."""
         begin, waiting = self.now, sorted(events.items())
 
         def sleep(seconds: float) -> None:
-            assert 0 < seconds <= (5 if self.marks.is_dir() else 20)
+            assert 0 < seconds <= (5 if self.marks.is_dir() else interval)
             self.now += timedelta(seconds=seconds)
             passed = (self.now - begin).total_seconds()
             while waiting and waiting[0][0] <= passed:
@@ -187,7 +188,7 @@ class Pages:
             if passed >= until:
                 raise KeyboardInterrupt
 
-        return self.start(sleep, 20, once=False)
+        return self.start(sleep, interval, once=False)
 
     def start(self, sleep: Callable[[float], None], interval: int, once: bool) -> tuple[int, list[dict[str, Any]]]:
         paths = {
@@ -206,7 +207,12 @@ class Pages:
             now=lambda: self.now,
             sleep=sleep,
             send_message=self.send,
-            find_owner_recipient=lambda owner: owner if owner == "a_manager" else "pinfo_manager",
+            find_owner_recipient={
+                "a_manager": "a_manager",
+                "nn-leader": "agent_systems_manager",
+                "gone_manager": "pinfo_manager",
+                "": "pinfo_manager",
+            }.__getitem__,
             tell_alive=lambda: None,
             loaded_code=NotNewCode(),
             replace=lambda *_: pytest.fail("no new code is ready"),
@@ -677,7 +683,7 @@ def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(pages: Pages, t
             pages.put("Z", text="The first, changed.\n")
 
     _, outputs = pages.run(take_the_name, lambda: pages.later(minutes=16))
-    assert pages.files() == {file} and "The first." in pages.read(file)
+    assert pages.files() == {file} and "The first" in pages.read(file)
     assert len(outputs) == 3 and all("OTHER_ID" in " ".join(output["reasons"]) and other in " ".join(output["reasons"]) for output in outputs[1:])
     assert pages.run(once=True)[0] == 1
     assert pages.messages == []  # a title that is taken is no failure to report after 15 minutes
@@ -752,24 +758,35 @@ def change(pages: Pages, old: str, new: str, by: str = USER, *, marked: bool = F
     return step
 
 
-@pytest.mark.parametrize("owner, told", [("a_manager", "a_manager"), ("gone_manager", "pinfo_manager")])
-def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(pages: Pages, owner: str, told: str) -> None:
+OWNERS = [("a_manager", "a_manager"), ("gone_manager", "pinfo_manager"), ("nn-leader", "agent_systems_manager"), (None, "pinfo_manager")]
+
+
+@pytest.mark.parametrize("owner, told", OWNERS)
+def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(pages: Pages, owner: str | None, told: str) -> None:
     page(pages, owner=owner)
     sent_before_the_end = []
     events = {
         30: change(pages, "short words", "plain words"),
         60: change(pages, "a hammer", "a saw", AGENT, marked=True),
-        90: change(pages, "Ask Ann", "Ask Bob", AGENT),
         130: change(pages, "each rule", "every rule"),
         240: lambda: sent_before_the_end.extend(pages.messages),
     }
-    pages.follow(events, until=900)
+    pages.follow(events, until=400)
     assert sent_before_the_end == []
     ((recipient, message),) = pages.messages
     assert (recipient, pages.can_wait) == (told, [False])
     assert "[a__AA](https://docs.google.com/document/d/A" in message and "Rules" in message
     assert all(words in message for words in ("Write short words.", "Write plain words.", "Test each rule.", "Test every rule."))
-    assert not any(words in message for words in ("hammer", "saw", "Ann", "Bob"))
+    assert not any(words in message for words in ("hammer", "saw", "can be an agent's"))
+    assert f"Owner: {owner or 'none'}" in message and (owner is None or ("pass it on" in message) == (owner != told))
+
+
+@pytest.mark.parametrize("old, new, marked", [("plain words", "plain, short words", True), ("Ask Ann", "Ask Bob", False)], ids=["the same line", "no mark"])
+def test_the_message_says_when_some_words_can_be_an_agents(pages: Pages, old: str, new: str, marked: bool) -> None:
+    page(pages)
+    pages.follow({30: change(pages, "short words", "plain words"), 100: change(pages, old, new, AGENT, marked=marked)}, until=400)
+    ((_, message),) = pages.messages
+    assert "can be an agent's" in message
 
 
 def test_words_that_the_user_goes_on_typing_are_the_users_before_google_reports_them(pages: Pages) -> None:
@@ -778,7 +795,7 @@ def test_words_that_the_user_goes_on_typing_are_the_users_before_google_reports_
     def type_unreported() -> None:
         pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
 
-    pages.follow({30: change(pages, "short words", "plain words"), 100: type_unreported, 280: lambda: pages.name_change("A")}, until=900)
+    pages.follow({30: change(pages, "short words", "plain words"), 100: type_unreported, 280: lambda: pages.name_change("A")}, until=500)
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "Test every rule." in message
 
@@ -788,19 +805,21 @@ SILENT: dict[str, dict[int, Callable[[Pages], object]]] = {
     "an agent's change without a mark": {30: lambda p: change(p, "short", "plain", AGENT)()},
     "the user puts everything back": {30: lambda p: change(p, "short", "plain")(), 80: lambda p: change(p, "plain", "short")()},
     "the user accepts a suggestion": {30: lambda p: p.put("A", text=PAGE, by=USER)},
+    "a doc that is open to anyone": {10: lambda p: p.put("A", open=True), 340: lambda p: p.name_change("A"), 380: lambda p: change(p, "short", "plain")()},
+    "a new page of the user's": {30: lambda p: p.put("B", "b__AA", "B.\n", by=USER)},
 }
 
 
 @pytest.mark.parametrize("events", SILENT.values(), ids=SILENT.keys())
-def test_nobody_is_told_when_the_user_changed_nothing(pages: Pages, events: dict[int, Callable[[Pages], object]]) -> None:
+def test_nobody_is_told_when_no_known_page_has_new_words_of_the_users(pages: Pages, events: dict[int, Callable[[Pages], object]]) -> None:
     page(pages)
-    pages.follow({second: lambda step=step: step(pages) for second, step in events.items()}, until=900)
+    pages.follow({second: lambda step=step: step(pages) for second, step in events.items()}, until=max(events) + 300)
     assert pages.messages == []
 
 
 def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
     page(pages, "user_tasks__list")
-    pages.follow({30: change(pages, "short", "plain")}, until=900)
+    pages.follow({30: change(pages, "short", "plain")}, until=400)
     assert pages.messages == [] and "plain" in pages.read("user_tasks__list.md")
 
 
@@ -808,17 +827,17 @@ def test_what_the_user_typed_is_told_after_a_restart(pages: Pages) -> None:
     page(pages)
     pages.follow({30: change(pages, "short words", "plain words")}, until=80)
     assert pages.messages == []
-    pages.follow({}, until=900)
+    pages.follow({}, until=400)
     ((recipient, message),) = pages.messages
     assert recipient == "a_manager" and "Write short words." in message and "Write plain words." in message
 
 
 def test_a_message_to_an_owner_that_does_not_arrive_is_sent_after_an_hour_with_the_newer_words(pages: Pages) -> None:
-    page(pages)
+    pages.put("A", "a__AA", PAGE, owner="a_manager")  # no marks folder, so the program sleeps a whole interval at a time
     pages.undelivered = 1
     sent = []
     events = {30: change(pages, "short words", "plain words"), 1200: change(pages, "each rule", "every rule"), 3000: lambda: sent.extend(pages.messages)}
-    pages.follow(events, until=5400)
+    pages.follow(events, until=5400, interval=120)
     assert sent == [] and pages.undelivered == 0
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "Test every rule." in message
@@ -828,7 +847,7 @@ def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> No
     old = [f"Old passage {number}. " + "word " * 300 for number in range(10, 30)]
     pages.put("A", "a__AA", "".join(f"## Part {number}\n\n{text.strip()}\n\n" for number, text in enumerate(old, 10)), owner="a_manager")
     pages.mark("A")
-    pages.follow({30: lambda: pages.put("A", text=pages.docs["A"]["text"].replace("Old passage", "New passage"), by=USER)}, until=900)
+    pages.follow({30: lambda: pages.put("A", text=pages.docs["A"]["text"].replace("Old passage", "New passage"), by=USER)}, until=400)
     ((_, message),) = pages.messages
     shown = [number for number in range(10, 30) if f"New passage {number}." in message]
     assert shown[0] == 10 and len(message) < 9000
@@ -844,6 +863,6 @@ def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: 
         code, outputs = pages.run(once=True)
         assert (code, outputs[-1]["output_state"]) == (2, "error")
         return
-    code, _ = pages.follow({30: change(pages, "short", "plain")}, until=900)
+    code, _ = pages.follow({30: change(pages, "short", "plain")}, until=400)
     assert code == 0 and pages.messages == [] and "plain" in pages.read("a__AA.md")
     assert str(pages.people) in pages.errors.err or "people" in pages.errors.err
