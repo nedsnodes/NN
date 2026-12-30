@@ -79,6 +79,7 @@ class World:
         self.drive_problem: str | None = None
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
+        self.unparsed: set[str] = set()  # those of them that give an unparsed_answer; the others give an error
         self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
         self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
@@ -234,7 +235,7 @@ class World:
             "unplaced": unplaced,
             "header": "Parent: tools__AA · Status: #not_user_approved",
             "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in answered]
-            + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in failed],
+            + [{"reader": reader, "output_state": "unparsed_answer" if reader in self.unparsed else "error", "cost_usd": None} for reader in failed],
         }
         if no_read:
             return 2, {"output_state": "error", "reasons": [f"the {reader} reader failed (error): it broke." for reader in no_read], **output}
@@ -895,6 +896,33 @@ def test_the_wait_after_each_round(world, rounds: list[str], waits: list[int]):
     assert world.now - end == timedelta(hours=wait + 3)
 
 
+@pytest.mark.parametrize(
+    ("name", "read", "failed", "unparsed"),
+    [
+        ("only_full__HLD", "full", ["sentence_restater"], []),
+        ("only_fast__HLD", "fast", ["writing_guide_checker"], []),
+        ("some__notes", "fast", ["defect_hunt", "sentence_restater"], ["sentence_restater"]),
+    ],
+)
+def test_a_run_whose_only_read_failed_is_a_round_if_a_reader_had_answered(world, name: str, read: str, failed: list[str], unparsed: list[str]):
+    """Its answers are paid for, so the doc is read again only after the wait. An unparsed answer counts too."""
+    if read == "full":
+        add_doc_due_for_full_only(world, name)
+    else:
+        world.add_doc(name, 120, full_read_text=OLD_LINE)
+        world.save_drive(name, FIRST_READ, world.texts[name])  # so that no full read is due
+    world.failing, world.unparsed = {(name, read): failed}, {*unparsed}
+    world.start()
+    code, output = world.start(23)
+    end = world.now
+    assert code == 2 and world.reads == [(name, read)] and name in " ".join(output["reasons"])
+    assert hours_until_next_round(output, end) == 20
+    world.failing = {}
+    before = start_until_a_read(world)
+    assert before["reads_left_out_because"] == "wait" and hours_until_next_round(before, end) == 20
+    assert world.reads == [(name, read)] and world.now - end == timedelta(hours=23)
+
+
 def test_docs_that_the_limit_left_out_are_read_without_the_longer_wait_and_an_empty_round_still_doubles_it(world):
     add_docs_of_round(world, 0, "fast")
     world.start()
@@ -1077,7 +1105,8 @@ def test_a_round_that_left_the_full_reads_out_for_want_of_a_defect_hunt_is_not_e
     world.start()
     add_docs_of_round(world, 0, "fast")
     world.start(5)
-    assert world.start(18)[0] == 2 and len(world.docs_read("full")) == len(world.reads) == 1
+    code, output = world.start(18)
+    assert code == 2 and len(world.docs_read("full")) == len(world.reads) == 1 and output["next_round_at"] is None
     world.failing = {}
     code, output = world.start(4)
     end = world.now
