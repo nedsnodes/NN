@@ -3587,7 +3587,7 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     assert [text for *_, text in read_last_messages(box)] == ["NEWEST"]
 
 
-@pytest.mark.parametrize("case", ["a message", "no message", "the file can't be made", "no note"])
+@pytest.mark.parametrize("case", ["a message", "no message", "the file can't be made", "no transcript", "no note"])
 def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_none(opened, start, start_and_read_prompt, case):
     file = opened.record.parent / LAST_MESSAGES
     with_a_message = of_time(NOON, hears("A MESSAGE", "other_manager"), writes("Done."))
@@ -3600,6 +3600,9 @@ def test_the_prompt_names_the_file_with_the_last_messages_or_says_why_there_is_n
         (file / "a folder in its place").mkdir(parents=True)
     if case == "no message":
         write_session(opened, OLD_ID, of_time(NOON, types("Go."), writes("Done.")))
+    if case == "no transcript":  # although the session before it has a message
+        write_message_sessions(opened, {A: {NOON - 60 * MINUTE: "OF A"}, OLD_ID: {NOON: None}})
+        Path(options[1]).unlink()
     if case == "no note":
         opened.note_file(OLD_ID).unlink()
     before = opened.files_and_contents()
