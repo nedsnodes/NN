@@ -80,24 +80,32 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
         assert checkout_texts_in(call["context"] + call["input"]) == []
 
 
-@pytest.mark.parametrize(("argv", "programs"), [([], ["codex"]), (["--full"], ["claude", "codex", "codex"])])
-def test_defect_hunt_runs_in_codex_and_sentence_restater_in_claude(tmp_path, capsys, monkeypatch, argv, programs):
+@pytest.mark.parametrize(
+    ("argv", "programs"),
+    [([], ["codex"]), (["--full"], ["claude", "codex", "codex"]), (["--model", "gemini-some"], ["agy"])],
+    ids=["defect_hunt", "a full read", "a gemini model"],
+)
+def test_the_program_that_each_reader_runs_in(tmp_path, capsys, monkeypatch, argv, programs):
     """With the real dispatch, and fake programs first on PATH that answer without a finding."""
-    fakes, home = tmp_path / "bin", tmp_path / "codex"
-    for folder in (fakes, home):
-        folder.mkdir()
-    (home / "auth.json").write_text("{}", encoding="utf-8")
+    fakes, home = tmp_path / "bin", tmp_path / "home"
+    fakes.mkdir()
+    for sign_in in (".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token-unified"):
+        (home / sign_in).parent.mkdir(parents=True)
+        (home / sign_in).write_text("{}", encoding="utf-8")
     (tmp_path / "codex_reply").write_text(reply([]), encoding="utf-8")
     (tmp_path / "claude_reply").write_text(claude_output(reply([]), total_cost_usd=0.1), encoding="utf-8")
+    (tmp_path / "agy_reply").write_text(json.dumps({"status": "SUCCESS", "response": reply([]), "usage": {"total_tokens": 9}}), encoding="utf-8")
     scripts = {
         "codex": f'while [ "$1" != "-o" ]; do shift; done; cp {tmp_path}/codex_reply "$2"',
         "claude": f"cat {tmp_path}/claude_reply",
+        "agy": f"cat {tmp_path}/agy_reply",
     }
     for name, script in scripts.items():
-        (fakes / name).write_text(f"#!/bin/sh\necho {name} >> {tmp_path}/started\ncat > /dev/null\n{script}\n", encoding="utf-8")
+        (fakes / name).write_text(f"#!/bin/sh\necho {name} >> {tmp_path}/started\n{'' if name == 'agy' else 'cat > /dev/null'}\n{script}\n", encoding="utf-8")
         (fakes / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{fakes}:/usr/bin:/bin")
-    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     doc = tmp_path / "doc.md"
     doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
     code = run_cold_read_cli(
