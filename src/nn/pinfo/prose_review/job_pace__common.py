@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.json_file__common import read_JSON_file
 from nn.common.reviewed_items__common import ReviewedItems
 
 SHORTEST_WAIT = timedelta(hours=20)  # also the first wait
@@ -32,7 +33,7 @@ class RunningRound:
 
     id: str
     was_early: bool  # it began before the wait was over, as a run by hand can
-    has_read: bool = False  # only then the run is a round
+    has_read: bool = False  # whether a model answered, also if that read failed: only then the run is a round
     left_rest: bool = True  # a read failed, or a limit left something out. True until the run knows better, so also if an error ends it
 
 
@@ -53,7 +54,8 @@ class JobPace:
     def __init__(self, folder: Path) -> None:
         self.record = ReviewedItems(folder / "rounds.jsonl")
         self.file = folder / "pace.json"
-        saved = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {"rounds": {}, "reported_at": {}}
+        what_to_do = "correct it, or delete it: then the results of earlier rounds stay as they are, and a failure that lasts is reported once more"
+        saved = read_JSON_file(self.file, dict, what_to_do) if self.file.exists() else {"rounds": {}, "reported_at": {}}
         self.rounds = {round_id: EndedRound(**ended) for round_id, ended in saved["rounds"].items()}
         self.reported_at: dict[str, str] = saved["reported_at"]  # by failure, such as a doc's ID
 

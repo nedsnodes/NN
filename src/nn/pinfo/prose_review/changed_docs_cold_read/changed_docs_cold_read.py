@@ -106,6 +106,10 @@ class BothDefectHuntsFailedError(ChangedDocsColdReadError):
     """A full read failed in a way that says that codex is probably out of credits."""
 
 
+class PartlyAnsweredReadError(ChangedDocsColdReadError):
+    """A read failed although one of its readers had answered, so it cost something."""
+
+
 @dataclass(frozen=True)
 class DueDoc:
     """A doc that is due for a read of this kind. One that is due for both is there twice."""
@@ -269,8 +273,12 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         if done.returncode not in (0, 1):
             readers = json.loads(done.stdout or "{}").get("readers", [])
             failed = {reader["reader"] for reader in readers if reader["output_state"] != "answered"}
-            error_type = BothDefectHuntsFailedError if {FAST_READER, SECOND_FAST_READER} <= failed else ChangedDocsColdReadError
-            raise error_type(describe_failed_command("run_cold_read", done))
+            message = describe_failed_command("run_cold_read", done)
+            if {FAST_READER, SECOND_FAST_READER} <= failed:
+                raise BothDefectHuntsFailedError(message)
+            if any(reader["output_state"] in ("answered", "unparsed_answer") for reader in readers):
+                raise PartlyAnsweredReadError(message)
+            raise ChangedDocsColdReadError(message)
         output = json.loads(done.stdout)
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
     findings = choose_findings(changes, output["unplaced"], output["header"] or "", doc)
@@ -418,6 +426,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
     def note_failure(doc: DueDoc, error: Exception) -> None:
         nonlocal has_failed_read
         has_failed_read = True
+        running_round.has_read |= isinstance(error, PartlyAnsweredReadError)  # else each start would pay for it again
         text = f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due."
         problems.append((doc.doc_id, text))
 
