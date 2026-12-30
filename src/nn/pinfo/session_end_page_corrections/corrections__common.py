@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_standing_text import find_agent_kind
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
@@ -25,7 +26,7 @@ MAX_USD_KEY = "session_end_page_corrections_max_usd_a_day"
 SHARE_KEY = "session_end_page_corrections_share"
 UNKNOWN_PRICE_COUNTS_AS_USD = 1.0
 DEFAULT_OWNER, LEADER, TEST_SYSTEMS_MANAGER = "pinfo_manager", "nn-leader", "test_systems_manager"
-TEST_SIDE_ENDINGS = ("_test_manager", "_test_coder")
+TEST_SIDE_KINDS = ("test_manager", "test_coder")
 
 Now = Callable[[], datetime]
 
@@ -133,7 +134,11 @@ def crosses_sides(agent: str, owner: str) -> bool:
 
 
 def is_test_side(agent: str) -> bool:
-    return agent.endswith(TEST_SIDE_ENDINGS)
+    return find_agent_kind(agent) in TEST_SIDE_KINDS
+
+
+def may_read_test_plans(agent: str) -> bool:
+    return is_test_side(agent) or agent == TEST_SYSTEMS_MANAGER
 
 
 def refuse_direct_run() -> None:

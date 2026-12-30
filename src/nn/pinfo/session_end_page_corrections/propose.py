@@ -18,7 +18,6 @@ from nn.common.prompt_file__common import read_prompt_file
 from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.session_end_page_corrections.corrections__common import (
     NN_GDOCS,
-    TEST_SYSTEMS_MANAGER,
     UNKNOWN_PRICE_COUNTS_AS_USD,
     CorrectionsLog,
     Page,
@@ -26,8 +25,8 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     crosses_sides,
     find_owner,
     has_known_owner,
-    is_test_side,
     list_pages,
+    may_read_test_plans,
     read_page,
     refuse_direct_run,
 )
@@ -156,7 +155,8 @@ class Proposing:
         if any(hide_secrets(proposal[name]) != proposal[name] for name in ("sentence", "new_text", "problem")):
             return Outcome("secret")
         title = proposal["page"]
-        if title.endswith("__test_plan") and not is_test_side(self.agent) and self.agent != TEST_SYSTEMS_MANAGER:
+        is_test_plan = title.endswith("__test_plan")
+        if is_test_plan and not may_read_test_plans(self.agent):
             return Outcome("not_for_this_agent")
         if self._is_repeated(proposal):
             return Outcome("repeated")
@@ -169,6 +169,8 @@ class Proposing:
             return Outcome("read_failed", failure=str(error))
         if page is None or page.title != title:
             return Outcome("page_not_found")
+        if is_test_plan and not may_read_test_plans(find_owner(page, self.settings.agents)):  # as when a subsystem has no test_manager yet
+            return Outcome("not_for_owner", page)
         places = find_sentence(proposal["sentence"], page.text)
         if len(places) != 1 or "\n" in places[0]:  # over the end of a paragraph, the change would join the two
             return Outcome("sentence_not_found", page)
