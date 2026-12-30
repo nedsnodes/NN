@@ -478,6 +478,18 @@ def test_a_page_with_a_new_title_keeps_its_old_file_until_the_new_one_is_written
     assert (seen, pages.files()) == ([{"a__AA.md"}], {"new__AA.md"})
 
 
+def test_a_failed_export_of_one_page_keeps_no_other_old_file(pages: Pages) -> None:
+    pages.put("A", "a__AA", "Test cases.\n")
+    pages.put("B", "b__AA", "B.\n")
+    pages.run(once=True)
+    pages.put("A", "a__test_plan")
+    pages.trash("B")
+    pages.put("C", "c__AA", "C.\n")
+    pages.failing = {"C"}
+    pages.run(once=True)
+    assert pages.files() == {"closed/test_plans/a__test_plan.md"}
+
+
 @pytest.mark.parametrize("command", ["list-changes", "list-folder"])
 def test_no_change_is_lost_and_no_file_goes_when_google_gives_no_list(pages: Pages, command: str) -> None:
     pages.put("A", "a__AA", "Old.\n")
@@ -873,6 +885,10 @@ SILENT: dict[str, dict[int, Callable[[Pages], object]]] = {
         90: lambda p: (p.put("A", named=False, open=True), p.put("B", "b__AA", "B.\n", named=False), p.mark("B")),
     },
     "the user gives the page a new title": {30: lambda p: p.put("A", "new__AA", by=USER)},
+    "two pages take over each other's title": {
+        10: lambda p: p.put("B", "b__AA", "Other words.\n", owner="a_manager"),
+        60: lambda p: (p.put("A", "b__AA", by=USER), p.put("B", "a__AA", by=USER)),
+    },
     "a new page of the user's": {30: lambda p: p.put("B", "b__AA", "B.\n", by=USER)},
 }
 
@@ -959,10 +975,39 @@ def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: 
         pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)
         pages.before_second_look = lambda: pages.mark("A")
 
-    pages.follow({30: change(pages, "short words", "plain words"), 60: write}, until=400)
+    def type_unreported() -> None:
+        assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
+        pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=USER, named=False)  # the agent's mark doesn't cover this
+
+    pages.follow({30: change(pages, "short words", "plain words"), 60: write, 67: type_unreported}, until=400)
     ((_, message),) = pages.messages
-    assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
-    assert "plain words" in message and "a saw" not in message and "can be an agent's" not in message
+    assert "plain words" in message and "Ask Bob" in message and "a saw" not in message and "can be an agent's" not in message
+
+
+def test_an_agents_change_in_the_line_next_to_the_users_is_not_in_the_message(pages: Pages) -> None:
+    pages.put("A", "a__AA", "## Before release\n\n- Ask Ann.\n- Ship on Friday.\n", owner="a_manager")
+    pages.mark("A")
+    pages.follow({30: change(pages, "Ann", "Bob"), 60: change(pages, "Friday", "Monday", AGENT, marked=True)}, until=400)
+    ((_, message),) = pages.messages
+    assert "Ship on Monday." in pages.read("a__AA.md") and "Ask Ann." in message and "Ask Bob." in message
+    assert "Monday" not in message and "Friday" not in message
+
+
+def test_a_late_report_on_known_words_of_the_users_does_not_make_an_agents_change_theirs(pages: Pages) -> None:
+    page(pages)
+
+    def type_unreported() -> None:
+        pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=USER, named=False)
+
+    def report_late_and_write() -> None:
+        assert len(pages.messages) == 1
+        pages.name_change("A")
+        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)
+        pages.mark("A")
+
+    pages.follow({30: change(pages, "short words", "plain words"), 60: type_unreported, 200: report_late_and_write}, until=500)
+    ((_, message),) = pages.messages
+    assert "Ask Bob" in message and "a saw" in pages.read("a__AA.md")
 
 
 def test_words_that_the_owner_was_told_of_are_not_told_again_when_google_reports_a_later_version(pages: Pages) -> None:
@@ -1039,6 +1084,8 @@ def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> No
 @pytest.mark.parametrize("config", [None, "{}", '{"human_permission_ids": []}', "{not JSON"])
 def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: Pages, config: str | None) -> None:
     page(pages)
+    pages.follow({30: change(pages, "each rule", "every rule")}, until=200)  # with the accounts, as before a restart
+    assert len(pages.messages) == 1
     pages.people.unlink()
     if config is not None:
         pages.people.write_text(config)
@@ -1046,5 +1093,5 @@ def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: 
         assert (code, outputs[-1]["output_state"]) == (2, "error")
         return
     code, _ = pages.follow({30: change(pages, "short", "plain")}, until=400)
-    assert code == 0 and pages.messages == [] and "plain" in pages.read("a__AA.md")
+    assert code == 0 and len(pages.messages) == 1 and "plain" in pages.read("a__AA.md")
     assert str(pages.people) in pages.errors.err or "people" in pages.errors.err
