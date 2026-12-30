@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
@@ -30,6 +31,7 @@ SHARE = 0.5
 DAY_LIMIT_USD = 190  # a run costs 2 to 7 dollars, so a day stays under the 200 above which the user must agree
 UNKNOWN_COST_USD = 5
 FINDINGS_MAX = 10
+NO_SUCH_PAGE = 1  # the exit code of nn-gdocs read; most folders have no contract
 NAMES_WITHOUT_CONTRACT = ("", "src", "nn", "tests", "docs")
 GITHUB_REPO = "nedsnodes/NN"
 OWNER = "test_systems_manager"
@@ -61,11 +63,15 @@ Runner = Callable[..., subprocess.CompletedProcess]
 class PlainTesterError(Exception):
     """An outside program failed, so there is no result."""
 
+    def __init__(self, message: str, exit_code: int | None = None) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
 
 def run_program(run: Runner, command: list[str], **options: object) -> str:
     done = run(command, capture_output=True, text=True, timeout=600, **options)
     if done.returncode != 0:
-        raise PlainTesterError(f"{' '.join(command[:5])} exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
+        raise PlainTesterError(f"{' '.join(command[:5])} exited {done.returncode}: {(done.stderr or '').strip()[-300:]}", done.returncode)
     return done.stdout
 
 
@@ -125,8 +131,12 @@ def write_contracts(run: Runner, home: Path, changed_files: list[str], folder: P
             if title not in texts:
                 try:
                     texts[title] = run_program(run, [nn_gdocs, "--account", "claude", "read", title, "--format", "text"], env=environment)
-                except (PlainTesterError, OSError, subprocess.TimeoutExpired):
-                    texts[title] = None  # most folders have no contract, and one that can't be read is left out
+                except (PlainTesterError, OSError, subprocess.TimeoutExpired) as error:
+                    texts[title] = None
+                    if getattr(error, "exit_code", None) != NO_SUCH_PAGE:
+                        log_unusual_event(
+                            "6ae60850ce6a4a58b6e9175d69c80a86", "unexpected", "A contract couldn't be read, so codex tests without it", error, page=title
+                        )
             if text := texts[title]:
                 (folder / f"{title}.md").write_text(text, encoding="utf-8")
                 break
