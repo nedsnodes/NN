@@ -25,6 +25,7 @@ still write to their test doc and their sentinel file.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import tempfile
@@ -126,15 +127,27 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 
 
+def read_last_outside_dependency_state(results: Path) -> str | None:
+    """The output_state of the last recorded run; None if there is none or it can't be read."""
+    try:
+        return json.loads(results.read_text(encoding="utf-8").splitlines()[-1])["output_state"]
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
 def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths, run: Runner) -> None:
     rerun = f"To run it again by hand, on ned-box:\nuv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
+    if read_last_outside_dependency_state(recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)) == "step_malfunctioned":
+        next_run = "The run before this one ended the same way: act now, and don't wait for the next run."
+    else:
+        next_run = "The timer runs it again within a day: act only if that run ends the same way."
     record_test_result(
         output,
         paths.results_folder,
         OUTSIDE_DEPENDENCY_SUITE,
         subject=OUTSIDE_DEPENDENCY_SUITE,
         details=rerun,
-        next_run="The timer runs it again within a day: act only if that run ends the same way.",
+        next_run=next_run,
         sender=OUTSIDE_DEPENDENCY_SENDER,
         run=run,
     )
