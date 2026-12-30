@@ -35,7 +35,11 @@ Connect = Callable[[str, int], socket.socket]
 
 
 class PageRefused(Exception):
-    """The page can't be read, and trying again won't change that."""
+    """The page can't be read this way, and trying the same again won't change that. next_step says what may work."""
+
+    def __init__(self, reason: str, next_step: str = "Use another source.") -> None:
+        super().__init__(reason)
+        self.next_step = next_step
 
 
 class PageUnreachable(Exception):
@@ -84,7 +88,7 @@ def _open(address: str, numbers: FindNumbers, own_number: FindOwnNumber, connect
     except ValueError as error:
         raise PageRefused(f"{address} isn't a valid address: {error}.") from None
     if parts.scheme not in ("http", "https") or not host:
-        raise PageRefused(f"{address} can't be read: only full addresses that start with http:// or https:// can.")
+        raise PageRefused(f"{address} isn't a full web address.", "Give one that starts with https:// or http://.")
     port = port or (443 if parts.scheme == "https" else 80)
     try:
         found = numbers(host, port)

@@ -7,7 +7,7 @@ import socket
 
 import pytest
 
-from nn.tools.web_page_read.web_page_fetch import FetchedPage, PageRefused, fetch_page
+from nn.tools.web_page_read.web_page_fetch__common import FetchedPage, PageRefused, fetch_page
 from nn.tools.web_page_read.web_page_read import run_web_page_read_cli
 
 PUBLIC_IPV4 = "93.184.215.14"

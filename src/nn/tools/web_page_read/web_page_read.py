@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 
 from nn import log_output_state
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser
-from nn.tools.web_page_read.web_page_fetch import FetchedPage, PageRefused, PageUnreachable, fetch_page
+from nn.tools.web_page_read.web_page_fetch__common import FetchedPage, PageRefused, PageUnreachable, fetch_page
 from nn.tools.web_page_read.web_page_text import read_page_text
 
 TOOL_NAME = "web_page_read"
@@ -42,7 +42,7 @@ def _build_parser() -> ToolArgumentParser:
 
 def _build_part(address: str, whole: str, start: int, *, links: bool) -> str:
     if start and start >= len(whole):
-        raise PageRefused(f"{address} has only {len(whole)} characters, so nothing starts at {start}.")
+        raise PageRefused(f"{address} has only {len(whole)} characters, so nothing starts at {start}.", "Use a smaller --start.")
     end = min(len(whole), start + PART_LENGTH)
     more = f" For the next part, run: {TOOL_NAME} {shlex.quote(address)}{' --links' if links else ''} --start {end}" if end < len(whole) else ""
     what = "Links" if links else "Text"
@@ -57,11 +57,11 @@ def run_web_page_read_cli(argv: Sequence[str] | None = None, fetch: Callable[[st
         if args.links:
             text = "\n".join(f"{name or '(no text)'}: {address}" for address, name in links.items())
             if not text:
-                raise PageRefused(f"{page.address} has no links that this command can list.")
+                raise PageRefused(f"{page.address} has no links that this command can list.", "For its text, leave out --links.")
         part = _build_part(page.address, text, args.start, links=args.links)
         state, exit_code, reason = "ok", 0, ""
     except PageRefused as refusal:
-        state, exit_code, reason = "not_read", 1, f"{refusal} Use another source."
+        state, exit_code, reason = "not_read", 1, f"{refusal} {refusal.next_step}"
     except PageUnreachable as failure:
         state, exit_code, reason = "unreachable", COULD_NOT_ANSWER_EXIT_CODE, f"{failure} Try once more; if it fails again, use another source."
     except Exception as error:  # noqa: BLE001

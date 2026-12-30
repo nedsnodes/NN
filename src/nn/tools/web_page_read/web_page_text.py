@@ -8,7 +8,7 @@ import sys
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-from nn.tools.web_page_read.web_page_fetch import FetchedPage, PageRefused, PageUnreachable
+from nn.tools.web_page_read.web_page_fetch__common import FetchedPage, PageRefused, PageUnreachable
 
 PDF_READ_S = 60
 LEFT_OUT = {"script", "style", "svg", "template", "annotation", "annotation-xml"}
