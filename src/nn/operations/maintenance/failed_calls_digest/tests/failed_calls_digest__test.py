@@ -30,7 +30,7 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
 )
 from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
-from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_sign, read_brief_items, read_counts, write_signs
+from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_cut, make_sign, read_brief_items, read_counts, write_signs
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import FailedCall
 
 NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
@@ -196,7 +196,8 @@ def _home(tmp_path: Path, errors) -> DigestPaths:
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
     (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
     signs = write_signs(tmp_path / "signs.json")  # none, unless a test writes some
-    return DigestPaths(home=tmp_path, signs_file=signs, merge_gate_events_folder=tmp_path / "gate")
+    cuts = write_signs(tmp_path / "cuts.json")
+    return DigestPaths(home=tmp_path, signs_file=signs, cut_names_file=cuts, merge_gate_events_folder=tmp_path / "gate")
 
 
 REPEATED = [
@@ -1181,6 +1182,16 @@ def test_a_fixed_problem_that_is_back_is_sent_even_with_no_repeat(tmp_path, caps
         assert part in message[-1], part
     assert "quiet_sign" not in message[-1]
     assert json.loads(paths.runs_log.read_text())["sign_hits"] == {"back_sign": 1}
+
+
+def test_a_call_of_what_was_cut_is_sent_and_counted(tmp_path, capsys):
+    paths, runner = _home(tmp_path, [("nn-gdocs read X --min-col 3", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --min-col 3")]), _Runner()
+    write_signs(paths.cut_names_file, make_cut(), make_cut(name="--quiet"))
+    code, result = _run(paths, capsys, runner=runner)
+    cut = "cut:nn-gdocs:--min-col"
+    assert (code, result["output_state"], result["sign_hits"], read_counts(tmp_path)[cut]["hits"]) == (1, "posted", {cut: 1}, 1)
+    (message,) = runner.calls
+    assert all(part in message[-1] for part in (f"--judged {cut}", "PR 87654", "valve_manager")) and "--quiet" not in message[-1]
 
 
 @pytest.mark.parametrize(("judge", "hits"), [(Judge(), 1), (Judge(lambda hit: "no"), 0), (Judge(failed_calls=(0,)), 1)], ids=["yes", "no", "no answer"])

@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from nn.operations.maintenance.recurrence_patterns import recurrence_patterns
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, run_recurrence_patterns_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
-from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_sign, read_counts, write_signs
+from nn.operations.maintenance.tests.recurrence_sign__common import Judge, make_cut, make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_part_read.transcript_part_read import run_transcript_part_read_cli
 from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
-RECENT = NOW - timedelta(hours=1)
+HOUR = timedelta(hours=1)
+RECENT = NOW - HOUR
 COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/recurrence_patterns_counts.json"
 
 
@@ -51,8 +51,8 @@ def _write(home: Path, records, agent="a", separators=(",", ":")):
     os.utime(path, (NOW.timestamp(), NOW.timestamp()))
 
 
-def _run(home, capsys, signs, *argv, judge=None):
-    paths = SignPaths(home=home, signs_file=write_signs(home / "signs.json", *signs))
+def _run(home, capsys, signs, *argv, judge=None, cuts=()):
+    paths = SignPaths(home=home, signs_file=write_signs(home / "signs.json", *signs), cut_names_file=write_signs(home / "cuts.json", *cuts))
     return _run_paths(paths, capsys, *argv, judge=judge)
 
 
@@ -519,10 +519,9 @@ def test_usage_errors(tmp_path, capsys, argv):
     assert exit_info.value.code == 2 and printed.out == "" and "usage" in printed.err
 
 
-def test_the_signs_in_the_repo_can_be_read(tmp_path, capsys):
+def test_the_signs_and_the_cuts_in_the_repo_can_be_read(tmp_path, capsys):
     _write(tmp_path, [])
-    signs_file = Path(recurrence_patterns.__file__).with_name("recurrence_patterns.json")
-    code, out = _run_paths(SignPaths(home=tmp_path, signs_file=signs_file), capsys)
+    code, out = _run_paths(SignPaths(home=tmp_path), capsys)
     assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
 
 
@@ -532,3 +531,105 @@ def test_the_transcripts_of_another_project_are_not_searched(tmp_path, capsys):
     (folder,) = tmp_path.glob(".claude/projects/*")
     folder.rename(folder.with_name(f"{str(tmp_path).replace('/', '-')}-NN-notes"))
     assert _hits(tmp_path, capsys) == 0
+
+
+# --- what was cut from NN's programs ---
+
+OPTION, COMMAND, OLD_TOOL_OPTION = "cut:nn-gdocs:--min-col", "cut:nn-gdocs:nosuchcommand", "cut:nn.a.tool:--old"
+MODULE, MCP_TOOL = "cut:nn.a.b", "cut:SERVER:NAME"
+CUTS = [
+    make_cut(),
+    make_cut(kind="command", name="nosuchcommand"),
+    make_cut(name="--old", program="python -m nn.a.tool"),
+    make_cut(kind="module", name="nn.a.b", program=""),
+    make_cut(kind="MCP_tool", name="NAME", program="SERVER"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "hit"),
+    [
+        ("Exit code 2\nusage: nn-gdocs [-h] [--account NAME]\n                COMMAND ...\nnn-gdocs: error: unrecognized arguments: --min-col 3", OPTION),
+        ("nn-gdocs: error: unrecognized arguments: --other 1 --min-col=3 --last", OPTION),
+        ("nn-gdocs: error: unrecognized arguments: --min-col-width 3", None),
+        ("nn-gdocs: error: unrecognized arguments: --the--min-col", None),
+        ("other-tool: error: unrecognized arguments: --min-col 3", None),
+        ("nn-gdocs: error: argument --min-col: expected one argument", None),
+        ("python -m nn.a.tool: error: unrecognized arguments: --old", OLD_TOOL_OPTION),
+        ("python -m nn.a.tool2: error: unrecognized arguments: --old", None),
+        ("nn-gdocs: error: argument command: invalid choice: 'nosuchcommand' (choose from auth, read)", COMMAND),
+        ("nn-gdocs: error: argument command: invalid choice: 'nosuchcommands' (choose from auth, read)", None),
+        ("nn-gdocs: error: argument command: invalid choice: 'raed' (choose from 'nosuchcommand', 'read')", None),
+        ("other-tool: error: argument command: invalid choice: 'nosuchcommand' (choose from auth, read)", None),
+        ("/home/x/python: No module named nn.a.b", MODULE),
+        ("Traceback (most recent call last):\n  File \"x.py\", line 1\nModuleNotFoundError: No module named 'nn.a.b'", MODULE),
+        ("ModuleNotFoundError: No module named 'nn.a.b.part'", MODULE),
+        ("ImportError: cannot import name 'b' from 'nn.a' (/path)", MODULE),
+        ("/home/x/python: No module named nn.a.bc", None),
+        ("ModuleNotFoundError: No module named 'nn.a'", None),
+        ("ImportError: cannot import name 'b' from 'nn.other' (/path)", None),
+        ("ImportError: cannot import name 'bc' from 'nn.a' (/path)", None),
+        ("<tool_use_error>Error: No such tool available: mcp__SERVER__NAME</tool_use_error>", MCP_TOOL),
+        ("No such tool available: mcp__other-server__NAME", MCP_TOOL),
+        ("No such tool available: mcp__SERVER__NAME_ALL", None),
+        ("No such tool available: mcp__SERVER__THE_NAME", None),
+    ],
+)
+def test_an_error_about_a_cut_name_is_a_hit_of_that_cut_alone(tmp_path, capsys, text, hit):
+    _write(tmp_path, [*_call(RECENT, text, 1), *_call(RECENT, text, 2, failed=False), _said(RECENT, text, 3)])
+    code, out = _run(tmp_path, capsys, [], cuts=CUTS)
+    assert (code, out["hits"]) == ((1, {hit: 2}) if hit else (0, {}))  # in the result of a failed and of another call
+
+
+def test_a_cut_is_searched_for_from_2_hours_to_60_days_after_it(tmp_path, capsys):
+    second = timedelta(seconds=1)
+    cut = NOW - timedelta(days=70)
+    times = {"early": 2 * HOUR - second, "first": 2 * HOUR, "last": 60 * 24 * HOUR - second, "late": 60 * 24 * HOUR}
+    for number, (agent, after) in enumerate(times.items()):
+        _write(tmp_path, _call(cut + after, "nn-gdocs: error: unrecognized arguments: --min-col 3", number), agent=agent)
+    code, out = _run(tmp_path, capsys, [], "--hours", "2000", cuts=[make_cut(cut=cut.isoformat())])
+    assert (code, out["hits"]) == (1, {OPTION: 2})
+    assert [agent in out["entry"] for agent in times] == [False, True, True, False]
+
+
+def test_the_entry_tells_whom_to_ask_about_a_cut_until_it_is_judged_right(tmp_path, capsys):
+    _write(tmp_path, [*_call(RECENT, "nn-gdocs: error: unrecognized arguments: --min-col 3", 1), *_call(RECENT, "No module named nn.a.b", 2)])
+    _, out = _run(tmp_path, capsys, [], cuts=CUTS)
+    for part in ("PR 87654", "valve_manager", *(f"nn.operations.maintenance.recurrence_patterns --judged {cut}" for cut in (OPTION, MODULE))):
+        assert part in out["entry"], part
+    code, out = _run(tmp_path, capsys, [], "--judged", OPTION, "right", cuts=CUTS)
+    assert (code, out["output_state"], read_counts(tmp_path)[OPTION]["right"]) == (0, "recorded", 1)
+    code, out = _run(tmp_path, capsys, [], cuts=CUTS)
+    assert (code, out["hits"]) == (1, {OPTION: 1, MODULE: 1})
+    assert MODULE in out["entry"] and OPTION not in out["entry"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        *({name: value for name, value in make_cut().items() if name != field} for field in make_cut()),
+        make_cut(owner=7),
+        make_cut(kind="flag"),
+        make_cut(name=""),
+        make_cut(program=""),
+        make_cut(cut="yesterday"),
+        "not an object",
+    ],
+)
+def test_a_bad_cut_is_an_error_that_names_its_number_but_check_goes_on(tmp_path, capsys, bad):
+    _write(tmp_path, _call(datetime.fromisoformat(make_sign()["known_case"])))
+    cuts = [make_cut(name="--fine"), bad]
+    code, out = _run(tmp_path, capsys, [make_sign()], cuts=cuts)
+    assert (code, out["output_state"]) == (2, "error")
+    path = str(tmp_path / "cuts.json")
+    assert any(path in reason and "2" in reason.replace(path, "") for reason in out["reasons"])
+    assert _run(tmp_path, capsys, [make_sign()], "--check", "all", cuts=cuts)[0] == 0
+
+
+@pytest.mark.parametrize("text", [None, "{oops", json.dumps(make_cut()), json.dumps([make_cut(), make_cut(report="PR 1")])])
+def test_an_unusable_file_of_cuts_is_named(tmp_path, capsys, text):
+    _write(tmp_path, _call(RECENT))
+    paths = SignPaths(home=tmp_path, signs_file=write_signs(tmp_path / "signs.json", make_sign()), cut_names_file=tmp_path / "cuts.json")
+    if text is not None:
+        paths.cut_names_file.write_text(text)
+    _assert_error(_run_paths(paths, capsys), "cuts.json")

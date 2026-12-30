@@ -1,4 +1,4 @@
-"""A made-up sign and a fake model that judges its hits, for the tests of recurrence_patterns and of the digest that runs its search."""
+"""A made-up sign, a made-up cut and a fake model that judges its hits, for the tests of recurrence_patterns and of the digest that runs its search."""
 
 import json
 from collections.abc import Callable
@@ -20,7 +20,21 @@ def make_sign(sign_id="boom_sign", **fields):
     return {**sign, **fields}
 
 
+def make_cut(**fields):
+    """An option that was cut from nn-gdocs. Its ID is cut:nn-gdocs:--min-col."""
+    cut = {
+        "kind": "option",
+        "name": "--min-col",
+        "program": "nn-gdocs",
+        "cut": "2026-12-01T00:00:00Z",
+        "report": "PR 87654",
+        "owner": "valve_manager",
+    }
+    return {**cut, **fields}
+
+
 def write_signs(path: Path, *signs) -> Path:
+    """Write a file of signs, or of cuts."""
     path.write_text(json.dumps(signs))
     return path
 
