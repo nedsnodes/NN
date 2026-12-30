@@ -779,13 +779,14 @@ def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(
     assert "[a__AA](https://docs.google.com/document/d/A" in message and "Rules" in message
     assert all(words in message for words in ("Write short words.", "Write plain words.", "Test each rule.", "Test every rule."))
     assert not any(words in message for words in ("hammer", "saw", "can be an agent's"))
-    assert f"Owner: {owner or 'none'}" in message and (owner is None or ("pass it on" in message) == (owner != told))
+    assert f"Owner: {owner or 'none'}" in message and ("pass it on" in message) == (owner not in (None, told))
 
 
 @pytest.mark.parametrize("old, new, marked", [("plain words", "plain, short words", True), ("Ask Ann", "Ask Bob", False)], ids=["the same line", "no mark"])
 def test_the_message_says_when_some_words_can_be_an_agents(pages: Pages, old: str, new: str, marked: bool) -> None:
     page(pages)
-    pages.follow({30: change(pages, "short words", "plain words"), 100: change(pages, old, new, AGENT, marked=marked)}, until=400)
+    # In the second case the page's own first mark is less than a minute older than the agent's change, and doesn't cover it.
+    pages.follow({30: change(pages, "short words", "plain words"), 50: change(pages, old, new, AGENT, marked=marked)}, until=400)
     ((_, message),) = pages.messages
     assert "can be an agent's" in message
 
@@ -830,7 +831,8 @@ def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pag
     page(pages)
 
     def both() -> None:
-        change(pages, "a hammer", "a saw", AGENT, marked=True)()
+        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)  # Google names only the last account
+        pages.mark("A")
         change(pages, "short words", "plain words")()
 
     pages.follow({30: change(pages, "each rule", "every rule"), 100: both}, until=400)
