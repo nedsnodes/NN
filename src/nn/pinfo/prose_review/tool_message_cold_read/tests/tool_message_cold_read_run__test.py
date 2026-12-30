@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -252,15 +253,40 @@ def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(w
     assert world.run("--dry_run")["changed"] is False
 
 
-def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world):
+@pytest.mark.parametrize("fails_first", [False, True])
+def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world, fails_first):
+    """Also when its notice fails at first."""
     first, shared, last = texts("a", 3)
     world.add(a=3)
     world.messages = [(first, shared), (shared, last)]
     world.mislead(f"{first} {shared}", f"{shared} {last}")
+    if fails_first:
+        world.send_failures["tools_manager"] = "no such session"
+        assert world.run().code == 2
+        [(_, notice)] = world.notices
+        assert first in notice and last not in notice
+        world.send_failures.clear()
     ran = world.run()
     assert ran.code == 1 and messages(ran) == [f"{first} {shared}"] and len(world.notices) == 1
     for _ in range(2):
         assert world.run().code == 0 and world.notices == []
+
+
+@pytest.mark.parametrize("same_message", [False, True])
+def test_a_misled_finding_that_was_not_due_is_dropped_only_if_the_sent_one_is_on_the_same_message(world, same_message):
+    """The two share a piece. When the first is sent, the message of the second hasn't come yet."""
+    first, shared, last = texts("a", 3)
+    world.add(a=3)
+    world.messages = [(shared,), (shared, last)] if same_message else [(first, shared), (shared, last)]
+    sent, other = f"{shared} {last}" if same_message else f"{first} {shared}", f"{shared} {last}"
+    if same_message:  # then the first call names only one of the pieces for the first
+        world.spoil(LIST, "a", lambda answer: answer["messages"][0].update(text=sent))
+    world.verdicts = {sent: "misled", other: "misled"}
+    world.transcripts.see(shared if same_message else sent, 1)
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == [sent]
+    world.transcripts.see(other, 1)
+    assert messages(world.run()) == ([] if same_message else [other]) and len(world.notices) == (not same_message)
 
 
 def test_each_owner_gets_one_notice_with_all_that_it_needs(world):
@@ -295,44 +321,33 @@ def test_the_record_decision_command_in_the_notice_works(world):
     assert (report["accepted"], report["undecided"]) == (2, 0)
 
 
-FAKE_CLAUDE = """#!{python}
-import json, pathlib, re, sys
-folder = pathlib.Path(__file__).parent
-to, message = re.findall('"([^"]+)"', sys.argv[sys.argv.index("-p") + 1])[:2]
-with (folder / "calls.jsonl").open("a") as calls:
-    print(json.dumps([sys.argv[sys.argv.index("--name") + 1], to, message]), file=calls)
-call = {{"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {{"to": to, "message": message}}}}
-result = {{"type": "tool_result", "tool_use_id": "t1", "content": (folder / "result").read_text()}}
-for block in (call, result) if result["content"] else ():
-    print(json.dumps({{"message": {{"content": [block]}}}}))
-"""
-REFUSED = {"success": False, "message": "No such session"}
-
-
-@pytest.mark.parametrize("result", [json.dumps(REFUSED), ""], ids=["refused", "never sent"])
-def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_path, monkeypatch, result):
-    """The real send_named_agent_message runs, with a fake claude program that first fails to deliver its message and then does."""
+@pytest.mark.parametrize("fails_first", [False, True])
+def test_without_a_fake_send_the_notice_is_kept_for_the_owner_and_no_claude_starts(world, tmp_path, monkeypatch, fails_first):
+    """The real send_named_agent_message runs. It first fails if a file stands in the place of its folder."""
     programs = tmp_path / "programs"
     programs.mkdir()
-    (programs / "claude").write_text(FAKE_CLAUDE.format(python=sys.executable))
+    (programs / "claude").write_text(f"#!/bin/bash\necho started >> {programs}/calls\n")
     (programs / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
     world.with_real_sender = True
     world.commit({TOOLS_PAGE: "Owner: made_up_manager\n"})  # so that a mistake can't reach a real agent
     world.add(a=1)
     world.mislead(*texts("a", 1))
-    (programs / "result").write_text(result)
-    failed = world.run()
-    assert failed.code == 2 and failed["findings"] == []
-    (programs / "result").write_text(json.dumps({"success": True}))
+    messages_folder = Path.home() / ".local/state/nn-agents"
+    waiting = messages_folder / "waiting_messages"
+    if fails_first:
+        messages_folder.mkdir(parents=True)
+        waiting.write_text("in the way")
+        failed = world.run()
+        assert failed.code == 2 and failed["findings"] == []
+        waiting.unlink()
     ran = world.run()
     assert ran.code == 1 and messages(ran) == texts("a", 1)
-    assert world.run().code == 0
-    calls = [json.loads(line) for line in (programs / "calls.jsonl").read_text().splitlines()]
-    assert [(sender, owner) for sender, owner, _ in calls] == [("message_from_tool_message_cold_read", "made_up_manager")] * 2
-    [file] = [Path(word) for word in calls[-1][2].split() if word.startswith("/")]
-    assert file.parent == Path.home() / ".local/state/nn-agents/messages"
-    assert ran["findings"][0]["id"] in file.read_text() and f"{MODULE_COMMAND}record_decision" in file.read_text()
+    kept = [path.read_text() for path in (waiting / "made_up_manager").iterdir()]
+    named = [Path(word) for text in kept for word in re.findall(r"/[\w./-]+\.md", text)]
+    shown = "\n".join(kept + [path.read_text() for path in named if path.parent == messages_folder / "messages"])
+    assert ran["findings"][0]["id"] in shown and f"{MODULE_COMMAND}record_decision" in shown
+    assert world.run().code == 0 and not (programs / "calls").exists()
 
 
 # A failed call or a failed send
@@ -340,6 +355,7 @@ def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_
 
 @pytest.mark.parametrize("with_new_findings", [True, False])
 def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_findings):
+    """Without new findings, the next run comes 8 days later, when its message doesn't count any more."""
     world.add(a=1)
     world.mislead(*(texts("a", 1) + texts("b", 1)))
     world.send_failures["tools_manager"] = "no such session"
@@ -350,6 +366,8 @@ def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_f
     if with_new_findings:
         world.add(b=1)
         expected += texts("b", 1)
+    else:
+        world.now += timedelta(days=8)
     ran = world.run()
     assert ran.code == 1 and sorted(messages(ran)) == expected and ran["changed"] is True
     [(owner, notice)] = world.notices
@@ -425,7 +443,7 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
     env = os.environ | {"TMPDIR": str(tmp_path)}  # a killed run can't remove its temporary folder, so it goes where pytest removes it
     killed = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60, env=env)
     assert killed.returncode == -9, killed.stderr[-300:]
-    ran = world.run()
+    ran = world.start()  # there is no wait, because a killed run is no round
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
 
 
@@ -617,8 +635,12 @@ def test_during_a_run_a_second_one_is_refused_and_every_other_command_works(worl
 
     def run_the_others(kind):
         world.during_call = None
+        before, calls = read_tree(world.home), len(world.calls)
+        during["run"] = world.command("run").code
+        started = world.command("run", "--if_due")
+        assert started.code == 0 and started["other_run_is_going"] is True
+        assert read_tree(world.home) == before and len(world.calls) == calls
         for name, argv in {
-            "run": ("run",),
             "trial": ("run", "--program", tool_path("a")),
             "dry run": ("run", "--dry_run"),
             "decision": ("record_decision", earlier["id"], "--decision", "accepted"),

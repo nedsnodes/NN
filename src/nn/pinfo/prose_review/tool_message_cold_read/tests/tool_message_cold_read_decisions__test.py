@@ -107,6 +107,7 @@ def test_saved_findings_that_cannot_be_read_are_an_error(world, ids):
         ("read",),
         ("run", "--dry-run-now"),
         ("run", "--program"),
+        ("run", "--if_due", "--program", tool_path("a")),
         ("record_decision", "--decision", "accepted"),
         ("record_decision", "some-id"),
         ("record_decision", "some-id", "--decision", "maybe"),

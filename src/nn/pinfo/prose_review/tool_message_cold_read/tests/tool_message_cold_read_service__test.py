@@ -1,5 +1,5 @@
-"""Tests of the daily service of tool_message_cold_read, read from its systemd unit file: which exits count as a failure, and that a failure raises
-the alert (prose_review__contract, section 3).
+"""Tests of the daily service of tool_message_cold_read, read from its systemd unit file: that it keeps to the wait, which exits
+count as a failure, and that a failure raises the alert (prose_review__contract, section 3).
 
 systemd takes the exits in SuccessExitStatus as success for the commands in ExecStartPre too. Python gives exit 1 when an import fails, so a check in
 ExecStartPre has to turn that into another exit."""
@@ -48,6 +48,12 @@ def run_checks(repo_copy, tmp_path):
 
 def test_exit_1_is_a_success_and_exit_2_a_failure():
     assert "1" in SUCCESSFUL_EXITS and "2" not in SUCCESSFUL_EXITS
+
+
+def test_the_service_takes_batches_only_after_the_wait():
+    """Without the option, each of its six starts a day would."""
+    [command] = read_setting("ExecStart")
+    assert "run --if_due" in " ".join(shlex.split(command))
 
 
 def test_a_failure_starts_a_unit_that_the_repo_has():

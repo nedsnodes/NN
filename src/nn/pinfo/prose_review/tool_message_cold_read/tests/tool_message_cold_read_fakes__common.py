@@ -301,6 +301,11 @@ class World:
         self.calls, self.notices = [], []
         return self.command("run", *options)
 
+    def start(self, *options: str, hours_later: float = 0) -> CommandAnswer:
+        """What the timer does, this many hours later."""
+        self.now += timedelta(hours=hours_later)
+        return self.run("--if_due", *options)
+
     def settle(self) -> None:
         """The first real run, after which every piece that comes to main is new."""
         assert self.run().code == 0
