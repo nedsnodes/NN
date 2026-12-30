@@ -1494,7 +1494,7 @@ class GoogleDocsClient:
             "GET",
             f"{DRIVE_API}/{doc_id}",
             operation="drive.files.get(rename check)",
-            params={"fields": "id,name,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
+            params={"fields": "id,name,mimeType,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
         )
         old = meta.get("name")
         result = {
@@ -1518,7 +1518,8 @@ class GoogleDocsClient:
                 f"Refusing rename of {doc_id} ({old!r}): Drive says the calling account cannot rename it. Ask its owner (or the user) to rename it or give this account edit access."
             )
         if not dry_run:
-            with _titles_change(), marks_doc_write(doc_id):
+            is_doc = meta.get("mimeType") == GOOGLE_DOC_MIME_TYPE  # and not a folder, which rename takes too
+            with _titles_change(), marks_doc_write(doc_id) if is_doc else contextlib.nullcontext():
                 self._request(
                     "PATCH",
                     f"{DRIVE_API}/{doc_id}",
