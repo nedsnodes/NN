@@ -12,7 +12,7 @@ it was given, and code recounts every repeat.
 A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. For a mistake it holds a key coarser than
 the signature (build_known_key), so that it stays quiet when its wording drifts; for a result that is no mistake, the signature. One message lists the
 new repeats, and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no
-search is due, it has what the search for the signs of recurring problems (recurrence_patterns) finds. maintenance_manager forwards each repeat to its
+search is due, it has what recurrence_patterns finds: signs of recurring problems, and calls of what was cut from NN's programs. maintenance_manager forwards each repeat to its
 owner, and records with --judged whether one was worth fixing, which sets the pace. The message waits for its next prompt. Each start also tells the
 owners of the code about new places in the log of unusual events (unusual_events_report). Each run that searched for failed calls or signs appends one line to
 failed-calls-digest.jsonl.
@@ -507,7 +507,7 @@ def search_signs_if_due(
     last = pace.find_last_signs_search()
     if last and not is_over(last + SIGNS_WAIT, now):
         return
-    signs = SignPaths(paths.home, paths.signs_file)
+    signs = SignPaths(paths.home, paths.signs_file, paths.cut_names_file)
     try:
         entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run, job_runner)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs

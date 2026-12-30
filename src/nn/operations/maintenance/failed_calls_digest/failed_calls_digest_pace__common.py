@@ -12,6 +12,7 @@ from pathlib import Path
 
 from nn.common.json_file__common import read_JSON_lines
 from nn.common.reviewed_items__common import ReviewedItems
+from nn.operations.maintenance.recurrence_patterns.cut_names import CUT_NAMES_FILE
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
 
@@ -25,6 +26,7 @@ SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own
 class DigestPaths:
     home: Path = field(default_factory=Path.home)
     signs_file: Path = SIGNS_FILE
+    cut_names_file: Path = CUT_NAMES_FILE
     merge_gate_events_folder: Path = UnusualEventPaths.merge_gate_folder
 
     @property

@@ -2,7 +2,7 @@
 
 named_agent_start calls export_named_agent_instructions just before each start, so an agent always starts with the
 doc's current text, with its pending suggestions applied. named_agent_create calls export_instructions for a doc whose ID it already has. The daily
-instructions_export_drift_check makes its own exports to compare, with build_instructions_export_arguments and strip_google_markdown_escapes.
+instructions_export_drift_check makes its own exports to compare on the Mac, with build_instructions_export_arguments and strip_google_markdown_escapes.
 """
 
 from __future__ import annotations

@@ -18,6 +18,8 @@ recurrence_patterns.json holds the signs. Each has:
 A sign that doesn't find its known case is wrong: --check runs each over the second before and after its known case. A sign can also hit a text that is
 only about the problem, so maintenance_manager looks at each hit after a fix, sends a real one to the owner with the report, and records with
 --judged whether the sign was right. failed_calls_digest runs the search daily.
+
+The same search looks for calls of what was cut from NN's programs (cut_names.json, read by cut_names): each cut is a sign for 60 days.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import read_JSON_file
 from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
+from nn.operations.maintenance.recurrence_patterns.cut_names import CUT_NAMES_FILE, WATCH_TIME, CutName, read_cut_names
 from nn.operations.maintenance.recurrence_patterns.recurrence_judge import HitToJudge, JobRunner, judge_hits, mark_match
 
 TOOL_NAME = "recurrence_patterns"
@@ -65,6 +68,7 @@ class Sign:
     known_case: datetime
     fix_cost: float
     question: str = ""
+    search_end: datetime | None = None  # only for a cut
 
     def matches(self, kind: str, text: str) -> re.Match[str] | None:
         if kind not in self.kinds or (self.but_not and self.but_not.search(text)):
@@ -87,6 +91,7 @@ class SignHits:
 class SignPaths:
     home: Path = field(default_factory=Path.home)
     signs_file: Path = SIGNS_FILE
+    cut_names_file: Path = CUT_NAMES_FILE
 
     @property
     def counts_file(self) -> Path:
@@ -139,6 +144,26 @@ def read_signs(path: Path) -> list[Sign]:
     if len({sign.id for sign in signs}) != len(signs):
         raise ValueError(f"{path}: two signs have the same id")
     return signs
+
+
+def build_cut_sign(cut: CutName) -> Sign:
+    return Sign(
+        id=cut.id,
+        problem=f"{cut.name} was cut.",
+        report=cut.report,
+        owner=cut.owner,
+        fixed=cut.cut,
+        kinds=frozenset({"FAIL", "OUT"}),  # OUT too, because a pipe such as | tail hides that the call failed
+        pattern=cut.build_error_pattern(),
+        but_not=None,
+        known_case=cut.cut,
+        fix_cost=0.0,
+        search_end=cut.cut + WATCH_TIME,
+    )
+
+
+def read_signs_and_cuts(paths: SignPaths) -> list[Sign]:
+    return read_signs(paths.signs_file) + [build_cut_sign(cut) for cut in read_cut_names(paths.cut_names_file)]
 
 
 def flatten_text(text: str) -> str:
@@ -203,7 +228,9 @@ def read_counts(path: Path) -> dict[str, dict[str, Any]]:
 
 def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], since: datetime, unjudged: list[str]) -> str:
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
-    back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("failed_fix_made_at") != h.sign.fixed.isoformat()]
+    unsettled = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("failed_fix_made_at") != h.sign.fixed.isoformat()]
+    back = [h for h in unsettled if not h.sign.search_end]
+    missed = [h for h in unsettled if h.sign.search_end]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
     lines = [f"{reason}. They count as hits, so look at those listed below yourself." for reason in unjudged]
     if back:
@@ -216,8 +243,16 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
         lines.append(
             f"- {h.sign.id}: {h.count} hits since {since:%m-%d %H:%MZ}, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
         )
-        lines += [f"    {example}" for _, example in h.examples]
-        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.recurrence_patterns --judged {h.sign.id} right")
+        lines += list_examples_and_command(h)
+    if missed:
+        lines.append(
+            "Calls of what was cut from NN's programs. maintenance_manager: look at why each was made. If an agent needs what was cut, send the owner "
+            "the case, and record it with the command under the name. If a text still names it, have the text corrected; for that, or if nobody "
+            "needs it, put false_alarm for right."
+        )
+    for h in missed:
+        lines.append(f"- {h.sign.id}: {h.count} hits since {since:%m-%d %H:%MZ}. Cut by: {h.sign.report}. Owner: {h.sign.owner}.")
+        lines += list_examples_and_command(h)
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:
@@ -227,6 +262,11 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
             f"- {sign.id}: {count['hits']} times in {count['days']:.0f} days, about {cost:.0f}; a fix {sign.fix_cost:g}. {sign.problem} Owner: {sign.owner}."
         )
     return "\n".join(lines)
+
+
+def list_examples_and_command(found: SignHits) -> list[str]:
+    command = f"uv run --project ~/NN python -m nn.operations.maintenance.recurrence_patterns --judged {found.sign.id} right"
+    return [*(f"    {example}" for _, example in found.examples), f"    {command}"]
 
 
 def price_over_1000_days(count: dict[str, Any]) -> float:
@@ -241,9 +281,9 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
 
 def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool, job_runner: JobRunner) -> tuple[str, dict[str, int]]:
     """Search the time from since to now, add the hits to the counts, and return the entry for the digest and each sign's hits."""
-    signs = read_signs(paths.signs_file)
-    # An empty window is fine: a fix of the last hours has nothing to search yet.
-    windows = {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, now)) for s in signs}
+    signs = read_signs_and_cuts(paths)
+    # An empty window is fine: a fix of the last hours has nothing to search yet, and a cut nothing any more after its search_end.
+    windows = {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, min(now, s.search_end or now))) for s in signs}
     hits, unjudged = search_signs(paths, windows, job_runner)
     counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
     for sign in signs:
@@ -272,9 +312,9 @@ def find_missed_cases(paths: SignPaths, sign_id: str, job_runner: JobRunner) -> 
 
 
 def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
-    sign = next((s for s in read_signs(paths.signs_file) if s.id == sign_id), None)
+    sign = next((s for s in read_signs_and_cuts(paths) if s.id == sign_id), None)
     if sign is None:
-        raise ValueError(f"{paths.signs_file} has no sign {sign_id}")
+        raise ValueError(f"neither {paths.signs_file} nor {paths.cut_names_file} has {sign_id}")
     counts = read_counts(paths.counts_file)
     count = counts.setdefault(sign_id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
     count["right" if judgment == "right" else "false_alarms"] += 1
@@ -290,10 +330,11 @@ def run_recurrence_patterns_cli(
         tool_name=TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.recurrence_patterns",
         description=(
-            "Search NN's Claude transcripts for the signs of problems whose root cause is known (recurrence_patterns.json). Without an option, search "
+            "Search NN's Claude transcripts for the signs of problems whose root cause is known (recurrence_patterns.json), and for calls of what was "
+            "cut from NN's programs in the last 60 days (cut_names.json). Without an option, search "
             "the last --hours and change nothing; failed_calls_digest runs the search that counts, daily. A cheap model judges the hits of a sign that "
             "has a question, in a search and in --check. Exit 0 if nothing needs a look, every "
-            "checked sign finds its known case, or the judgment is recorded; 1 if a fixed problem may be back, an unfixed one costs more than its "
+            "checked sign finds its known case, or the judgment is recorded; 1 if a fixed problem may be back, something that was cut was called, an unfixed one costs more than its "
             "fix, or a sign misses its known case; 2 on an error."
         ),
     )
@@ -303,7 +344,7 @@ def run_recurrence_patterns_cli(
         metavar="ID",
         help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in recurrence_patterns.json, before you commit it",
     )
-    what.add_argument("--judged", nargs=2, metavar=("ID", "JUDGMENT"), help="record that a sign's hits were 'right' or a 'false_alarm'")
+    what.add_argument("--judged", nargs=2, metavar=("ID", "JUDGMENT"), help="record that the hits of a sign or a cut were 'right' or a 'false_alarm'")
     parser.add_argument("--hours", type=int, default=24, help="how far back to search (default 24)")
     args = parser.parse_args(argv)
     if args.hours <= 0:
