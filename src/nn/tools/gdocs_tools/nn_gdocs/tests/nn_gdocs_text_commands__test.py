@@ -272,6 +272,7 @@ def test_a_match_across_a_pending_deletion_keeps_its_number(google, run_command)
     doc = google.add(google.text(HEADER + "A"), google.text("gone", deleted_by="suggest.a"), google.text("B and AB.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.snapshot()
+    assert _replace(run_command, google, "AB", "NEW").state == "refused" and doc.snapshot() == before  # there are two, though only one can be changed
     result = _replace(run_command, google, "AB", "NEW", "--occurrence", "1")
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
     assert _replace(run_command, google, "AB", "NEW", "--occurrence", "2").state == "ok" and doc.text() == HEADER + "AgoneB and NEW.\n"
@@ -289,12 +290,17 @@ def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_com
     assert doc.snapshot() == before
 
 
-@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture"])
-def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
+FOOTNOTE = {"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}
+
+
+@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture", "footnote"])
+def test_a_match_across_a_pending_deletion_a_cell_edge_a_picture_or_a_footnote_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
     if middle == "cell_edge":
         doc, find = google.add(google.text(HEADER), google.table(["one", "two"]), google.text("End.\n")), "one\ntwo"
     elif middle == "picture":
         doc, find = google.add(google.text(HEADER + "one "), google.picture(), google.text("two\nEnd.\n")), "one two"
+    elif middle == "footnote":
+        doc, find = google.add(google.text(HEADER + "one"), [FOOTNOTE], google.text(" two\nEnd.\n")), "one two"
     else:
         doc = google.add(google.text(HEADER + "one "), google.text("gone ", deleted_by="suggest.a"), google.text("two\nEnd.\n"))
         find = "one two"
