@@ -840,6 +840,9 @@ def add_docs_of_round(world: World, number: int, kind: str) -> None:
     world.add_doc(name, 120, **({"full_read_text": OLD_LINE} if kind == "full" else {}))
     if kind in {"no real fault", "a real fault", "not recorded"}:
         world.findings[name] = ([comment(f"New line {name} 1.", "Who?"), comment(f"New line {name} 2.", "When?")], [])
+    if kind == "a real fault":
+        world.add_doc(f"open_{number}__notes", 120)
+        world.findings[f"open_{number}__notes"] = ([comment(f"New line open_{number}__notes 1.", "Who?")], [])
     if kind in {"a failed read", "no defect_hunt"}:
         failing = f"failing_{number}__{'HLD' if kind == 'no defect_hunt' else 'notes'}"
         world.add_doc(failing, 120, full_read_text=OLD_LINE)
@@ -853,7 +856,7 @@ def add_docs_of_round(world: World, number: int, kind: str) -> None:
         (["full"], [40]),
         (["fast", "full"], [40, 80]),
         (["no real fault"], [40]),
-        (["a real fault"], [20]),
+        (["fast", "a real fault"], [40, 20]),
         (["not recorded"], [20]),
         (["fast", "a failed read"], [40, 20]),
         (["fast", "no defect_hunt"], [40, 20]),
@@ -862,7 +865,10 @@ def add_docs_of_round(world: World, number: int, kind: str) -> None:
     ids=lambda value: ", ".join(map(str, value)),
 )
 def test_the_wait_after_each_round(world, rounds: list[str], waits: list[int]):
-    """Before the first round there is none. The one by hand comes 5 hours after the round before it. The docs of each round are due in time."""
+    """Before the first round there is none. The one by hand comes 5 hours after the round before it. The docs of each round are due in time.
+
+    In the round with a real fault, the findings on a second doc aren't recorded.
+    """
     add_docs_of_round(world, 0, rounds[0])
     code, output = world.start()
     assert code == 0 and world.reads == [] and (output["reads_left_out_because"], output["next_round_at"]) == ("nothing_to_read", None)
@@ -1069,8 +1075,8 @@ def test_a_higher_version_of_the_full_read_makes_an_unchanged_doc_due(world, mon
     assert world.run_next_day()[0] == int(is_read) and world.reads == ([(title, "full")] if is_read else [])
     if is_read:
         assert world.sent_findings()[title] == ["Cold read: Which line?"] and record_findings_taken(world, title, 0) == 0
-        for _ in range(2):
-            assert world.run_next_day()[0] == 0 and world.reads == []
+        code, output = world.start(41)  # the wait is over
+        assert code == 0 and world.reads == [] and output["reads_left_out_because"] == "nothing_to_read"
 
 
 # run_changed_paragraphs_cold_reads

@@ -55,13 +55,14 @@ def rounds_file(world):
     ids=lambda value: ", ".join(map(str, value)),
 )
 def test_the_wait_after_each_round(world, rounds, waits):
-    """The first start finds no round on record, so it doesn't wait. One by hand comes 5 hours after the round before it, and finds nothing."""
+    """The first start finds no round on record, so it doesn't wait. One by hand comes 5 hours after the round before it, and finds nothing.
+    In the accepted one, a second finding gets no decision."""
     hours_later = 0
     for number, (kind, wait) in enumerate(zip(rounds, waits, strict=True)):
-        [piece] = texts(f"p{number}", 1)
-        world.add(**{f"p{number}": 1})
+        pieces = texts(f"p{number}", 2 if kind == "accepted" else 1)
+        world.add(**{f"p{number}": len(pieces)})
         if kind in {*DECISIONS, "undecided", "notice failed"}:
-            world.mislead(piece)
+            world.mislead(*pieces)
         if kind == "notice failed":
             world.send_failures["tools_manager"] = "no such session"
         if kind == "batch failed":
@@ -74,7 +75,7 @@ def test_the_wait_after_each_round(world, rounds, waits):
             ran = world.run()
         else:
             ran = world.start(hours_later=hours_later)
-        assert ran["batches_left_out_because"] is None and [piece] in world.batches()
+        assert ran["batches_left_out_because"] is None and pieces in world.batches()
         end = world.now
         if kind in DECISIONS:
             assert world.command("record_decision", ran["findings"][0]["id"], "--decision", kind).code == 0
@@ -83,13 +84,13 @@ def test_the_wait_after_each_round(world, rounds, waits):
         hours_later = wait + 1
 
     world.spoiled.clear()
+    world.send_failures.clear()
     world.add(last=1)
-    code = 2 if kind == "notice failed" else 0  # each start tries to send it again
     waiting = world.start(hours_later=wait - 1)
-    assert waiting.code == code and world.calls == [] and waiting["batches_left_out_because"] == "wait"
+    assert waiting.code == (1 if kind == "notice failed" else 0) and world.calls == [] and waiting["batches_left_out_because"] == "wait"
     assert waiting["new_pieces_left"] == (41 if kind == "batch failed" else 1) and hours_until_next_round(waiting, end) == wait
     ran = world.start(hours_later=2)
-    assert ran.code == code and texts("last", 1) in world.batches() and ran["batches_left_out_because"] is None and ran["new_pieces_left"] == 0
+    assert ran.code == 0 and texts("last", 1) in world.batches() and ran["batches_left_out_because"] is None and ran["new_pieces_left"] == 0
 
 
 def end_an_hour_later(world):
