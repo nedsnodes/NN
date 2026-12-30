@@ -2164,7 +2164,7 @@ def test_a_sent_draft_of_a_tab_says_how_to_read_that_tab(google, run_command, tm
     file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "tab"), "--tab", "t.second").out["draft"])
     _edit(file, ("two", "2"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert f"read {google.doc_id} --tab t.second shows them" in run_command("doc_draft_apply", str(file)).reasons
+    assert f"read {google.doc_id} --tab t.second --pending_suggestions mark" in run_command("doc_draft_apply", str(file)).reasons
 
 
 @pytest.mark.parametrize("title, is_kept", [("some__prompt", True), ("some__instructions", True), ("some__HLD", False)])
