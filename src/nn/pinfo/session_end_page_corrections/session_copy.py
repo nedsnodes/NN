@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.session_end_page_corrections.corrections__common import refuse_direct_run
 
 QUESTION_FILE = Path(__file__).with_name("page_corrections_question__prompt.md")
-COPIES_FOLDER = Path(".local/state/nn-agents/forks/session_end_page_corrections")  # in the home folder; always empty
+COPIES_FOLDER = Path(".local/state/nn-agents/forks/session_end_page_corrections")  # in the home folder
 COPY_TIMEOUT_S = 600
 MAX_TURNS = 3  # a refused tool call takes one
 # A hook, because --tools or --disallowedTools would change the list of tools, and with it the prompt cache of the session.
@@ -41,7 +42,8 @@ def build_copy_command(session_id: str) -> list[str]:
 
 
 def ask_session_copy(transcript: Path, home: Path, run: Runner) -> CopyAnswer:
-    folder = home / COPIES_FOLDER
+    # A folder for this session alone, because Claude Code keeps the transcripts of each working folder in a folder of their own, which then can go as a whole.
+    folder = home / COPIES_FOLDER / transcript.stem
     folder.mkdir(parents=True, exist_ok=True)
     paths = AgentSessionForkPaths(home / "NN", home / "NN-worktrees", home / ".claude/projects", home / ".local/state/nn-agents/forks")
     output: dict[str, Any] = {"reasons": [], "warnings": []}
@@ -59,10 +61,9 @@ def ask_session_copy(transcript: Path, home: Path, run: Runner) -> CopyAnswer:
         )
     except AgentSessionForkError as error:
         return CopyAnswer(None, None, problem=str(error))
-    finally:  # each is as long as the session, and nobody reads them again
-        for copy in (paths.project_dir(folder) / transcript.name, output.get("fork_transcript")):
-            if copy:
-                Path(copy).unlink(missing_ok=True)
+    finally:  # each transcript there is as long as the session, and nobody reads it again
+        shutil.rmtree(paths.project_dir(folder), ignore_errors=True)
+        shutil.rmtree(folder, ignore_errors=True)
     usage = output.get("fork_own_usage") or {}
     has_price = bool(usage.get("requests")) and not output["warnings"]
     cost = usage["cost_usd"] if has_price else None
