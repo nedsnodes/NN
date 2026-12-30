@@ -79,7 +79,10 @@ def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents:
     """
     reasons = []
     if titles := titles_of_docs_linking_to(client, doc_id, folder_id):
-        reasons.append(f"These docs still link to it, so fix their links first: {', '.join(sorted(titles))}.")
+        reasons.append(
+            f"These docs still link to it: {', '.join(sorted(titles))}. In each, point the link elsewhere or take it out with the linked words, "
+            "because a program links the title of a doc again wherever it stands; then run this trash command again."
+        )
     raw = client.get_raw_doc(doc_id, include_comments=True)
     if waiting := threads_awaiting_agent({"comments": raw.get("comments")}, agents.matches):
         reasons.append(f"{len(waiting)} open comment thread(s) have no agent's answer yet, so answer them first.")
@@ -87,8 +90,13 @@ def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents:
     if _holds_pending_suggestion(raw.get("tabs")) or any(thread.get("status", "OPEN") == "OPEN" for thread in suggestion_threads):
         reasons.append("It has a pending suggestion, which must be accepted or rejected first.")
     since = datetime.now(UTC) - timedelta(days=QUIET_DAYS)
-    if times := [time for time in _times_of_people(client, doc_id, suggestion_threads, agents) if time >= since]:
-        reasons.append(f"A person edited or commented on it in the last {QUIET_DAYS} days, last at {max(times):%Y-%m-%dT%H:%MZ}, so ask the user.")
+    if times := [time for time in _times_of_people(client, doc_id, suggestion_threads, agents) if time > since]:
+        free_from = max(times) + timedelta(days=QUIET_DAYS, minutes=1, microseconds=-1)  # shown to the minute, so rounded up
+        reasons.append(
+            f"A person edited or commented on it in the last {QUIET_DAYS} days. If the user has already said that this very doc may go, use "
+            '--approved-by-user "THE USER\'S WORDS" in place of --junk (MCP: approved_by_user in place of junk). Otherwise wait: from '
+            f"{free_from:%Y-%m-%dT%H:%MZ} on, these edits and comments no longer stand in the way."
+        )
     return reasons
 
 
