@@ -257,6 +257,9 @@ class Doc:
             del rest[place : place + 2]
         assert "--include-closed" in rest
         rest.remove("--include-closed")
+        place = rest.index("--pending_suggestions")
+        assert rest[place + 1] == "mark", command
+        del rest[place : place + 2]
         assert len(rest) == 1 and DOC_ID in rest[0], command
         if tab_id in self.failures:
             failure = self.failures[tab_id]
