@@ -3,6 +3,7 @@
 import functools
 import json
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -16,6 +17,19 @@ from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIV
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 SETUPS = [json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "src/nn/pinfo/prose_review/cold_read").glob("*__mini_agent_setup.json")]
 GOOD = {"anchor": "Alpha beta", "problem": "unclear", "confidence": "sure"}
+
+
+AGY = """#!{python}
+import json, pathlib, sys
+given = [*sys.argv[1:], "" if sys.stdin.isatty() else sys.stdin.read()]
+for path in [*map(pathlib.Path, sys.argv[1:]), *pathlib.Path.cwd().rglob("*")]:
+    try:
+        given.append(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass  # not a file of text
+brief = pathlib.Path({brief!r}).read_text(encoding="utf-8").strip()
+print(json.dumps({{"status": "SUCCESS", "response": {found!r} if brief in "\\n".join(given) else {nothing!r}, "usage": {{"total_tokens": 9}}}}))
+"""
 
 
 def reply(findings):
@@ -86,7 +100,8 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
     ids=["defect_hunt", "a full read", "a gemini model"],
 )
 def test_the_program_that_each_reader_runs_in(tmp_path, capsys, monkeypatch, argv, programs):
-    """With the real dispatch, and fake programs first on PATH that answer without a finding."""
+    """With the real dispatch, and fake programs first on PATH. claude and codex answer without a finding. agy has one if it was given the whole brief,
+    with the document and the reader's prompt, as a fake job_runner gets it."""
     fakes, home = tmp_path / "bin", tmp_path / "home"
     fakes.mkdir()
     for sign_in in (".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token-unified"):
@@ -94,12 +109,14 @@ def test_the_program_that_each_reader_runs_in(tmp_path, capsys, monkeypatch, arg
         (home / sign_in).write_text("{}", encoding="utf-8")
     (tmp_path / "codex_reply").write_text(reply([]), encoding="utf-8")
     (tmp_path / "claude_reply").write_text(claude_output(reply([]), total_cost_usd=0.1), encoding="utf-8")
-    (tmp_path / "agy_reply").write_text(json.dumps({"status": "SUCCESS", "response": reply([]), "usage": {"total_tokens": 9}}), encoding="utf-8")
     scripts = {
         "codex": f'while [ "$1" != "-o" ]; do shift; done; cp {tmp_path}/codex_reply "$2"',
         "claude": f"cat {tmp_path}/claude_reply",
-        "agy": f"cat {tmp_path}/agy_reply",
+        "agy": f'exec {tmp_path}/agy.py "$@"',
     }
+    agy = AGY.format(python=sys.executable, brief=str(tmp_path / "brief"), found=reply([GOOD]), nothing=reply([]))
+    (tmp_path / "agy.py").write_text(agy, encoding="utf-8")
+    (tmp_path / "agy.py").chmod(0o755)
     for name, script in scripts.items():
         (fakes / name).write_text(f"#!/bin/sh\necho {name} >> {tmp_path}/started\n{'' if name == 'agy' else 'cat > /dev/null'}\n{script}\n", encoding="utf-8")
         (fakes / name).chmod(0o755)
@@ -108,15 +125,27 @@ def test_the_program_that_each_reader_runs_in(tmp_path, capsys, monkeypatch, arg
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     doc = tmp_path / "doc.md"
     doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
-    code = run_cold_read_cli(
-        ["--file", str(doc), "--doc_change_list_file", str(tmp_path / "cl.json"), *argv],
-        runner=nn_gdocs,
-        nn_gdocs_bin=Path("/fake/nn-gdocs"),
-        pack_dir=tmp_path / "packs",
-        cold_read_snapshots_dir=tmp_path / "snapshots",
-        rounds_log=tmp_path / "cold_read_rounds.jsonl",
-    )
-    assert code == 0, capsys.readouterr().out
+
+    def read(**job_runner):
+        return run_cold_read_cli(
+            ["--file", str(doc), "--doc_change_list_file", str(tmp_path / "cl.json"), *argv],
+            runner=nn_gdocs,
+            nn_gdocs_bin=Path("/fake/nn-gdocs"),
+            pack_dir=tmp_path / "packs",
+            cold_read_snapshots_dir=tmp_path / "snapshots",
+            rounds_log=tmp_path / "cold_read_rounds.jsonl",
+            **job_runner,
+        )
+
+    def note_the_brief(setup, pack, brief, *, cwd, pack_dir):
+        (tmp_path / "brief").write_text(brief, encoding="utf-8")
+        return {"output_state": "answered", "answer": {"findings": []}, "result": reply([]), "cost_usd": 0.1, "wall_s": 1}
+
+    assert read(job_runner=note_the_brief) == 0 and "Alpha beta gamma." in (tmp_path / "brief").read_text(encoding="utf-8")
+    capsys.readouterr()
+    has_finding = programs == ["agy"]
+    assert read() == int(has_finding), capsys.readouterr().out
+    assert [change["find"] for change in json.loads((tmp_path / "cl.json").read_text(encoding="utf-8"))] == ["Alpha beta"] * has_finding
     assert sorted((tmp_path / "started").read_text(encoding="utf-8").split()) == programs
 
 
