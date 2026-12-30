@@ -192,3 +192,41 @@ def test_a_long_page_is_printed_in_parts_that_join_without_a_gap(capsys: pytest.
         assert len(parts) < 10
     assert [len(part) for part in parts[:-1]] == [40_000] * (len(text) // 40_000)
     assert "".join(parts) == text
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        ("about 10<sup>6</sup> cells", "about 10^6 cells"),
+        ("about 10<sup><i>-3</i></sup> mol of H<sub>2</sub>O", "about 10^-3 mol of H_2O"),
+        (
+            'about <math alttext="3\\times 10^{8}"><mn>3</mn><mo>×</mo><msup><mn>10</mn><mn>8</mn></msup></math> metres',
+            "about 3\\times 10^{8} metres",
+        ),
+    ],
+)
+def test_raised_and_lowered_numbers_and_formulas_keep_their_form(html: str, expected: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert text_of_html_page(html, capsys) == expected
+
+
+@pytest.mark.parametrize(
+    ("formula", "numbers"),
+    [
+        ("<msup><mn>10</mn><mn>6</mn></msup>", ["10", "6"]),
+        ("<mfrac><mn>1</mn><mn>25</mn></mfrac>", ["1", "25"]),
+        ("<mrow><msub><mn>7</mn><mrow><mn>4</mn></mrow></msub><mn>9</mn></mrow>", ["7", "4", "9"]),
+    ],
+)
+def test_the_numbers_of_a_formula_without_alttext_are_not_joined(formula: str, numbers: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert re.findall(r"\d+", text_of_html_page(f"about <math>{formula}</math> cells", capsys)) == numbers
+
+
+def text_of_html_page(html: str, capsys: pytest.CaptureFixture[str]) -> str:
+    """What the command prints below its first line, with each run of white space as one space."""
+
+    def fetch(address: str) -> FetchedPage:
+        content = f"<html><body><p>{html}</p></body></html>".encode()
+        return FetchedPage(address=address, content_type="text/html", charset="utf-8", content=content)
+
+    assert run_web_page_read_cli(["https://example.com/"], fetch=fetch) == 0
+    return " ".join(capsys.readouterr().out.split("\n", 1)[1].split())
