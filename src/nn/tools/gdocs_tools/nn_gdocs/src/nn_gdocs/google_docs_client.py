@@ -55,6 +55,7 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, delete_kept_title
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
+from nn_gdocs.doc_write_mark import mark_doc_write, marks_doc_write
 from nn_gdocs.drive_changes import LAST_MODIFYING_USER_FIELD, last_modifying_user
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.find_new_suggestions__common import _suggestion_spans, suggestion_ids_at
@@ -997,6 +998,7 @@ class GoogleDocsClient:
 
     def _create_file(self, metadata: dict[str, Any], markdown: str | None) -> dict[str, Any]:
         """Create the Drive file, with ``markdown`` imported as its text if given."""
+        fields = {"fields": "id,name,webViewLink", "supportsAllDrives": "true"}
         if markdown is not None:
             boundary = f"nn_gdocs_{uuid.uuid4().hex}"
             body = (
@@ -1008,27 +1010,19 @@ class GoogleDocsClient:
                 f"{markdown}\r\n"
                 f"--{boundary}--\r\n"
             ).encode()
-            return self._request(
+            created = self._request(
                 "POST",
                 DRIVE_UPLOAD_API,
                 operation="drive.files.create",
                 if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
-                params={
-                    "uploadType": "multipart",
-                    "fields": "id,name,webViewLink",
-                    "supportsAllDrives": "true",
-                },
+                params={"uploadType": "multipart", **fields},
                 headers={"Content-Type": f"multipart/related; boundary={boundary}"},
                 content=body,
             )
-        return self._request(
-            "POST",
-            DRIVE_API,
-            operation="drive.files.create",
-            if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
-            params={"fields": "id,name,webViewLink", "supportsAllDrives": "true"},
-            json=metadata,
-        )
+        else:
+            created = self._request("POST", DRIVE_API, operation="drive.files.create", if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN, params=fields, json=metadata)
+        mark_doc_write(created["id"])
+        return created
 
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
         """Send a raw documents.batchUpdate payload. If Google saved none of its comments or suggestions, raise WriteUnconfirmedError."""
@@ -1047,7 +1041,8 @@ class GoogleDocsClient:
             return self.get_raw_doc(doc_id, include_comments=False)
 
         def send(body: dict[str, Any]) -> dict[str, Any]:
-            return self._request("POST", f"{DOCS_API}/{doc_id}:batchUpdate", operation="docs.documents.batchUpdate", json=body)
+            with marks_doc_write(doc_id):
+                return self._request("POST", f"{DOCS_API}/{doc_id}:batchUpdate", operation="docs.documents.batchUpdate", json=body)
 
         control = req_wc if isinstance(req_wc, dict) else {}
         required = control.get("requiredRevisionId")
@@ -1499,7 +1494,7 @@ class GoogleDocsClient:
             "GET",
             f"{DRIVE_API}/{doc_id}",
             operation="drive.files.get(rename check)",
-            params={"fields": "id,name,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
+            params={"fields": "id,name,mimeType,trashed,capabilities(canRename)", "supportsAllDrives": "true"},
         )
         old = meta.get("name")
         result = {
@@ -1523,7 +1518,8 @@ class GoogleDocsClient:
                 f"Refusing rename of {doc_id} ({old!r}): Drive says the calling account cannot rename it. Ask its owner (or the user) to rename it or give this account edit access."
             )
         if not dry_run:
-            with _titles_change():
+            is_doc = meta.get("mimeType") == GOOGLE_DOC_MIME_TYPE  # and not a folder, which rename takes too
+            with _titles_change(), marks_doc_write(doc_id) if is_doc else contextlib.nullcontext():
                 self._request(
                     "PATCH",
                     f"{DRIVE_API}/{doc_id}",
@@ -1639,7 +1635,7 @@ class GoogleDocsClient:
         }
 
     def _patch_trashed(self, doc_id: str) -> None:
-        with _titles_change():
+        with _titles_change(), marks_doc_write(doc_id):
             self._request(
                 "PATCH",
                 f"{DRIVE_API}/{doc_id}",
