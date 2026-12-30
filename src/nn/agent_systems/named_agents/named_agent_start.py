@@ -23,7 +23,8 @@ and --effort=high for a coder, a test_coder or nn-leader. --settings turns off w
 every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless claude_ai_plugins_agents in nn-agents.json names
 the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's bundled skills, the tools ReportFindings and
 ScheduleWakeup, the subagents Plan and statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
-For every agent it also turns off idle compaction, in which Claude Code compacts a large session that has been idle for a while.
+For every agent it also turns off idle compaction, in which Claude Code compacts a large session that has been idle for a while,
+and has Claude Code write summaries of the agent's thinking to the transcript.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
