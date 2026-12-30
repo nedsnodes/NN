@@ -28,6 +28,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     start_named_agent,
 )
 from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 
@@ -3471,6 +3472,7 @@ def ask_to_read_what_is_due(box, moment, *rows):
     def run(command, **options):
         answer = "{}"
         if "read" in command:
+            assert without_mark_option(command)
             answer = json.dumps({"text": head + "".join(f"{row}\n" for row in rows)})
         elif "doc_change_list_apply" not in command:
             assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[-1] == box.name
