@@ -55,6 +55,7 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, delete_kept_title
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
+from nn_gdocs.drive_changes import LAST_MODIFYING_USER_FIELD, last_modifying_user
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.find_new_suggestions__common import _suggestion_spans, suggestion_ids_at
 from nn_gdocs.google_api_errors import (
@@ -523,21 +524,16 @@ class GoogleDocsClient:
             f"{DRIVE_API}/{doc_id}",
             operation="drive.files.get(version)",
             params={
-                "fields": "id,name,version,modifiedTime,lastModifyingUser(displayName,emailAddress,permissionId)",
+                "fields": f"id,name,version,modifiedTime,{LAST_MODIFYING_USER_FIELD}",
                 "supportsAllDrives": "true",
             },
         )
-        user = data.get("lastModifyingUser") if isinstance(data.get("lastModifyingUser"), dict) else {}
         return {
             "document_id": data.get("id") or doc_id,
             "name": data.get("name"),
             "version": str(data["version"]) if data.get("version") is not None else None,
             "modified_time": data.get("modifiedTime"),
-            "last_modifying_user": {
-                "display_name": user.get("displayName"),
-                "email": user.get("emailAddress"),
-                "permission_id": user.get("permissionId"),
-            },
+            "last_modifying_user": last_modifying_user(data),
         }
 
     def list_comments_since(

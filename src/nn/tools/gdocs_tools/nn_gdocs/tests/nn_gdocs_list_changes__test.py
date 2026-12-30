@@ -9,9 +9,13 @@ DOC = "application/vnd.google-apps.document"
 SHEET = "application/vnd.google-apps.spreadsheet"
 
 
-def _change(number: int, *, mime_type: str = DOC, trashed: bool = False) -> dict:
+def _change(number: int, *, mime_type: str = DOC, trashed: bool = False, without: tuple[str, ...] = ()) -> dict:
+    """A change as Drive gives it, ``without`` some of what it says of the person who made it, or without lastModifyingUser."""
     time = f"2026-12-26T10:30:{number:02}.775Z"
+    user = {"displayName": f"Person {number}", "emailAddress": f"person{number}@example.com", "permissionId": f"perm-{number}"}
     file = {"id": f"file{number}", "name": f"Title {number}", "mimeType": mime_type, "modifiedTime": time, "trashed": trashed}
+    if "lastModifyingUser" not in without:
+        file["lastModifyingUser"] = {name: value for name, value in user.items() if name not in without}
     return {"fileId": f"file{number}", "removed": False, "file": file}
 
 
@@ -19,7 +23,10 @@ def _expected(change: dict) -> dict:
     if change["removed"]:
         return {"doc_id": change["fileId"], "removed": True}
     names = {"doc_id": "id", "title": "name", "mime_type": "mimeType", "modified_time": "modifiedTime", "trashed": "trashed"}
-    return {name: change["file"][key] for name, key in names.items()}
+    user = change["file"].get("lastModifyingUser", {})
+    names_of_user = {"display_name": "displayName", "email": "emailAddress", "permission_id": "permissionId"}
+    last_modifying_user = {name: user.get(key) for name, key in names_of_user.items()}
+    return {name: change["file"][key] for name, key in names.items()} | {"last_modifying_user": last_modifying_user}
 
 
 def _shown(change: dict) -> dict:
@@ -53,7 +60,13 @@ def test_every_kind_of_change_is_listed_in_drives_order_however_many_pages_there
     google.page_limit = page_limit
     _, token = list_changes()
     gone = {"fileId": "gone", "removed": True}
-    google.changes = [_change(4), gone, _change(2, mime_type=SHEET), _change(3, trashed=True), _change(1)]
+    google.changes = [
+        _change(4),
+        gone,
+        _change(2, mime_type=SHEET, without=("emailAddress", "permissionId")),
+        _change(3, trashed=True, without=("lastModifyingUser",)),
+        _change(1),
+    ]
     changes, token = list_changes("--since", token)
     assert changes == [_expected(change) for change in google.changes]
     google.changes.append(_change(5))
