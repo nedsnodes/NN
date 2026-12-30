@@ -67,7 +67,7 @@ def check_doc(tool, glossary):
     tool.read_text = glossary
     tool.snapshot.parent.mkdir(parents=True)
     tool.snapshot.write_text(json.dumps({"doc_id": "DOC9", "title": NAME, "read_at": "2026-12-24T19:00:00+00:00", "text": plain(OLD)}))
-    return tool.run_doc(), json.loads(tool.snapshot.read_text(encoding="utf-8")).get("quick_read_text")
+    return tool.run_doc(), json.loads(tool.snapshot.read_text(encoding="utf-8")).get("text_at_changed_paragraphs_cold_read")
 
 
 def test_the_changed_entries_are_compared_with_all_glossaries_and_each_conflict_is_a_finding(tool):
