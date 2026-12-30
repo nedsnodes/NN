@@ -14,6 +14,7 @@ from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsRep
 
 HEAD = "0123456789abcdef" * 2 + "01234567"
 ALL = list(range(24))
+THREE = "any three episodes"
 DOWN = "Google said 503 in private words"
 REASON, STEP = "the doc says private words", "insert private words"
 
@@ -31,7 +32,8 @@ def _tar() -> bytes:
 class FakeWorld:
     """GitHub, git, uv, the message command, and the random edits.
 
-    head and main hold what each run on that commit gives, in turn: the episodes that fail, or DOWN. After the last one, every episode passes.
+    head and main hold what each run on that commit gives, in turn: the episodes that fail,
+    DOWN for a run that isn't done to its end, or an exception. After the last one, every episode passes.
     """
 
     def __init__(self, home: Path, *, head=(), main=(), pull_request=None, broken: str = "", error: Exception | None = None):
@@ -68,10 +70,14 @@ class FakeWorld:
         [path] = nn_gdocs
         [commit] = [name for name, text in (("head", HEAD), ("main", "origin_main")) if text in path]
         self.edit_runs.append((commit, list(episodes)))
+        assert limit_s > 0
         self.seeds.add(seed)
         outcome = self.outcomes[commit].pop(0) if self.outcomes[commit] else ()
         if outcome == DOWN:
-            return RandomEditsReport(seed, unavailable=DOWN)
+            started = [{"episode": episodes[0], "reason": REASON, "steps": [STEP]}]
+            return RandomEditsReport(seed, episodes=1, seconds=1.0, failures=started, unavailable=DOWN)
+        if isinstance(outcome, Exception):
+            raise outcome
         failures = [{"episode": episode, "reason": REASON, "steps": [STEP]} for episode in episodes if episode in outcome]
         return RandomEditsReport(seed, episodes=len(episodes), seconds=1.0, failures=failures)
 
@@ -101,7 +107,10 @@ def _episodes(failures: list[dict]) -> list[int]:
         pytest.param([{3}, {3}], [{3}], "passed", ([], [3], []), [("head", ALL), ("head", [3]), ("main", [3])], True, id="main fails too"),
         pytest.param([{3}], [], "passed", ([], [], [3]), [("head", ALL), ("head", [3])], True, id="fails once"),
         pytest.param([DOWN], [], "passed", ([], [], []), [("head", ALL)] * 2, None, id="Google is back in the repetition"),
-        pytest.param([DOWN, DOWN], [], "google_unavailable", ([], [], []), [("head", ALL)] * 2, True, id="Google stays away"),
+        pytest.param(
+            [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", THREE)], True, id="Google stays away, for main too"
+        ),
+        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", THREE)], None, id="only the head can't reach Google"),
         pytest.param(
             [{3}, DOWN, {3}],
             [DOWN],
@@ -118,7 +127,8 @@ def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, list
     code, out = world.start(capsys)
     assert (code, out["output_state"]) == (int(state == "failed"), state), out
     assert (_episodes(out["failures"]), _episodes(out["also_on_main"]), _episodes(out["only_once"])) == lists
-    assert world.edit_runs == runs and world.seeds == {HEAD[:12]}
+    edit_runs = [(commit, THREE if (commit, len(episodes)) == ("main", 3) else episodes) for commit, episodes in world.edit_runs]
+    assert edit_runs == runs and world.seeds == {HEAD[:12]}
     [comment] = world.comments
     body = comment[comment.index("--body") + 1]
     assert comment[: comment.index("--body")][:4] == ["gh", "pr", "comment", "7"]
@@ -156,6 +166,17 @@ def test_a_pull_request_from_a_fork_or_not_open_is_never_fetched_or_run(tmp_path
 @pytest.mark.parametrize("broken", ["pr view", "fetch", "archive", "uv sync", "pr comment"])
 def test_a_program_that_fails_is_an_error_without_a_comment(tmp_path, capsys, broken, error) -> None:
     world = FakeWorld(tmp_path, broken=broken, error=error)
+    code, out = world.start(capsys)
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"] and not world.comments, out
+
+
+@pytest.mark.parametrize(
+    ("head", "on_main"),
+    [([{3}, DOWN, DOWN], []), ([{3}, {3}], [DOWN, DOWN]), ([RuntimeError("private words")], []), ([{3}, {3}], [RuntimeError("private words")])],
+    ids=["the check on the head never ends", "the check on main never ends", "edits raises", "edits raises on main"],
+)
+def test_failures_that_cant_be_checked_are_an_error_without_a_comment(tmp_path, capsys, head, on_main) -> None:
+    world = FakeWorld(tmp_path, head=head, main=on_main)
     code, out = world.start(capsys)
     assert (code, out["output_state"]) == (2, "error") and out["reasons"] and not world.comments, out
 

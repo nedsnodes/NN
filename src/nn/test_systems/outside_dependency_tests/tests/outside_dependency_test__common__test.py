@@ -103,11 +103,14 @@ def test_a_missing_or_empty_token_file_fails(tmp_path) -> None:
 class FakeNnGdocs:
     """nn-gdocs auth status."""
 
-    def __init__(self, accounts=None):
+    def __init__(self, accounts=None, failure: str = ""):
+        self.failure = failure
         self.accounts = accounts if accounts is not None else [{"account": "claude", "status": "ok"}]
 
     def __call__(self, cmd, **kwargs):
         assert cmd[-2:] == ["auth", "status"], cmd
+        if self.failure:
+            return subprocess.CompletedProcess(cmd, 2, json.dumps({"output_state": "error"}), f"nn-gdocs: {self.failure}")
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "ok", "accounts": self.accounts}), "")
 
 
@@ -439,7 +442,7 @@ def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_s
 
 def test_accounts_when_google_is_down_are_step_malfunctioned(tmp_path) -> None:
     with pytest.raises(OutsideDependencyStepMalfunctioned):
-        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(fail_on="auth"))
+        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(failure="HTTP 503 backendError"))
 
 
 def test_a_claude_that_accepts_any_flag_fails() -> None:
