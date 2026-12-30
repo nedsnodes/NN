@@ -181,7 +181,8 @@ def test_the_files_of_the_diff_decide_what_the_reviewer_is_told_to_look_for(sett
     }
     for first, (focus, requests) in told.items():
         for second, (other_focus, other_requests) in told.items():
-            assert (requests[0] == other_requests[0]) is (focus == other_focus), (first, second)
+            same = [request == other for request, other in zip(requests, other_requests, strict=True)]
+            assert same == [focus == other_focus] * 2, (first, second)
 
 
 # What it reads
