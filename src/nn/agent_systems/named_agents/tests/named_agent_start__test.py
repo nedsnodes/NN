@@ -3441,7 +3441,7 @@ def deliver_at_a_prompt(box, name):
             (home / link).parent.mkdir(parents=True)
             (home / link).symlink_to(target)
     worktree = home / "NN-worktrees" / name
-    worktree.mkdir(parents=True)
+    worktree.mkdir(parents=True, exist_ok=True)
     box.write_state(record, json.dumps({"session_id": OLD_ID, "resumed_at": None}))
     hook_input = json.dumps({"session_id": OLD_ID, "transcript_path": str(home / "none.jsonl"), "cwd": str(worktree)})
     environment, printed = {"NN_AGENT_NAME": name, "CLAUDE_PROJECT_DIR": str(worktree)}, io.StringIO()
@@ -3569,7 +3569,7 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     for number, (*_, text) in enumerate(listed, start=5):
         kept = texts[number][: 800 if number >= 25 else 300]
         assert text.startswith(kept) and text.count("é") == kept.count("é") and ("CUT" in text) is (kept != texts[number])
-        assert kept != texts[number] or text == kept
+        assert "/" not in text and (kept != texts[number] or text == kept)  # no path, because the whole text is in the transcript
     places = re.findall(r"([abc]{8})-2222-4333-8444-555555555555\.jsonl|\b(m\d\d) ", (box.record.parent / LAST_MESSAGES).read_text())
     numbers = {session_id[:8]: [f"m{number:02}" for number in range(45)[part] if number >= 5] for session_id, part in parts.items()}
     assert [session or number for session, number in places] == [each for session, own in numbers.items() for each in (session, *own)]
@@ -3597,6 +3597,19 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     box.tmux.clear()
     start_and_read_prompt(*names_c)
     assert [text for *_, text in read_last_messages(box)] == ["NEWEST"]
+
+    box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager")})
+    received, sent, in_a_file, in_transcript = (f"{start} ".ljust(length, "é") for start, length in (("R", 9500), ("S", 900), ("F", 900), ("T", 900)))
+    keep(box, "other_manager", NAME, received, before(3))  # too long for the hook, which gives only its first line and its path
+    keep(box, NAME, "other_manager", sent, before(1.5))
+    deliver_at_a_prompt(box, "other_manager")
+    request, _ = ask_to_read(box, "other_manager", in_a_file, before(1))
+    with_a_path = {before(2): hears_what_waited(box), before(1): hears(request, "message_from_other_manager")}
+    *cut, last_text = list_after({C: {**with_a_path, NOON: in_transcript}})
+    assert last_text.startswith(in_transcript[:800]) and "CUT" in last_text and "/" not in last_text
+    assert all(text.startswith(whole[:800]) for text, whole in zip(cut[1:], (sent, in_a_file), strict=True))
+    paths = [re.search(r"CUT\b.*?(/\S+\.\w+)", text, re.DOTALL)[1] for text in cut]
+    assert [Path(path).read_text().removesuffix("\n") for path in paths] == [received, sent, in_a_file]
 
 
 @pytest.mark.parametrize("case", ["a message", "no message", "the file can't be made", "no transcript", "no note"])
