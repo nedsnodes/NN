@@ -46,12 +46,12 @@ def mac(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
 
 @pytest.fixture
 def ready(mac: Mac) -> Mac:
-    """A Mac that is set up, with three packs."""
+    """A Mac that is set up, with three compressed archives."""
     mac.set_up()
-    mac.pack(LARGE, "old logs " * 50)
-    mac.pack(SMALL, "sessions")
-    mac.pack(SAME_TIME, "state of the same time")
-    mac.pack(".codex/sessions/unfinished", "half a pack")
+    mac.compressed_archive(LARGE, "old logs " * 50)
+    mac.compressed_archive(SMALL, "sessions")
+    mac.compressed_archive(SAME_TIME, "state of the same time")
+    mac.compressed_archive(".codex/sessions/unfinished", "half a compressed archive")
     return mac
 
 
@@ -68,7 +68,7 @@ def _upload(mac: Mac) -> tuple[int, str]:
 # upload
 
 
-def test_each_pack_is_uploaded_once_encrypted(ready: Mac) -> None:
+def test_each_compressed_archive_is_uploaded_once_encrypted(ready: Mac) -> None:
     before = ready.files()
     code, output = ready.run("upload", "--dry_run")
     assert code == 0 and len(output["planned_actions"]) == 3
@@ -85,7 +85,7 @@ def test_each_pack_is_uploaded_once_encrypted(ready: Mac) -> None:
     for version in ready.cloud.versions:
         name, content = version["fileName"], ready.cloud.content[version["fileId"]]
         if name in lines:
-            assert unseal(content, SECRET) == (ready.packs / name.removesuffix(".age")).read_bytes()
+            assert unseal(content, SECRET) == (ready.compressed_archives / name.removesuffix(".age")).read_bytes()
             assert {len(content), hashlib.sha1(content).hexdigest(), version["fileId"]} <= set(lines[name].values())
 
     assert _upload(ready) == OK
@@ -93,7 +93,7 @@ def test_each_pack_is_uploaded_once_encrypted(ready: Mac) -> None:
 
 
 @pytest.mark.parametrize("fault", ["b2 fails", "b2 is missing", "b2 hangs", "another size", "another checksum", "age fails"])
-def test_a_pack_that_failed_is_not_listed_and_is_sent_the_next_night(ready: Mac, fault: str) -> None:
+def test_a_compressed_archive_that_failed_is_not_listed_and_is_sent_the_next_night(ready: Mac, fault: str) -> None:
     others = {f"{SAME_TIME}.age", f"{LARGE}.age"}
     match fault:
         case "b2 fails":
@@ -163,7 +163,7 @@ def test_a_damaged_upload_is_told_and_then_sent_again(ready: Mac, name: str, dif
 
 def test_a_version_that_is_not_in_the_list_is_told_once(ready: Mac) -> None:
     ready.cloud.wrong["cut off"] = True
-    ready.stop_with_ctrl_c("upload")  # Backblaze has the first pack, and the list doesn't
+    ready.stop_with_ctrl_c("upload")  # Backblaze has the first compressed archive, and the list doesn't
     ready.cloud.wrong.clear()
     strange = ready.cloud.add_version("strange.tar.zst.age", b"other bytes")
     versions = list(ready.cloud.versions)
@@ -396,9 +396,9 @@ def _download(mac: Mac, name: str, content: bytes, age: int = 0) -> Path:
         ("2026-12-27T113000Z-1.tar.zst.age", SECRET, True),
     ],
 )
-def test_restore_test_finds_the_pack_that_is_the_same(ready: Mac, name: str, typed: str, is_named: bool) -> None:
+def test_restore_test_finds_the_compressed_archive_that_is_the_same(ready: Mac, name: str, typed: str, is_named: bool) -> None:
     other = _download(ready, "other.tar.zst.age", b"no age file", age=-60 if is_named else 60)
-    path = _download(ready, name, seal((ready.packs / SAME_TIME).read_bytes()))
+    path = _download(ready, name, seal((ready.compressed_archives / SAME_TIME).read_bytes()))
     ready.answers = [typed]
     code, output = ready.run("restore_test", *(["--file", str(path)] if is_named else []))
     assert (code, output["output_state"]) == (0, "restored")
@@ -406,18 +406,18 @@ def test_restore_test_finds_the_pack_that_is_the_same(ready: Mac, name: str, typ
     assert path.exists() and other.exists() and not ready.decrypted_to_disk and ready.clipboard == ""
 
 
-@pytest.mark.parametrize("fault", ["changed", "cut off", "longer", "empty", "a pack of another name", "no such pack"])
-def test_a_file_that_equals_no_pack_is_different(ready: Mac, fault: str) -> None:
-    pack = (ready.packs / SMALL).read_bytes()
+@pytest.mark.parametrize("fault", ["changed", "cut off", "longer", "empty", "a compressed archive of another name", "no such compressed archive"])
+def test_a_file_that_equals_no_compressed_archive_is_different(ready: Mac, fault: str) -> None:
+    compressed_archive = (ready.compressed_archives / SMALL).read_bytes()
     content = {
-        "changed": pack[:-1] + b"!",
-        "cut off": pack[:-1],
-        "longer": pack + b"!",
+        "changed": compressed_archive[:-1] + b"!",
+        "cut off": compressed_archive[:-1],
+        "longer": compressed_archive + b"!",
         "empty": b"",
-        "a pack of another name": (ready.packs / LARGE).read_bytes(),
+        "a compressed archive of another name": (ready.compressed_archives / LARGE).read_bytes(),
     }
-    name = "2020-01-01T000000Z.tar.zst.age" if fault == "no such pack" else f"{Path(SMALL).name}.age"
-    path = _download(ready, name, seal(content.get(fault, pack)))
+    name = "2020-01-01T000000Z.tar.zst.age" if fault == "no such compressed archive" else f"{Path(SMALL).name}.age"
+    path = _download(ready, name, seal(content.get(fault, compressed_archive)))
     ready.answers = [SECRET]
     assert _run(ready, "restore_test") == (1, "different")
     assert path.exists() and not ready.decrypted_to_disk and ready.clipboard == ""
@@ -425,9 +425,9 @@ def test_a_file_that_equals_no_pack_is_different(ready: Mac, fault: str) -> None
 
 @pytest.mark.parametrize("fault", ["no file", "wrong key", "not encrypted", "age stops halfway"])
 def test_a_file_that_cannot_be_decrypted_is_an_error(ready: Mac, fault: str) -> None:
-    pack = (ready.packs / SMALL).read_bytes()
+    compressed_archive = (ready.compressed_archives / SMALL).read_bytes()
     if fault != "no file":
-        _download(ready, f"{Path(SMALL).name}.age", pack if fault == "not encrypted" else seal(pack))
+        _download(ready, f"{Path(SMALL).name}.age", compressed_archive if fault == "not encrypted" else seal(compressed_archive))
     ready.age_fails_for = b"sessions" if fault == "age stops halfway" else b""
     ready.answers = [OTHER_SECRET if fault == "wrong key" else SECRET]
     assert _run(ready, "restore_test") == ERROR
@@ -448,8 +448,8 @@ def test_a_file_that_cannot_be_decrypted_is_an_error(ready: Mac, fault: str) -> 
     ],
 )
 def test_ctrl_c_empties_the_clipboard(mac: Mac, command: str, answers: list[str | BaseException]) -> None:
-    pack = mac.pack(SMALL, "sessions")
-    _download(mac, f"{Path(SMALL).name}.age", seal(pack))
+    compressed_archive = mac.compressed_archive(SMALL, "sessions")
+    _download(mac, f"{Path(SMALL).name}.age", seal(compressed_archive))
     before = mac.files()
     mac.answers = answers
     mac.stop_with_ctrl_c(command)
@@ -481,7 +481,7 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("a thief's own bytes")))
     mac.cloud.add_version(f"{SMALL}.age", b"", "hide")
     mac.cloud.add_version(f"{LARGE}.age", seal(large))
-    mac.cloud.add_version(SMALL, seal(_zstd("planted where the real pack goes")))  # no .age, so it is no pack
+    mac.cloud.add_version(SMALL, seal(_zstd("planted where the real compressed archive goes")))  # no .age, so it is no compressed archive
     folder = mac.home / "restored"
 
     mac.cloud.failing[f"file download --no-progress b2id://{mac.cloud.versions[7]['fileId']}"] = "connection lost"
@@ -502,7 +502,7 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
 
 
 @pytest.mark.parametrize("fault", ["wrong key", "no list", "age stops halfway"])
-def test_restore_all_never_calls_a_lost_pack_restored(mac: Mac, fault: str) -> None:
+def test_restore_all_never_calls_a_lost_compressed_archive_restored(mac: Mac, fault: str) -> None:
     mac.cloud.add_bucket()
     mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
     if fault == "no list":

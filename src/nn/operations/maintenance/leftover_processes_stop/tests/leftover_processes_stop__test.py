@@ -21,7 +21,7 @@ ME, ROOT = 1000, 0
 FLEET = "fleet-tmux.service"
 INIT, USER_SYSTEMD, OWN = 1, 900, 5000
 PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
-WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
+WATCHER = [PYTHON, GDOCS, "--account", "claude", "human-edits-watch", "DOC"]
 FORKSERVER_CODE = "import sys; from multiprocessing.forkserver import main; main(10, 11, ['__main__'], sys_argv=sys.argv[1:], **{'main_path': '/x/a.py'})"
 POOL_WORKER = [PYTHON, "-c", FORKSERVER_CODE]
 SPAWN_WORKER = [PYTHON, "-X", "dev", "-c", "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=5, pipe_handle=7)", "--multiprocessing-fork"]
@@ -314,7 +314,7 @@ def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesse
     "argv",
     [
         ["vim", "/x/bin/pytest"],
-        ["bash", "-c", "pytest -q; nn-gdocs watch DOC"],
+        ["bash", "-c", "pytest -q; nn-gdocs human-edits-watch DOC"],
         ["/usr/bin/node", "/x/bin/server.js", "nn-gdocs-mcp"],
         [PYTHON, "/x/tool.py", "-m", "pytest"],
         [PYTHON, "-c", "import pytest", "-m", "nn.tools.a_tool"],
@@ -324,8 +324,9 @@ def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesse
         [PYTHON, "/x/tool.py", *XDIST_WORKER[1:]],
         ["bash", *POOL_WORKER[1:]],
         [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"],
-        [PYTHON, GDOCS, "read", "watch"],
-        [PYTHON, GDOCS, "--account", "watch", "read", "DOC"],
+        [PYTHON, GDOCS, "watch", "DOC"],
+        [PYTHON, GDOCS, "read", "human-edits-watch"],
+        [PYTHON, GDOCS, "--account", "human-edits-watch", "read", "DOC"],
         [""],
     ],
     ids=str,
