@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.reviewed_items__common import ReviewedItems
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE
+from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
 
 SHORTEST_WAIT = timedelta(hours=1)  # as often as the timer starts it
 FIRST_WAIT = timedelta(hours=1)
 EARLY_START = timedelta(minutes=5)  # the timer's starts aren't exactly an hour apart, and one that comes a little early shouldn't lose the hour
-SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own, because it asks no model
+SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own
 
 
 @dataclass

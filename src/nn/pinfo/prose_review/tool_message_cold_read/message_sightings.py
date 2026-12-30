@@ -42,7 +42,7 @@ _NN_PROGRAM = re.compile(
 _MCP_TOOL_START = "mcp__nn-gdocs__"
 # These print what other programs told agents: this one, and those that search or print transcripts.
 _MESSAGE_QUOTER = re.compile(
-    r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|transcript_part_read|user_dialog_search|transcript_sweep|root_cause_signs"
+    r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|transcript_part_read|user_dialog_search|transcript_sweep|recurrence_patterns"
     r"|failed_calls_digest)\b"
 )
 _HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|-m\s+nn\.test_systems\.|__test\.py\b")

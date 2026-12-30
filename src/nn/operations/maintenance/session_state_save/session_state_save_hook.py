@@ -50,7 +50,7 @@ def find_session_start(call: dict[str, Any], now: datetime) -> float:
             for line in transcript:
                 if time := json.loads(line).get("timestamp"):
                     return datetime.fromisoformat(time).timestamp()
-    except (FileNotFoundError, KeyError):
+    except (FileNotFoundError, KeyError, ValueError):  # ValueError: its first line is still being written
         pass
     return now.timestamp()
 

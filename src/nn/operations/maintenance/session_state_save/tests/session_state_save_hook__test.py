@@ -334,14 +334,17 @@ def test_each_session_saves_everything_at_its_first_moment(session: Session) -> 
     assert session.saved(session.moment()["tar"]) == session.files(draft)
 
 
-def test_scratch_files_older_than_the_session_are_left_out_until_they_change(session: Session) -> None:
+@pytest.mark.parametrize(
+    "first_line", [b'{"type": "summary"}\n', b'{"type": "user", "timestamp": "2020-01-01T00:00:00.000Z", "mess'], ids=["no time yet", "unfinished"]
+)
+def test_scratch_files_older_than_the_session_are_left_out_until_they_change(session: Session, first_line: bytes) -> None:
     def pause() -> None:
         time.sleep(0.05)  # so that the times of two files, or of a file and the session, differ
 
     scratch = session.temp / f"claude-{os.getuid()}/s/7"
     older, changed_later, deleted_later = (session.write(scratch / name, b"old") for name in ("older", "folder/changed later", "deleted later"))
     others = [session.write(session.temp / "notes", b"n"), session.write(session.worktree_temp / "draft", b"d")]  # as old, but no scratch files
-    session.write(session.transcript, b'{"type": "summary"}\n')  # no time yet
+    session.write(session.transcript, first_line)
     pause()
     line = session.moment(at_start=True)
     assert (session.saved(line["tar"]), line["temp_gone"]) == (session.files(*others), [])
