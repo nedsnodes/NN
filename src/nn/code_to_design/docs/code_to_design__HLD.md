@@ -106,6 +106,7 @@ This tool is built. It is for programs of `NN` that have a contract, and it does
 - Code checks that each quote stands in the texts, drops a finding whose quote doesn't, and adds the place.
 - The model is Opus 5.6. In our test, Sonnet 5.6 found as much for about a quarter less money, but gave seven times as many false or trivial reports on programs without planted mistakes.
 - One run doesn't find everything: a second round on 33 programs found 20 differences that the first round had missed.
+- How fast code and contracts drift apart, measured once: within 31 hours, in which main got 164 commits, 74 of 80 programs changed in their code or contract. We compared 62 of these again, for $16. 5 had a difference that arose within these 31 hours and that nobody was already working on, and 3 more had one whose code change was already planned. Another 14 differences were older and had been missed before, so they don't count here. The 5 programs had 6 such differences. The case of 3 had really come up, with no known harm, and in all 3 the contract was corrected, not the code. The 12 that we left out include some that had changed most. No timer runs the tool so far.
 
 ## The Map
 

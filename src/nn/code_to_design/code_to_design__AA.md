@@ -2,7 +2,7 @@ Owner: code_to_design_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-To change how code\_to\_design itself works (its rules, code or tests), also read: [code\_to\_design\_\_HLD](./docs/code_to_design__HLD.md)
+To change how code\_to\_design itself works (its rules, code or tests), also read: [code\_to\_design\_\_HLD](./docs/code_to_design__HLD.md) · code\_to\_design\_\_contract (Drive only)
 
 ---
 
@@ -37,7 +37,7 @@ uv run python -m nn.code\_to\_design.design\_code\_differences\_find compare PRO
 
 - One run costs about $0.10 to $1.
 - It takes the sections of the contract whose heading names the program, and compared in its output lists them. Without listing them, it also adds the first section if its heading says that it is shared, sections on known gaps, and sections that the listed ones refer to by number; left\_out names only those that were too long. If the program depends on any other section, run it with --sections and the numbers of all sections that it needs, the listed ones too, such as --sections 1 4 7. If it finds no section, it says so and is an error, not a clean result.
-- Its output says what to do with the findings, and who must not see them. code\_to\_design\_\_contract (Drive only) has the rest.
+- Its output says what to do with the findings, and who must not see them.
 
 ## How Far to Trust a Design
 

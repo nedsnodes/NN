@@ -10,13 +10,14 @@ Which tests of `NN`'s code are worth writing: the rules
 
 For whoever plans, writes or reviews tests. Tests are there to speed `NN` up, and too many slow it down: each one costs agents' time to write, to review and to correct when the code changes.
 
-- A promise gets tests of its own only if breaking it would do harm, which means one of these: lose work; send a message with wrong content or to the wrong agent; let something wrong be merged or published; show private data or a secret to someone who may not see it, or let someone do what they may not; give an agent a wrong result that it would act on; or stop other agents.
+- A promise gets tests of its own only if breaking it would do harm, which means one of these: lose work; send a message with wrong content or to the wrong agent; let something wrong be merged or published; show private data or a secret to someone who may not see it, or let someone do what they may not; give an agent a wrong result that makes it do wrong work or leave needed work undone, not just work in a worse order or more slowly; or stop other agents.
 - The other promises get no tests of their own. Instead, each command gets one test that calls it in the usual way and checks that the result is right.
 - Don't test the wording of a message. A part that its reader must act on, such as the command to run or the merge at fault, is a result and not wording: the first rule says whether to test it.
 - New code, or code that has no tests: write the tests of the first two rules, with as few test functions as show each harm.
-- A promise changes in code that has tests: change the tests that it has. If they can't cover the change, add one new test function for it, and no more.
+- A promise changes in code that has tests: change the tests that it has. If they can't cover the change and the promise falls under the first rule, add one new test function for it, and no more.
 - A bug is fixed: if the broken promise falls under the first rule, one test shows the bug. Otherwise nobody writes a test.
-- Code that has tests, when no promise changes and no bug is fixed: nobody writes a test.
+- Faults planted in the code on purpose show that no test notices when a promise of the first rule breaks: one test or one more case shows it.
+- Code that has tests, in any other case: nobody writes a test.
 - The test plan doesn't list the promises that get no tests of their own one by one: it says in one line for each kind why they get none.
 - Nobody goes through the old tests to thin them out. Whoever works on a test file for another reason deletes the tests in it whose promise falls outside the first rule, but keeps the one ordinary test of each command.
 - A reviewer asks only for tests that these rules ask for. The author declines any other, and names this page. If the two disagree on whether something does harm, the merge skill says who decides, as for any declined finding.
