@@ -37,6 +37,7 @@ FEED = PARK + "zoo_feed/zoo_feed.py"
 NAP = PARK + "zoo_nap.py"
 SWEEP = PARK + "zoo_sweep.sh"
 CLOCK = "src/nn/zoo/zoo_units/zoo_clock.service"
+TWINS = [PARK + "zoo_twin/zoo_door.py", "src/nn/aquarium/zoo_twin.py"]
 FEED_START = '''"""Feeds the animals. mark_code"""
 
 from nn.zoo.zoo_bowls import bowl_fill
@@ -177,35 +178,51 @@ def test_what_the_model_gets(zoo: Zoo) -> None:
         pytest.param("zoo_sweep", (), [SWEEP], {"mark_sweep"}, id="one .sh file"),
         pytest.param("zoo_part_two", ("--files", NAP, CLOCK), [NAP, CLOCK], {"mark_nap", "mark_clock"}, id="--files"),
         pytest.param("zoo_part_two", ("--files", NAP, PARK + "zoo_gone.py"), None, None, id="a file that isn't there"),
+        pytest.param("zoo_twin", (), None, None, id="two places with the name"),
     ],
 )
 def test_which_files_are_compared(zoo: Zoo, program: str, options: tuple[str, ...], compared: list[str] | None, marks: set[str] | None) -> None:
     """D12"""
-    zoo.write({SWEEP: "echo mark_sweep\n", NAP: "nap = 1  # mark_nap\n", CLOCK: "[Unit]\nDescription=mark_clock\n"})
+    zoo.write({SWEEP: "echo mark_sweep\n", NAP: "nap = 1  # mark_nap\n", CLOCK: "[Unit]\nDescription=mark_clock\n", **dict.fromkeys(TWINS, "twin = 1\n")})
     out, fake = zoo.compare(program=program, options=(*options, "--contract", "zoo_park__contract", "--sections", "1"))
     if compared is None:
         assert (out["output_state"], fake.briefs) == ("error", [])
+        if program == "zoo_twin":
+            assert [text for text in ("zoo_park/zoo_twin", "aquarium/zoo_twin", "--files") if text not in " ".join(out["reasons"])] == []
     else:
         assert (sorted(out["compared"]["files"]), _marks(fake)) == (compared, marks)
 
 
 @pytest.mark.parametrize(
     ("options", "contract", "mark"),
-    [((), "zoo_park__contract", "mark_goes_in"), (("--contract", "zoo__contract"), "zoo__contract", "mark_whole_zoo")],
+    [
+        ((), "zoo_park__contract", "mark_goes_in"),
+        (("--contract", "zoo__contract"), "zoo__contract", "mark_whole_zoo"),
+        (("--files", FEED, CLOCK), "zoo__contract", "mark_whole_zoo"),
+    ],
 )
 def test_which_contract_is_used(zoo: Zoo, options: tuple[str, ...], contract: str, mark: str) -> None:
     """D3"""
+    zoo.write({CLOCK: "[Unit]\n"})
     out, fake = zoo.compare(options=options)
     assert (out["output_state"], out["compared"]["contract"]) == ("none_found", contract)
     assert mark in fake.briefs[0]
 
 
-def test_no_contract_is_an_error(zoo: Zoo) -> None:
+@pytest.mark.parametrize(
+    ("docs", "options"),
+    [
+        pytest.param({"zoo_feed__HLD": DOCS["zoo_feed__HLD"], "aquarium__contract": CONTRACT}, (), id="none"),
+        pytest.param({**DOCS, "zoo_park__contract#2": CONTRACT}, (), id="two with the title"),
+        pytest.param({**DOCS, "zoo__contract#2": DOCS["zoo__contract"]}, ("--contract", "zoo__contract"), id="two with the title in --contract"),
+    ],
+)
+def test_no_contract_or_several_with_its_title_is_an_error(zoo: Zoo, docs: dict[str, str], options: tuple[str, ...]) -> None:
     """D3"""
-    zoo.docs = {"zoo_feed__HLD": DOCS["zoo_feed__HLD"], "aquarium__contract": CONTRACT}
-    out, fake = zoo.compare(model_difference("Herons"))
+    zoo.docs = docs
+    out, fake = zoo.compare(model_difference("Herons"), options=options)
     assert (out["output_state"], fake.briefs) == ("error", [])
-    assert "--contract" in " ".join(out["reasons"])
+    assert options or "zoo_park__contract#2" in docs or "--contract" in " ".join(out["reasons"])
 
 
 def test_sections_takes_exactly_those(zoo: Zoo) -> None:
