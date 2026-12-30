@@ -67,6 +67,9 @@ class NamedAgentStartPaths:
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / name / "previous_dialog.md"
 
+    def last_agent_messages(self, name: str) -> Path:
+        return self.state_folder / name / "last_agent_messages.md"
+
     def first_prompt(self, name: str) -> Path:
         return self.state_folder / name / "first_prompt.md"
 

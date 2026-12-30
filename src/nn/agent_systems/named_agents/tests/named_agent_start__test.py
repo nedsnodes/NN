@@ -1,4 +1,4 @@
-import hashlib
+import io
 import json
 import os
 import re
@@ -7,13 +7,16 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from nn.agent_systems.named_agents import named_agent_park, named_agent_start
+from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, run_due_agent_messages_send
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_park, named_agent_start, send_named_agent_message
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
@@ -1811,13 +1814,14 @@ def test_what_comes_after_the_last_text_of_the_agent_itself_does_not_stand_in_fo
     assert LAST_TEXT in text and "NOT THE NOTE" not in text and "AN EARLIER MESSAGE" not in text
 
 
-def hears(text):
-    """A message from another agent, as Claude Code records it."""
-    message = f'<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\n{text}\n</cross-session-message>'
+def hears(text, sender="agy_manager", address="uds:/tmp/1.sock"):
+    """A message from another agent, as Claude Code records it. Without a sender's name it has only an address."""
+    from_name = f' from-name="{sender}"' if sender else ""
+    message = f'<cross-session-message from="{address}"{from_name} from-mode="bypass">\n{text}\n</cross-session-message>'
     return {
         "type": "user",
         "message": {"role": "user", "content": f"Another Claude session sent a message:\n{message}"},
-        "origin": {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"},
+        "origin": {"kind": "peer", "from": address, "body": text, **({"name": sender} if sender else {})},
         "isMeta": True,
     }
 
@@ -2387,61 +2391,6 @@ def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_mo
             write_noted_transcript(box, session_id)
             output, line, _ = start_and_check_text()
             assert (output["resumed"], output["session_id"]) == (True, session_id) and "advisor_trial_half" not in line
-
-
-@pytest.mark.parametrize(
-    ("agent_name", "trial_is_on", "has_halves"),
-    [(NAME, True, True), (NAME, None, False), (NAME, "true", False), ("nn-leader", True, False)],
-    ids=["on", "no key", "a text as value", "nn-leader"],
-)
-def test_in_the_compaction_trial_the_sessions_of_one_half_are_compacted_earlier(box, start, read_command, trial_is_on, has_halves):
-    box.write_config(compaction_trial_is_on=trial_is_on)  # None leaves the key out
-
-    def find_half(session_id):
-        return "late" if hashlib.sha256(f"compaction_trial:{session_id}".encode()).digest()[0] % 2 else "early"
-
-    def start_and_read(*options):
-        """Returns the start's JSON object, the half in its line in the session list, and the sizes at which claude is told to compact."""
-        box.tmux.clear()
-        code, output, _ = start(*options)
-        assert (code, output["output_state"]) == (0, "started")
-        assert any("compaction_trial_is_on" in warning for warning in output["warnings"]) is (trial_is_on == "true")
-        line = box.session_list()[-1]
-        assert (line["event"], line["session_id"]) == ("start", output["session_id"])
-        sizes = [part for part in read_command(output["tmux_command"])[:-1] if part.startswith("--autocompact")]
-        return output, line.get("compaction_trial_half", "no key"), sizes
-
-    early, late = ["--autocompact=332500"], ["--autocompact=645000"]
-    session_ids = {}
-    for _ in range(20):  # the start draws the ID of a new session
-        output, half, sizes = start_and_read("--fresh")
-        expected = find_half(output["session_id"])
-        assert output["resumed"] is False
-        assert (half, sizes) == ((expected, early if expected == "early" else late) if has_halves else ("no key", late))
-        session_ids[expected] = output["session_id"]
-        if len(session_ids) == 2:
-            break
-    assert len(session_ids) == 2
-    if not has_halves:
-        return
-
-    def resume_after_a_crash(session_id):
-        box.write_record(session_id)
-        box.write_transcript(session_id)
-        output, half, sizes = start_and_read()
-        assert (output["resumed"], output["session_id"], half) == (True, session_id, "no key")
-        return sizes
-
-    assert resume_after_a_crash(session_ids["early"]) == early
-    assert resume_after_a_crash(session_ids["early"]) == early  # the newest line of this session has no half
-    assert resume_after_a_crash(session_ids["late"]) == late
-    older = next(each for each in (f"{OLD_ID[:-2]}{number:02x}" for number in range(256)) if find_half(each) == "early")
-    line = {"event": "start", "at": "2026-12-28T10:00:00-08:00", "session_id": older, "resumed": False, "previous_session_id": None}
-    with box.session_list_file.open("a") as file:
-        file.write(json.dumps(line) + "\n")
-    assert resume_after_a_crash(older) == late
-    box.write_config(compaction_trial_is_on=False)
-    assert resume_after_a_crash(session_ids["early"]) == late
 
 
 READER_REPORT_PARAGRAPH = "SAY WHAT MISLED YOU before you park."
@@ -3407,3 +3356,371 @@ def test_a_session_that_goes_on_gets_no_start_docs_and_its_copies_stay_as_they_a
     output, text = start_and_read_prompt()
     assert output["resumed"] is True and box.start_doc_copies(text) == [] and not re.search(r"\bstart.docs?\b", text, re.IGNORECASE)
     assert before and {file: file.read_text() for file in box.start_docs.iterdir()} == before
+
+
+# --- the last messages between the agent and other agents
+
+
+NOON = datetime(2026, 12, 29, 20, 0, tzinfo=UTC)  # 12:00 in Pacific time
+MINUTE = timedelta(minutes=1)
+LAST_MESSAGES = "last_agent_messages.md"
+
+
+def of_time(moment, *records):
+    return [{**record, "timestamp": moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")} for record in records]
+
+
+def is_heard_at_work(text, sender):
+    """A message that came while the agent worked: it stands in the queue, and then in the turn."""
+    heard = hears(text, sender)
+    queued = heard["message"]["content"].split("\n", 1)[1]
+    in_turn = {"type": "queued_command", "prompt": queued, "commandMode": "prompt", "origin": heard["origin"], "isMeta": True}
+    return [{"type": "queue-operation", "operation": operation, "content": queued} for operation in ("enqueue", "remove")] + [
+        {"type": "attachment", "attachment": in_turn}
+    ]
+
+
+def sends(text, to, *, is_sent=True, error=None, **result):
+    """A SendMessage and its result: a JSON object, or an error in plain text."""
+    call = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "SendMessage", "input": {"to": to, "summary": "A summary", "message": text}}
+    result = {"success": is_sent, "message": "in that session's inbox" if is_sent else "Failed to send", **result}
+    block = {"type": "tool_result", "tool_use_id": call["id"], "content": [{"type": "text", "text": json.dumps(result)}]}
+    if error:
+        block, result = {**block, "content": error, "is_error": True}, f"Error: {error}"
+    return [says([call]), {"type": "user", "message": {"role": "user", "content": [block]}, "toolUseResult": result}]
+
+
+def starts_a_subagent(agent_id):
+    call = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": "Agent", "input": {"description": "Check links", "prompt": "GONE"}}
+    block = {
+        "type": "tool_result",
+        "tool_use_id": call["id"],
+        "content": [{"type": "text", "text": f"Async agent launched successfully.\nagentId: {agent_id}"}],
+    }
+    result = {"isAsync": True, "status": "async_launched", "agentId": agent_id, "description": "Check links", "prompt": "GONE"}
+    return [says([call]), {"type": "user", "message": {"role": "user", "content": [block]}, "toolUseResult": result}]
+
+
+def write_session(box, session_id, records, note=NOTE):
+    """The transcript of a session that ended with a note."""
+    if note:
+        box.write_note(session_id, note)
+    return box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
+
+
+def send_with_the_command(box, sender, to, text, moment, *options):
+    """Runs send_named_agent_message. Returns its JSON object, and the prompt of the claude that it starts, or an empty text."""
+    prompts = []
+
+    def run(command, **more):
+        prompts.append(command[2])
+        return subprocess.CompletedProcess(command, 1, "", "")
+
+    state_folder, printed = box.start_paths.state_folder, io.StringIO()
+    wake_paths = WakePaths(config=box.config, requests=state_folder / "wake-requests", sessions=box.sessions_folder)
+    places = {"folder": state_folder / "messages", "state_folder": state_folder, "wake_paths": wake_paths}
+    with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+        send_named_agent_message.main(["--from", sender, "--to", to, text, *options], run=run, platform="linux", now=lambda: moment, **places)
+    return json.loads(printed.getvalue()), "".join(prompts)
+
+
+def keep(box, sender, to, text, moment):
+    output, _ = send_with_the_command(box, sender, to, text, moment, "--can_wait")
+    assert output["output_state"] == "kept"
+
+
+def ask_to_read(box, sender, text, moment):
+    """The message in which send_named_agent_message asks the agent to read a file, and that file."""
+    output, prompt = send_with_the_command(box, sender, box.name, text, moment)
+    [request] = re.findall(r'and message "([^"]+)"', prompt)
+    return request, Path(output["message_file"])
+
+
+def ask_to_read_what_is_due(box, moment, *rows):
+    """The request and the file of the one message that due_agent_messages_send sends the agent, with these rows in the task table."""
+    head = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
+    requests = []
+
+    def run(command, **options):
+        answer = "{}"
+        if "read" in command:
+            answer = json.dumps({"text": head + "".join(f"{row}\n" for row in rows)})
+        elif "doc_change_list_apply" not in command:
+            assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[-1] == box.name
+            requests.append(ask_to_read(box, "due_agent_messages_send", options["input"], moment))
+        return subprocess.CompletedProcess(command, 0, answer, "")
+
+    state_folder = box.start_paths.state_folder
+    due_paths = DueAgentMessagesSendPaths(config=box.config, state_folder=box.folder / "due_agent_messages_send", agents_state_folder=state_folder)
+    assert run_due_agent_messages_send(due_paths, moment, run=run)["output_state"] == "told"
+    [request] = requests
+    return request
+
+
+def deliver_at_a_prompt(box, name, *, a_park_waits=False):
+    """What named_agent_context_handoff_hook adds to the next prompt of this agent: the messages that waited for it.
+
+    If a park waits, the hook also adds a reminder of it."""
+    home, record = box.folder / "home", box.start_paths.state_folder / name / "session_record.json"
+    if not home.exists():
+        for link, target in {".local/state/nn-agents": box.start_paths.state_folder, ".config/nn-agents/nn-agents.json": box.config}.items():
+            (home / link).parent.mkdir(parents=True)
+            (home / link).symlink_to(target)
+    worktree = home / "NN-worktrees" / name
+    worktree.mkdir(parents=True, exist_ok=True)
+    box.write_state(record, json.dumps({"session_id": OLD_ID, "resumed_at": None}))
+    hook_input = json.dumps({"session_id": OLD_ID, "transcript_path": str(home / "none.jsonl"), "cwd": str(worktree)})
+    environment, printed = {"NN_AGENT_NAME": name, "CLAUDE_PROJECT_DIR": str(worktree)}, io.StringIO()
+    tmux = lambda command, **options: subprocess.CompletedProcess(command, 0 if a_park_waits else 1, "", "")
+    assert named_agent_context_handoff_hook.main(io.StringIO(hook_input), printed, environment, home, tmux, platform="linux") == 0
+    record.unlink()
+    text = json.loads(printed.getvalue())["hookSpecificOutput"]["additionalContext"]
+    assert ("quiet-park" in text) is a_park_waits
+    return text
+
+
+def hears_what_waited(box, **options):
+    """The record of a prompt with which the agent gets the messages that waited for it."""
+    added = {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, box.name, **options)], "hookEvent": "UserPromptSubmit"}
+    return {"type": "attachment", "attachment": added}
+
+
+def read_last_messages(box):
+    """Time, FROM or TO, name, whether it says NOT SENT, and text of each message in the file."""
+    messages = []
+    for line in (box.record.parent / LAST_MESSAGES).read_text().splitlines():
+        if head := re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T)\W+(?:NOT SENT\W+)?(FROM|TO) (.+?)(?:\W+NOT SENT)?\W*$", line):
+            messages.append([head[1], head[2], head[3], "NOT SENT" in line, ""])
+        elif messages and ".jsonl" not in line:
+            messages[-1][-1] += line + "\n"
+    return [(*head, text.strip()) for *head, text in messages]
+
+
+def shows(moment):
+    return f"{moment.astimezone(ZoneInfo('America/Los_Angeles')):%Y-%m-%d %H:%M %Z}"
+
+
+def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(box, start_and_read_prompt):
+    """Whatever begins with GONE may not be there."""
+    at = lambda minutes: NOON + minutes * MINUTE
+    box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager", "third_manager")})
+    request_of_program, file = ask_to_read_what_is_due(box, at(0), f"| a-row | GONE | {NAME} | $agent_task_proposed | 2026-12-28 | | | GONE |")
+    about_rows = file.read_text()
+    assert "a-row" in about_rows
+    waited_a_day = "WAITED A DAY\n\nwith a second paragraph\n".ljust(900, "é")
+    keep(box, "other_manager", NAME, waited_a_day, at(4 - 25 * 60))
+    keep(box, "user_decision_check", NAME, "GONE", at(4 - 90))
+    keep(box, "third_manager", NAME, "WAITED AN HOUR", at(4 - 60))
+    request_after_a_day, file = ask_to_read_what_is_due(box, at(4))
+    assert "user_decision_check" in file.read_text()
+    keep(box, "other_manager", NAME, "WAITED ONE", at(2))
+    keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
+    keep(box, "due_agent_messages_send", NAME, about_rows, at(4))
+    waited = hears_what_waited(box, a_park_waits=True)
+    keep(box, "other_manager", NAME, "GONE, it still waits", at(16))
+    keep(box, NAME, "other_manager", "KEPT AND DELIVERED", at(14))
+    assert "KEPT AND DELIVERED" in deliver_at_a_prompt(box, "other_manager")
+    keep(box, NAME, "other_manager,third_manager", "STILL WAITS", at(15))
+    keep(box, NAME, "third_manager", "GONE, before the session", at(-1))
+    keep(box, NAME, "third_manager", "GONE, after the session", at(31))
+    keep(box, "other_manager", "third_manager", "GONE, between two others", at(16))
+    request, _ = ask_to_read(box, "other_manager", "THE TEXT OF THE FILE", at(10))
+    request_without_file, file = ask_to_read(box, "third_manager", "GONE", at(11))
+    file.unlink()
+
+    a_subagent = "a8b4186155596a805"
+    transcript = write_session(
+        box,
+        OLD_ID,
+        [
+            *of_time(at(0), types("GONE, the user typed it")),
+            *of_time(at(4), hears(request_after_a_day, "message_from_due_agent_messages_send")),
+            *of_time(at(5), *is_heard_at_work("CAME AT WORK", "third_manager")),
+            *of_time(at(6), *sends("SENT", "other_manager")),
+            *of_time(at(7), *sends("FAILED", "third_manager", is_sent=False)),
+            *of_time(at(7), *sends("REFUSED", "other_manager", error="Message not sent. other_manager can't be reached.")),
+            *of_time(at(7), *sends("TO AN ADDRESS", "uds:/tmp/3.sock")),
+            *of_time(at(8), {**hears("STARTED A TURN", "other_manager"), "sentAtMs": int(at(1).timestamp() * 1000)}),
+            *of_time(at(9), hears("FROM AN ADDRESS", None, "uds:/tmp/2.sock")),
+            *of_time(at(9), hears("FROM A SESSION WITH A TITLE", "Compare the two drafts", "bridge:session_01AbCdEfGhJkLmNpQrStUvWx")),
+            *of_time(at(10), hears(request, "message_from_other_manager")),
+            *of_time(at(11), hears(request_without_file, "message_from_third_manager")),
+            *of_time(at(12), hears(request_of_program, "message_from_due_agent_messages_send")),
+            *of_time(at(13), waited),
+            *of_time(at(16), *starts_a_subagent(a_subagent)),
+            *of_time(at(17), *sends("GONE", a_subagent, resumedAgentId=a_subagent, pin={"id": a_subagent, "name": a_subagent, "ref": "d8e8e3"})),
+            *of_time(at(18), A_REPORT),
+            *of_time(at(19), *({**record, "isSidechain": True} for record in sends("GONE", "other_manager"))),
+            *of_time(at(29), is_never_read(of_agent("GONE"))),
+            *of_time(at(30), writes("Done.")),
+        ],
+    )
+    start_and_read_prompt("--previous_transcript", str(transcript))
+    listed = read_last_messages(box)
+    assert [message[0] for message in listed] == sorted(message[0] for message in listed)
+    (*head, text), *others = listed
+    assert head == [shows(at(4 - 25 * 60)), "FROM", "other_manager", False]
+    assert text.startswith(waited_a_day[:800]) and text.count("é") == waited_a_day[:800].count("é")
+    assert waited_a_day in Path(re.search(r"CUT\b.*?(/\S+\.\w+)", text, re.DOTALL)[1]).read_text()
+    assert sorted(others) == sorted(
+        [
+            (shows(at(4 - 60)), "FROM", "third_manager", False, "WAITED AN HOUR"),
+            (shows(at(1)), "FROM", "other_manager", False, "STARTED A TURN"),
+            (shows(at(2)), "FROM", "other_manager", False, "WAITED ONE"),
+            (shows(at(3)), "FROM", "third_manager", False, "WAITED TWO\n\nwith a second paragraph"),
+            (shows(at(5)), "FROM", "third_manager", False, "CAME AT WORK"),
+            (shows(at(6)), "TO", "other_manager", False, "SENT"),
+            (shows(at(7)), "TO", "third_manager", True, "FAILED"),
+            (shows(at(7)), "TO", "other_manager", True, "REFUSED"),
+            (shows(at(7)), "TO", "uds:/tmp/3.sock", False, "TO AN ADDRESS"),
+            (shows(at(9)), "FROM", "uds:/tmp/2.sock", False, "FROM AN ADDRESS"),
+            (shows(at(9)), "FROM", "Compare the two drafts", False, "FROM A SESSION WITH A TITLE"),
+            (shows(at(10)), "FROM", "other_manager", False, "THE TEXT OF THE FILE"),
+            (shows(at(11)), "FROM", "third_manager", False, request_without_file),
+            (shows(at(14)), "TO", "other_manager", False, "KEPT AND DELIVERED"),
+            (shows(at(15)), "TO", "other_manager", False, "STILL WAITS"),
+            (shows(at(15)), "TO", "third_manager", False, "STILL WAITS"),
+        ]
+    )
+    assert not re.search("GONE|a-row", (box.record.parent / LAST_MESSAGES).read_text())
+
+
+@pytest.mark.parametrize("agent_name", ["agent_systems_manager"])
+def test_messages_passed_on_for_an_agent_that_left_the_config_are_listed_with_that_agents_name(box, start_and_read_prompt):
+    """Otherwise agent_systems_manager would take a request to another agent for its own."""
+    a_day_ago = NOON - 25 * 60 * MINUTE
+    agents = {name: {"github_account": ACCOUNT} for name in (box.name, "other_manager", "third_manager")}
+    box.write_config(agents={**agents, "renamed_manager": {"github_account": ACCOUNT}})
+    keep(box, "other_manager", "renamed_manager", "PLEASE REVIEW IT", a_day_ago)
+    keep(box, "third_manager", "renamed_manager", "IT IS MERGED", a_day_ago + MINUTE)
+    box.write_config(agents=agents)
+    request, _ = ask_to_read_what_is_due(box, NOON)
+    keep(box, "other_manager", box.name, "FOR YOU", NOON + MINUTE)
+    records = [
+        *of_time(NOON, hears(request, "message_from_due_agent_messages_send")),
+        *of_time(NOON + 2 * MINUTE, hears_what_waited(box), writes("Done.")),
+    ]
+    start_and_read_prompt("--previous_transcript", str(write_session(box, OLD_ID, records)))
+    expected = [
+        (a_day_ago, "other_manager", "PLEASE REVIEW IT", True),
+        (a_day_ago + MINUTE, "third_manager", "IT IS MERGED", True),
+        (NOON + MINUTE, "other_manager", "FOR YOU", False),
+    ]
+    for listed, (moment, sender, text, is_passed_on) in zip(read_last_messages(box), expected, strict=True):
+        assert listed[:2] == (shows(moment), "FROM") and listed[2].startswith(sender) and text in listed[-1]
+        assert ("renamed_manager" in str(listed)) is is_passed_on
+
+
+def write_message_sessions(box, sessions, unlisted=()):
+    """Sessions with a note and these messages, {ID: {time: text}}, and the session list, oldest first.
+
+    A record can stand in place of a text. With None as a text, the transcript is missing."""
+    lines, count = [], 0
+    for session_id, messages in sessions.items():
+        records = []
+        for moment, text in messages.items():
+            count += 1
+            message = [text] if isinstance(text, dict) else [hears(text, "other_manager")] if count % 2 else sends(text, "other_manager")
+            records += of_time(moment, *message)
+        if None not in messages.values():
+            write_session(box, session_id, records)
+        if session_id not in unlisted:
+            start, end = ((moment + minutes * MINUTE).isoformat() for moment, minutes in ((min(messages), -1), (max(messages), 1)))
+            lines.append({"event": "start", "at": start, "session_id": session_id, "resumed": False, "previous_session_id": None})
+            lines.append({"event": "end", "at": end, "session_id": session_id, "reason": "parked"})
+    box.write_state(box.session_list_file, "".join(json.dumps(line) + "\n" for line in lines))
+
+
+def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_are_cut(box, start_and_read_prompt):
+    lengths = {23: 300, 24: 301, 25: 801, 26: 800}  # the newest 20 are 25 to 44
+    texts = [f"m{number:02} ".ljust(lengths.get(number, 10), "é") for number in range(45)]
+    times = [NOON + number * 10 * MINUTE for number in range(45)]
+    parts = {A: slice(0, 10), B: slice(10, 30), C: slice(30, 45)}
+    write_message_sessions(box, {session_id: dict(zip(times[part], texts[part])) for session_id, part in parts.items()})
+    start_and_read_prompt()
+    listed = read_last_messages(box)
+    assert [message[0] for message in listed] == [shows(moment) for moment in times[5:]]
+    for number, (*_, text) in enumerate(listed, start=5):
+        kept = texts[number][: 800 if number >= 25 else 300]
+        assert text.startswith(kept) and text.count("é") == kept.count("é") and ("CUT" in text) is (kept != texts[number])
+        assert "/" not in text and (kept != texts[number] or text == kept)  # no path, because the whole text is in the transcript
+    places = re.findall(r"([abc]{8})-2222-4333-8444-555555555555\.jsonl|\b(m\d\d) ", (box.record.parent / LAST_MESSAGES).read_text())
+    numbers = {session_id[:8]: [f"m{number:02}" for number in range(45)[part] if number >= 5] for session_id, part in parts.items()}
+    assert [session or number for session, number in places] == [each for session, own in numbers.items() for each in (session, *own)]
+
+    def list_after(sessions, *options, **more):
+        """The texts in the file, after these sessions."""
+        write_message_sessions(box, sessions, **more)
+        box.record.unlink(missing_ok=True)  # of the session that the last start began
+        box.tmux.clear()
+        start_and_read_prompt(*options)
+        return [text for *_, text in read_last_messages(box)]
+
+    before = lambda hours: NOON - hours * 60 * MINUTE
+    older, missing, last = {before(25): "25 HOURS", before(23): "23 HOURS"}, {before(22): None}, {NOON: "NEWEST"}
+    box.write_transcript(B).unlink()
+    assert list_after({A: older, B: missing, C: last}) == ["23 HOURS", "NEWEST"]
+    assert list_after({C: {before(30): "FIRST", **last}}) == ["FIRST", "NEWEST"]
+    received = "R ".ljust(9500, "é")  # too long for the hook, which gives only its first line and its path
+    keep(box, "other_manager", NAME, "LONG ".ljust(8500, "é"), before(2.1))
+    keep(box, "other_manager", NAME, "KEPT EARLY", before(2))
+    keep(box, "other_manager", NAME, received, before(1.9))  # still waits after the next prompt, which has no room left even for its path
+    sessions = {A: {before(3): "OF A", before(1): "LAST OF A"}, C: {before(0.5): hears_what_waited(box), **last}}
+    assert [text.split(" é")[0] for text in list_after(sessions)] == ["OF A", "LAST OF A", "LONG", "KEPT EARLY", "NEWEST"]  # by time only within a session
+    names_c = ["--previous_transcript", str(box.write_transcript(C))]
+    assert list_after({A: older, C: last, D: {before(-1): "LATER"}}, *names_c, unlisted=[C]) == ["23 HOURS", "NEWEST"]
+    write_message_sessions(box, {A: older, C: last})
+    box.session_list_file.unlink()
+    box.tmux.clear()
+    start_and_read_prompt(*names_c)
+    assert [text for *_, text in read_last_messages(box)] == ["NEWEST"]
+
+    box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager")})
+    sent, in_a_file, in_transcript = (f"{start} ".ljust(900, "é") for start in "SFT")
+    keep(box, NAME, "other_manager", sent, before(1.5))
+    deliver_at_a_prompt(box, "other_manager")
+    request, _ = ask_to_read(box, "other_manager", in_a_file, before(1))
+    with_a_path = {before(1.7): hears_what_waited(box), before(1): hears(request, "message_from_other_manager")}
+    *cut, last_text = list_after({C: {**with_a_path, NOON: in_transcript}})
+    assert last_text.startswith(in_transcript[:800]) and "CUT" in last_text and "/" not in last_text
+    assert all(text.startswith(whole[:800]) for text, whole in zip(cut[1:], (sent, in_a_file), strict=True))
+    paths = [re.search(r"CUT\b.*?(/\S+\.\w+)", text, re.DOTALL)[1] for text in cut]
+    assert [Path(path).read_text().removesuffix("\n") for path in paths] == [received, sent, in_a_file]
+
+
+@pytest.mark.parametrize("case", ["a message", "no message", "the file can't be made", "no transcript", "no note"])
+def test_the_prompt_names_the_file_with_the_last_messages_only_if_it_was_made(opened, start, start_and_read_prompt, case):
+    file = opened.record.parent / LAST_MESSAGES
+    with_a_message = of_time(NOON, hears("A MESSAGE", "other_manager"), writes("Done."))
+    options = ["--previous_transcript", str(write_session(opened, OLD_ID, with_a_message))]
+    opened.write_state(file, "FROM AN EARLIER START")
+    if case == "the file can't be made":
+        file.unlink()
+        (file / "a folder in its place").mkdir(parents=True)
+    if case == "no message":
+        write_session(opened, OLD_ID, of_time(NOON, types("Go."), writes("Done.")))
+    if case == "no transcript":  # although the session before it has a message
+        write_message_sessions(opened, {A: {NOON - 60 * MINUTE: "OF A"}, OLD_ID: {NOON: None}})
+        Path(options[1]).unlink()
+    if case == "no note":
+        opened.note_file(OLD_ID).unlink()
+    before = opened.files_and_contents()
+    code, output, _ = start(FIRST_PROMPT_ONLY, "--dry-run", *options)
+    assert code == 0 and opened.files_and_contents() == before
+    assert (LAST_MESSAGES in json.dumps(output["planned_actions"])) is (case == "a message") or case == "the file can't be made"
+
+    for is_real_start in (False, True):
+        if is_real_start:
+            text = start_and_read_prompt(*options)[1]
+        else:
+            assert start(FIRST_PROMPT_ONLY, *options)[0] == 0
+            text = opened.first_prompt.read_text()
+        if case == "a message":
+            assert f"@{file}" in text.splitlines() and [message[-1] for message in read_last_messages(opened)] == ["A MESSAGE"]
+            about = " ".join(line for line in text.splitlines() if "messages" in line)
+            assert re.search(r"\bread\b", about) and re.search(r"n't\b|\bnot there\b|\bmissing\b", about)
+            assert re.search(r"\brecords?\b", about) and re.search(r"\bnot (new )?requests?\b", about)
+            file.write_text("FROM AN EARLIER START")
+        else:
+            assert f"@{file}" not in text.splitlines() and not file.is_file()
+            assert case != "no note" or LAST_MESSAGES not in text

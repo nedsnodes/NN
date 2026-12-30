@@ -1,7 +1,8 @@
 """The session handoff note: a file that a named agent writes when it parks or hands off, for its next new session.
 
 named_agent_park tells the agent the file's path, which holds the session's ID. If the session wrote none, as after a crash,
-its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's talk with the user, and what this module looks up: the worktree's state,
+its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's talk with the user,
+the path of the last messages with other agents (named_agent_last_agent_messages.py), and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
 NAME/session_list.jsonl lists the sessions of every agent. named_agent_start adds a
@@ -26,6 +27,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_agent_tasks_table,
 )
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOMATIC_PARK_SESSION_SUFFIX
+from nn.agent_systems.named_agents.named_agent_last_agent_messages import build_last_agent_messages, write_last_agent_messages
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, format_previous_dialog, read_session_dialog, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
@@ -105,6 +107,7 @@ def build_session_handoff_note_first_prompt(
     token_file = paths.github_token(account) if open_session_environment is not None else None
     note, note_remark = read_session_handoff_note(note_file)
     last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, paths.previous_dialog(name), has_note=bool(note))
+    agent_messages_step = write_last_agent_messages(name, session.previous_transcript, paths, has_note=bool(note))
     crashed = session.crashed_transcript
     parts = [
         opening,
@@ -112,6 +115,7 @@ def build_session_handoff_note_first_prompt(
         read_prompt_file(CRASHED_AGAIN_PROMPT_FILE, transcript=crashed) if crashed else "",
         read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
+        agent_messages_step,
         "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, open_session_environment or environment, token_file)),
         build_session_handoff_note_section(note, note_remark, last_message),
         "## Your worktree (git status)\n"
@@ -221,6 +225,14 @@ def would_write_previous_dialog(transcript: Path, note_file: Path) -> bool:
     try:
         return bool(format_previous_dialog(read_session_dialog(transcript), transcript, has_note=has_note))
     except OSError:
+        return False
+
+
+def would_write_last_agent_messages(name: str, transcript: Path, paths: NamedAgentStartPaths) -> bool:
+    """Whether a start that isn't a dry run writes the file of the last messages with other agents."""
+    try:
+        return bool(read_session_handoff_note(paths.session_handoff_note(name, transcript.stem))[0] and build_last_agent_messages(name, transcript, paths))
+    except (OSError, ValueError):
         return False
 
 
