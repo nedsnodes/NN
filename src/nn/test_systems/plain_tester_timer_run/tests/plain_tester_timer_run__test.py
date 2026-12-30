@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.test_systems.plain_tester_timer_run.jailed_run import judge_proof_run
 from nn.test_systems.plain_tester_timer_run.plain_tester_timer_run import DAY_LIMIT_USD, SHARE, main
 
 CODE = "src/nn/zoo/feed.py"
@@ -249,6 +250,33 @@ def test_without_a_shown_finding_nobody_gets_a_message(world, handed_in):
     out = world.start()
     assert (out["output_state"], out["shown"], out["sent_to"], world.messages) == ("tested", 0, None, [])
     assert [line["claimed"] for line in world.lines()] == [len(handed_in)]
+
+
+SUMMARY = "=========================== short test summary info ============================\n"
+BAD = "FAILED a__test.py::test_bad - assert 1 == 2\n"
+BROKEN = "ERROR a__test.py::test_fix - RuntimeError: x\n"
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "output", "verdict"),
+    [
+        (0, ".                                                                        [100%]\n1 passed in 0.05s\n", PASSED),
+        (1, f"{SUMMARY}{BAD}1 failed in 0.05s\n", FAILED),
+        (1, f"{SUMMARY}{BAD}1 failed, 1 passed, 1 warning in 75.20s (0:01:15)\n", FAILED),
+        (1, f"----- Captured stdout call -----\n1 passed, 1 error in 0.10s\n{SUMMARY}{BAD}1 failed in 0.05s\n", FAILED),
+        (1, f"{SUMMARY}{BROKEN}1 error in 0.05s\n", COULD_NOT_RUN),
+        (1, f"{SUMMARY}{BROKEN}1 passed, 1 error in 0.06s\n", COULD_NOT_RUN),
+        (1, f"{SUMMARY}{BAD}{BROKEN}1 failed, 1 error in 0.05s\n", COULD_NOT_RUN),
+        (1, f"{SUMMARY}{BROKEN}1 xfailed, 2 errors in 0.05s\n", COULD_NOT_RUN),
+        (1, f"----- Captured stdout setup -----\n1 failed in 0.10s\n{SUMMARY}{BROKEN}1 error in 0.05s\n", COULD_NOT_RUN),
+        (2, f"{SUMMARY}ERROR a__test.py\n!!!!! Interrupted: 1 error during collection !!!!!\n1 error in 0.14s\n", COULD_NOT_RUN),
+        (5, "\nno tests ran in 0.01s\n", COULD_NOT_RUN),
+        (137, "", COULD_NOT_RUN),
+    ],
+    ids=["passed", "failed", "slow", "prints error", "fixture", "teardown", "both", "xfailed", "prints failed", "import", "no test", "killed"],
+)
+def test_a_proof_counts_as_failed_only_if_a_test_failed_and_none_had_an_error(exit_code, output, verdict):
+    assert judge_proof_run(exit_code, output) == verdict
 
 
 # Which pull request is tested, and how often.
