@@ -139,6 +139,7 @@ _MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[
 _LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
 _LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
 _LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a read shows a heading or a list item
+_EXPORT_ESCAPE = re.compile(r"\\([\\`*_\[\]<>~|#.()+!-])")
 _WEB_ADDRESS = re.compile(r"https?://")
 
 
@@ -184,7 +185,12 @@ def write_as_searched(text: str) -> str:
 
 def write_new_text(new_text: str, old_text: str) -> str:
     """new_text without the marks of an export, and with the web links that old_text has on the same words."""
-    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text).replace("\\_", "_").replace("\\|", "|")
+    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text)
+    # nn-gdocs writes these as they stand, so a mark that only an export has would become text in the page.
+    if "\\" not in old_text.replace("\\|", ""):
+        new_text = _EXPORT_ESCAPE.sub(r"\1", new_text)
+    for mark in ("**", "`"):
+        new_text = new_text if mark in old_text else new_text.replace(mark, "")
     start = _LINE_START.match(old_text)
     if start and new_text.startswith(start.group()):
         new_text = new_text[start.end() :]

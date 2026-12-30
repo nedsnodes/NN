@@ -232,8 +232,10 @@ class Proposing:
                 run=lambda command, **options: self.run(command, input=changes, **options),
             )
         except NnGdocsError as write_error:
+            if (write_error.output or {}).get("changed") is False:  # nothing was written, even if someone else has made the same change
+                return "for_owner", None
             try:
-                now = read_page(title, self.home, self.run)
+                now = read_page(title, self.home, self.run, needs_owner=False)
             except NnGdocsError as read_error:
                 return (
                     "for_owner",
