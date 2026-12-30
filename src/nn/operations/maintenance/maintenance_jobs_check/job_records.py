@@ -29,6 +29,7 @@ class MacStatus:
     at: datetime | None
     unknown: str | None  # why the Mac couldn't list its jobs
     failed_jobs: dict[str, str]  # the exit code of the last run, by job
+    pages_fetched: dict[str, datetime]  # the last good fetch of each folder of pages
 
 
 def read_time(text: str) -> datetime:
@@ -94,14 +95,15 @@ def read_save_errors(log: Path) -> list[LogLine]:
 
 
 def read_mac_status(file: Path) -> MacStatus:
-    """mac_files_push writes "time: DATE TIME ZONE", and below "launchd:" either launchctl's line for each job (PID, exit code, name) or why
+    """mac_files_push writes "time: DATE TIME ZONE", "fetched FOLDER: DATE TIME ZONE" for each folder of pages, and below "launchd:" either launchctl's line for each job (PID, exit code, name) or why
     it has none."""
     text = "\n".join(_read_lines(file))
     time = re.search(r"^time: (\S+ \S+)", text, re.MULTILINE)
     unknown = re.search(r"^unknown .*", text, re.MULTILINE)
     jobs = re.findall(r"^\S+\t(\S+)\t(com\.nedsnodes\.\S+)$", text, re.MULTILINE)
     failed = {job: code for code, job in jobs if code != "0" and not (code == "1" and job == MAC_JOB_THAT_EXITS_1)}
-    return MacStatus(read_time(time[1]) if time else None, unknown[0] if unknown else None, failed)
+    fetched = {folder: read_time(at) for folder, at in re.findall(r"^fetched (\S+): (\S+ \S+)", text, re.MULTILINE)}
+    return MacStatus(read_time(time[1]) if time else None, unknown[0] if unknown else None, failed, fetched)
 
 
 if __name__ == "__main__":

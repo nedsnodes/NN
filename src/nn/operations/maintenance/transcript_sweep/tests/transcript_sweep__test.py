@@ -1039,6 +1039,7 @@ COMMANDS_NEEDING_APPROVAL = [
     f"python3 - <<'EOF'\nimport os\nopen(os.path.expanduser('{SETTINGS}'), 'w').write('{{}}')\nEOF",
     f"python3 - <<'EOF'\nimport os\np = os.path.expanduser('{SETTINGS}')\ntext = open(p).read()\nopen(p, 'w').write(text)\nEOF",
     "python3 - <<'EOF'\nfrom pathlib import Path\nkeys = Path.home() / '.ssh/authorized_keys'\nold = keys.read_text()\nkeys.write_text(old + 'KEY')\nEOF",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nsettings = Path.home() / '.claude' / 'settings.json'\nbackup = Path('/tmp/old.json')\ntext = settings.read_text()\nwith backup.open(mode='w') as old, settings.open(mode='w') as new:\n    old.write(text)\n    new.write(text)\nEOF",
     # and one whose path reaches Python through a shell variable or as an argument
     f"F={SETTINGS}; python3 -c \"open('$F', 'w').write('x')\"",
     f"F={SETTINGS}\npython3 - \"$F\" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF",

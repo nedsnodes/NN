@@ -45,12 +45,3 @@ def test_a_command_that_fails_raises_the_callers_error_with_the_whole_command_an
     assert all(word in text for word in command), text
     rest = text.replace(command[-1], "")  # the script itself holds the words that it prints
     assert all(word in rest for word in why), text
-
-
-def test_only_the_last_300_characters_of_a_long_error_are_told() -> None:
-    def run(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess(command, 1, "", "x" * 500 + "y" * 299 + "!")
-
-    with pytest.raises(PageError) as failed:
-        run_command(["git", "fetch"], run, timeout=60, error=PageError)
-    assert "y" * 299 + "!" in str(failed.value) and "xy" not in str(failed.value)

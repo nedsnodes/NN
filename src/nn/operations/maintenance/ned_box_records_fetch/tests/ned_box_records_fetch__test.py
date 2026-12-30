@@ -19,7 +19,8 @@ from nn.operations.maintenance.tests.command_output__common import read_command_
 SESSIONS = ".codex/sessions"
 AGENTS = ".local/state/nn-agents"
 NN_LOGS = ".local/state/NN_logs"
-CHANGING = [".claude/projects", SESSIONS, ".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/conversations", NN_LOGS, AGENTS]
+GEMINI = ".gemini/antigravity-cli"
+CHANGING = [".claude/projects", SESSIONS, f"{GEMINI}/brain", f"{GEMINI}/conversations", NN_LOGS, AGENTS, "NN-pages", "NN-closed-pages"]
 OLD_LOGS = ["nedsnodes-logs", "archive"]
 ODD_NAME = """it's a "log" $HOME; 1"""
 SECRET = b"secretmarker"
