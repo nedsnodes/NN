@@ -73,8 +73,6 @@ def is_public(number: str, port: int, own_number: FindOwnNumber) -> bool:
         own = ipaddress.ip_address(own_number(number, port))
     except OSError:
         return True  # no way leads there, so the connection fails too
-    if own.version != ip.version:
-        return True
     prefix = HOME_IPV6_PREFIX_BITS if ip.version == 6 else 32
     return ip not in ipaddress.ip_network(f"{own}/{prefix}", strict=False)
 
@@ -149,6 +147,8 @@ def fetch_page(address: str, *, numbers: FindNumbers = find_numbers, own_number:
             if response.status in (301, 302, 303, 307, 308) and (target := response.headers.get("Location")):
                 address = urljoin(address, target)
                 continue
+            if response.status == 429 or response.status >= 500:
+                raise PageUnreachable(f"{address} answered {response.status} {response.reason}, so its server can't give the page now.")
             if response.status != 200:
                 raise PageRefused(f"{address} answered {response.status} {response.reason}, so there is no page to read.")
             return FetchedPage(address, response.headers.get_content_type().lower(), response.headers.get_content_charset(), _read_content(response, address))

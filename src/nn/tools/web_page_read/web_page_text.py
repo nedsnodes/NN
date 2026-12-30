@@ -8,10 +8,10 @@ import sys
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-from nn.tools.web_page_read.web_page_fetch import FetchedPage, PageRefused
+from nn.tools.web_page_read.web_page_fetch import FetchedPage, PageRefused, PageUnreachable
 
 PDF_READ_S = 60
-LEFT_OUT = {"script", "style", "svg", "noscript", "template", "annotation", "annotation-xml"}
+LEFT_OUT = {"script", "style", "svg", "template", "annotation", "annotation-xml"}
 NEW_LINE = {
     "address",
     "article",
@@ -100,7 +100,7 @@ class _PageText(HTMLParser):
         if self._link:
             target, start = self._link
             try:
-                address = urljoin(self.base, target.strip()).partition("#")[0]
+                address = urljoin(self.base, target.strip())
             except ValueError:
                 address = ""
             text = " ".join("".join(self.pieces[start:]).split())
@@ -129,14 +129,14 @@ def _read_pdf(page: FetchedPage) -> str:
     try:
         done = subprocess.run(["pdftotext", "-enc", "UTF-8", "-", "-"], input=page.content, capture_output=True, check=False, timeout=PDF_READ_S)
     except subprocess.TimeoutExpired:
-        raise PageRefused(f"{page.address} is a PDF whose text couldn't be read in {PDF_READ_S} seconds.") from None
+        raise PageUnreachable(f"{page.address} is a PDF whose text couldn't be read in {PDF_READ_S} seconds.") from None
     if done.returncode != 0:
         raise PageRefused(f"{page.address} is a PDF that pdftotext can't read: {' '.join(done.stderr.decode('utf-8', 'replace').split())[:200]}")
     return done.stdout.decode("utf-8", "replace").replace("\f", "\n")
 
 
-def read_page_text(page: FetchedPage) -> tuple[str, dict[str, str]]:
-    """The page's text, and its links as {address: text}. Raises PageRefused if it holds no text."""
+def read_page_text(page: FetchedPage, *, links_wanted: bool = False) -> tuple[str, dict[str, str]]:
+    """The page's text, and its links as {address: text}. Raises PageRefused if it holds no text, unless its links are wanted and it has some."""
     links: dict[str, str] = {}
     if page.content_type == "application/pdf" or page.content.startswith(b"%PDF-"):
         text = _read_pdf(page)
@@ -152,7 +152,7 @@ def read_page_text(page: FetchedPage) -> tuple[str, dict[str, str]]:
     else:
         raise PageRefused(f"{page.address} is {page.content_type}, not a page, a PDF or plain text.")
     text = _tidy(text)
-    if not text and not links:
+    if not text and not (links_wanted and links):
         raise PageRefused(f"{page.address} {why_empty}.")
     return text, links
 

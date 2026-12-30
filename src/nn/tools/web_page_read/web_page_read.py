@@ -53,7 +53,7 @@ def run_web_page_read_cli(argv: Sequence[str] | None = None, fetch: Callable[[st
     args = _build_parser().parse_args(argv)
     try:
         page = fetch(args.address)
-        text, links = read_page_text(page)
+        text, links = read_page_text(page, links_wanted=args.links)
         if args.links:
             text = "\n".join(f"{name or '(no text)'}: {address}" for address, name in links.items())
             if not text:
