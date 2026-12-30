@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
+import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -401,12 +404,13 @@ def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, mo
 RUN_LOG_FOLDER = Path(".local/state/NN_logs/agent_systems/mini_agent_runs")
 RUN_LOG_USAGE = {"input_tokens": 5, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 70, "output_tokens": 40}
 RUN_LOG_RESULT_FIELDS = {"kind", "model", "pack_sha256", "cost_usd", *RUN_LOG_USAGE, "output_state"}
-RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", "run", "session", "started_by", "checkout"}
+RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", "run", "session", "started_by", "checkout", "saved_request"}
 
 
 @pytest.fixture
 def run_log_home(tmp_path: Path, monkeypatch) -> Path:
-    """An empty HOME, with the log of the runs turned on."""
+    """An empty HOME, with the log of the runs turned on, on Linux, because on a Mac no request is saved."""
+    monkeypatch.setattr(sys, "platform", "linux")
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -414,10 +418,20 @@ def run_log_home(tmp_path: Path, monkeypatch) -> Path:
     return home
 
 
-def _run_job(tmp_path: Path, runner: FakeRunner) -> dict:
-    setup = read_mini_agent_setup(_setup(tmp_path, effort="high"))
+def _run_job(
+    tmp_path: Path, runner: FakeRunner, *, shared_text: str = "Always use worktrees.\n", brief: str = "Review this.", cwd: Path | None = None, **over
+) -> dict:
+    """shared_text is the text of the one file in the pack."""
+    setup = read_mini_agent_setup(_setup(tmp_path, **({"effort": "high"} | over)))
+    (tmp_path / "AGENTS.md").write_text(shared_text, encoding="utf-8")
     pack = build_mini_agent_context_pack(setup, tmp_path)
-    return run_mini_agent_job(setup, pack, "Review this.", cwd=tmp_path, pack_dir=tmp_path / "packs", runner=runner)
+    return run_mini_agent_job(setup, pack, brief, cwd=cwd or tmp_path, pack_dir=tmp_path / "packs", runner=runner)
+
+
+def _logged(home: Path) -> list[tuple[str, dict]]:
+    """Each line of the log, with the name of its file. There are two files only if midnight passes."""
+    files = sorted((home / RUN_LOG_FOLDER).iterdir())
+    return [(file.name, json.loads(line)) for file in files for line in file.read_text(encoding="utf-8").splitlines()]
 
 
 def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_log_home: Path, monkeypatch) -> None:
@@ -433,8 +447,7 @@ def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_l
     results = [_run_job(tmp_path, runner) for runner in runners]
     ended = datetime.now(UTC)
 
-    files = sorted((run_log_home / RUN_LOG_FOLDER).iterdir())  # two files only if midnight passes
-    logged = [(file.name, json.loads(line)) for file in files for line in file.read_text(encoding="utf-8").splitlines()]
+    logged = _logged(run_log_home)
     lines = [line for _, line in logged]
     assert [line["output_state"] for line in lines] == ["answered", "error", "error"]
     for (file_name, line), result in zip(logged, results, strict=True):
@@ -465,3 +478,219 @@ def test_a_run_without_a_log_line_returns_the_same_result(tmp_path: Path, run_lo
     assert len(capsys.readouterr().err.splitlines()) == stderr_lines
     if log == "PYTEST_VERSION is set":
         assert list(run_log_home.iterdir()) == []
+
+
+# --- the saved request and answer of each run
+
+
+SAVED_REQUESTS = Path(".local/state/nn-agents/agent_temp_files_kept/mini_agent_requests")
+SAVED_FIELDS = {"id", "setup", "pack", "brief", "answer", "reasons", "cwd", "cwd_commit", "cwd_has_uncommitted_changes"} | {
+    "agent_binary", "agent_binary_version", "secrets_hidden"
+}  # fmt: skip
+
+
+class FakeClaude(FakeRunner):
+    """Keeps the pack and the brief that it got, as bytes, and calls before_answer before it answers."""
+
+    def __init__(self, reply: str = '{"output_state": "approve"}', *, before_answer: Callable[[], object] = lambda: None, **failure) -> None:
+        super().__init__(**({"stdout": claude_output(reply)} | failure))
+        self.before_answer = before_answer
+        self.got: list[tuple[bytes, bytes]] = []
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[0] == "claude":
+            self.got.append((Path(cmd[cmd.index("--system-prompt-file") + 1]).read_bytes(), kwargs["input"].encode()))
+            self.before_answer()
+        return super().__call__(cmd, **kwargs)
+
+
+def _sha256(text: bytes) -> str:
+    return hashlib.sha256(text).hexdigest()
+
+
+def _saved(home: Path) -> list[tuple[dict, Path]]:
+    """Each line in runs.jsonl, with the folder of its day, oldest first."""
+    folders = sorted((home / SAVED_REQUESTS).iterdir())
+    return [(json.loads(line), folder) for folder in folders for line in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def _saved_text(folder: Path, sha256: str) -> bytes:
+    return gzip.decompress((folder / "texts" / f"{sha256}.txt.gz").read_bytes())
+
+
+def _git(folder: Path, *arguments: str) -> str:
+    command = ["git", "-c", "user.name=trial", "-c", "user.email=trial@example.com", *arguments]
+    return subprocess.run(command, cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(repo: Path, text: str) -> str:
+    (repo / "code.py").write_text(text, encoding="utf-8")
+    _git(repo, "add", "code.py")
+    _git(repo, "commit", "-q", "-m", "A change")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def test_the_request_and_the_answer_of_each_run_are_saved(tmp_path: Path, run_log_home: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    first_commit = _commit(repo, "x = 1\n")
+    shared_text, brief, reply = (f"{start}: é 🙂\n\nThe end.\n" for start in ("The rules", "The task", "The reply"))
+    reply += '```json\n{"output_state": "approve"}\n```\n'
+    claude = FakeClaude(reply, before_answer=lambda: _commit(repo, "x = 2\n"))
+    old_umask = os.umask(0o022)
+    try:
+        result = _run_job(tmp_path, claude, shared_text=shared_text, brief=brief, cwd=repo)
+        [(line, folder)] = _saved(run_log_home)
+        assert result["output_state"] == "answered" and set(line) == SAVED_FIELDS and re.fullmatch("[0-9a-f]{12}", line["id"])
+        assert [logged["saved_request"] for _, logged in _logged(run_log_home)] == [f"{folder.name}/{line['id']}"]
+        assert datetime.now(UTC).date() - datetime.strptime(folder.name, "%Y-%m-%d").date() <= timedelta(days=1)
+        setup = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read", "Grep"], "timeout_s": 60}
+        setup |= {"effort": "high", "cache_ttl": "5m"}
+        assert {name: line["setup"].get(name) for name in setup} == setup
+        [(pack_got, brief_got)] = claude.got
+        assert shared_text.encode() in pack_got and (line["pack"], line["brief"]) == (_sha256(pack_got), _sha256(brief_got))
+        assert (_saved_text(folder, line["pack"]), _saved_text(folder, line["brief"])) == (pack_got, brief_got)
+        assert (line["answer"], line["reasons"], line["agent_binary"], line["secrets_hidden"]) == (reply, [], "claude", False)
+        assert (Path(line["cwd"]), line["cwd_commit"], line["cwd_has_uncommitted_changes"]) == (repo, first_commit, False)
+
+        claude.before_answer = lambda: None
+        (repo / "code.py").write_text("x = 3\n", encoding="utf-8")
+        _run_job(tmp_path, claude, shared_text=shared_text, brief="Another task.", cwd=repo)
+        second = _saved(run_log_home)[1][0]
+        assert second["id"] != line["id"] and second["pack"] == line["pack"] and second["brief"] != line["brief"]
+        assert (second["cwd_commit"], second["cwd_has_uncommitted_changes"]) == (_git(repo, "rev-parse", "HEAD"), True)
+        assert len({file.name for file in (run_log_home / SAVED_REQUESTS).glob("*/texts/*")}) == 3
+        _run_job(tmp_path, claude, cwd=repo, tools=None)
+        third = _saved(run_log_home)[2][0]
+        assert (Path(third["cwd"]), third["cwd_commit"], third["cwd_has_uncommitted_changes"]) == (repo, None, None)
+    finally:
+        os.umask(old_umask)
+    assert [cmd[0] for cmd, _ in claude.calls] == ["claude"] * 3
+    saved = [run_log_home / SAVED_REQUESTS, *(run_log_home / SAVED_REQUESTS).rglob("*")]
+    assert {(path.is_dir(), path.stat().st_mode & 0o777) for path in saved} == {(True, 0o700), (False, 0o600)}
+
+
+def test_a_run_without_a_usable_answer_is_saved_too(tmp_path: Path, run_log_home: Path) -> None:
+    fails = FakeClaude(stdout="not json", returncode=1, stderr="boom")
+    times_out = FakeClaude(raises=subprocess.TimeoutExpired("claude", 60))
+    unparsed = FakeClaude("Looks fine to me.\n")
+    results = [_run_job(tmp_path, claude, brief=f"Task {number}") for number, claude in enumerate((fails, times_out, unparsed))]
+    assert [result["output_state"] for result in results] == ["error", "error", "unparsed_answer"]
+    lines = _saved(run_log_home)
+    for (line, folder), claude in zip(lines, (fails, times_out, unparsed), strict=True):
+        assert [(_saved_text(folder, line["pack"]), _saved_text(folder, line["brief"]))] == claude.got
+    assert [line["answer"] for line, _ in lines] == [None, None, "Looks fine to me.\n"]
+    assert [line["reasons"] for line, _ in lines[:2]] == [result["reasons"] for result in results[:2]] and all(line["reasons"] for line, _ in lines[:2])
+
+
+@pytest.mark.parametrize("place", ["pack", "brief", "answer", "reasons"])
+def test_a_secret_is_hidden_in_what_is_saved_and_nowhere_else(tmp_path: Path, run_log_home: Path, place: str) -> None:
+    token = "ghp_" + "a1B2c3D4e5F6" * 3  # put together here, so that no Git hook takes it for a real one
+    text = f"é, then {token} and more."
+    claude = FakeClaude(stdout="not json", returncode=1, stderr=text) if place == "reasons" else FakeClaude(text if place == "answer" else "No secret.")
+    texts = {"shared_text": text} if place == "pack" else {"brief": text} if place == "brief" else {}
+    result = _run_job(tmp_path, claude, **texts)
+    [(line, folder)] = _saved(run_log_home)
+    [(pack_got, brief_got)] = claude.got
+    given = {"pack": pack_got.decode(), "brief": brief_got.decode(), "answer": result.get("result"), "reasons": result["reasons"]}
+    assert [name for name, value in given.items() if token in str(value)] == [place]  # claude and the caller get it as it is
+    assert (line["pack"], line["brief"], line["secrets_hidden"]) == (_sha256(pack_got), _sha256(brief_got), True)
+    saved = {name: _saved_text(folder, line[name]).decode() for name in ("pack", "brief")} | {name: line[name] for name in ("answer", "reasons")}
+    assert saved[place] == json.loads(json.dumps(given[place]).replace(token, "[REDACTED]"))
+    files = [file.read_bytes() for file in run_log_home.rglob("*") if file.is_file()]
+    assert not any(token.encode() in (gzip.decompress(file) if file.startswith(b"\x1f\x8b") else file) for file in files)
+
+
+@pytest.mark.parametrize("missing", ["the folder of all days", "the folder of the texts", "git"])
+def test_a_run_that_cannot_be_saved_whole_returns_the_same_result(tmp_path: Path, run_log_home: Path, monkeypatch, capsys, missing: str) -> None:
+    repo, folder, today = tmp_path / "repo", run_log_home / SAVED_REQUESTS, datetime.now(UTC).date()
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _commit(repo, "x = 1\n")
+    if missing == "git":
+        (tmp_path / "no programs").mkdir()
+        monkeypatch.setenv("PATH", str(tmp_path / "no programs"))
+        in_the_way = []
+    else:
+        in_the_way = [folder] if missing == "the folder of all days" else [folder / str(today + timedelta(days=days)) / "texts" for days in (0, 1)]
+    for place in in_the_way:
+        place.parent.mkdir(parents=True)
+        place.write_text("", encoding="utf-8")
+    claude = FakeClaude('{"output_state": "approve", "findings": []}')
+    result = _run_job(tmp_path, claude, cwd=repo)
+    assert (result["state"], result["output_state"], result["answer"]) == ("pass", "answered", {"output_state": "approve", "findings": []})
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    [(_, logged)] = _logged(run_log_home)
+    assert logged["output_state"] == "answered"
+    if missing == "git":
+        [(line, day)] = _saved(run_log_home)
+        assert logged["saved_request"] == f"{day.name}/{line['id']}" and line["answer"] == result["result"]
+        assert [(_saved_text(day, line["pack"]), _saved_text(day, line["brief"]))] == claude.got
+    else:
+        assert logged["saved_request"] is None
+
+
+def test_on_a_mac_no_request_is_saved(tmp_path: Path, run_log_home: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    brief = "Review this, on a Mac."
+    answered = _run_job(tmp_path, FakeClaude('{"output_state": "approve", "findings": []}'), brief=brief)
+    failed = _run_job(tmp_path, FakeClaude(stdout="not json", returncode=1, stderr="boom"), brief=brief)
+    assert (answered["state"], answered["output_state"], answered["answer"]) == ("pass", "answered", {"output_state": "approve", "findings": []})
+    assert (failed["state"], failed["output_state"], failed.get("answer")) == ("step_malfunctioned", "error", None)
+    assert capsys.readouterr().err == ""
+    lines = [line for _, line in _logged(run_log_home)]
+    assert [(set(line), line["output_state"], line["saved_request"]) for line in lines] == [(RUN_LOG_FIELDS, "answered", None), (RUN_LOG_FIELDS, "error", None)]
+    paths = list(run_log_home.rglob("*"))
+    assert not any(path.name == SAVED_REQUESTS.name for path in paths)
+    files = [path.read_bytes() for path in paths if path.is_file()]
+    assert not any(brief.encode() in (gzip.decompress(file) if file.startswith(b"\x1f\x8b") else file) for file in files)
+
+
+FIVE_RUNS = """
+import json, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
+
+sys.platform = "linux"
+folder, briefs = Path(sys.argv[1]), sys.argv[2:]
+setup = read_mini_agent_setup(folder / "x__mini_agent_setup.json")
+pack = build_mini_agent_context_pack(setup, folder)
+
+def run(brief):
+    def claude(command, **options):
+        (folder / "begun" / brief).touch()
+        end = time.monotonic() + 40
+        while len(list((folder / "begun").iterdir())) < 20:  # the runs of all four processes answer at the same moment
+            assert time.monotonic() < end, "not all runs have begun"
+            time.sleep(0.002)
+        (folder / "got" / brief).write_text(options["input"], encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"result": (folder / "replies" / brief).read_text(encoding="utf-8"), "is_error": False}), "")
+    return run_mini_agent_job(setup, pack, brief, cwd=folder, pack_dir=folder / "packs", runner=claude)["output_state"]
+
+with ThreadPoolExecutor(5) as pool:
+    print(json.dumps(list(pool.map(run, briefs))))
+"""
+
+
+def test_runs_that_end_at_the_same_moment_are_each_saved_whole(tmp_path: Path, run_log_home: Path) -> None:
+    """20 runs with the same pack, in four processes with five threads each."""
+    _setup(tmp_path)
+    for name in ("begun", "got", "replies"):
+        (tmp_path / name).mkdir()
+    briefs = [f"task_{number:02}" for number in range(20)]
+    for brief in briefs:
+        (tmp_path / "replies" / brief).write_text(f"{brief} é " * 20_000 + '\n```json\n{"output_state": "approve"}\n```', encoding="utf-8")
+    commands = [[sys.executable, "-c", FIVE_RUNS, str(tmp_path), *briefs[first : first + 5]] for first in range(0, 20, 5)]
+    processes = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for command in commands]
+    printed = [process.communicate(timeout=60) for process in processes]
+    assert printed == [('["answered", "answered", "answered", "answered", "answered"]\n', "")] * 4
+
+    lines = _saved(run_log_home)
+    assert len({line["id"] for line, _ in lines}) == len(lines) == 20
+    assert sorted(logged["saved_request"] for _, logged in _logged(run_log_home)) == sorted(f"{folder.name}/{line['id']}" for line, folder in lines)
+    expected = {_sha256((tmp_path / "got" / brief).read_bytes()): (tmp_path / "replies" / brief).read_text(encoding="utf-8") for brief in briefs}
+    assert {line["brief"]: line["answer"] for line, _ in lines} == expected
+    texts = {file.name: _sha256(gzip.decompress(file.read_bytes())) for file in (run_log_home / SAVED_REQUESTS).glob("*/texts/*")}
+    assert len(texts) == 21 and all(name == f"{sha256}.txt.gz" for name, sha256 in texts.items())

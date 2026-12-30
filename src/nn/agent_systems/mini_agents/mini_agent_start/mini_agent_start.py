@@ -262,7 +262,7 @@ def parse_mini_agent_answer(result_text: str) -> dict | None:
     return None
 
 
-@log_mini_agent_run
+@log_mini_agent_run("claude")
 def run_mini_agent_job(
     setup: MiniAgentSetup,
     pack: MiniAgentContextPack,

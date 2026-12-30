@@ -116,7 +116,7 @@ def find_codex_error(stdout: str, stderr: str) -> str:
     return (message or (stderr.strip().splitlines() or ["(no stderr)"])[-1])[:300]
 
 
-@log_mini_agent_run
+@log_mini_agent_run("codex")
 def run_codex_reader(
     setup: MiniAgentSetup,
     pack: MiniAgentContextPack,
