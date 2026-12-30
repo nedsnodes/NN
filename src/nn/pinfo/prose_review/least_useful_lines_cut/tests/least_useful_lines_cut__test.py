@@ -86,6 +86,17 @@ def test_an_ordinary_run_and_its_dry_run(world):
         assert "cut_lines.jsonl" in text and re.search(r"(?i)\breject", text) and re.search(r"(?i)\bwrit", text)
 
 
+def test_who_gets_the_message_if_the_owner_is_nn_leader_or_no_agent(world):
+    owners = {"leaders_walrus__runbook": "nn-leader", "strangers_walrus__runbook": "gone_manager", "nobodys_walrus__runbook": None}
+    for title, owner in owners.items():
+        world.add_page(title, *LINES, owner=owner)
+        world.cuts[title] = [cut(GOOD)]
+    assert world.command("run")[1]["output_state"] == "cut"
+    messages = dict(world.messages)
+    assert len(world.messages) == 2 and set(messages) == {"agent_systems_manager", "pinfo_manager"}
+    assert [[title for title in owners if title in messages[agent]] for agent in ("agent_systems_manager", "pinfo_manager")] == [[*owners][:1], [*owners][1:]]
+
+
 @pytest.mark.parametrize(
     ("answer", "gone"),
     [
@@ -149,6 +160,7 @@ SPECIAL = [
     GOOGLES_CODE,
     "Fill the tub. Start the pump with --water=cold on Mondays. Wait for it.",
     "Take --water=hot in the winter.",
+    "Watch the clock. Allow at most 4 long runs a day. Bring them back.",
 ]
 
 
@@ -182,6 +194,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(cut("Start the pump with --water=cold on Mondays."), {}, False, id="anyway, with an option that has another value elsewhere"),
         pytest.param(cut("The plan is in /srv/herd/plan.txt as always."), {}, False, id="anyway, with a path"),
         pytest.param(elsewhere("Wait 45 minutes before you feed them again."), {}, False, id="elsewhere, with an amount"),
+        pytest.param(cut("Allow at most 4 long runs a day."), {}, False, id="anyway, with an amount that has a word before its unit"),
         pytest.param(cut("Pay $20 for the fish at the market."), {}, False, id="anyway, with an amount of money"),
         pytest.param(cut("Set the wash to `bubbles` at noon."), {}, False, id="anyway, with text in backticks"),
         pytest.param(elsewhere("The way to feed them is in [[Swimming plan]] for now."), {}, False, id="elsewhere, with a doc link"),
