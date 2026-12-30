@@ -1022,7 +1022,7 @@ def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compac
     assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"] * has_no_snapshot
 
 
-NO_IDLE_COMPACTION = {"idleCompaction": False}  # every agent has it, whatever the config gives it
+OF_EVERY_AGENT = {"idleCompaction": False, "showThinkingSummaries": True}  # whatever the config gives the agent
 NO_CLAUDE_AI_PLUGINS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
 NO_UNUSED_TOOLS = {
     "disableClaudeAiConnectors": True,
@@ -1052,22 +1052,22 @@ def test_claude_loads_only_the_plugins_and_tools_that_the_config_gives_the_agent
         box.write_config(claude_ai_plugins_agents=plugins_agents, claude_ai_artifacts_agents=artifacts_agents)
         found[case] = read_settings(launch(session=SessionPlan(NEW_ID, is_resume=is_resume))[0])
     if agent_name == "nn-leader":  # it keeps every tool
-        without_plugins = [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS]
+        without_plugins = [OF_EVERY_AGENT | NO_CLAUDE_AI_PLUGINS]
         assert found == {
             "no keys": without_plugins,
             "another agent": without_plugins,
-            "plugins": [NO_IDLE_COMPACTION],
+            "plugins": [OF_EVERY_AGENT],
             "artifacts": without_plugins,
-            "both": [NO_IDLE_COMPACTION],
+            "both": [OF_EVERY_AGENT],
         }
     else:
-        nothing_given = [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
+        nothing_given = [OF_EVERY_AGENT | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
         assert found == {
             "no keys": nothing_given,
             "another agent": nothing_given,
-            "plugins": [NO_IDLE_COMPACTION | NO_UNUSED_TOOLS | NO_ARTIFACTS],
-            "artifacts": [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS],
-            "both": [NO_IDLE_COMPACTION | NO_UNUSED_TOOLS],
+            "plugins": [OF_EVERY_AGENT | NO_UNUSED_TOOLS | NO_ARTIFACTS],
+            "artifacts": [OF_EVERY_AGENT | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS],
+            "both": [OF_EVERY_AGENT | NO_UNUSED_TOOLS],
         }
 
 
@@ -3095,7 +3095,7 @@ def test_an_unusable_list_of_agents_in_the_config_is_a_warning_at_every_start(op
     for key in ("start_docs_agents", "claude_ai_plugins_agents"):
         assert any(key in warning for warning in output["warnings"])
     if not case.startswith("--"):
-        assert read_settings(read_command(output["tmux_command"])) == [NO_IDLE_COMPACTION | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
+        assert read_settings(read_command(output["tmux_command"])) == [OF_EVERY_AGENT | NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
 
 
 @pytest.mark.parametrize(
@@ -3724,7 +3724,7 @@ def test_the_prompt_names_the_file_with_the_last_messages_only_if_it_was_made(op
             text = opened.first_prompt.read_text()
         if case == "a message":
             assert f"@{file}" in text.splitlines() and [message[-1] for message in read_last_messages(opened)] == ["A MESSAGE"]
-            about = " ".join(line for line in text.splitlines() if "messages" in line)
+            about = next(paragraph for paragraph in re.split(r"\n\s*\n", text) if f"@{file}" in paragraph.splitlines())
             assert re.search(r"\bread\b", about) and re.search(r"n't\b|\bnot there\b|\bmissing\b", about)
             assert re.search(r"\brecords?\b", about) and re.search(r"\bnot (new )?requests?\b", about)
             file.write_text("FROM AN EARLIER START")

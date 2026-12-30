@@ -61,6 +61,8 @@ UNUSED_CLAUDE_TOOLS_OFF_SETTINGS = {
 CLAUDE_AI_ARTIFACTS_OFF_SETTINGS = {"disableArtifact": True}
 # Else Claude Code compacts a session with more than 200,000 tokens that has been idle for almost an hour.
 IDLE_COMPACTION_OFF_SETTINGS = {"idleCompaction": False}
+# Else most thinking blocks in the transcript are empty, and nobody can see later why an agent did something.
+THINKING_SUMMARIES_ON_SETTINGS = {"showThinkingSummaries": True}
 
 
 def read_inside_tmux_arguments(arguments: Sequence[str]) -> tuple[str, str, SessionPlan]:
@@ -220,14 +222,17 @@ def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, sess
 
 
 def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str, object], list[str]]:
-    """(the settings that turn off idle compaction and what NAME doesn't use, a warning for each key of the config that is wrong, so that it counts for no agent)."""
+    """(the settings of NAME's sessions, a warning for each key of the config that is wrong, so that it counts for no agent).
+
+    The settings turn off idle compaction and what NAME doesn't use, and have summaries of the thinking written to the transcript.
+    """
     keeps_plugins, plugins_warning = read_is_agent_in_config_list(
         name, config, CLAUDE_AI_PLUGINS_AGENTS_KEY, "no agent loads the plugins and skills of the user's claude.ai account"
     )
     keeps_artifacts, artifacts_warning = read_is_agent_in_config_list(
         name, config, CLAUDE_AI_ARTIFACTS_AGENTS_KEY, "no agent but nn-leader keeps the tools for claude.ai artifacts"
     )
-    settings: dict[str, object] = {**IDLE_COMPACTION_OFF_SETTINGS}
+    settings: dict[str, object] = {**IDLE_COMPACTION_OFF_SETTINGS, **THINKING_SUMMARIES_ON_SETTINGS}
     if not keeps_plugins:
         settings |= CLAUDE_AI_PLUGINS_OFF_SETTINGS
     if name != NN_LEADER:
