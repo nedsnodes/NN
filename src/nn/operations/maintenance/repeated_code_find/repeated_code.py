@@ -77,7 +77,7 @@ class _Block:
 
 
 def list_python_files(repo: Path, *, tests: bool) -> list[str]:
-    listed = run_command(["git", "ls-files", "-z", "*.py"], subprocess.run, timeout=GIT_TIMEOUT_S, error=RuntimeError, cwd=repo).stdout
+    listed = run_command(["git", "-C", str(repo), "ls-files", "-z", "*.py"], subprocess.run, timeout=GIT_TIMEOUT_S, error=RuntimeError).stdout
     # What a symbolic link leads to has its own path.
     paths = [path for path in listed.split("\0") if path and (repo / path).is_file() and not (repo / path).is_symlink()]
     return [path for path in paths if bool(_TEST_FILE.search(path)) == tests]
