@@ -11,7 +11,9 @@ from urllib.parse import urljoin
 from nn.tools.web_page_read.web_page_fetch__common import FetchedPage, PageRefused, PageUnreachable
 
 PDF_READ_S = 60
-LEFT_OUT = {"script", "style", "svg", "template", "annotation", "annotation-xml"}
+LEFT_OUT = {"script", "style", "svg", "template", "annotation-xml"}
+# Without a mark, 10 to the 6th would read 106.
+MARKS = {"sup": "^", "sub": "_"}
 NEW_LINE = {
     "address",
     "article",
@@ -57,6 +59,7 @@ class _PageText(HTMLParser):
         self.links: dict[str, str] = {}  # address -> its text
         self._left_out: list[str] = []
         self._pre = 0
+        self._math = 0
         self._link: tuple[str, int] | None = None  # its address, and where its text starts in pieces
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -67,6 +70,13 @@ class _PageText(HTMLParser):
         if tag in NEW_LINE:
             self.pieces.append("\n")
         self._pre += tag == "pre"
+        self.pieces.append(MARKS.get(tag, ""))
+        if tag == "math":
+            if formula := dict(attrs).get("alttext"):  # the formula as TeX; the elements in it would give 12 for 1/2
+                self.pieces.append(f" {formula} ")
+                self._left_out.append(tag)
+                return
+            self._math += 1
         target = dict(attrs).get("href")
         if tag == "base" and target:
             self.base = urljoin(self.base, target)
@@ -91,10 +101,13 @@ class _PageText(HTMLParser):
         if tag in NEW_LINE:
             self.pieces.append("\n")
         self._pre = max(0, self._pre - (tag == "pre"))
+        self._math = max(0, self._math - (tag == "math"))
 
     def handle_data(self, data: str) -> None:
         if not self._left_out:
             self.pieces.append(data if self._pre else re.sub(r"\s+", " ", data))
+            if self._math:
+                self.pieces.append(" ")
 
     def _end_link(self) -> None:
         if self._link:
@@ -125,6 +138,10 @@ def _decode(page: FetchedPage) -> str:
     raise AssertionError("utf-8 is always known")
 
 
+def is_pdf(page: FetchedPage) -> bool:
+    return page.content_type == "application/pdf" or page.content.startswith(b"%PDF-")
+
+
 def _read_pdf(page: FetchedPage) -> str:
     try:
         done = subprocess.run(["pdftotext", "-enc", "UTF-8", "-", "-"], input=page.content, capture_output=True, check=False, timeout=PDF_READ_S)
@@ -138,7 +155,7 @@ def _read_pdf(page: FetchedPage) -> str:
 def read_page_text(page: FetchedPage, *, links_wanted: bool = False) -> tuple[str, dict[str, str]]:
     """The page's text, and its links as {address: text}. Raises PageRefused if it holds no text, unless its links are wanted and it has some."""
     links: dict[str, str] = {}
-    if page.content_type == "application/pdf" or page.content.startswith(b"%PDF-"):
+    if is_pdf(page):
         text = _read_pdf(page)
         why_empty = "is a PDF without text, probably scanned pictures"
     elif page.content_type in ("text/html", "application/xhtml+xml"):
