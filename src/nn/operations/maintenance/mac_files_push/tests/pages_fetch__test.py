@@ -100,7 +100,9 @@ class Pages:
 
 @pytest.fixture
 def pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pages:
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    settings = tmp_path / "gitconfig"
+    settings.write_text("[fetch]\n\tprune = true\n\tpruneTags = true\n")  # a user's own settings, which must delete no branch
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{role}_NAME", "t")
@@ -186,6 +188,28 @@ def test_no_commit_is_lost_and_it_is_kept_once(pages: Pages, change: Callable[[P
     assert held <= pages.commits()
     if change is not make_empty:  # its first commit is a change of its own
         assert pages.kept() == kept
+
+
+def test_a_branch_made_on_the_mac_is_kept_once_for_each_new_commit_of_its_own(pages: Pages) -> None:
+    pages.fetch()
+    git(pages.mac, "branch", "recovery")
+    kept = pages.kept()
+    for text in ("mine", "mine again"):
+        git(pages.mac, "switch", "--quiet", "recovery")
+        commit(pages.mac, a=text)
+        newest = git(pages.mac, "rev-parse", "recovery")
+        pages.fetch()
+        assert pages.kept() > kept
+        kept = pages.kept()
+        assert any(git(pages.mac, "rev-parse", ref) == newest for ref in kept)
+        pages.fetch()
+        commit(pages.box, a=f"ned-box's, after {text}")
+        pages.fetch()
+        assert pages.kept() == kept
+    held = pages.commits()
+    git(pages.box, "branch", "recovery")  # ned-box's branch of this name takes the place of the Mac's
+    pages.fetch()
+    assert held <= pages.commits()
 
 
 def break_source(pages: Pages) -> Callable[[], object]:
