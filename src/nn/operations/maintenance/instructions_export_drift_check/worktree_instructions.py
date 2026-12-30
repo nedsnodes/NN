@@ -13,13 +13,13 @@ This never writes in a worktree: it belongs to another agent.
 
 from __future__ import annotations
 
-import subprocess
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import did_worktree_commits_reach_main
+from nn.common.command_run__common import Runner, run_command
 
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
 # agy and codex work there only while Claude is out, and start by switching to the newest main (claude_down__runbook).
@@ -27,21 +27,13 @@ STAND_IN_WORKTREES = frozenset({"agy", "codex"})
 GIT_TIMEOUT_S = 60
 BEHIND_GRACE = timedelta(hours=24)
 
-Runner = Callable[..., subprocess.CompletedProcess]
-
 
 class _GitError(RuntimeError):
     pass
 
 
 def _git(run: Runner, worktree: Path, *arguments: str) -> str:
-    try:
-        done = run(["git", "-C", str(worktree), *arguments], capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise _GitError(f"git {arguments[0]}: {type(error).__name__}: {error}") from error
-    if done.returncode != 0:
-        raise _GitError(f"git {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-200:]}")
-    return done.stdout
+    return run_command(["git", "-C", str(worktree), *arguments], run, timeout=GIT_TIMEOUT_S, error=_GitError).stdout
 
 
 def worktree_owner(worktree: Path, branch: str) -> str:

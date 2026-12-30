@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 
+from nn.common.command_run__common import run_command
 from nn.common.reviewed_items__common import hash_content
 
 MIN_FUNCTION_NODES = 28  # smaller functions aren't compared
@@ -76,11 +77,9 @@ class _Block:
 
 
 def list_python_files(repo: Path, *, tests: bool) -> list[str]:
-    done = subprocess.run(["git", "ls-files", "-z", "*.py"], cwd=repo, capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
-    if done.returncode != 0:
-        raise RuntimeError(f"git ls-files failed in {repo}: {done.stderr.strip()}")
+    listed = run_command(["git", "-C", str(repo), "ls-files", "-z", "*.py"], subprocess.run, timeout=GIT_TIMEOUT_S, error=RuntimeError).stdout
     # What a symbolic link leads to has its own path.
-    paths = [path for path in done.stdout.split("\0") if path and (repo / path).is_file() and not (repo / path).is_symlink()]
+    paths = [path for path in listed.split("\0") if path and (repo / path).is_file() and not (repo / path).is_symlink()]
     return [path for path in paths if bool(_TEST_FILE.search(path)) == tests]
 
 

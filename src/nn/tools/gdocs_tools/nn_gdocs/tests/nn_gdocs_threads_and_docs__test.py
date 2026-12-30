@@ -543,11 +543,10 @@ def test_a_suggestions_id_can_be_given_without_its_option(google, run_command, a
 # Section 7: rename and trash.
 
 
-def test_rename_checks_first_and_changes_only_the_title(google, run_command, run_mcp_tool, doc) -> None:
+def test_rename_checks_first_and_changes_only_the_title(google, run_command, doc) -> None:
     before = doc.snapshot()
     result = run_command("rename", google.doc_id, "--title", "New", "--expect-title", "Another")
     assert (result.state, result.exit_code) == ("refused", 1), result
-    assert run_mcp_tool("gdocs_rename", doc_id_or_url=google.doc_id, title="New", expect_title="Another")["output_state"] == "refused"
     assert run_command("rename", google.doc_id, "--title", "New", "--dry-run").state == "would_rename"
     for change in ({"trashed": True}, {"capabilities": {"canRename": False}}):
         doc.drive = change
@@ -663,16 +662,6 @@ def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google
     assert again["changed"] is False and "copy" not in again and len(_log().read_text().splitlines()) == 1
 
 
-def test_the_mcp_tool_trashes_a_doc_that_the_user_approved(google, run_mcp_tool, own_doc) -> None:
-    own_doc.drive = {"parents": ["deep"]}
-    trash = {"doc_id_or_url": google.doc_id, "approved_by_user": "Yes, trash it"}
-    assert run_mcp_tool("gdocs_trash", **trash, expect_title="Another")["output_state"] == "refused" and not own_doc.drive.get("trashed")
-    out = run_mcp_tool("gdocs_trash", **trash, expect_title="Test doc")
-    line = json.loads(_log().read_text())
-    assert out["output_state"] == "trashed" and own_doc.drive["trashed"] is True
-    assert line["approved_by_user"] == "Yes, trash it" and line["copy"] == out["copy"] and Path(out["copy"]).read_text(), line
-
-
 def test_a_doc_that_is_restored_and_trashed_again_gets_a_second_copy(google, run_command, own_doc) -> None:
     own_doc.tokens[-1:-1] = google.text("Old words.")
     first = Path(run_command("trash", google.doc_id, *APPROVED).out["copy"])
@@ -721,18 +710,12 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]
 
 
-@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
-def test_without_pageless_a_doc_keeps_its_pages(google, run_command, run_mcp_tool, through_mcp) -> None:
-    def run(name: str, *options: str, **arguments) -> dict:
-        if through_mcp:
-            return run_mcp_tool("gdocs_" + name.replace("-", "_"), pageless=False, **arguments)
-        return run_command(name, *options, "--no-pageless").out
-
-    new = google.docs[run("create", "--title", "Fresh", title="Fresh")["document_id"]]
+def test_without_pageless_a_doc_keeps_its_pages(google, run_command) -> None:
+    new = google.docs[run_command("create", "--title", "Fresh", "--no-pageless").out["document_id"]]
     assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
     doc = google.add(google.text(HEADER), google.table(*WIDE_TABLE), google.text("End.\n"))
     doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
-    assert run("format-tables", google.doc_id, doc_id_or_url=google.doc_id)["changed"] is True
+    assert run_command("format-tables", google.doc_id, "--no-pageless").out["changed"] is True
     assert 0 < sum(_widths(doc)) <= 468 and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
 
 
@@ -749,14 +732,11 @@ def _widths(doc) -> list[float]:
     return [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
 
 
-@pytest.mark.parametrize(
-    ("options", "limits"), [([], (0, 612 - 100 - 150)), (["--max-width", "600"], (468, 600))], ids=["the_pages_margins", "max_width_beyond_the_page"]
-)
-def test_without_pageless_a_table_fits_between_the_margins_or_in_max_width(google, run_command, options, limits) -> None:
+def test_without_pageless_a_table_fits_between_the_margins(google, run_command) -> None:
     doc = google.add(google.text(HEADER), google.table(*WIDE_TABLE), google.text("End.\n"))
     doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}} | MARGINS
-    assert run_command("format-tables", google.doc_id, "--no-pageless", *options).out["changed"] is True
-    assert limits[0] < sum(_widths(doc)) <= limits[1] and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES", _widths(doc)
+    assert run_command("format-tables", google.doc_id, "--no-pageless").out["changed"] is True
+    assert 0 < sum(_widths(doc)) <= 612 - 100 - 150 and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES", _widths(doc)
 
 
 def test_without_pageless_a_tab_that_is_pageless_already_is_fitted_as_by_default(google, run_command) -> None:
@@ -787,7 +767,7 @@ def test_create_whose_layout_fails_gives_the_new_docs_id(google, run_command) ->
     assert (result.state, result.exit_code) == ("error", 2) and new in result.reasons, result
 
 
-def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_command, run_mcp_tool) -> None:
+def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_command) -> None:
     long = "Several words that need a lot of room in a column of this table. " * 4
     doc = google.add(google.text(HEADER), google.table(["Name", "Meaning"], ["one", long]), google.text("End.\n"))
     doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
@@ -795,9 +775,7 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     before = doc.snapshot()
     assert run_command("format-tables", google.doc_id, "--dry-run").out["changed"] is True and doc.snapshot() == before
     stale = run_command("format-tables", google.doc_id, "--expected-revision-id", "rev-0")
-    assert (stale.state, stale.exit_code) == ("conflict", 1), stale
-    stale = run_mcp_tool("gdocs_format_tables", doc_id_or_url=google.doc_id, expected_revision_id="rev-0")
-    assert stale["output_state"] == "conflict" and doc.snapshot() == before, stale
+    assert (stale.state, stale.exit_code) == ("conflict", 1) and doc.snapshot() == before, stale
     assert run_command("format-tables", google.doc_id).out["changed"] is True
     widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
     assert sum(widths) <= 468 and doc.view() == words
@@ -807,24 +785,23 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     assert again["changed"] is False and doc.snapshot() == before and google.writes_received == writes, again
 
 
-@pytest.mark.parametrize(("options", "limit"), [([], 648), (["--max-width", "300"], 300)], ids=["default", "max_width"])
-def test_format_tables_keeps_a_table_of_long_words_within_the_limit(google, run_command, options, limit) -> None:
+def test_format_tables_keeps_a_table_of_long_words_within_the_limit(google, run_command) -> None:
     words = ["Characteristics", "Responsibilities", "Internationally", "Administration", "Recommendations", "Representatives"]
     doc = google.add(google.text(HEADER), google.table(words, words), google.text("End.\n"))
-    assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
+    assert run_command("format-tables", google.doc_id).out["changed"] is True
     widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
-    assert len(widths) == 6 and sum(widths) <= limit, widths
+    assert len(widths) == 6 and sum(widths) <= 648, widths
 
 
 @pytest.mark.parametrize(
-    ("words", "options", "limits"),
-    [(["n" * 20] * 3, [], (0, 468)), (["n" * 16] * 5, [], (468, 648)), (["n" * 14] * 2, ["--max-width", "300"], (0, 300))],
-    ids=["within_468", "wider_than_468", "max_width"],
+    ("words", "limits"),
+    [(["n" * 20] * 3, (0, 468)), (["n" * 16] * 5, (468, 648))],
+    ids=["within_468", "wider_than_468"],
 )
-def test_format_tables_splits_no_word_when_the_words_fit_side_by_side(google, run_command, words, options, limits) -> None:
+def test_format_tables_splits_no_word_when_the_words_fit_side_by_side(google, run_command, words, limits) -> None:
     text = "Some short words that go on and on for a while here. " * 8
     doc = google.add(google.text(HEADER), google.table([*("Key" for _ in words), "Notes"], [*words, text]), google.text("End.\n"))
-    assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
+    assert run_command("format-tables", google.doc_id).out["changed"] is True
     *widths, last = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
     assert limits[0] < sum(widths) + last <= limits[1], (widths, last)
     # An n in Arial 11 is 0.556 times 11 points wide, and Google leaves 5 points free on each side of a cell. Notes has no longer word than itself.
@@ -948,7 +925,10 @@ def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_
     doc.tokens[-1:-1] = google.text(" A link", link="https://example.com/")
     google.add_tab(doc, google.text("Other tab.\n"))
     waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
-    narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
+    narrowed = [
+        run_command("read", google.doc_id, "--tail-chars", "3", "--pending_suggestions", "mark").out,
+        run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark"),
+    ]
     for out in narrowed:
         assert out["counts"] == {"open_comments": 4, "open_suggestion_threads": 3, "inline_suggestion_ranges": 2}, out
         assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
@@ -1037,7 +1017,8 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
 
 def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command, run_mcp_tool) -> None:
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
-    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+    marked = run_command("read", google.doc_id, "--pending_suggestions", "mark").out
+    for out in (marked, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, pending_suggestions="mark")):
         assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in out["text"], out
 
 

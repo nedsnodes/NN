@@ -6,19 +6,18 @@ doc_name_links finds the names, as it does in new text; this module says which o
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from nn_gdocs.build_text_requests__common import _api_range
+from nn_gdocs.build_text_requests__common import _api_range, build_link_request
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_folder_id
-from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _has_deletion_marker, _has_insertion_marker, select_tab, utf16_len
+from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _iter_paragraph_elements, select_tab, utf16_len
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, delete_kept_titles
 from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, fence_after
 from nn_gdocs.doc_paragraph_place__common import TextAround, _code_block_ranges, _paragraph_text
-from nn_gdocs.doc_text_index import text_snippet
+from nn_gdocs.doc_text_index import _is_contiguous_span, build_char_index_map, text_snippet
 from nn_gdocs.doc_text_styles__common import _is_monospace_font
 from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
 from nn_gdocs.nn_agents_config import nn_folder, website_docs
@@ -28,31 +27,6 @@ if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
 
-@dataclass(frozen=True)
-class _NameToLink:
-    start: int  # doc indexes
-    end: int
-    url: str
-    title: str
-    context: str
-
-
-def _is_pending(obj: dict[str, Any]) -> bool:
-    return _has_insertion_marker(obj) or _has_deletion_marker(obj)
-
-
-def _settled_paragraphs(content: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-    """Every paragraph, tables' cells included, except in a table, row or cell that is only suggested or is pending deletion."""
-    for el in content:
-        if "paragraph" in el:
-            yield el
-        elif "table" in el and not _is_pending(el["table"]):
-            for row in el["table"].get("tableRows", []):
-                for cell in [] if _is_pending(row) else row.get("tableCells", []):
-                    if not _is_pending(cell):
-                        yield from _settled_paragraphs(cell.get("content", []))
-
-
 def _must_stay(run: dict[str, Any]) -> bool:
     """Whether a text run is linked already, is code by its font, or has a pending suggestion on it."""
     style = run.get("textStyle") or {}
@@ -60,56 +34,42 @@ def _must_stay(run: dict[str, Any]) -> bool:
     return bool(style.get("link")) or _is_monospace_font(font) or any(value for key, value in run.items() if key.startswith("suggested"))
 
 
-def _names_in_paragraph(element: dict[str, Any], names: DocNameLinker, *, fence: str | None, code_blocks: list[tuple[int, int]]) -> list[_NameToLink]:
-    text = ""
-    indices: list[int] = []  # the doc index of each UTF-16 unit of the text, which leaves out the edges of code blocks
-    kept: list[InlineLinkSpan] = []
-    for pe in element["paragraph"].get("elements") or []:
-        run = pe.get("textRun") or {}
-        index = pe.get("startIndex", 0)
-        first_unit = len(indices)
-        for ch in run.get("content") or "":
-            width = utf16_len(ch)
-            if ch != CODE_BLOCK_EDGE:
-                if any(first < index < last for first, last in code_blocks):
-                    kept.append(InlineLinkSpan(len(indices), len(indices) + width, ""))
-                text += ch
-                indices.extend(range(index, index + width))
-            index += width
-        if len(indices) == first_unit:
-            continue
-        if _must_stay(run):
-            kept.append(InlineLinkSpan(first_unit, len(indices), ""))
-    units = text.encode("utf-16-le")
-
-    def words(start: int, end: int) -> str:
-        return units[2 * start : 2 * end].decode("utf-16-le")
-
-    to_link = []
+def _links_in_paragraph(
+    element: dict[str, Any], names: DocNameLinker, *, fence: str | None, code_blocks: list[tuple[int, int]], tab_id: str | None
+) -> list[tuple[dict[str, Any], dict[str, str]]]:
+    text, starts, ends, containers, *_ = build_char_index_map([element], skip_suggested_deletions=False)
+    chars: list[int] = []  # for each UTF-16 unit of the text, the number of the character that it is part of
+    for n, ch in enumerate(text):
+        chars.extend([n] * utf16_len(ch))
+    stays = list(code_blocks)  # the doc indexes of what is to be left alone
+    for part in element["paragraph"].get("elements") or []:
+        if _must_stay(part.get("textRun") or {}):
+            stays.append((part["startIndex"], part["endIndex"]))
+    kept = [InlineLinkSpan(unit, unit + 1, "") for unit, n in enumerate(chars) if any(first <= starts[n] < last for first, last in stays)]
+    found = []
     # A soft line break also ends a line of code, and is as long as a real one.
     for link in names.at(TextAround(fence=fence))(text.replace("\x0b", "\n"), kept, ()).links:
-        start, end = indices[link.utf16_start], indices[link.utf16_end - 1] + 1
-        if end - start != link.utf16_end - link.utf16_start:  # a picture or a code block's edge is in the middle
-            continue
-        title = words(link.utf16_start, link.utf16_end)
-        to_link.append(_NameToLink(start, end, link.url, title, text_snippet(text, len(words(0, link.utf16_start)), len(title))))
-    return to_link
+        first, last = chars[link.utf16_start], chars[link.utf16_end - 1]
+        length = last + 1 - first
+        if _is_contiguous_span(first, length, starts, ends, containers):  # else a picture or a code block's edge is in the middle
+            request = build_link_request(_api_range(starts[first], ends[last], tab_id), {"url": link.url})
+            found.append((request, {"title": text[first : last + 1], "url": link.url, "context": text_snippet(text, first, length)}))
+    return found
 
 
-def _find_names(body: list[dict[str, Any]], names: DocNameLinker) -> list[_NameToLink]:
-    """The names to link in a tab's text."""
-    to_link: list[_NameToLink] = []
+def _find_links(body: list[dict[str, Any]], names: DocNameLinker, tab_id: str | None) -> list[tuple[dict[str, Any], dict[str, str]]]:
+    """The links to make in a tab's text: the request for each, and what the result says of it."""
+    found: list[tuple[dict[str, Any], dict[str, str]]] = []
     code_blocks = _code_block_ranges(body)
     fence: str | None = None
     for block in body:
-        for element in _settled_paragraphs([block]):
-            if (element["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES:
-                continue
-            to_link += _names_in_paragraph(element, names, fence=fence, code_blocks=code_blocks)
+        for element in _iter_paragraph_elements([block]):
+            if (element["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") not in _HEADING_STYLES:
+                found += _links_in_paragraph(element, names, fence=fence, code_blocks=code_blocks, tab_id=tab_id)
         # As for new text: marks in a table, or in one of Google's own code blocks, open and close no fence.
         if "paragraph" in block and not any(first <= block.get("startIndex", 0) < last for first, last in code_blocks):
             fence = fence_after(_paragraph_text(block).replace(CODE_BLOCK_EDGE, ""), fence)
-    return to_link
+    return found
 
 
 def _why_left_alone(doc_id: str, names: DocNameLinker, *, is_suggest: bool) -> str | None:
@@ -150,27 +110,19 @@ def link_doc_names(
         return {**result.to_dict(), "output_state": "refused", "reasons": [reason], "link_state": "left_alone", "links": [], "warnings": []}
 
     doc_tab, resolved_tab_id = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
-    links = _find_names(doc_tab.get("body", {}).get("content", []), names)
+    found = _find_links(doc_tab.get("body", {}).get("content", []), names, resolved_tab_id)
     if names.load_error:
         raise ValueError(f"No name was linked in {doc_id}, because {names.load_error}. Try again.")
-    result.changed = bool(links)
-    if links and not dry_run:
-        requests: list[dict[str, Any]] = [
-            {
-                "updateTextStyle": {
-                    "range": _api_range(link.start, link.end, resolved_tab_id),
-                    "textStyle": {"link": {"url": link.url}},
-                    "fields": "link",
-                }
-            }
-            for link in links
-        ]
-        written = client.batch_update(doc_id, {"requests": requests, "writeControl": {"requiredRevisionId": raw["revisionId"], "writeMode": "EDIT"}})
+    result.changed = bool(found)
+    if found and not dry_run:
+        written = client.batch_update(
+            doc_id, {"requests": [request for request, _ in found], "writeControl": {"requiredRevisionId": raw["revisionId"], "writeMode": "EDIT"}}
+        )
         result = replace(written, cold_read=cold_read_line(raw))
     return {
         **result.to_dict(),
-        "links": [{"title": link.title, "url": link.url, "context": link.context} for link in links],
-        **({"link_state": "linked" if links else "nothing_to_link"} if unattended else {}),
+        "links": [link for _, link in found],
+        **({"link_state": "linked" if found else "nothing_to_link"} if unattended else {}),
         "warnings": names.warnings,
     }
 

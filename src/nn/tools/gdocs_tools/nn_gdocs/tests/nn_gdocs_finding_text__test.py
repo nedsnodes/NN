@@ -30,8 +30,9 @@ class FindingCommand:
         return [self.name, doc_id, *(part for option in self.options.items() for part in option)]
 
     @property
-    def tool(self) -> str:
-        return "gdocs_" + self.name.replace("-", "_")
+    def tool(self) -> str | None:
+        """Its MCP tool, if it has one."""
+        return {"edit-replace": "gdocs_edit_replace", "suggest-insert": "gdocs_suggest_insert"}.get(self.name)
 
 
 def _replace(name: str, **more: Any) -> FindingCommand:
@@ -61,9 +62,10 @@ def test_text_that_occurs_more_than_once_is_refused_with_the_number_of_matches(g
     result = run_command(*command.argv(google.doc_id))
     assert (result.state, result.exit_code) == ("refused", 1), result
     assert re.search(r"\b7\b", result.reasons), result.reasons
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
-    assert tool_result.get("output_state") == "refused", tool_result
-    assert re.search(r"\b7\b", "\n".join(tool_result["reasons"])), tool_result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+        assert tool_result.get("output_state") == "refused", tool_result
+        assert re.search(r"\b7\b", "\n".join(tool_result["reasons"])), tool_result
     assert doc.snapshot() == before
 
 
@@ -77,17 +79,22 @@ def _marked_matches(shown: str) -> list[tuple[str, str]]:
 def test_the_refusal_marks_the_first_three_matches_and_names_both_ways_forward(google, run_command, run_mcp_tool, command, matches, shown) -> None:
     google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))
     expected = [(f"before{n}", f"after{n}") for n in range(1, shown + 1)]
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
-    for reason in (run_command(*command.argv(google.doc_id)).reasons, "\n".join(tool_result["reasons"])):
+    reasons = [run_command(*command.argv(google.doc_id)).reasons]
+    if command.tool:
+        reasons.append("\n".join(run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)["reasons"]))
+    for reason in reasons:
         assert _marked_matches(reason) == expected, reason
         assert re.search(r"\bmore\b.*\btext\b", reason) and re.search(r"\boccurrence\b", reason), reason
 
 
 @pytest.mark.parametrize("command", [c for c in COMMANDS if c.has_dry_run], ids=lambda c: c.name)
-def test_a_dry_run_of_an_mcp_tool_writes_nothing(google, run_mcp_tool, command) -> None:
+def test_a_dry_run_writes_nothing(google, run_command, run_mcp_tool, command) -> None:
     doc = google.add(google.text(HEADER), google.text("One beta.\n"))
     before = doc.snapshot()
-    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
+    if command.tool:
+        out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
+    else:
+        out = run_command(*command.argv(google.doc_id), "--dry-run").out
     assert (out["output_state"], out["changed"], out["dry_run"], out["revision_id"]) == ("ok", True, True, doc.revision_id), out
     assert doc.snapshot() == before and google.writes_received == 0
 
@@ -98,13 +105,17 @@ def test_a_dry_run_refuses_repeated_text_too(google, run_command, run_mcp_tool, 
     before = doc.snapshot()
     result = run_command(*command.argv(google.doc_id), "--dry-run")
     assert (result.state, result.exit_code) == ("refused", 1), result
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
-    assert tool_result.get("output_state") == "refused", tool_result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
+        assert tool_result.get("output_state") == "refused", tool_result
     assert doc.snapshot() == before
 
 
-@each_command
-@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
+@pytest.mark.parametrize(
+    ("command", "through_mcp"),
+    [*((command, False) for command in COMMANDS), *((command, True) for command in COMMANDS if command.tool)],
+    ids=[*(command.name for command in COMMANDS), *(command.tool for command in COMMANDS if command.tool)],
+)
 @pytest.mark.parametrize("occurrence", [1, 2, 3])
 def test_occurrence_picks_the_match_counted_from_one(google, run_command, run_mcp_tool, command, occurrence, through_mcp) -> None:
     doc = google.add(google.text(HEADER), google.text("One 😀 beta, two beta.\nThree beta.\n"))
@@ -124,9 +135,10 @@ def test_an_occurrence_past_the_last_match_is_not_found(google, run_command, run
     before = doc.snapshot()
     result = run_command(*command.argv(google.doc_id), "--occurrence", "3")
     assert (result.state, result.exit_code) == ("not_found", 1), result
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=3, **command.tool_arguments)
-    assert tool_result.get("output_state") == "not_found", tool_result
-    assert "only 2 times" in result.reasons and "only 2 times" in "\n".join(tool_result["reasons"]), (result, tool_result)
+    assert "only 2 times" in result.reasons, result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=3, **command.tool_arguments)
+        assert tool_result.get("output_state") == "not_found" and "only 2 times" in "\n".join(tool_result["reasons"]), tool_result
     assert doc.snapshot() == before
 
 
@@ -137,8 +149,9 @@ def test_an_occurrence_below_one_is_an_error(google, run_command, run_mcp_tool, 
     before = doc.snapshot()
     result = run_command(*command.argv(google.doc_id), f"--occurrence={occurrence}")
     assert (result.state, result.exit_code) == ("error", 2), result
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=occurrence, **command.tool_arguments)
-    assert "raised" in tool_result, tool_result
+    if command.tool:
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=occurrence, **command.tool_arguments)
+        assert "raised" in tool_result, tool_result
     assert doc.snapshot() == before
 
 
@@ -148,9 +161,10 @@ def test_empty_text_to_find_is_an_error(google, run_command, run_mcp_tool, comma
     before = doc.snapshot()
     result = run_command(*["" if part == "beta" else part for part in command.argv(google.doc_id)])
     assert (result.state, result.exit_code) == ("error", 2), result
-    tool_arguments = {name: "" if value == "beta" else value for name, value in command.tool_arguments.items()}
-    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **tool_arguments)
-    assert "raised" in tool_result, tool_result
+    if command.tool:
+        tool_arguments = {name: "" if value == "beta" else value for name, value in command.tool_arguments.items()}
+        tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **tool_arguments)
+        assert "raised" in tool_result, tool_result
     assert doc.snapshot() == before
 
 
@@ -273,8 +287,9 @@ def test_the_mark_of_a_real_chip_is_no_text_to_find(google, run_command, run_mcp
     before, looking = doc.snapshot(), _finding(command, words)
     result = run_command(*looking.argv(google.doc_id))
     assert (result.state, result.exit_code) == ("error", 2) and _speaks_of_a_chip(result.reasons), result
-    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
-    assert _speaks_of_a_chip(out.get("raised", "")), out
+    if command.tool:
+        out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
+        assert _speaks_of_a_chip(out.get("raised", "")), out
     assert doc.snapshot() == before and google.writes_received == 0
 
 
@@ -307,8 +322,10 @@ def test_a_match_with_a_real_chip_in_its_middle_is_an_error_that_shows_the_chip(
     before, looking = doc.snapshot(), _finding(command, "Due , then")
     result = run_command(*looking.argv(google.doc_id))
     assert (result.state, result.exit_code) == ("error", 2) and CHIP in result.reasons, result
-    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
-    assert CHIP in out.get("raised", "") and doc.snapshot() == before and google.writes_received == 0, out
+    if command.tool:
+        out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
+        assert CHIP in out.get("raised", ""), out
+    assert doc.snapshot() == before and google.writes_received == 0
 
 
 @pytest.mark.parametrize("change", [{"op": "replace", "text": "NEW"}, {"op": "comment", "text": "Why?"}], ids=lambda change: change["op"])

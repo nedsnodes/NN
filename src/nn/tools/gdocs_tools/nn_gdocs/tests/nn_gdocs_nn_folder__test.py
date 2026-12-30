@@ -40,7 +40,7 @@ def folder_in_file(google, docs) -> None:
 @pytest.fixture(params=["command", "mcp"])
 def call(request, run_command, run_mcp_tool):
     """Run a command, or the MCP tool for it. ``doc`` and ``folder`` are given to each in its own way."""
-    tools = {"read": "gdocs_read", "list-folder": "gdocs_list_folder", "edit-append": "gdocs_edit_append", "create": "gdocs_create", "trash": "gdocs_trash"}
+    tools = {"read": "gdocs_read", "list-folder": "gdocs_list_folder", "edit-append": "gdocs_edit_append"}
 
     def run(name: str, doc: str | None = None, **options) -> dict:
         if request.param == "mcp":
@@ -84,8 +84,8 @@ def test_list_folder_gives_the_id_of_each_folder_below(google, folder_in_file, r
     assert run_command("list-folder").out["folders"] == [{"id": "below", "folder": "plans"}, {"id": "deeper", "folder": "plans/old plans"}]
 
 
-def test_create_puts_the_doc_in_it(google, folder_in_file, call) -> None:
-    out = call("create", title="Fresh")
+def test_create_puts_the_doc_in_it(google, folder_in_file, run_command) -> None:
+    out = run_command("create", "--title", "Fresh").out
     assert out.get("output_state") == "ok" and out["folder_id"] == google.nn_folder_id, out
     assert google.docs[out["document_id"]].drive["parents"] == [google.nn_folder_id]
 
@@ -143,11 +143,11 @@ def test_trash_keeps_its_other_checks(google, folder_in_file, docs, run_command,
 # The variable wins over the file.
 
 
-def test_the_variable_wins_over_the_file(google, folder_in_file, docs, call, monkeypatch) -> None:
+def test_the_variable_wins_over_the_file(google, folder_in_file, docs, call, run_command, monkeypatch) -> None:
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", OTHER_FOLDER_ID)
     names = names_in(call("list-folder"))
     assert "other__page" in names and "named__page" not in names
-    assert call("create", title="Fresh")["folder_id"] == OTHER_FOLDER_ID
+    assert run_command("create", "--title", "Fresh").out["folder_id"] == OTHER_FOLDER_ID
     assert call("edit-append", google.doc_id, text="See named__page and other__page.").get("output_state") == "ok"
     assert f"See named__page and [other__page](https://docs.google.com/document/d/{OTHER_ID}/edit)." in docs.view()
 
@@ -206,8 +206,8 @@ def test_without_a_folder_trash_is_refused(google, no_folder, docs, run_command)
     assert run_command("trash", google.doc_id).state == "refused" and docs.snapshot() == before
 
 
-def test_without_a_folder_create_uses_the_accounts_own_drive(google, no_folder, call) -> None:
-    out = call("create", title="Fresh")
+def test_without_a_folder_create_uses_the_accounts_own_drive(google, no_folder, run_command) -> None:
+    out = run_command("create", "--title", "Fresh").out
     assert out.get("output_state") == "ok" and "folder_id" in out and out["folder_id"] is None, out
     assert google.docs[out["document_id"]].drive["parents"] == ["root"]
 
@@ -216,12 +216,12 @@ def test_without_a_folder_create_uses_the_accounts_own_drive(google, no_folder, 
 
 
 @pytest.mark.parametrize("form", ["{}", "https://drive.google.com/drive/folders/{}?usp=sharing"], ids=["id", "link"])
-def test_create_gives_the_id_of_the_folder_it_was_given(google, folder_in_file, call, form) -> None:
-    out = call("create", title="Fresh", folder=form.format(OTHER_FOLDER_ID))
+def test_create_gives_the_id_of_the_folder_it_was_given(google, folder_in_file, run_command, form) -> None:
+    out = run_command("create", "--title", "Fresh", "--folder", form.format(OTHER_FOLDER_ID)).out
     assert out.get("output_state") == "ok" and out["folder_id"] == OTHER_FOLDER_ID, out
     assert google.docs[out["document_id"]].drive["parents"] == [OTHER_FOLDER_ID]
 
 
-def test_create_gives_the_folder_of_the_doc_beside_it(google, folder_in_file, call) -> None:
-    out = call("create", title="Fresh", beside=OTHER_ID)
+def test_create_gives_the_folder_of_the_doc_beside_it(google, folder_in_file, run_command) -> None:
+    out = run_command("create", "--title", "Fresh", "--beside", OTHER_ID).out
     assert out.get("output_state") == "ok" and out["folder_id"] == OTHER_FOLDER_ID, out

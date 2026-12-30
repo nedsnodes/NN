@@ -9,6 +9,7 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main
 from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
 CONFIG = {
@@ -44,6 +45,7 @@ class FakeWorld:
             if verb == "list-folder":
                 return ok(json.dumps({"files": [{"id": i, "name": title} for i, (title, _) in self.files.items()]}))
             if verb == "read":
+                assert without_mark_option(command)
                 return ok(json.dumps({"text": self.files[command[4]][1]}))
             if verb == "create":
                 title = command[command.index("--title") + 1]

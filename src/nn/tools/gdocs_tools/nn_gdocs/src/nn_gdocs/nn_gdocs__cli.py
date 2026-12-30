@@ -21,7 +21,14 @@ from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_d
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
-from nn_gdocs.google_docs_client import GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher, found_by_title
+from nn_gdocs.google_docs_client import (
+    GoogleDocsClient,
+    add_threads_awaiting_agent,
+    agent_account_matcher,
+    found_by_title,
+    note_found_by_title,
+    read_doc_by_ID_or_title,
+)
 from nn_gdocs.link_doc_names import link_doc_names
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
@@ -46,6 +53,7 @@ from nn_gdocs.print_cli_result__common import (
     _one_line,
     _print_json,
     _replace_titles_by_ids,
+    _say_found_by_title,
     _with_how_to_change,
     _with_output_state,
 )
@@ -61,6 +69,13 @@ def _say_that_lines_are_plain_text(args: argparse.Namespace) -> None:
         print(f"{_TOOL_NAME}: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
 
 
+def _print_notes_on_text(read: dict[str, Any]) -> None:
+    """Say on stderr what a reader of only the text must know: what became of the pending suggestions, and the warnings."""
+    for note in (read.get("pending_suggestions_note"), *read.get("warnings", ())):
+        if note:
+            print(f"{_TOOL_NAME}: {note}", file=sys.stderr)
+
+
 def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
     """Print only the text of a read, and on stderr what an agent must not miss from the rest."""
     trimmed = trim_doc_read(read, section=args.section, outline_only=args.outline_only, tail_chars=args.tail_chars)
@@ -68,7 +83,8 @@ def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
         print(trimmed["text"], flush=True)
     elif trimmed["outline"]:
         print("\n".join(trimmed["outline"]), flush=True)
-    for warning in (*trimmed.get("warnings", ()), *filter(None, [trimmed.get("threads_awaiting_agent_warning")])):
+    _print_notes_on_text(trimmed)
+    if warning := trimmed.get("threads_awaiting_agent_warning"):
         print(f"{_TOOL_NAME}: {warning}", file=sys.stderr)
     tag = read["how_to_change"].split()[0]
     waiting = len(trimmed["threads_awaiting_agent"])
@@ -134,10 +150,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif (args.command == "read" and args.format == "text") and any((args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
         parser.error("--format text gives only the doc's text, so it doesn't go with an --include option.")
 
-    if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
-        parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
+    if args.command == "read" and args.pending_suggestions in ("apply", "exclude") and args.include_suggestions:
+        parser.error(
+            f"--include-suggestions lists the marked suggestions, and --pending_suggestions {args.pending_suggestions} leaves no marks. Use one of them."
+        )
 
-    if args.command != "doc_change_list_apply":  # it finds the docs of its changes itself
+    if args.command not in ("doc_change_list_apply", "read"):  # they find their docs themselves
         _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
@@ -150,30 +168,35 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            report = check_table_widths(client, folder, max_width_pt=args.max_width)
+            report = check_table_widths(client, folder)
             _print_json({"folder_id": folder, **report})
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             short_links = not (args.link_addresses or args.include_links)
-            result = client.read_doc(
+            result = read_doc_by_ID_or_title(
+                client,
                 args.doc,
+                note_found=_say_found_by_title if _is_plain_text_read(args) else note_found_by_title,
                 tab_id=args.tab,
                 short_links=short_links,
                 drive_values=not args.lines_with and args.format != "text",
-                pending_suggestions=args.pending_suggestions,
+                pending_suggestions=args.pending_suggestions or ("mark" if args.include_suggestions else None),
             )
             if args.lines_with:
                 found, shown = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
                 if not found:
                     in_section = f"section {args.section!r} of " if args.section else ""
                     words = " or ".join(map(repr, args.lines_with))
-                    raise TargetNotFoundError(f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}.")
+                    raise TargetNotFoundError(
+                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {result.get('pending_suggestions_note', '')}".rstrip()
+                    )
+                _say_that_lines_are_plain_text(args)
+                _print_notes_on_text(result)
                 if args.format == "json":
                     of_doc = {key: result[key] for key in ("document_id", "title", "tab_id")}
                     section = {"section": args.section} if args.section else {}
                     _print_json({"output_state": "ok", **of_doc, **section, "lines": found, "text": "\n".join(shown)})
                 else:
-                    _say_that_lines_are_plain_text(args)
                     print("\n".join(shown))
                 print_writing_guide(args, result)
                 return 0
@@ -208,15 +231,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 sys.stderr.write(f"nn-gdocs: can't tell whether the doc needs a cold read: {'; '.join(checked['reasons'])}\n")
             return {"current": 0, "exempt": 0, "unknown": 2}.get(checked["output_state"], 1)
         elif args.command == "probe-doc":
-            _print_json(
-                _with_output_state(
-                    client.probe_doc(
-                        args.doc,
-                        since_modified_time=args.since_modified_time,
-                        include_comments=args.include_comments,
-                    )
-                )
-            )
+            _print_json(_with_output_state(client.probe_doc(args.doc, include_comments=args.include_comments)))
         elif args.command == "export":
             _print_json(
                 _with_output_state(
@@ -344,8 +359,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     client.format_tables(
                         args.doc,
                         tab_id=args.tab,
-                        max_width_pt=args.max_width,
-                        min_col_pt=args.min_col,
                         expected_revision_id=args.expected_revision_id,
                         pageless=not args.no_pageless,
                         write_mode=_edit_write_mode(args.mode),

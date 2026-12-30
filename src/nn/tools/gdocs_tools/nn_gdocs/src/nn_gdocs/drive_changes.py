@@ -9,7 +9,14 @@ if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
 _CHANGES_API = "https://www.googleapis.com/drive/v3/changes"
-_FIELDS = "nextPageToken,newStartPageToken,changes(fileId,removed,file(name,mimeType,modifiedTime,trashed))"
+LAST_MODIFYING_USER_FIELD = "lastModifyingUser(displayName,emailAddress,permissionId)"  # what last_modifying_user needs of a file
+_FIELDS = f"nextPageToken,newStartPageToken,changes(fileId,removed,file(name,mimeType,modifiedTime,trashed,{LAST_MODIFYING_USER_FIELD}))"
+
+
+def last_modifying_user(file: dict[str, Any]) -> dict[str, str | None]:
+    """Who changed a Drive file last; each value is None if Drive doesn't name it."""
+    user = file.get("lastModifyingUser") or {}
+    return {"display_name": user.get("displayName"), "email": user.get("emailAddress"), "permission_id": user.get("permissionId")}
 
 
 def _changed_file(change: dict[str, Any]) -> dict[str, Any]:
@@ -22,6 +29,7 @@ def _changed_file(change: dict[str, Any]) -> dict[str, Any]:
         "mime_type": file["mimeType"],
         "modified_time": file["modifiedTime"],
         "trashed": bool(file.get("trashed")),
+        "last_modifying_user": last_modifying_user(file),
     }
 
 

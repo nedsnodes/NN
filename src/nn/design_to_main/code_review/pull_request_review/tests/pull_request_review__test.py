@@ -19,9 +19,12 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
     run_reviewer,
 )
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
+    CODEX_VERSION,
+    DOCS_DIFF,
     GITHUB_TOKEN_NAMES,
     HEAD,
     NUMBER,
+    PROMPT_DIFF,
     REPO,
     RULES,
     SMALL_DIFF,
@@ -30,17 +33,19 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     FakeReviewers,
     Raw,
     answer,
+    as_the_second_run_gets,
     assert_stands_in_a_block,
     codex_login_copy,
     find_reviewer,
     finding,
     make_codex_environ,
+    read_fake_codex_version,
     write_nn_files,
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
 FIND_MODELS = {"gpt": "gpt-6.2-sol", "gemini": "gemini-4-neon-high"}  # of the first pass
-OUTCOME_FIELDS = ["family", "model", "find_model", "find_usage", "output_state", "summary", "findings", "candidates", "wall_s", "usage", "problems"]
+OUTCOME_FIELDS = ["family", "model", "find_model", "find_usage", "output_state", "summary", "findings", "candidates", "wall_s", "usage", "focus", "problems"]
 
 
 class Setting:
@@ -52,6 +57,7 @@ class Setting:
 
     def run(self, family: str, runner=None, github=None, **more) -> PullRequestReviewResult:
         fakes = {"gh": github or FakeGitHub(), "runner": runner or FakeReviewers(), "environ": self.environ, "log_path": self.log}
+        fakes["read_codex_version"] = read_fake_codex_version
         reviewers = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
         return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes, **more)
 
@@ -155,6 +161,30 @@ def test_a_reviewer_runs_once_when_it_finds_nothing(setting, family):
     assert outcome.find_usage == outcome.usage
 
 
+# What it is told to look for
+
+
+def test_the_files_of_the_diff_decide_what_the_reviewer_is_told_to_look_for(setting, family):
+    """In a PR of ordinary docs, agy looks for private data alone, and codex for what it looks for in code."""
+    told = {}
+    for name, diff in (("code", SMALL_DIFF), ("code and docs", DOCS_DIFF + SMALL_DIFF), ("agent text", DOCS_DIFF + PROMPT_DIFF), ("docs", DOCS_DIFF)):
+        reviewers = FakeReviewers(**{family: answer("approve", finding())})
+        (outcome,) = setting.run(family, reviewers, FakeGitHub(diff=diff)).reviewers
+        assert setting.logged()[-1]["focus"] == outcome.focus and len(reviewers.calls) == 2
+        requests = [call.request.replace(diff.decode().strip(), "DIFF").replace(str(call.cwd.parent), "FOLDER") for call in reviewers.calls]
+        told[name] = outcome.focus, requests
+    assert {name: focus for name, (focus, _) in told.items()} == {
+        "code": "code",
+        "code and docs": "code",
+        "agent text": "agent_text",
+        "docs": "code" if family == "gpt" else "private_data",
+    }
+    for first, (focus, requests) in told.items():
+        for second, (other_focus, other_requests) in told.items():
+            same = [request == other for request, other in zip(requests, other_requests, strict=True)]
+            assert same == [focus == other_focus] * 2, (first, second)
+
+
 # What it reads
 
 
@@ -207,17 +237,20 @@ def test_the_log_gets_one_line_with_every_field(setting, family):
     assert older == {"an": "older line"}
     assert {name: line[name] for name in OUTCOME_FIELDS} == {name: getattr(outcome, name) for name in OUTCOME_FIELDS}
     assert (line["repo"], line["number"], line["head_sha"]) == (REPO, NUMBER, HEAD) and line["at"] and line["tool"]
+    assert (line["suspected"], line["dropped"]) == (as_the_second_run_gets(finding()), [])
+    assert line["codex_version"] == (CODEX_VERSION if family == "gpt" else None)
 
 
 def test_by_default_the_log_and_codexs_login_are_in_the_users_home_folder(tmp_path):
     program = """
 from pathlib import Path
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import REVIEWERS, review_pull_request
-from nn.design_to_main.code_review.tests.code_review_test_helpers__common import FakeGitHub, FakeReviewers, codex_login_copy, write_nn_files
+from nn.design_to_main.code_review.tests.code_review_test_helpers__common import FakeGitHub, FakeReviewers, codex_login_copy, read_fake_codex_version, write_nn_files
 
 codex = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == "gpt")
 runner = FakeReviewers(during=lambda call: print(codex_login_copy(call).read_text()))
-review_pull_request("nedsnodes/NN", 7, reviewers=codex, nn_dir=write_nn_files(Path.home() / "nn"), gh=FakeGitHub(), runner=runner)
+fakes = {"gh": FakeGitHub(), "runner": runner, "read_codex_version": read_fake_codex_version}
+review_pull_request("nedsnodes/NN", 7, reviewers=codex, nn_dir=write_nn_files(Path.home() / "nn"), **fakes)
 """
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex/auth.json").write_text('{"tokens": "in the home folder"}')

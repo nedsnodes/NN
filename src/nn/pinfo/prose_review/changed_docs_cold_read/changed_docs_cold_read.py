@@ -53,8 +53,8 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.file_lock__common import hold_lock
 from nn.common.nn_gdocs_run__common import NnGdocsError
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     ACCOUNT,
     COMMAND,
@@ -265,7 +265,7 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
 def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
     """The read, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
-    owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id))
+    owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id, "--pending_suggestions", "mark"))
     with tempfile.TemporaryDirectory() as folder:
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]

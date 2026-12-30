@@ -99,7 +99,7 @@ def test_number_is_finite_and_0_or_more(path):
 
 @pytest.mark.parametrize(
     "path, value",
-    [("harness", "gemini"), ("status", "done"), ("quality.measure", 1), ("prereq_sha256", 1), ("error", 1)] + [(name, []) for name in OBJECTS],
+    [("harness", "agy"), ("status", "done"), ("quality.measure", 1), ("prereq_sha256", 1), ("error", 1)] + [(name, []) for name in OBJECTS],
 )
 def test_other_wrong_values_name_the_field(path, value):
     rejects(path, value)

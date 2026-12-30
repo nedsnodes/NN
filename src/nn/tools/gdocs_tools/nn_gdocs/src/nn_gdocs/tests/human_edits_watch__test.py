@@ -139,9 +139,7 @@ def _run_timeline(
     interval: float = 10.0,
     quiet_seconds: float = 60.0,
     settle_seconds: float = 180.0,
-    max_errors: int = 10,
     once: bool = False,
-    include_unsettled: bool = False,
     state_file: Path | None = None,
     on_read: Any | None = None,
 ) -> tuple[int, list[dict[str, Any]], str]:
@@ -213,9 +211,7 @@ def _run_timeline(
             interval=interval,
             quiet_seconds=quiet_seconds,
             settle_seconds=settle_seconds,
-            max_errors=max_errors,
             once=once,
-            include_unsettled=include_unsettled,
             state_file=state_file,
             out=out_buf,
             err=err_buf,
@@ -723,23 +719,18 @@ def test_error_counting_does_not_reset_on_failed_doc_reads_and_recovers_failed_a
     assert json.loads(out_buf.getvalue())["kind"] == "error"
     assert err_buf.getvalue().startswith("nn-gdocs: ")
 
-    # 2. Failed doc reads while version probe succeeds MUST still hit max_errors and exit 1!
+    # 2. Failed doc reads while version probe succeeds MUST still count as failed: the 10th in a row ends it with exit 1!
     init = _user_tasks_doc()
     rc_reads_fail, ev_reads_fail, err_reads_fail = _run_timeline(
-        [
-            {"at": 10.0, "version": "2", "user": _human_user(), "read_error": RuntimeError("docs 500")},
-            {"at": 20.0, "version": "2", "user": _human_user(), "read_error": RuntimeError("docs 500")},
-            {"at": 30.0, "version": "2", "user": _human_user(), "read_error": RuntimeError("docs 500")},
-        ],
+        [{"at": 10.0 * tick, "version": "2", "user": _human_user(), "read_error": RuntimeError("docs 500")} for tick in range(1, 11)],
         init_doc=init,
-        max_errors=3,
     )
     assert rc_reads_fail == 1
     assert len(ev_reads_fail) == 1
     assert ev_reads_fail[0]["kind"] == "error"
-    assert "3 ticks in a row failed" in ev_reads_fail[0]["reasons"][0]
-    assert "transient error (1/3, read)" in err_reads_fail
-    assert "transient error (2/3, read)" in err_reads_fail
+    assert "10 ticks in a row failed" in ev_reads_fail[0]["reasons"][0]
+    assert "transient error (1/10, read)" in err_reads_fail
+    assert "transient error (9/10, read)" in err_reads_fail
     assert "stopping" in err_reads_fail
 
     # 3. Failed agent refresh read is NOT swallowed; next tick retries, absorbs agent prose, then human edit emits cleanly.
@@ -753,10 +744,9 @@ def test_error_counting_does_not_reset_on_failed_doc_reads_and_recovers_failed_a
             {"at": 290.0},
         ],
         init_doc=init,
-        max_errors=3,
     )
     assert rc_f == 0
-    assert "transient error (1/3, read)" in err_f
+    assert "transient error (1/10, read)" in err_f
     assert len(ev_f) == 1
     assert ev_f[0]["kind"] == "answer"
     assert ev_f[0]["answer"] == "Yes"
@@ -795,7 +785,6 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
         ["-a", "agy", "human-edits-watch", DOC_ID, "--interval", "0"],
         ["-a", "agy", "human-edits-watch", DOC_ID, "--quiet-seconds", "-1"],
         ["-a", "agy", "human-edits-watch", DOC_ID, "--settle-seconds", "-5"],
-        ["-a", "agy", "human-edits-watch", DOC_ID, "--max-errors", "0"],
         ["-a", "agy", "human-edits-watch", DOC_ID, "--ignore-accounts-file", str(tmp_path / "missing.json")],
         ["-a", "agy", "human-edits-watch", DOC_ID, "--ignore-accounts", "nonexistent_acct_typo"],
     ]:
@@ -842,17 +831,12 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
         "_client",
         lambda: GoogleDocsClient(account="agy", http_client=httpx.Client(transport=httpx.MockTransport(handler))),
     )
-    # Default gdocs_probe_doc omits comments (does NOT fetch every comment in full).
+    # gdocs_probe_doc omits comments (does NOT fetch every comment in full).
     probed_meta_only = mcp_mod.gdocs_probe_doc(DOC_ID)
     assert probed_meta_only["output_state"] == "ok"
     assert probed_meta_only["version"] == "62"
     assert "comments" not in probed_meta_only
     assert not any("/comments" in u for u in calls)
-
-    # With since_modified_time, gdocs_probe_doc fetches only modified comments.
-    probed_with_comments = mcp_mod.gdocs_probe_doc(DOC_ID, since_modified_time="2026-12-08T22:00:00Z")
-    assert probed_with_comments["comments"] == []
-    assert any("/comments" in u for u in calls)
 
     # CLI probe-doc and --print-state
     for module in (cli, run_human_edits_watch):

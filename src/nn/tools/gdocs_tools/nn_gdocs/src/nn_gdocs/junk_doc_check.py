@@ -94,7 +94,7 @@ def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents:
         free_from = max(times) + timedelta(days=QUIET_DAYS, minutes=1, microseconds=-1)  # shown to the minute, so rounded up
         reasons.append(
             f"A person edited or commented on it in the last {QUIET_DAYS} days. If the user has already said that this very doc may go, use "
-            '--approved-by-user "THE USER\'S WORDS" in place of --junk (MCP: approved_by_user in place of junk). Otherwise wait: from '
+            '--approved-by-user "THE USER\'S WORDS" in place of --junk. Otherwise wait: from '
             f"{free_from:%Y-%m-%dT%H:%MZ} on, these edits and comments no longer stand in the way."
         )
     return reasons

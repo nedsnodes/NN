@@ -1,4 +1,4 @@
-"""Send an agent a message once it is due: the wait of its task in agent_tasks__list is over, or another agent's message has waited a day for its next prompt.
+"""Send an agent a message once it is due: the wait of its task in agent_tasks__list is over, or a message that was kept for its next prompt is due.
 
 Usage:
     uv run --project ~/NN python -m nn.agent_systems.agent_tasks.due_agent_messages_send [--dry-run]
@@ -10,8 +10,8 @@ sets the cell to none; if others are editing the table just then, the next run d
 the owner once. The owner is also asked once for the reason of a date later than tomorrow, if Next step gives none or the date was moved later
 again (task_date_reasons.py). The promises are in agent_systems__contract, section 16, and the design in agent_waits__HLD.
 
-A message that send_named_agent_message --can_wait kept waits for its receiver's next prompt. Once one has waited 24 hours, all of that
-agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
+A message that send_named_agent_message kept waits for its receiver's next prompt. Once one has waited 24 hours, or at once if it was kept because
+claude failed to send it, all of that agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
 read. An agent gets at most one message in a run, and none for an hour after one failed, whichever of the two kinds it was.
 
 ~/.local/state/due_agent_messages_send/state.json holds what one run must tell the next: see WaitsState.
@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+from nn.agent_systems.agent_tasks.agent_tasks_table__common import (
     AGENT_TASK_CLOSED_STATES,
     AGENT_TASK_UNCLAIMED_OWNER,
     AGENT_TASKS_CONFIG_KEY,
@@ -54,8 +54,8 @@ from nn.agent_systems.named_agents.waiting_messages__common import (
     read_waiting_messages,
     take_message,
 )
-from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import write_state_file
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
@@ -181,9 +181,7 @@ class CheckRun:
         }
 
     def save_state(self) -> None:
-        text = json.dumps(asdict(self.state), indent=1) + "\n"
-        if not self.paths.state_file.exists() or self.paths.state_file.read_text(encoding="utf-8") != text:
-            write_file_atomically(self.paths.state_file, text, 0o600)
+        write_state_file(self.paths.state_file, asdict(self.state))
 
     def find_recipient(self, name: str) -> str:
         return name if name in self.agents else FALLBACK_RECIPIENT
@@ -195,12 +193,19 @@ class CheckRun:
             self.output["warnings"].append(f"{about}: a message to {recipient} failed at {failed_at}, so none is sent to it for an hour after that")
         return not failed_at
 
-    def send(self, recipient: str, about: str, text: str, *, can_wait: bool = False) -> bool:
-        """Message recipient; if it isn't sure that it was sent, note the failure and return False. The caller saves the state."""
+    def send(self, recipient: str, about: str, text: str, *, can_wait: bool = False, never_keep: bool = False) -> bool:
+        """Message recipient; if it isn't sure that it was sent or kept, note the failure and return False. The caller saves the state.
+
+        never_keep: the caller keeps the text itself, so a failure of claude is only a warning.
+        """
         self.messaged.add(recipient)
-        problem = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run, can_wait=can_wait).problem
+        outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run, can_wait=can_wait, never_keep=never_keep)
+        problem = outcome.problem
         if problem:
             self.state.failed_messages[recipient] = self.now.isoformat()
+        if problem and never_keep and outcome.claude_failed:
+            self.output["warnings"].append(f"{recipient} didn't get {about}, which wait again; this program tries again after an hour: {problem}")
+        elif problem:
             self.output["reasons"].append(
                 f"{recipient} may not have been told about {about}. The send failed with this answer: {problem.rstrip('.')}. "
                 "This program tries again after an hour, so send nothing yourself, even if the answer says to send again. Do the rest of what it says."
@@ -396,7 +401,9 @@ class WaitsCheck:
 def check_task_rows(check_run: CheckRun, doc_id: object) -> None:
     if not isinstance(doc_id, str):
         raise NnAgentsConfigError(f"{check_run.paths.config} needs {AGENT_TASKS_CONFIG_KEY}, the ID of agent_tasks__list")
-    text = run_nn_gdocs(["read", doc_id, "--link_addresses"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=check_run.run)["text"]
+    text = run_nn_gdocs(
+        ["read", doc_id, "--link_addresses", "--pending_suggestions", "mark"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=check_run.run
+    )["text"]
     WaitsCheck(check_run, doc_id, read_agent_tasks_table(text)).check()
 
 
@@ -415,14 +422,14 @@ def build_waiting_messages_text(recipient: str, messages: list[WaitingMessage]) 
 
 
 def send_waiting_messages(check_run: CheckRun, agents_state_folder: Path) -> None:
-    """Send each agent on ned-box its waiting messages, if one has waited a day."""
+    """Send each agent on ned-box its waiting messages, if one has waited a day or was kept because claude failed to send it."""
     due: dict[str, list[WaitingMessage]] = {}  # by recipient
     for folder in sorted((agents_state_folder / WAITING_MESSAGES_FOLDER_NAME).glob("*")):
         if folder.name == NN_LEADER:  # no program can message it, and it gets prompts all day
             continue
         messages, problems = read_waiting_messages(agents_state_folder, folder.name)
         check_run.output["warnings"] += problems
-        if messages and check_run.now - messages[0].kept_at >= LONGEST_WAIT_FOR_A_PROMPT:
+        if any(message.is_due_at_once or check_run.now - message.kept_at >= LONGEST_WAIT_FOR_A_PROMPT for message in messages):
             due.setdefault(check_run.find_recipient(folder.name), []).extend(messages)
     if not check_run.dry_run:
         check_run.save_state()  # before a message goes out, as for the task rows
@@ -447,7 +454,7 @@ def send_to_recipient(check_run: CheckRun, agents_state_folder: Path, recipient:
                 taken.append(message)
         if not taken:  # a prompt has just delivered them all
             return
-        is_sent = check_run.send(recipient, about, build_waiting_messages_text(recipient, taken))
+        is_sent = check_run.send(recipient, about, build_waiting_messages_text(recipient, taken), never_keep=True)
     finally:
         if not is_sent:
             for message in taken:
@@ -492,9 +499,10 @@ def main(arguments: Sequence[str] | None = None, paths: DueAgentMessagesSendPath
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
         description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
-        "Also ask the owner once for the reason of a date later than tomorrow, and send an agent the messages that have waited a day for its next prompt. "
+        "Also ask the owner once for the reason of a date later than tomorrow, and send an agent the messages that have waited a day for its next prompt, or that claude failed to send. "
         "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run, "
-        "or others were editing the table when a cell was to be set, which the next run then does (see warnings); "
+        "or others were editing the table when a cell was to be set, which the next run then does, or claude failed to send messages that were kept, "
+        "which then wait again (see warnings); "
         "2 if something failed in this run: see reasons.",
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")

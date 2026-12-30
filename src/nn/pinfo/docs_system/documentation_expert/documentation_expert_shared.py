@@ -6,7 +6,6 @@ Not a tool: run documentation_expert_ask or documentation_expert_refresh instead
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -14,7 +13,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -22,6 +20,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment, measure_fork_own_usage
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.file_lock__common import hold_lock
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_visible_text
 from nn.pinfo.docs_system.docs_export.docs_export import MANIFEST_REL_PATH
@@ -44,7 +43,6 @@ EXPERT_ENVIRONMENT = {"DISABLE_AUTO_COMPACT": "1"}
 # The provider keeps the warm session in its cache for an hour after each use. Then the next call pays for the whole context again,
 # about 30 times the price of a question. Five minutes less, so that a call that starts just in time still finds it.
 CACHE_LIFETIME_S = 55 * 60
-LOCK_POLL_S = 0.5
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
@@ -262,27 +260,6 @@ def hold_refresh_lock(paths: DocumentationExpertPaths, wait_s: float = 0) -> Ite
     """Yield True while this process holds the refresh lock, False if another refresh still holds it after wait_s seconds."""
     with hold_lock(paths.lock_file, wait_s) as held:
         yield held
-
-
-@contextmanager
-def hold_lock(lock_file: Path, wait_s: float = 0) -> Iterator[bool]:
-    """Yield True while this process holds the lock, False if another process still holds it after wait_s seconds."""
-    deadline = time.monotonic() + wait_s
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
-    with lock_file.open("w") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    yield False
-                    return
-                time.sleep(LOCK_POLL_S)
-        try:
-            yield True
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runner) -> str:

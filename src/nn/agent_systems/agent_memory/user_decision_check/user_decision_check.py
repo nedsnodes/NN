@@ -37,13 +37,13 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import read_external_tool_input
+from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import parse_doc_header
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 TOOL_NAME = "user_decision_check"
@@ -182,7 +182,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
         entry = {"file": f"{title.replace('/', '_')}.md", "modified_time": file["modifiedTime"]}
         if old_index.get(doc_id) != entry:
             try:
-                write_file_atomically(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id)["text"], 0o600)
+                write_file_atomically(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id, "--pending_suggestions", "mark")["text"], 0o600)
             except NnGdocsError as error:
                 warnings.append(f"{title} can't be read, so its old copy, if there is one, was used: {error}")
                 entry = old_index.get(doc_id)

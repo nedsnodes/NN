@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import PACIFIC, AgentTask, read_date_blocker
+from nn.agent_systems.agent_tasks.agent_tasks_table__common import AgentTask, read_date_blocker
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.json_file__common import append_json_line
 from nn.common.prompt_file__common import read_prompt_file
 

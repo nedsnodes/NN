@@ -2,7 +2,8 @@
 
 A handoff note can leave out a promise or an answer between agents, and the previous dialog's file holds only the talk with the user. So
 named_agent_start writes the beginnings of the newest messages to this file at each start of a new session, and Claude Code attaches it to the
-first prompt. If the old session left no note, there is no such file, because the previous dialog's file then holds these messages.
+first prompt. If the old session left no note, there is no such file, because the previous dialog's file then holds these messages. For that file,
+read_messages_that_could_wait gives those that named_agent_session_dialog.py doesn't read.
 
 The messages come from the previous session's transcript and, if that has too few, from those of the sessions before it. Messages that could
 wait (waiting_messages__common.py) aren't sent with SendMessage: a received one stands in what named_agent_context_handoff_hook added to a prompt,
@@ -27,12 +28,19 @@ from typing import Any
 
 from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import NAMED_AGENT_NAME_PATTERN
-from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, PEER_MESSAGE_PATTERN, join_text, read_sent_time
+from nn.agent_systems.named_agents.named_agent_session_dialog import (
+    PACIFIC,
+    PEER_MESSAGE_PATTERN,
+    Turn,
+    format_transcript_time,
+    join_text,
+    read_sent_time,
+)
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.send_named_agent_message import RECIPIENT_PROMPT_FILE
 from nn.agent_systems.named_agents.waiting_messages__common import (
-    AFTER_A_DAY_INTRODUCTION,
+    AFTER_A_DAY_INTRODUCTIONS,
     WAITING_MESSAGES_FOLDER_NAME,
     WAITING_MESSAGES_LOG_NAME,
     read_shown_messages,
@@ -81,6 +89,7 @@ class AgentMessage:
     text: str
     file: str | None = None  # where the text is, if not in the transcript
     has_failed: bool = False
+    could_wait: bool = False  # kept for a prompt of its receiver
 
 
 @dataclass
@@ -177,7 +186,7 @@ class _TranscriptReader:
                 text = shown.text
                 if shown.file:
                     text = read_message_file(shown.file) or f"{text}\n(This is its first line. The rest is in {shown.file}.)"
-                self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, text, shown.file))
+                self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, text, shown.file, could_wait=True))
 
     def add_from_session(self, sender: str, text: str, at: datetime) -> None:
         """Add what another session sent. Its title needn't be its agent's name: in the desktop app, nn-leader's can be any words."""
@@ -187,7 +196,7 @@ class _TranscriptReader:
             return
         sender, file = request
         text = read_message_file(file) or text
-        for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTION):  # due_agent_messages_send's, with other agents' messages in it
+        for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTIONS):  # due_agent_messages_send's, with other agents' messages in it
             self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, shown.text, file))
         self.add_unless_from_program(AgentMessage(at, False, sender, text, file))
 
@@ -267,6 +276,28 @@ def read_kept_messages(name: str, state_folder: Path) -> list[KeptMessage]:
     return [KeptMessage(at, str(recipient), str(file)) for (recipient, file), at in kept.items()]
 
 
+def add_kept_messages(session: SessionMessages, kept: list[KeptMessage]) -> None:
+    """Add those of an agent's kept messages that it sent during the session."""
+    for message in kept:
+        if session.first_at <= message.at <= session.last_at:
+            text = read_message_file(message.message_file) or f"(Its text can't be read any more: {message.message_file})"
+            session.messages.append(AgentMessage(message.at, True, message.recipient, text, message.message_file, could_wait=True))
+
+
+def read_messages_that_could_wait(name: str, transcript: Path, state_folder: Path) -> list[Turn]:
+    """The messages that could wait which NAME got or sent during the session, as turns of its dialog."""
+    try:
+        session = read_session_messages(transcript)
+    except ValueError:  # no line has a time, so nothing was said
+        return []
+    add_kept_messages(session, read_kept_messages(name, state_folder))
+    return [
+        Turn(f"{'AGENT TO' if message.is_sent else 'MESSAGE FROM'} {message.other_agent}", message.text, format_transcript_time(message.at))
+        for message in session.messages
+        if message.could_wait
+    ]
+
+
 def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list[str]:
     """The IDs of the sessions before the previous one, newest first; none if the list can't be read."""
     starts: dict[str, datetime] = {}  # a reopened session has several start lines, of which the first counts
@@ -292,15 +323,8 @@ def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list
 def collect_last_agent_messages(name: str, previous_transcript: Path, paths: NamedAgentStartPaths) -> list[SessionMessages]:
     """The sessions with the newest MAX_MESSAGES messages, oldest first. Raises OSError or ValueError if the previous session's transcript can't be read."""
     kept = read_kept_messages(name, paths.state_folder)
-
-    def add_kept(session: SessionMessages) -> None:
-        for message in kept:
-            if session.first_at <= message.at <= session.last_at:
-                text = read_message_file(message.message_file) or f"(Its text can't be read any more: {message.message_file})"
-                session.messages.append(AgentMessage(message.at, True, message.recipient, text, message.message_file))
-
     previous = read_session_messages(previous_transcript)
-    add_kept(previous)
+    add_kept_messages(previous, kept)
     previous.messages = keep_newest(previous.messages, MAX_MESSAGES)
     sessions, room = [previous], MAX_MESSAGES - len(previous.messages)
     oldest = previous.last_at - MAX_AGE_OF_EARLIER_SESSIONS_MESSAGES
@@ -317,7 +341,7 @@ def collect_last_agent_messages(name: str, previous_transcript: Path, paths: Nam
                 "c4018db2f755db50468590f3a8060bf3", "file_unusable", "An earlier session's transcript can't be read", error, session_id=session_id
             )
             continue
-        add_kept(session)
+        add_kept_messages(session, kept)
         session.messages = keep_newest((message for message in session.messages if message.at >= oldest), room)
         sessions.append(session)
         room -= len(session.messages)

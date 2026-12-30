@@ -41,11 +41,11 @@ def _doc(google, *parts, header: str = HEADER):
 @HEADERS
 @pytest.mark.parametrize("kind, shown", [("h1", "h1"), ("h6", "h6"), ("bullet", "bullet"), ("normal_text", "text")])
 @pytest.mark.parametrize("old", ["text", "heading", "bullet", "nested bullet", "number", "heading with a bullet"])
-def test_a_paragraph_gets_its_new_kind_and_keeps_its_words_links_and_comments(google, apply, run_mcp_tool, header, old, kind, shown) -> None:
+def test_a_paragraph_gets_its_new_kind_and_keeps_its_words_links_and_comments(google, apply, run_command, header, old, kind, shown) -> None:
     bullet = {"heading with a bullet": True}.get(old, old if old in ("bullet", "nested bullet", "number") else False)
     more = {"bullet": bullet, "style": "HEADING_2" if "heading" in old else None}
     doc = _doc(google, google.text("See ", **more), google.text("Anna", link="https://example.com/a", **more), google.text(" today.\n", **more), header=header)
-    assert run_mcp_tool("gdocs_comment", doc_id_or_url=google.doc_id, quote="Anna", text="Who?")["output_state"] == "ok"
+    assert run_command("comment", google.doc_id, "--quote", "Anna", "--text", "Who?").state == "ok"
     before = doc.text()
     result = apply(_set("Anna", kind))
     expected = "nested bullet" if (old, kind) == ("nested bullet", "bullet") else shown

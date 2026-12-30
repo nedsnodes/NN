@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output, run_and_print_tool_output
 
 EXIT_CODES = {"ok": 0, "refused": 1, "error": 2}
 
@@ -108,3 +108,27 @@ def test_text_that_is_not_utf_8_does_not_make_the_output_fail() -> None:
     answer = json.loads(done.stdout)
     assert answer["text"] == "Grüße \ud83d" and answer["reasons"] == ["Grüße \ud83d"]
     assert done.stderr.startswith(b"page_sort: refused: Gr") and len(done.stderr.splitlines()) == 1
+
+
+@pytest.mark.parametrize("options", [{}, {"state_field": "state"}, {"one_line": True}], ids=["plain", "state_field", "one_line"])
+def test_what_the_work_returns_is_printed_as_print_tool_output_does(options, capsys) -> None:
+    output = {"output_state": "refused", "state": "ok", "reasons": ["No."]}
+    code = print_tool_output("page_sort", output, EXIT_CODES, **options)
+    printed = capsys.readouterr()
+    assert run_and_print_tool_output("page_sort", lambda: output, EXIT_CODES, error_fields={"changed": False}, **options) == code
+    assert capsys.readouterr() == printed
+
+
+@pytest.mark.parametrize(
+    ("exit_codes", "error_fields", "state_field", "code"),
+    [({"ok": 0}, None, "output_state", 2), ({"ok": 0, "error": 3}, {"changed": False, "pages": []}, "state", 3)],
+    ids=["defaults", "own_code_fields_and_state_field"],
+)
+def test_work_that_raises_gives_an_error_output(exit_codes, error_fields, state_field, code, capsys) -> None:
+    def work() -> dict[str, object]:
+        raise KeyError("page")
+
+    assert run_and_print_tool_output("page_sort", work, exit_codes, error_fields=error_fields, state_field=state_field) == code
+    printed = capsys.readouterr()
+    assert json.loads(printed.out) == {state_field: "error", "reasons": ["KeyError: 'page'"], **(error_fields or {})}
+    assert printed.err == "page_sort: error: KeyError: 'page'\n"

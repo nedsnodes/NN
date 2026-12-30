@@ -24,6 +24,7 @@ from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
+NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
 # How long a parked agent's session stays open for the next message. nn-agents.json's park_quiet_wait_s overrides it.
 NAMED_AGENT_PARK_QUIET_WAIT_S = 600

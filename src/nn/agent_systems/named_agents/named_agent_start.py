@@ -29,7 +29,7 @@ and has Claude Code write summaries of the agent's thinking to the transcript.
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
-new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park.py),
+new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park_helper.py),
 unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
@@ -136,6 +136,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_n
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.trial_share__common import find_trial_number, read_trial_percentages
 
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1, "nothing_to_resume": 1}
 TMUX_WINDOW_WIDTH = "200"
@@ -210,7 +211,8 @@ def start_named_agent(
     result.gets_start_docs = gets_start_docs and not session.is_resume
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning])
+    _, trial_warnings = read_trial_percentages(paths.nn_agents_config)
+    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning, *trial_warnings])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -277,6 +279,10 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
         half = None if session.is_resume else find_advisor_trial_half(name, session.session_id, paths.nn_agents_config, paths.instructions(name))
+        percentages, _ = read_trial_percentages(paths.nn_agents_config)
+        trials = {
+            trial: {"percentage": percentage, "is_in": find_trial_number(trial, session.session_id) < percentage} for trial, percentage in percentages.items()
+        }
         add_session_list_line(
             paths.session_list(name),
             "start",
@@ -284,6 +290,7 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
             resumed=session.is_resume,
             previous_session_id=previous_session_id,
             **({"advisor_trial_half": half} if half else {}),
+            **({"trials": trials} if trials else {}),
         )
     except OSError as error:
         warning = (
@@ -437,10 +444,11 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
     previous = write_named_agent_first_prompt(name, args.account, paths, run=run, dry_run=args.dry_run, previous_transcript=args.previous_transcript)
     gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.nn_agents_config)
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
+    _, trial_warnings = read_trial_percentages(paths.nn_agents_config)
     output.update(
         output_state="first_prompt_written",
         changed=True,
-        warnings=list(filter(None, [start_docs_warning, *claude_settings_warnings])),
+        warnings=list(filter(None, [start_docs_warning, *claude_settings_warnings, *trial_warnings])),
         first_prompt_file=str(paths.first_prompt(name)),
         previous_transcript=str(previous) if previous else None,
     )

@@ -728,6 +728,7 @@ def nn_gdocs() -> int:
         "--section",
         "--comment-id",
         "--suggestion-id",
+        "--pending_suggestions",  # the text has the marks, whatever its value
     ):
         parser.add_argument(flag)
     parser.add_argument("--as_of")

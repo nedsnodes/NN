@@ -20,9 +20,11 @@ from nn.agent_systems.named_agents.named_agent_park import NN_LEADER
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
+from nn.common.command_run__common import Runner, run_command
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
+from nn.operations.maintenance.mac_files_push.pages_fetch import PAGES_FOLDERS
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
     read_last_btrbk_success,
@@ -52,8 +54,6 @@ UPDATES_LIMIT = timedelta(days=3)  # they run daily
 COMMAND_TIMEOUT_S = 60
 ASK_FOR_RESTART = "Please agree on a time with operations_manager, who restarts ned-box as ned_box_restart__runbook says."
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
-
-Runner = Callable[..., subprocess.CompletedProcess]
 
 
 @dataclass(frozen=True)
@@ -175,6 +175,10 @@ class Check:
             ("the Mac's last good push of its files (mac-transcripts-push.log)", lambda: read_last_run_time(paths.mac_push_log, "pushed"), 24),
             ("the Mac's last good fetch of ned-box's records (ned-box-records-fetch.log)", lambda: read_last_run_time(paths.mac_fetch_log, "fetched"), 24),
             ("the Mac's last good cloud copy (records-cloud-copy.log)", lambda: read_last_run_time(paths.mac_cloud_copy_log, "uploaded"), 24),
+            *(
+                (f"the Mac's last good fetch of {name} (mac-status.txt)", lambda name=name: read_mac_status(paths.mac_status).pages_fetched.get(name), 24)
+                for name in PAGES_FOLDERS
+            ),
         ]
         for what, find_time, hours in records:
             try:
@@ -299,10 +303,7 @@ class Check:
         return sorted(file for pattern in patterns for file in (self.paths.repo / "src/nn").rglob(pattern) if file.name.startswith(("nn-", "NN_job")))
 
     def _run(self, *command: str) -> subprocess.CompletedProcess:
-        done = self.run(list(command), capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
-        if done.returncode != 0:
-            raise RuntimeError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
-        return done
+        return run_command(command, self.run, timeout=COMMAND_TIMEOUT_S, error=RuntimeError)
 
 
 def group_by_recipient(problems: list[Problem]) -> dict[str, list[Problem]]:
@@ -359,11 +360,9 @@ def run_maintenance_jobs_check_cli(
     )
     parser.add_argument("--dry-run", action="store_true", help="only print the problems: send nothing and remember nothing")
     args = parser.parse_args(argv)
-    try:
-        output = run_maintenance_jobs_check(Check(paths or CheckPaths(), run, now or datetime.now(UTC)), args.dry_run)
-    except Exception as error:  # noqa: BLE001
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    return run_and_print_tool_output(
+        TOOL_NAME, lambda: run_maintenance_jobs_check(Check(paths or CheckPaths(), run, now or datetime.now(UTC)), args.dry_run), EXIT_CODES
+    )
 
 
 if __name__ == "__main__":

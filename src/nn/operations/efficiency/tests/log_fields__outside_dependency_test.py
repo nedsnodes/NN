@@ -1,6 +1,6 @@
-"""outside_dependency_test: claude, codex and agy still print the fields, and write the logs, that efficiency__contract describes.
+"""outside_dependency_test: claude and codex still print the fields, and write the logs, that efficiency__contract describes.
 
-One tiny run of each program, about $0.02 for all three, and one claude run that starts a subagent, under $0.01. That one is
+One tiny run of each program, under $0.02 for both, and one claude run that starts a subagent, under $0.01. That one is
 made only for a new claude version, or when its last pass is 7 or more days old. This is row W1 of efficiency__test_plan.
 """
 
@@ -14,8 +14,6 @@ from pathlib import Path
 import pytest
 
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
-from nn.operations.efficiency.ab_benchmark_run import parse_ab_plan, run_ab_benchmark
-from nn.operations.efficiency.agy_transcript_usage_read import read_agy_transcript_usage
 from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
 from nn.operations.efficiency.codex_transcript_usage_read import read_codex_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError, HarnessLogReading
@@ -27,7 +25,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     why_paid_run_not_due,
 )
 
-CLAUDE_MODEL, CODEX_MODEL, AGY_MODEL = "haiku", "gpt-6-luna", "gemini-4-hydrogen-low"
+CLAUDE_MODEL, CODEX_MODEL = "haiku", "gpt-6-luna"
 PROMPT = "Reply with the one word PONG and nothing else."
 SUBAGENT_PROMPT = (
     "Use the Agent tool once to start one general-purpose subagent, in the foreground, with exactly this prompt: "
@@ -37,7 +35,6 @@ SUBAGENT_LAST_PASS_FILE = Path.home() / ".local" / "state" / "nn-tests" / "claud
 TIMEOUT_S = 120
 CLAUDE_USAGE = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
 CODEX_USAGE = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]
-AGY_USAGE = ["input_tokens", "cache_read_tokens", "output_tokens"]
 # What a program says when its service, its login or the usage limit is the trouble, and not its output.
 STEP_MALFUNCTIONED = re.compile(
     r"\b(401|429|50[0-4]|529)\b|\blimit|\bcredit|\bcapacity|\bspend|quota|too many requests|exhausted|overloaded|unavailable"
@@ -207,25 +204,3 @@ def test_codex_prints_and_logs_the_fields_the_contract_names(tmp_path):
     for info in infos:
         for name in ("last_token_usage", "total_token_usage"):
             require_fields(f"a {name} in codex's log", info.get(name), CODEX_USAGE)
-
-
-def test_agy_prints_the_stream_the_contract_describes(tmp_path):
-    # The contract doesn't name every argument agy gets, so the benchmark runs it.
-    plan = {
-        "name": "log-fields",
-        "tasks": [{"task_id": "pong", "prompt": PROMPT, "quality_measure": "pong", "expected_substring": "PONG"}],
-        "variants": [{"name": "agy", "harness": "agy", "model": AGY_MODEL, "cwd": str(tmp_path), "timeout_s": TIMEOUT_S}],
-    }
-    (record,) = run_ab_benchmark(parse_ab_plan(plan), output_jsonl=tmp_path / "out" / "runs.jsonl", logs_dir=tmp_path / "out" / "logs")
-    if record.status == "timed_out":
-        raise OutsideDependencyStepMalfunctioned(f"agy didn't finish in {TIMEOUT_S} seconds")
-    if record.status != "ok":
-        stop("agy", record.error.replace(str(tmp_path), ""))  # a folder named pytest-429 is no HTTP status
-    require(record.quality.value == 1, "agy's printed response doesn't hold the model's answer")
-
-    _, records = read_log("agy", read_agy_transcript_usage, Path(record.source_log))
-    (result,) = [line["result"] for line in records if line.get("event") == "result"]
-    require_fields("agy's result", result, ["status", "response", "duration_seconds", "num_turns", "usage"])
-    require_fields("agy's result usage", result["usage"], AGY_USAGE)
-    steps = [line["step_update"] for line in records if line.get("event") == "step_update"]
-    require(any(step.get("step_type") == "agent_response" and step.get("state") == "DONE" and step.get("usage") for step in steps), "agy's stream has no call")

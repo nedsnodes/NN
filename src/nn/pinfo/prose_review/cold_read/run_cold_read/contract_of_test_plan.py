@@ -30,7 +30,13 @@ def read_contract_of_test_plan(tool_name: str, title: str, account: str, *, runn
     """The part of the brief that holds the contract that belongs to this test plan. None if it can't be read; then stderr and warnings say so."""
     contract = title.removesuffix(TEST_PLAN_ENDING) + CONTRACT_ENDING
     try:
-        data = run_nn_gdocs(["read", contract, "--link_addresses"], account=account, nn_gdocs=nn_gdocs_bin, timeout_s=CONTRACT_READ_TIMEOUT_S, run=runner)
+        data = run_nn_gdocs(
+            ["read", contract, "--link_addresses", "--pending_suggestions", "mark"],
+            account=account,
+            nn_gdocs=nn_gdocs_bin,
+            timeout_s=CONTRACT_READ_TIMEOUT_S,
+            run=runner,
+        )
         text = data.get("text")
         problem = None if isinstance(text, str) and text.strip() else "nn-gdocs read gave no text"
     except NnGdocsError as error:

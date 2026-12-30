@@ -143,11 +143,11 @@ def test_variant_with_no_ok_run_has_null_quality_and_cost_and_zero_figures():
 
 
 def test_harness_and_model_come_from_the_first_ok_run_or_else_the_first_run():
-    failed = run(status="error", harness="agy", model="first")
+    failed = run(status="error", harness="claude-code", model="first")
     (s,) = summarize_variants([failed, run(harness="codex", model="second"), run(model="third")], 10)
     assert (s.harness, s.model) == ("codex", "second")
-    (s,) = summarize_variants([failed, run(status="error", model="later")], 10)
-    assert (s.harness, s.model) == ("agy", "first")
+    (s,) = summarize_variants([failed, run(status="error", harness="codex", model="later")], 10)
+    assert (s.harness, s.model) == ("claude-code", "first")
 
 
 def test_cost_is_null_unless_every_ok_run_has_one():
