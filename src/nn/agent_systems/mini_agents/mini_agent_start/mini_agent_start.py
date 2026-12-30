@@ -24,7 +24,8 @@ The answer file holds one JSON object: output_state "answered" (the mini-agent's
 output_state), "unparsed_answer" (it finished, but its answer isn't such an object) or "error" (claude failed, timed
 out, or an input was unusable), plus the pack's sha256, the model, cost, tokens and time. Whenever the mini-agent
 finished, answered or unparsed, result holds its whole reply text, so prose written before the JSON block (such as a
-cold reader's restatement) is kept. If the answer file can't be written, the run is an error and the answer stays in the stdout JSON.
+cold reader's restatement) is kept. For unparsed_answer, next says what to do with that reply. If the answer file can't be
+written, the run is an error and the answer stays in the stdout JSON.
 
 --detach runs the same job in its own detached tmux session (mini-KIND-HHMMSS-RANDOM) and returns at once, so the
 job survives the caller's session ending. --dry-run checks every input, builds the pack, and lists the planned
@@ -76,10 +77,10 @@ MiniAgentEffort = Literal["low", "medium", "high", "xhigh", "max"]  # claude --e
 MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 CLAUDE_CACHE_TTL_VARIABLE = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 MINI_AGENT_TMUX_TIMEOUT_S = 30
-# Only for an agent that runs the command: a program can't judge a reply, and passes run_mini_agent_job's reasons on beside its own advice.
+# For an agent that runs the command. Not in reasons, which programs pass on beside their own advice, because a program can't judge a reply.
 UNPARSED_ANSWER_ADVICE = (
     "Read result first: if it holds what you need, use it, and don't run the job again. "
-    "Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again"
+    "Otherwise make the brief ask for only a JSON object with an output_state that isn't blank, and run the job again."
 )
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
@@ -447,7 +448,7 @@ def run_mini_agent_start_cli(
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "state": "step_malfunctioned", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
     if result["output_state"] == "unparsed_answer":
-        result["reasons"] = [f"{reason}. {UNPARSED_ANSWER_ADVICE}" for reason in result["reasons"]]
+        result["next"] = UNPARSED_ANSWER_ADVICE
     if not args.detach and not args.dry_run:
         _write_answer_file(args.answer_file.resolve(), result)
     if result["state"] != "pass":
@@ -465,6 +466,7 @@ def _write_answer_file(answer_file: Path, result: dict) -> None:
         if result["output_state"] != "error":
             result["job_output_state"] = result["output_state"]
             result["output_state"] = "error"
+            result.pop("next", None)  # the reason below says what to do with the answer
         result["state"] = "step_malfunctioned"
         result["reasons"] = [
             (
