@@ -164,7 +164,7 @@ class Proposing:
         if page is None or page.title != title:
             return Outcome("page_not_found")
         places = find_sentence(proposal["sentence"], page.text)
-        if len(places) != 1:
+        if len(places) != 1 or "\n" in places[0]:  # over the end of a paragraph, the change would join the two
             return Outcome("sentence_not_found", page)
         verdict = self._judge(proposal, page)
         if verdict.word != "right":

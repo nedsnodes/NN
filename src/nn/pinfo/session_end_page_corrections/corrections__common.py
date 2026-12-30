@@ -97,7 +97,7 @@ class Page:
     revision_id: str | None  # the version that text is from
 
 
-def read_page(title: str, home: Path, run: Runner) -> Page | None:
+def read_page(title: str, home: Path, run: Runner, *, needs_owner: bool = True) -> Page | None:
     """The page with its pending suggestions taken as accepted, or None if there is none. Raises NnGdocsError if the read fails in another way."""
     try:
         doc = run_nn_gdocs(["read", title, "--pending_suggestions", "apply"], account="claude", nn_gdocs=home / NN_GDOCS, run=run)
@@ -107,7 +107,7 @@ def read_page(title: str, home: Path, run: Runner) -> Page | None:
         return None
     if doc.get("output_state") == "not_found":
         return None
-    if doc.get("drive_values_error"):  # else its owner would be taken for unknown
+    if needs_owner and doc.get("drive_values_error"):  # else its owner would be taken for unknown
         raise NnGdocsError(f"nn-gdocs doesn't know the owner of {title}: {doc['drive_values_error']}")
     is_suggest = "#suggest" in (doc.get("header_before_first_hr") or "")
     return Page(doc.get("title") or "", doc.get("owner") or "", doc.get("text") or "", is_suggest, doc.get("revision_id"))
@@ -135,6 +135,7 @@ def is_test_side(agent: str) -> bool:
 _MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[\\*`]|\s+")
 _LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
 _LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
+_LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a read shows a heading or a list item
 _WEB_ADDRESS = re.compile(r"https?://")
 
 
@@ -174,13 +175,16 @@ def _with_whole_links(text: str, start: int, end: int) -> str:
 
 
 def write_as_searched(text: str) -> str:
-    """text as nn-gdocs looks for it in a page: a link with an address is only its words."""
-    return _LINK.sub(r"\1", text)
+    """text as nn-gdocs looks for it in a page: without the mark of a heading or list item, and a link with an address is only its words."""
+    return _LINK.sub(r"\1", _LINE_START.sub("", text, count=1) if _LINE_START.match(text) else text).replace("\\|", "|")
 
 
 def write_new_text(new_text: str, old_text: str) -> str:
     """new_text without the marks of an export, and with the web links that old_text has on the same words."""
-    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text).replace("\\_", "_")
+    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text).replace("\\_", "_").replace("\\|", "|")
+    start = _LINE_START.match(old_text)
+    if start and new_text.startswith(start.group()):
+        new_text = new_text[start.end() :]
     for words, address in _LINK.findall(old_text):
         if _WEB_ADDRESS.match(address) and words.strip() and f"[{words}](" not in new_text:
             new_text = new_text.replace(words, f"[{words}]({address})", 1)

@@ -62,7 +62,7 @@ class Telling:
             if line["kind"] != "proposal" or line["outcome"] != "changed" or datetime.fromisoformat(line["at"]) < since:
                 continue
             try:
-                page = read_page(line["page"], self.home, self.run)
+                page = read_page(line["page"], self.home, self.run, needs_owner=False)
             except NnGdocsError as error:
                 reasons.append(f"{line['page']} couldn't be read, so whether {line['id']} still stands isn't known: {error}")
                 continue
