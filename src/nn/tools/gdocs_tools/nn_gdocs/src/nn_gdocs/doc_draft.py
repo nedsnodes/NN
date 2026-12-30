@@ -12,12 +12,12 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.compare_draft_lines__common import _ComparedLine, _numbers_as_marks, _without_added_blank_lines, merge_lines
+from nn_gdocs.compare_draft_lines__common import _ComparedLine, _is_row, _numbers_as_marks, _row_cells, _without_added_blank_lines, merge_lines
 from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
@@ -132,6 +132,11 @@ def _comments_that_cannot_be_posted(
     return found
 
 
+def _as_counted(lines: Iterable[str]) -> list[str]:
+    """The lines with a space on each side of every | of a table's row, as a read shows them, so that the | count alike however the row was typed."""
+    return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else line for line in lines]
+
+
 def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False) -> dict[str, Any]:
     """Make the changes that were made in a draft, all of them or none, and keep what others have changed in the doc since it was saved.
 
@@ -150,14 +155,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             f"read {this_doc} --pending_suggestions mark shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
         )
     before = base["text"].removesuffix("\n").split("\n")
-    draft_text = draft.read_bytes().decode("utf-8").replace("\r\n", "\n")
-    after = draft_text.removesuffix("\n").split("\n")
+    after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     if not _keeps_marks_as_typed(base):  # there, an empty line is a part of the file's text
         after = _without_added_blank_lines(before, after)
     items = [before[n] for n in base.get("numbered", ())]
     before, after = _numbers_as_marks(before, frozenset(base.get("numbered", ())), after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
-    word_change = words_changed_between(base["text"].split("\n"), draft_text.split("\n"))
     busy = RevisionConflictError(
         f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
     )
@@ -170,7 +173,6 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             mode=mode,
             tab_id=tab,
             expected_revision_id=str(raw.get("revisionId") or ""),
-            word_change=word_change,
         )
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
@@ -214,6 +216,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             ),
         ]
         changes = [*found.changes, *comments]
+        words = words_changed_between(*(_as_counted(version) for version in ([line.text for line in lines], merged)))
         if changes and not raw.get("revisionId"):
             options = (f" --mode {mode}" if mode != "auto" else "") + (" --dry-run" if dry_run else "")
             again = f"nn-gdocs --account NAME doc_draft_apply {shlex.quote(str(draft))}{options}"
@@ -224,7 +227,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             )
         if changes:
             try:
-                planned = apply(changes, dry_run=True)
+                planned = apply(changes, dry_run=True, word_change=words)
             except RevisionConflictError:
                 if attempt == _ATTEMPTS:
                     raise busy from None
@@ -246,7 +249,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         if dry_run:
             return {**planned, "not_made": [], "conflicts": [], "warnings": list(dict.fromkeys([*planned["warnings"], *warnings]))}
         try:
-            result = apply(changes, dry_run=False)
+            result = apply(changes, dry_run=False, word_change=words)
             break
         except RevisionConflictError:
             if attempt == _ATTEMPTS:
