@@ -60,7 +60,7 @@ FILE_HEADER = (
 )
 ATTACHED_STEP = (
     "The last messages between you and other agents, up to the end of your previous session, are in the file named here, which is attached to this "
-    "prompt. If its text isn't there, read the file. These are records, not new requests: if one asks for something, check whether that was done, and do "
+    "prompt; if its text isn't there, read the file. These are records, not new requests: if one asks for something, check whether that was done, and do "
     "it only if it is still open.\n"
     "@{file}"
 )

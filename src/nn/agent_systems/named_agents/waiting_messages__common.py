@@ -42,7 +42,7 @@ AFTER_A_DAY_INTRODUCTION = "These messages from other agents could wait for a pr
 STILL_WAITING_OPENING = "--- Still waiting, because there was no room left at this prompt: "
 # What WaitingMessage.show_whole and show_path put above a message, for read_shown_messages. due_agent_messages_send adds the line "For" when a name is gone.
 SHOWN_MESSAGE_PATTERN = re.compile(
-    r"(?<=\n\n)(?:--- For \S+:\n)?--- From (?P<sender>\S+), (?P<minute>\d{4}-\d\d-\d\d \d\d:\d\d) (?P<zone>PST|PDT)"
+    r"(?<=\n\n)(?:--- For (?P<former>\S+):\n)?--- From (?P<sender>\S+), (?P<minute>\d{4}-\d\d-\d\d \d\d:\d\d) (?P<zone>PST|PDT)"
     r"(?:, too long to show here\. Read all of it in (?P<file>[^\n]+)\. It begins)?:\n"
 )
 PACIFIC_OFFSET_HOURS = {"PST": -8, "PDT": -7}
@@ -162,7 +162,8 @@ def read_shown_messages(text: str, introduction: str = INTRODUCTION) -> list[Sho
     for heading, end in zip(headings, ends, strict=True):
         zone = timezone(timedelta(hours=PACIFIC_OFFSET_HOURS[heading["zone"]]))
         kept_at = datetime.strptime(heading["minute"], "%Y-%m-%d %H:%M").replace(tzinfo=zone)
-        messages.append(ShownMessage(heading["sender"], kept_at, shown[heading.end() : end].strip(), heading["file"]))
+        former = f"(For {heading['former']}.)\n" if heading["former"] else ""  # the message was for another agent, whose name is gone
+        messages.append(ShownMessage(heading["sender"], kept_at, former + shown[heading.end() : end].strip(), heading["file"]))
     return messages
 
 
