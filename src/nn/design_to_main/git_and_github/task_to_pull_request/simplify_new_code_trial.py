@@ -6,12 +6,13 @@ agent sees must show neither its half nor that there is a trial, because a coder
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_standing_text import find_agent_kind
+from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import nn_agents_config_path
 from nn.common.trial_share__common import is_session_in_trial
 from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
@@ -24,7 +25,7 @@ SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"  # Claude Code sets it, and subagent
 def draw_and_log_simplify_new_code(command: str, agent: str, branch: str, home: Path, environ: Mapping[str, str], platform: str) -> dict:
     """Log this start or open. Return what to add to its result: simplify_before_review, if this session sees the text, or warnings."""
     session_id = environ.get(SESSION_VARIABLE)
-    if not session_id or platform == "darwin" or agent.replace("-", "_").endswith("_test_coder"):
+    if not session_id or platform == "darwin" or find_agent_kind(agent.replace("-", "_")) == "test_coder":
         return {}
     in_trial = is_session_in_trial(TRIAL, session_id, nn_agents_config_path(home))
     shown = in_trial and command == "start"
@@ -38,8 +39,7 @@ def draw_and_log_simplify_new_code(command: str, agent: str, branch: str, home: 
         "shown": shown,
     }
     try:
-        with (home / LOG_FILE).open("a", encoding="utf-8") as log:
-            log.write(json.dumps(line) + "\n")
+        append_json_line(home / LOG_FILE, line)
     except OSError as error:  # a text that no log line records would spoil the count
         return {"warnings": [fill_message("simplify_new_code_log_failed", command=command, error=type(error).__name__)]}
     return {"simplify_before_review": fill_message("simplify_new_code_before_review")} if shown else {}
