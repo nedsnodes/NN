@@ -135,7 +135,7 @@ def write_contracts(run: Runner, home: Path, changed_files: list[str], folder: P
                     texts[title] = None
                     if getattr(error, "exit_code", None) != NO_SUCH_PAGE:
                         log_unusual_event(
-                            "6ae60850ce6a4a58b6e9175d69c80a86", "unexpected", "A contract couldn't be read, so codex tests without it", error, page=title
+                            "6ae60850ce6a4a58b6e9175d69c80a86", "program_failed", "A contract couldn't be read, so codex tests without it", error, page=title
                         )
             if text := texts[title]:
                 (folder / f"{title}.md").write_text(text, encoding="utf-8")
