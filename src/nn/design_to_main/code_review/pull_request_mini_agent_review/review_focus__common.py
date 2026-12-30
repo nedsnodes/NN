@@ -47,7 +47,7 @@ AGENT_TEXT_FOCUS = ReviewFocus(
 PRIVATE_DATA_FOCUS = ReviewFocus(
     "private_data",
     "pull_request_mini_agent_review_private_data_rules__prompt.md",
-    "pull_request_mini_agent_review_check__prompt.md",
+    "pull_request_mini_agent_review_agent_text_check__prompt.md",
     "pull_request_mini_agent_review_private_data_check_role__prompt.md",
     "pull_request_mini_agent_review_private_data_rules__prompt.md",
     ends_if_nothing_found=True,
