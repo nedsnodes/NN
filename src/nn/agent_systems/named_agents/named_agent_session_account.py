@@ -1,0 +1,74 @@
+"""Whether a Claude Code session belongs to another Claude account than the one that this machine is signed in to.
+
+Such a session stops at its next prompt with the question "This session belongs to another account", which only the user may answer. The rule is
+in agent_systems__contract, section 2, "New session or resumed".
+
+It is a helper of named_agents_reconnect_and_continue, not a command.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from nn.common.json_file__common import read_JSON_file
+
+OWNER_LINE_TYPE = "session-owner"
+
+
+def read_claude_json(claude_json: Path) -> dict[str, Any]:
+    """Claude Code's settings and login. Raises OSError, ValueError or TypeError if they can't be read."""
+    return read_JSON_file(claude_json, dict, "sign in to Claude Code again if it stays that way")
+
+
+def find_signed_in_account(settings: dict[str, Any]) -> dict[str, Any]:
+    """The account that this machine is signed in to, by its ~/.claude.json. Raises ValueError if there is none."""
+    account = settings.get("oauthAccount")
+    if not isinstance(account, dict) or not account.get("accountUuid"):
+        raise ValueError("there is no accountUuid in oauthAccount")
+    return account
+
+
+def read_session_owner(transcript: Path) -> dict[str, Any] | None:
+    """The last line of the transcript that says whose session it is, or None. Raises OSError if the file can't be read."""
+    owner = None
+    marker = OWNER_LINE_TYPE.encode()
+    with transcript.open("rb") as lines:
+        for line in lines:
+            if marker not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:  # the line that is being written
+                continue
+            if isinstance(record, dict) and record.get("type") == OWNER_LINE_TYPE:
+                owner = record
+    return owner
+
+
+def belongs_to_another_account(transcript: Path, claude_json: Path) -> bool:
+    """False also if the user told Claude Code not to ask again for this change of account, or if either account can't be read."""
+    try:
+        owner = read_session_owner(transcript)
+        settings = read_claude_json(claude_json)
+        account = find_signed_in_account(settings)
+    except (OSError, ValueError, TypeError):
+        return False
+    if not owner:
+        return False
+    before, now = ((ids.get("accountUuid"), ids.get("organizationUuid")) for ids in (owner, account))
+    if not all((*before, *now)) or before == now:
+        return False
+    move = f"login:{before[0]}:{before[1]}>login:{now[0]}:{now[1]}"
+    approved_moves = settings.get("approvedAccountMoves")
+    return not (isinstance(approved_moves, dict) and approved_moves.get(move) is True)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agents_reconnect_and_continue: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agents_reconnect_and_continue\n"
+    )
+    sys.exit(2)
