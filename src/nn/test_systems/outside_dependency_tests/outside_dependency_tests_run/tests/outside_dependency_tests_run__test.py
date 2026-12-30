@@ -29,9 +29,22 @@ NAMED_STEP_MALFUNCTIONED = '<testcase classname="c" name="n"><failure message="n
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 
 
+VERSIONS = {"claude": "2.1.0 (Claude Code)", "codex": "codex-cli 0.80.0", "agy": "1.4.2", "gh": "gh version 2.80.0\nhttps://example.invalid/v2.80.0"}
+
+
 class FakePytestAndGdocs:
-    def __init__(self, *, exit_code: int = 0, cases: tuple[str, ...] = (PASS,), report: str | None = None, post_exit: int = 0, raises: Exception | None = None):
+    def __init__(
+        self,
+        *,
+        exit_code: int = 0,
+        cases: tuple[str, ...] = (PASS,),
+        report: str | None = None,
+        post_exit: int = 0,
+        raises: Exception | None = None,
+        versions: dict | None = None,
+    ):
         self.exit_code, self.cases, self.report, self.post_exit, self.raises = exit_code, cases, report, post_exit, raises
+        self.versions = VERSIONS | (versions or {})
         self.pytest_calls: list[list[str]] = []
         self.posts: list[list[str]] = []
 
@@ -40,6 +53,12 @@ class FakePytestAndGdocs:
         if "nn.agent_systems.named_agents.send_named_agent_message" in cmd:
             self.posts.append(cmd)
             return subprocess.CompletedProcess(cmd, self.post_exit, "", "")
+        if cmd[1:] == ["--version"]:
+            assert kwargs["timeout"] == 60
+            printed = self.versions[cmd[0]]
+            if isinstance(printed, Exception):
+                raise printed
+            return subprocess.CompletedProcess(cmd, 0, printed + "\n", "") if isinstance(printed, str) else printed
         assert cmd[1:3] == ["-m", "pytest"], cmd
         self.pytest_calls.append(cmd)
         if self.raises:
@@ -356,6 +375,51 @@ def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys, earlier,
     # Only after step_malfunctioned does it name the timer's next run, and only after an outage of 12 hours does it say to act now.
     assert ("unavailable" in message, "timer" in message) == (last == "step_malfunctioned",) * 2, message
     assert ("act now" in message.lower()) == act_now, message
+
+
+MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
+CANT_START, TOO_SLOW = FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 60)
+EXITS_1 = subprocess.CompletedProcess(["claude"], 1, "9.9.9", "broken")
+
+
+@pytest.mark.parametrize(
+    ("last", "age", "new_versions", "last_line", "due"),
+    [
+        ("pass", timedelta(days=7) + HOUR - MINUTE, {}, None, False),
+        ("pass", timedelta(days=7) + HOUR, {}, None, True),
+        *[(state, timedelta(days=1) - MINUTE, {}, None, False) for state in ("fail", "step_malfunctioned", "error")],
+        *[(state, timedelta(days=1), {}, None, True) for state in ("fail", "step_malfunctioned", "error")],
+        *[("pass", HOUR, {program: "9.9.9"}, None, True) for program in VERSIONS],
+        ("pass", HOUR, {"gh": "gh version 2.80.0\nanother second line"}, None, False),
+        *[("pass", HOUR, {"claude": unreadable}, None, False) for unreadable in (CANT_START, TOO_SLOW, EXITS_1)],
+        ("pass", HOUR, {"claude": CANT_START, "gh": "9.9.9"}, None, True),
+        ("pass", HOUR, {}, "no versions", True),
+        ("pass", HOUR, {}, "cut off", True),
+    ],
+)
+def test_if_due_runs_the_checks_when_they_are_due_and_then_not_again(paths, capsys, last, age, new_versions, last_line, due) -> None:
+    results = paths.results_folder / "outside_dependency_tests.jsonl"
+    case, pytest_exit = RUNS[last]
+    code, out = _run(paths, FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ()), capsys, "--if_due")
+    assert out["output_state"] == last and out["due_reason"], "without a results file they are due"
+    (line,) = _lines(paths)
+    assert line["versions"] == out["versions"] == {program: printed.splitlines()[0] for program, printed in VERSIONS.items()}
+    line["started_at"] = (datetime.strptime(line["started_at"], "%Y-%m-%dT%H:%M:%S%z") - age).strftime("%Y-%m-%dT%H:%M:%S%z")
+    if last_line == "no versions":
+        del line["versions"]
+    text = json.dumps(line)
+    results.write_text((text[:40] if last_line == "cut off" else text) + "\n", encoding="utf-8")
+
+    fake = FakePytestAndGdocs(versions=new_versions)
+    if due:
+        code, out = _run(paths, fake, capsys, "--if_due")
+        assert (code, out["output_state"], len(fake.pytest_calls)) == (0, "pass", 1) and out["due_reason"], out
+        assert len(results.read_text(encoding="utf-8").splitlines()) == 2
+    before = {path: path.read_bytes() for path in paths.results_folder.rglob("*") if path.is_file()}
+    fake = FakePytestAndGdocs(versions=new_versions)
+    code, out = _run(paths, fake, capsys, "--if_due")
+    assert (code, out["output_state"], out["changed"]) == (0, "not_due", False) and not fake.pytest_calls and not fake.posts, out
+    assert {path: path.read_bytes() for path in paths.results_folder.rglob("*") if path.is_file()} == before
 
 
 def test_a_run_that_doesnt_pass_says_why_in_one_stderr_line(paths, capsys) -> None:
