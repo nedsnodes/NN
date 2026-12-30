@@ -56,7 +56,7 @@ def verdict(word: str, why: str = "I checked it.") -> str:
 
 
 def find_pattern(find: str, text: str) -> re.Pattern[str]:
-    """nn-gdocs finds the words of a link, not its address, although a read gives both, as [WORDS](ADDRESS)."""
+    """nn-gdocs finds the words of a link, not its address, although a read gives both, as [WORDS](ADDRESS): a find text in that form isn't found."""
     pattern = re.escape(find)
     for link, words in re.findall(r"(\[([^\[\]]+)\]\([^()]+\))", text):
         pattern = pattern.replace(re.escape(words), re.escape(link))
@@ -191,7 +191,9 @@ class World:
         self.writes.append(changes)
         text = page.suggested_text or page.text
         finds = [find_pattern(change["find"], text) for change in changes]
-        if any(len(find.findall(text)) != 1 for find in finds):
+        # The mark of a heading or a list item is no text, so it can't be found.
+        has_mark = any(re.match(r"(#+|-|\d+\.) ", change["find"]) for change in changes)
+        if has_mark or any(len(find.findall(text)) != 1 for find in finds):
             return 1, json.dumps({"output_state": "refused", "changed": False, "changes": [{"index": 0, "op": "replace", "status": "not_found"}]})
         for change, find in zip(changes, finds, strict=True):
             assert change["op"] == "replace"

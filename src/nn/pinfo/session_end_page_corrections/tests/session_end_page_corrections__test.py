@@ -163,6 +163,7 @@ def test_only_a_drawn_session_is_handled(world: World) -> None:
         ("demo_manager", proposal("Demo__notes"), "page_not_found"),  # also a held page, in another letter case
         ("demo_manager", proposal(NOTES, sentence="Nobody wrote this."), "sentence_not_found"),
         ("demo_manager", proposal(OTHER_NOTES), "sentence_not_found"),
+        ("demo_manager", proposal(NOTES, sentence=f"{SENTENCE} This one stays too."), "sentence_not_found"),
         ("demo_manager", proposal("brackets__notes", sentence="Start it with --dry-run."), "sentence_not_found"),
         ("demo_manager", proposal("ownerless__notes"), "read_failed"),
     ],
@@ -252,6 +253,17 @@ def test_the_page_spells_the_sentence_differently(world: World) -> None:
 
     assert world.outcomes() == ["changed"]
     assert page.text == before.replace("`a_b`", "c_d")
+
+
+@pytest.mark.parametrize("mark", ["## ", "- ", "1. "])
+def test_a_heading_or_list_item_keeps_its_mark(world: World, mark: str) -> None:
+    page = world.add_page(NOTES, body=mark + SENTENCE)
+    before = page.text
+
+    world.propose(proposal(NOTES, sentence=mark + SENTENCE, new_text=mark + NEW_TEXT))
+
+    assert world.outcomes() == ["changed"]
+    assert page.text == before.replace(SENTENCE, NEW_TEXT)
 
 
 def test_the_place_that_has_the_sentence_letter_for_letter_is_changed(world: World) -> None:
@@ -460,6 +472,7 @@ def test_whether_the_changes_of_the_last_week_are_still_there(world: World) -> N
     assert world.outcomes() == ["changed"] * 4
     pages["undone__notes"].text = undone_before
     del world.pages["gone__notes"]
+    pages["standing__notes"].drive_values_error = "Drive gave no answer."
     world.now = evening
 
     exit_code, _ = world.daily()
