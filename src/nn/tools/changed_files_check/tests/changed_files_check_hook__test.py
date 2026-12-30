@@ -112,8 +112,8 @@ def test_a_wrong_name_is_moved_and_the_note_says_how_to_take_it_back(session: Se
     new = session.worktree / TOOLS / "sort_lines.py"
     assert new.read_text() == "content\n" and not old.exists()
     assert f"Moved {TOOLS}/sort-lines.py to {TOOLS}/sort_lines.py" in note
-    assert "snake_case" in note and "tell directory_structure_manager at once" in note
-    assert f'keep_file {old} --reason "..."' in note and note.index("snake_case") < note.index("keep_file")
+    assert "underscores between their words" in note and "tell directory_structure_manager at once" in note
+    assert f'keep_file {old} --reason "..."' in note and note.index("underscores between their words") < note.index("keep_file")
     assert [(finding["action"], finding["path"], finding["right_path"]) for finding in session.findings()] == [
         ("moved", f"{TOOLS}/sort-lines.py", f"{TOOLS}/sort_lines.py")
     ]
@@ -571,7 +571,7 @@ def make_rule_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "\n", "\n    "
         )
         (tmp_path / f"{name}.py").write_text(code)
-        (tmp_path / f"{name}__prompt.md").write_text("# Messages\n\n## a_rule\n\nWhy {word}.\n")
+        (tmp_path / f"{name}__messages.md").write_text("# Messages\n\n## a_rule\n\nWhy {word}.\n")
         return RuleSet(name, name, owner, frozenset({"hook"}))
 
     return make

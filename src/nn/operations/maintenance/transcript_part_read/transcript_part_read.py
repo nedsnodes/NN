@@ -187,7 +187,7 @@ def run_transcript_part_read_cli(argv: list[str] | None = None, home: Path | Non
             raise NothingToPrint(f"{path} has no event of these kinds in that part")
         short_id = shorten_session_id(path)
         shown = "".join(show_events(events, short_id, args.event_characters, args.characters, list_changed_options(parser, args)))
-        # root_cause_signs knows by the tool's name in the first line that this quotes old events.
+        # recurrence_patterns knows by the tool's name in the first line that this quotes old events.
         sys.stdout.write(f"{TOOL_NAME}: {label}, session {short_id}, {path}\n{shown}")
     except NothingToPrint as nothing:
         sys.stderr.write(f"{TOOL_NAME}: {nothing}\n")

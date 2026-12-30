@@ -1,5 +1,5 @@
-# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-changed-docs-quick-reads.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
-#   systemctl --user daemon-reload && systemctl --user enable --now nn-changed-docs-quick-reads.timer
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-changed-paragraphs-cold-reads.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-changed-paragraphs-cold-reads.timer
 [Unit]
 Description=NN docs: have AI readers read what changed a little in docs that have been quiet for an hour, and send their owners the findings
 OnFailure=nn-job-failure-alert@%N.service
@@ -8,10 +8,10 @@ OnFailure=nn-job-failure-alert@%N.service
 Type=oneshot
 # Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read --help >/dev/null || exit 2'
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_quick
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_changed_paragraphs_cold_reads
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
-# At worst 100 quick reads, 3 at a time, and then the notices.
+# At worst 100 reads, 3 at a time, and then the notices.
 TimeoutStartSec=2h
 Nice=10
 IOSchedulingClass=idle

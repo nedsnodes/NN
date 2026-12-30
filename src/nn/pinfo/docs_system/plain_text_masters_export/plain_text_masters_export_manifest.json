@@ -12,6 +12,7 @@
   "cold_read_one_message__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_one_message__prompt.md",
   "cold_read_sentence_restater__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_sentence_restater__prompt.md",
   "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
+  "recurrence_judge__prompt": "src/nn/operations/maintenance/recurrence_patterns/recurrence_judge__prompt.md",
   "named_agent_start_opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start_opening__prompt.md",
   "named_agent_start_provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start_provenance__prompt.md",
   "named_agent_start_context_resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context_resumed__prompt.md",
@@ -76,8 +77,6 @@
   "HLD_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/HLD_writing_rules__prompt.md",
   "AA_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/AA_writing_rules__prompt.md",
   "runbook_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/runbook_writing_rules__prompt.md",
-  "path_rules__prompt": "src/nn/pinfo/directory_structure/path_rules/path_rules__prompt.md",
-  "program_file_length__prompt": "src/nn/tools/program_file_length/program_file_length__prompt.md",
   "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
   "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md",
   "due_agent_messages_send_date_question__prompt": "src/nn/agent_systems/agent_tasks/due_agent_messages_send/due_agent_messages_send_date_question__prompt.md"

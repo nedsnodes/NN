@@ -12,7 +12,7 @@ it was given, and code recounts every repeat.
 A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. For a mistake it holds a key coarser than
 the signature (build_known_key), so that it stays quiet when its wording drifts; for a result that is no mistake, the signature. One message lists the
 new repeats, and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no
-search is due, it has what the search for the signs of solved root causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its
+search is due, it has what the search for the signs of recurring problems (recurrence_patterns) finds. maintenance_manager forwards each repeat to its
 owner, and records with --judged whether one was worth fixing, which sets the pace. The message waits for its next prompt. Each start also tells the
 owners of the code about new places in the log of unusual events (unusual_events_report). Each run that searched for failed calls or signs appends one line to
 failed-calls-digest.jsonl.
@@ -46,8 +46,8 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.json_file__common import append_json_line
 from nn.common.reviewed_items__common import RoundResult
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths, is_over
+from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, search_and_count
 from nn.operations.maintenance.reported_items__common import read_reported_items
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -229,7 +229,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         # The end of our tools' JSON output is the same for every state. Most tools print "TOOL: STATE: reason" before it.
-        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1)
+        # If the result goes on after that output, a later command of the same call failed.
+        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1) if body.endswith("}") else [body]
         if output and not before.strip():
             state, reason = output[0].split('"', 1)[0], _REASON.search(output[0])
             before = f"{state}: {reason.group(1)}" if reason else state
@@ -499,16 +500,18 @@ def send_message(message: Message, paths: DigestPaths, run: Runner, result: dict
     result.update({"output_state": "error", "reasons": [reason]})
 
 
-def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
+def search_signs_if_due(
+    paths: DigestPaths, pace: DigestPace, now: datetime, job_runner: JobRunner, dry_run: bool, message: Message, result: dict[str, Any]
+) -> None:
     """Once a day, from the moment where the last search ended, so that no hit counts twice."""
     last = pace.find_last_signs_search()
     if last and not is_over(last + SIGNS_WAIT, now):
         return
     signs = SignPaths(paths.home, paths.signs_file)
     try:
-        entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run)
+        entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run, job_runner)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
-        problem = f"The search for signs of solved root causes failed: {type(error).__name__}: {error}"
+        problem = f"The search for signs of recurring problems failed: {type(error).__name__}: {error}"
         result["warnings"].append(problem)
         key = remove_variable_parts(problem)  # an error can name a transcript or a time, which differ each time
         if key not in message.known:
@@ -516,7 +519,7 @@ def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry
         return
     message.planned.append(f"add this search to {signs.counts_file}")
     if entry:
-        message.add(entry, "report what the signs of solved root causes found")
+        message.add(entry, "report what the signs of recurring problems found")
 
 
 def report_events(paths: DigestPaths, now: datetime, run: Runner, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
@@ -547,7 +550,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     is_search = hours is not None or is_over(pace.find_wait_end(), now)
     if is_search:
         round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
-    search_signs_if_due(paths, pace, now, dry_run, message, result)  # whatever the pace says, because it asks no model
+    search_signs_if_due(paths, pace, now, job_runner, dry_run, message, result)  # whatever the pace says
     report_events(paths, now, run, dry_run, message, result)
     is_logged = is_search or "sign_hits" in result
     if is_logged:
@@ -656,7 +659,7 @@ def run_failed_calls_digest_cli(
             "Group the failed tool calls of the last 24 hours, or since the last run if that is longer, in ned-box and Mac NN transcripts, have a "
             "cheap model name the repeats (the same mistake 2+ times or by 2+ agents) that it hasn't judged in the last 14 days, and send those that "
             "need a fix to maintenance_manager. The message also has the number of transcript lines that couldn't be read in each file and, once a "
-            "day, what the search for signs of solved root causes finds (root_cause_signs). Each run also tells the owners of the code about new places in the "
+            "day, what the search for signs of recurring problems finds (recurrence_patterns). Each run also tells the owners of the code about new places in the "
             "log of unusual events (unusual_events_report). It searches the failed calls only when its wait is over: 1 hour at "
             "first, twice as long after each round without a real find, half as long after each round with one. "
             "Exit 0 if there was nothing to send to maintenance_manager, no search is due, or a round's result was recorded; 1 if something was sent "

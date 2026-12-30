@@ -1,6 +1,6 @@
 """The rule set of changed_files_check for long program files: it reminds an agent to split one that its branch adds or changes.
 
-The target is in tool_and_meta_tool_writing__AA, section 11. program_file_length__prompt.md says it to the agent.
+The target is in tool_and_meta_tool_writing__AA, section 11. program_file_length__messages.md says it to the agent.
 """
 
 from __future__ import annotations

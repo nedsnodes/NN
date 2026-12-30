@@ -16,7 +16,7 @@ When an agent finishes a reply, it:
      are exempt;
   4. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. For a doc that changed only
-     a little, it gives the command for a quick read of the changed paragraphs instead. It leaves out a
+     a little, it gives the command for a read of the changed paragraphs instead. It leaves out a
      __list, which agents link to point at an item, and a doc that already blocked this agent at the same revision.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
@@ -31,8 +31,8 @@ A block with no ending was interrupted. link_reminders.jsonl, beside it, gets a 
 One cold read covers the fixes made from it before the agent next stops. Each cold_read_snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
 the hook replaces the cold_read_snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
-stays), and sets fixes_included. A quick read, which changed_paragraphs_cold_read --doc notes in the same cold_read_snapshot, has fields of its
-own for this: quick_read_text, quick_read_session_id and quick_read_fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
+stays), and sets fixes_included. A read of the changed paragraphs, which changed_paragraphs_cold_read --doc notes in the same cold_read_snapshot, has fields of its
+own for this: text_at_changed_paragraphs_cold_read, changed_paragraphs_cold_read_session_id and changed_paragraphs_cold_read_fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
 with it, once: the hook then removes full_read_session_id. From then on
 check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
 read run outside a named agent's Claude session has no fixes included. That is on purpose: an extra read costs a few
@@ -69,7 +69,7 @@ ASKS_TO_READ = re.compile(rf"(?<!cold[- ]){READ_WORD}|\bplease review\b", re.IGN
 # "no need to read it", "isn't ready to read". It ends at the first read word, "cold-read" included: "hasn't been cold-read, but is ready" asks.
 SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^,.;:?!]{{0,40}}?{READ_WORD}", re.IGNORECASE)
 LINK_TARGET = re.compile(r"https?://[^\s)>]+")
-QUICK_READ_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc"
+CHANGED_PARAGRAPHS_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc"
 LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 MISSING_LINK_REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook_missing_link__prompt.md")
@@ -161,7 +161,7 @@ def log_block_ending(hook_input: dict, agent: str, cold_read_snapshots_folder: P
         if not cold_read_snapshot_file.exists():
             return "not_read"
         snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
-        read_at = max(datetime.fromisoformat(snapshot[name]) for name in ("read_at", "quick_read_at") if name in snapshot)
+        read_at = max(datetime.fromisoformat(snapshot[name]) for name in ("read_at", "changed_paragraphs_cold_read_at") if name in snapshot)
         return "cold_read" if read_at >= blocked_at.replace(microsecond=0) else "not_read"  # both have whole seconds
 
     docs = {doc_id: ending(doc_id) for doc_id in block["docs"]}
@@ -195,16 +195,18 @@ def include_fixes_in_cold_read_snapshots(session_id: str, cold_read_snapshots_fo
     for cold_read_snapshot_file in sorted(cold_read_snapshots_folder.glob("*.json")):
         snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
         read_whole = snapshot.get("session_id") == session_id and not snapshot.get("fixes_included")
-        read_quickly = snapshot.get("quick_read_session_id") == session_id and not snapshot.get("quick_read_fixes_included")
-        if not (read_whole or read_quickly):
+        read_changed_paragraphs = snapshot.get("changed_paragraphs_cold_read_session_id") == session_id and not snapshot.get(
+            "changed_paragraphs_cold_read_fixes_included"
+        )
+        if not (read_whole or read_changed_paragraphs):
             continue
         result = check(snapshot["doc_id"], ("--with_text",))
         # If the check failed (it is logged), the text that was read stands, so no later change is taken for a fix.
         has_text = result["output_state"] in ("current", "changed_a_little", "changed")
-        if has_text and "quick_read_text" in snapshot:  # after a read of the whole doc too: what counts as read there counts as read here
-            snapshot["quick_read_text"] = result["text"]
-        if read_quickly:
-            snapshot["quick_read_fixes_included"] = True
+        if has_text and "text_at_changed_paragraphs_cold_read" in snapshot:  # after a read of the whole doc too: what counts as read there counts as read here
+            snapshot["text_at_changed_paragraphs_cold_read"] = result["text"]
+        if read_changed_paragraphs:
+            snapshot["changed_paragraphs_cold_read_fixes_included"] = True
         if read_whole:
             snapshot["fixes_included"] = True
             if has_text:
@@ -298,7 +300,7 @@ def describe_due_doc(doc_id: str, result: dict) -> str:
     needs = {
         "never": f"no cold read on record. {whole_read}",
         "changed": f"more than 100 words changed since its last cold read. {whole_read}",
-        "changed_a_little": f"more than 10 words changed that no reader has seen. It needs only a quick read of the changed paragraphs: run {QUICK_READ_COMMAND} {doc_id}",
+        "changed_a_little": f"more than 10 words changed that no reader has seen. It needs only a read of the changed paragraphs: run {CHANGED_PARAGRAPHS_COMMAND} {doc_id}",
     }
     return f'- "{result.get("title") or doc_id}" ({doc_id}): {needs[result["output_state"]]}'
 

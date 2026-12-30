@@ -59,7 +59,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_entries_compare 
     find_changed_entries,
     list_conflict_findings,
 )
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_quick_read import NN_GDOCS, DocChange, note_quick_read, read_doc_change
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS, DocChange, note_changed_paragraphs_cold_read, read_doc_change
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
@@ -583,7 +583,7 @@ def read_change(
     if to_compare and conflicts_found.why_failed:
         problems.append(build_failure_warning(conflicts_found, to_compare, [] if doc else list_glossary_files(title, args.file, glossaries)))
     if doc and not reasons:
-        problems.append(note_quick_read(doc))
+        problems.append(note_changed_paragraphs_cold_read(doc))
     for warning in filter(None, problems):
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
         warnings.append(warning)

@@ -1,6 +1,6 @@
 """Search NN's transcripts for the signs of problems whose root cause is known: is a fixed one back, and what do the others cost?
 
-root_cause_signs.json holds the signs. Each has:
+recurrence_patterns.json holds the signs. Each has:
   id, problem   a name for it, and what went wrong
   report        where its root cause is written, such as a pull request
   owner         the agent who gets the report again
@@ -12,6 +12,8 @@ root_cause_signs.json holds the signs. Each has:
                 space on each side
   but_not       a second one, for hits to leave out, or ""
   known_case    when the problem showed before the fix (UTC), to the second
+  question      optional, for a pattern that also finds much else: what a cheap model is asked about each hit (recurrence_judge). Only a hit
+                that gets a yes counts, or one that the model didn't answer
 
 A sign that doesn't find its known case is wrong: --check runs each over the second before and after its known case. A sign can also hit a text that is
 only about the problem, so maintenance_manager looks at each hit after a fix, sends a real one to the owner with the report, and records with
@@ -29,19 +31,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import read_JSON_file
-from nn.common.transcript_read__common import EventKind, TranscriptRoot, default_roots, list_record_events, list_transcripts, read_records, redact
+from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
+from nn.operations.maintenance.recurrence_patterns.recurrence_judge import HitToJudge, JobRunner, judge_hits, mark_match
 
-TOOL_NAME = "root_cause_signs"
-SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
+TOOL_NAME = "recurrence_patterns"
+SIGNS_FILE = Path(__file__).with_name("recurrence_patterns.json")
 KINDS = frozenset({"FAIL", "OUT", "RUN", "SAY", "USER"})
 CHECK_MARGIN = timedelta(seconds=1)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
 EXAMPLES_SHOWN = 3
 # Texts about the signs, and answers of transcript_search and transcript_part_read, which quote old events.
-OWN_MARKS = (TOOL_NAME, '"known_case"', '"by_kind"', "transcript_part_read: ")
+OWN_MARKS = (TOOL_NAME, "recurrence_judge", "root_cause_signs", '"known_case"', '"by_kind"', "transcript_part_read: ")
 ONE_CALL_COST = 0.016  # the NN_cost of recovering once: one more call of an agent, about 160,000 tokens, most of them cached
 MIN_DAYS_PRICED = 7  # fewer days say too little about how often a problem happens
 DAYS_PRICED = 1000
@@ -60,6 +64,7 @@ class Sign:
     but_not: re.Pattern[str] | None
     known_case: datetime
     fix_cost: float
+    question: str = ""
 
     def matches(self, kind: str, text: str) -> re.Match[str] | None:
         if kind not in self.kinds or (self.but_not and self.but_not.search(text)):
@@ -73,6 +78,10 @@ class SignHits:
     count: int = 0
     examples: list[tuple[datetime, str]] = field(default_factory=list)  # the last ones, by time
 
+    def add(self, when: datetime, example: str) -> None:
+        self.count += 1
+        self.examples = sorted([*self.examples, (when, example)])[-EXAMPLES_SHOWN:]
+
 
 @dataclass
 class SignPaths:
@@ -83,7 +92,11 @@ class SignPaths:
     def counts_file(self) -> Path:
         """Per sign: days searched, hits, how often it was judged right or a false alarm, the fix after which its problem is known to be
         back, and whether the cost of an unfixed one was reported."""
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "root_cause_signs_counts.json"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "recurrence_patterns_counts.json"
+
+    @property
+    def pack_dir(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
 def parse_utc(text: str) -> datetime:
@@ -101,6 +114,8 @@ def read_signs(path: Path) -> list[Sign]:
                     raise TypeError(f"{key} must be text")
             if item["fixed"] is None and (isinstance(item["fix_cost"], bool) or not isinstance(item["fix_cost"], int | float)):
                 raise TypeError("fix_cost must be a number")
+            if not isinstance(item.get("question", ""), str):
+                raise TypeError("question must be text")
             kinds = frozenset(item["kinds"])
             if not kinds or kinds - KINDS:
                 raise ValueError(f"kinds must be some of {sorted(KINDS)}, got {sorted(kinds)}")
@@ -116,6 +131,7 @@ def read_signs(path: Path) -> list[Sign]:
                     but_not=re.compile(item["but_not"]) if item["but_not"] else None,
                     known_case=parse_utc(item["known_case"]),
                     fix_cost=float(item["fix_cost"]) if item["fixed"] is None else 0.0,
+                    question=item.get("question", ""),
                 )
             )
         except (KeyError, TypeError, ValueError, re.error) as error:
@@ -147,15 +163,16 @@ def list_events(record: dict[str, Any]) -> Iterator[tuple[str, str]]:
 Window = tuple[datetime, datetime]
 
 
-def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Window]]) -> dict[str, SignHits]:
-    """Each sign's hits in its own window, in one pass over the transcripts. A fork or a resumed session copies old records into a new
-    file, so each record counts once."""
+def search_signs(paths: SignPaths, signs: dict[str, tuple[Sign, Window]], job_runner: JobRunner) -> tuple[dict[str, SignHits], list[str]]:
+    """Each sign's hits in its own window, in one pass over the transcripts, and why the model left some of them unjudged. A fork or a resumed
+    session copies old records into a new file, so each record counts once."""
     hits = {name: SignHits(sign) for name, (sign, _) in signs.items()}
     if not signs:
-        return hits
+        return hits, []
+    questions: list[tuple[SignHits, datetime, str, HitToJudge]] = []
     since, until = min(start for _, (start, _) in signs.values()), max(end for _, (_, end) in signs.values())
     seen: set[str] = set()
-    for path, agent in list_transcripts(roots, since):
+    for path, agent in list_transcripts(default_roots(paths.home), since):
         for _, when, record in read_records(path, since, until):
             due = [sign for sign, (start, end) in signs.values() if start <= when < end]
             uuid = record.get("uuid")
@@ -166,26 +183,32 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
             for kind, text in list_events(record):
                 for sign in due:
                     if match := sign.matches(kind, text):
-                        found = hits[sign.id]
-                        found.count += 1
                         # Only the match: what stands beside it can be a password, which has no shape to hide it by.
-                        shown = match.group()[:300]
-                        found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
-    return hits
+                        example = f"{when:%m-%d %H:%MZ} {agent}: {match.group()[:300]}"
+                        if sign.question:
+                            hit = HitToJudge(sign.problem, sign.question, agent, kind, mark_match(text, *match.span()))
+                            questions.append((hits[sign.id], when, example, hit))
+                        else:
+                            hits[sign.id].add(when, example)
+    answers, reasons = judge_hits([hit for *_, hit in questions], job_runner, paths.pack_dir)
+    for (found, when, example, _), answer in zip(questions, answers, strict=True):
+        if answer is not False:
+            found.add(when, example)
+    return hits, reasons
 
 
 def read_counts(path: Path) -> dict[str, dict[str, Any]]:
     return read_JSON_file(path, dict, "delete it to start the counts again") if path.exists() else {}
 
 
-def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], since: datetime) -> str:
+def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], since: datetime, unjudged: list[str]) -> str:
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
     back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("failed_fix_made_at") != h.sign.fixed.isoformat()]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
-    lines = []
+    lines = [f"{reason}. They count as hits below, so look at them yourself." for reason in unjudged]
     if back:
         lines.append(
-            "Signs of fixed problems (root_cause_signs). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "
+            "Signs of fixed problems (recurrence_patterns). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "
             "is real, send the owner the report and the new case. Either way, record it with the command under the sign; put false_alarm for right if "
             "it isn't real."
         )
@@ -194,7 +217,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
             f"- {h.sign.id}: {h.count} hits since {since:%m-%d %H:%MZ}, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
         )
         lines += [f"    {example}" for _, example in h.examples]
-        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
+        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.recurrence_patterns --judged {h.sign.id} right")
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:
@@ -216,17 +239,18 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
     return price_over_1000_days(count) > sign.fix_cost
 
 
-def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool) -> tuple[str, dict[str, int]]:
+def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool, job_runner: JobRunner) -> tuple[str, dict[str, int]]:
     """Search the time from since to now, add the hits to the counts, and return the entry for the digest and each sign's hits."""
     signs = read_signs(paths.signs_file)
     # An empty window is fine: a fix of the last hours has nothing to search yet.
-    hits = search_signs(default_roots(paths.home), {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, now)) for s in signs})
+    windows = {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, now)) for s in signs}
+    hits, unjudged = search_signs(paths, windows, job_runner)
     counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
     for sign in signs:
         count = counts.setdefault(sign.id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
         count["days"] += (now - since) / timedelta(days=1)
         count["hits"] += hits[sign.id].count
-    entry = build_signs_entry(hits, counts, since)
+    entry = build_signs_entry(hits, counts, since, unjudged)
     for sign in signs:
         if is_worth_fixing(sign, counts[sign.id]):
             counts[sign.id]["cost_reported"] = now.isoformat(timespec="seconds")
@@ -235,12 +259,14 @@ def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: 
     return entry, {name: h.count for name, h in hits.items() if h.count}
 
 
-def find_missed_cases(paths: SignPaths, sign_id: str) -> tuple[list[str], int]:
-    """The signs that don't find their known case, and how many were checked. sign_id is an ID, or all."""
+def find_missed_cases(paths: SignPaths, sign_id: str, job_runner: JobRunner) -> tuple[list[str], int]:
+    """The signs that don't find their known case, or whose question gets no yes for it, and how many were checked. sign_id is an ID, or all."""
     signs = [sign for sign in read_signs(paths.signs_file) if sign_id in (sign.id, "all")]
     if not signs:
         raise ValueError(f"{paths.signs_file} has no sign {sign_id}")
-    hits = search_signs(default_roots(paths.home), {s.id: (s, (s.known_case - CHECK_MARGIN, s.known_case + CHECK_MARGIN)) for s in signs})
+    hits, unjudged = search_signs(paths, {s.id: (s, (s.known_case - CHECK_MARGIN, s.known_case + CHECK_MARGIN)) for s in signs}, job_runner)
+    if unjudged:
+        raise RuntimeError(f"{'; '.join(unjudged)}. Run the check again")
     missed = [name for name, h in hits.items() if not h.count]
     return missed, len(signs)
 
@@ -257,13 +283,16 @@ def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
     write_file_atomically(paths.counts_file, json.dumps(counts, indent=1), 0o600)
 
 
-def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None) -> int:
+def run_recurrence_patterns_cli(
+    argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None, job_runner: JobRunner = run_mini_agent_job
+) -> int:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
-        prog="uv run python -m nn.operations.maintenance.root_cause_signs",
+        prog="uv run python -m nn.operations.maintenance.recurrence_patterns",
         description=(
-            "Search NN's Claude transcripts for the signs of problems whose root cause is known (root_cause_signs.json). Without an option, search "
-            "the last --hours and change nothing; failed_calls_digest runs the search that counts, daily. Exit 0 if nothing needs a look, every "
+            "Search NN's Claude transcripts for the signs of problems whose root cause is known (recurrence_patterns.json). Without an option, search "
+            "the last --hours and change nothing; failed_calls_digest runs the search that counts, daily. A cheap model judges the hits of a sign that "
+            "has a question, in a search and in --check. Exit 0 if nothing needs a look, every "
             "checked sign finds its known case, or the judgment is recorded; 1 if a fixed problem may be back, an unfixed one costs more than its "
             "fix, or a sign misses its known case; 2 on an error."
         ),
@@ -272,7 +301,7 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
     what.add_argument(
         "--check",
         metavar="ID",
-        help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in root_cause_signs.json, before you commit it",
+        help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in recurrence_patterns.json, before you commit it",
     )
     what.add_argument("--judged", nargs=2, metavar=("ID", "JUDGMENT"), help="record that a sign's hits were 'right' or a 'false_alarm'")
     parser.add_argument("--hours", type=int, default=24, help="how far back to search (default 24)")
@@ -284,14 +313,14 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
     paths = paths or SignPaths()
     try:
         if args.check is not None:
-            missed, checked = find_missed_cases(paths, args.check)
+            missed, checked = find_missed_cases(paths, args.check, job_runner)
             result: dict[str, Any] = {"output_state": "sign_missed_its_case" if missed else "checked", "checked": checked, "missed": missed}
         elif args.judged:
             record_judgment(paths, *args.judged)
             result = {"output_state": "recorded", "changed": True}
         else:
             until = now or datetime.now(UTC)
-            entry, hits = search_and_count(paths, until - timedelta(hours=args.hours), until, dry_run=True)
+            entry, hits = search_and_count(paths, until - timedelta(hours=args.hours), until, True, job_runner)
             result = {"output_state": "found" if entry else "nothing_new", "changed": False, "hits": hits, "entry": entry}
     except Exception as error:  # noqa: BLE001
         reason = " ".join(f"{type(error).__name__}: {error}".split())
@@ -300,5 +329,5 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.operations.maintenance.root_cause_signs\n")
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.operations.maintenance.recurrence_patterns\n")
     sys.exit(2)

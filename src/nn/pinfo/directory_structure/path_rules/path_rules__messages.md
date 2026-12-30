@@ -14,7 +14,7 @@ The file name of a systemd service or timer, or of a launchd plist, starts with 
 
 ## file_name
 
-File names in src/nn/ are snake_case, without hyphens or spaces, so that each name is written in one way everywhere and Python can import it. Exceptions are names that a language or an outside tool requires, the nn- names of services, timers and plists, and the hyphen in an agent's name, such as nn-leader. If this name is required, keep it with keep_file and tell directory_structure_manager, who adds it to the exceptions.
+File names in src/nn/ have underscores between their words, not hyphens or spaces, so that each name is written in one way everywhere and Python can import it. Exceptions are names that a language or an outside tool requires, the nn- names of services, timers and plists, and the hyphen in an agent's name, such as nn-leader. If this name is required, keep it with keep_file and tell directory_structure_manager, who adds it to the exceptions.
 
 ## known_subtype
 
@@ -22,7 +22,7 @@ Inside a file name, a double underscore comes only before a subtype that NN_glos
 
 ## tests_folder
 
-A __test.py or __outside_dependency_test.py file goes in the tests/ of the subsystem or tool that it tests, or of the lowest directory that holds all that it tests, so that whoever opens the directory sees first the files that do its work.
+A __test.py or __outside_dependency_test.py file goes in the tests/ of the lowest directory that holds all that it tests, so that whoever opens the directory sees first the files that do its work.
 
 ## docs_folder
 
@@ -30,4 +30,4 @@ A __HLD, __contract, __runbook or __test_plan, or a list whose name ends in _ris
 
 ## kept_out_of_docs
 
-A __{subtype} goes in its subsystem's own directory and not in docs/. The directory itself holds the __AA page and what agents or programs load: prompts, instructions, skills and lists. docs/ holds designs, contracts, runbooks, test plans and lists of risky cases.
+A __{subtype} goes in its subsystem's own directory and not in docs/. The directory itself holds the __AA page and what agents or programs load: prompts, messages, instructions, skills and lists. docs/ holds designs, contracts, runbooks, test plans and lists of risky cases.

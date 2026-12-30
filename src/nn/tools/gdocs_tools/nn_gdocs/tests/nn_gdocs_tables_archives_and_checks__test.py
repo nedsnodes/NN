@@ -1138,11 +1138,11 @@ def test_a_doc_needs_a_quick_or_a_full_cold_read_after_so_many_changed_words(fol
     ids=["quickly_read", "10_words_later", "11_words_later", "taken_back", "too_many_for_quick_reads"],
 )
 def test_words_that_a_quick_read_covered_are_not_unread(folder, run_command, in_quick_read, in_doc, later, state, numbers) -> None:
-    """The first two numbers say how many words of the saved text are replaced in quick_read_text and in the doc, and later how many more in the doc."""
+    """The first two numbers say how many words of the saved text are replaced in text_at_changed_paragraphs_cold_read and in the doc, and later how many more in the doc."""
     now = _replaced(_replaced(WORDS, in_doc, "x"), later, "y", start=200)
     doc = folder.add(folder.text(HEADER + " ".join(now) + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
-    _save_cold_read(folder.doc_id, " ".join(WORDS) + "\n", quick_read_text=" ".join(_replaced(WORDS, in_quick_read, "x")) + "\n")
+    _save_cold_read(folder.doc_id, " ".join(WORDS) + "\n", text_at_changed_paragraphs_cold_read=" ".join(_replaced(WORDS, in_quick_read, "x")) + "\n")
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, 0 if state == "current" else 1), result
     assert (result.out["words_changed"], result.out["words_unread"]) == numbers, result
@@ -1176,7 +1176,9 @@ def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_du
     assert run_command("check_cold_read", folder.doc_id).state == "never" and cold_read_line()
 
 
-@pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}', '{"read_at": "x", "text": "a", "quick_read_text": 5}'])
+@pytest.mark.parametrize(
+    "record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}', '{"read_at": "x", "text": "a", "text_at_changed_paragraphs_cold_read": 5}']
+)
 def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
     folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, "Text.\n")
