@@ -34,6 +34,7 @@ from nn.pinfo.docs_system.pages_folder_update.user_typing import (
 TOOL_NAME = "pages_folder_update"
 MESSAGES_RECIPIENT = "docs_manager"
 TIME_BETWEEN_FULL_LOOKS = timedelta(hours=1)
+TIME_BETWEEN_LOOKS_FOR_MOVES = timedelta(minutes=5)
 RETRY_AFTER = timedelta(minutes=1)
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
@@ -83,6 +84,7 @@ class UpdateState:
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     user_typing: dict[str, UserTyping] = field(default_factory=dict)  # by doc ID, until the owner has heard of it
     user_active_at: dict[str, str] = field(default_factory=dict)  # by doc ID: the user's last change, for WATCH_AFTER_TYPING
+    may_have_moved: bool = False  # whether Google named a doc without a new text since the last look
     newest_mark: int = 0  # the newest that a look at the whole folder has covered
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
     export_errors: dict[str, str] = field(default_factory=dict)  # by doc ID, for those in not_before
@@ -179,9 +181,12 @@ class PagesFolderUpdate:
                 self._state.is_writing = True
                 self.save()
                 self._write_pages(due, done)
-                for path in old_files:  # Git keeps their text
-                    path.unlink()
-                    done.removed.append(path.stem)
+                if all(
+                    self.path_of(page.title).is_file() for page in self._state.pages.values()
+                ):  # else a page whose new title couldn't be exported has no file
+                    for path in old_files:  # Git keeps their text
+                        path.unlink()
+                        done.removed.append(path.stem)
                 self._commit()
                 self._state.is_writing = False
             done.reasons += [
@@ -263,17 +268,21 @@ class PagesFolderUpdate:
             elif change.get("removed") or change["trashed"] or change["title"] != page.title:
                 needs_full_look = True
             elif change["modified_time"] == page.changed_at:
-                needs_full_look = True  # its text is the same, so it was moved, or shared with others
+                # It was moved or shared, or Google only repeats the entry, as it does 2 to 4 minutes after many edits.
+                state.may_have_moved = True
             else:
                 page.changed_at = change["modified_time"]
                 page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
                 typing = state.user_typing.get(change["doc_id"])
                 if typing and not page.is_changed_by_user and change["doc_id"] not in self._marks:
                     typing.may_hold_agents_words = True  # an agent wrote from another machine, and its words came with the user's
+        since_look = self._now() - datetime.fromisoformat(state.full_look_at) if state.full_look_at else TIME_BETWEEN_FULL_LOOKS
+        needs_full_look |= state.may_have_moved and since_look >= TIME_BETWEEN_LOOKS_FOR_MOVES
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
             self._look_at_whole_folder()
             state.full_look_at = format_time(self._now())
             self._has_looked_at_whole_folder = True
+            state.may_have_moved = False
             state.newest_mark = max(self._marks.values(), default=0)
         state.page_token = changes["next_token"]
 
@@ -282,7 +291,8 @@ class PagesFolderUpdate:
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
         self._state.left_out = []
-        for file in sorted(files, key=lambda file: file["id"] not in self._state.pages):  # of two docs with one title, the one that has the file keeps it
+        titles = {doc_id: page.title for doc_id, page in self._state.pages.items()}
+        for file in sorted(files, key=lambda file: titles.get(file["id"]) != file["name"]):  # of two docs with one title, the one that has the file keeps it
             file_name = self.path_of(file["name"]).name.casefold()
             if file_name in file_names:
                 self._state.left_out.append(
@@ -360,8 +370,9 @@ class PagesFolderUpdate:
         state = self._state
         is_marked = self._marks.get(doc_id, 0) > page.written_mark
         is_reported = page.changed_at != page.written_version
-        is_users = page.is_changed_by_user if is_reported else not is_marked and doc_id in state.user_active_at
-        changed_at = page.changed_at if is_reported else format_time(self._now())
+        # A report on an agent's edit can come when that edit is long in the file, together with new words of the user.
+        is_users = (is_reported and page.is_changed_by_user) or (not is_marked and doc_id in state.user_active_at)
+        changed_at = page.changed_at if is_reported and page.is_changed_by_user else format_time(self._now())
         typing = note_version(state.user_typing.get(doc_id), path.read_text(encoding="utf-8"), text, is_users=is_users, changed_at=changed_at)
         if typing:
             typing.may_hold_agents_words |= is_users and is_marked

@@ -96,8 +96,8 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
             "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. Don't ask first whether "
             "you should. Change the user's own words only by a suggestion. Other pages you change as their #edit or #suggest tag says.\n"
             "- Few and good suggestions, the most important first.\n"
-            f"- Leave the paragraph alone in which the user typed last, if they are at it again: nn-gdocs probe-doc {doc_id} gives the time of the last change and who made it. Wait "
-            "until it is 3 minutes old.\n"
+            "- Read the page right before you suggest. If the paragraph in which the user typed last has changed again since this message, leave it alone: another "
+            "message comes when they have been quiet for 2 minutes.\n"
             "- Write a comment only for a real question, or for a reason in one sentence. If nothing needs saying, do nothing: no Done, no thanks."
         ),
     ]

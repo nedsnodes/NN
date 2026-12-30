@@ -181,6 +181,8 @@ def run_pages_folder_update_cli(
                     return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
                 if changed or (done.reasons and asks_google):
                     print_json(output)
+                    if done.reasons:
+                        print(f"{TOOL_NAME}: incomplete: {' '.join('; '.join(done.reasons).split())}", file=sys.stderr, flush=True)
                 if loaded_code.is_new_code_ready():
                     replace(TOOL_NAME)
                 if asks_google:
