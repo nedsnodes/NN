@@ -60,6 +60,7 @@ class World:
         self.broken: str | None = None  # The program that fails.
         self.tested: list[int] = []
         self.messages: list[tuple[str, str]] = []
+        self.synced: set[str] = set()  # The versions that got an environment.
         self.docs_read = 0
         (home / ".config/nn-agents").mkdir(parents=True)
         self.configure("zoo_coder", "test_systems_manager", "coordination_manager", "nn-leader")
@@ -74,7 +75,7 @@ class World:
         for name, answer in {JAIL: self._jail, SENDER: self._send}.items():
             if name in command:
                 return answer(command, kwargs.get("input"))
-        name = next((name for name in ("gh", "git", "uv", "nn-gdocs") if Path(command[0]).name == name), None)
+        name = next((name for name in ("gh", "git", "nn-gdocs") if Path(command[0]).name == name), None)
         assert name, command
         self.docs_read += name == "nn-gdocs"
         if self.broken == name:
@@ -83,10 +84,6 @@ class World:
             return self._done(command, 0, json.dumps(self._listed(command)))
         if name == "git":
             return self._git(command)
-        if name == "uv":
-            assert "sync" in command, command
-            assert not Path(kwargs.get("cwd") or self.home / "NN").is_relative_to(self.home / "NN"), "uv sync in ~/NN"
-            return self._done(command, 0, "")
         assert "read" in command, command
         return self._done(command, 0, "The zoo feeds every zebra.")
 
@@ -135,13 +132,21 @@ class World:
             if self.broken == "codex":
                 raise subprocess.TimeoutExpired(command, 1)
             return self._done(command, 0, json.dumps(self.codex))
-        proof, checkout = (Path(command[command.index(option) + 1]) for option in ("--proof", "--checkout"))
+        checkout = Path(command[command.index("--checkout") + 1])
         assert not checkout.is_relative_to(self.home / "NN"), checkout
+        version = (checkout / "version.txt").read_text()
+        if "--sync" in command:
+            project = checkout / command[command.index("--sync") + 1]
+            assert project.is_relative_to(checkout) and (project / "pyproject.toml").is_file(), project
+            if self.broken == "slow sync":
+                raise subprocess.TimeoutExpired(command, 1)
+            self.synced.add(version)
+            return self._done(command, 1 if self.broken == "sync" else 0, "")
+        proof = Path(command[command.index("--proof") + 1])
         if self.broken == "proof":
             raise OSError("zoo: no memory left")
         if not proof.is_file():
             return self._done(command, 4, "")
-        version = (checkout / "version.txt").read_text()
         return self._done(command, self.proofs[proof.name.removesuffix("__test.py")][version == "without"], TEST_CODE)
 
     def _send(self, command: list[str], text: str) -> subprocess.CompletedProcess:
@@ -153,7 +158,7 @@ class World:
     def start(self, *arguments: str) -> dict:
         exit_code = main(list(arguments), home=self.home, run=self.run, now=lambda: self.now)
         out = json.loads(self.capsys.readouterr().out)
-        assert exit_code == (2 if out["output_state"] == "error" else 0), out
+        assert exit_code == (2 if out["output_state"] in ("error", "no_result") else 0), out
         assert out["output_state"] not in ("error", "no_result") or out["reasons"]
         return out
 
@@ -196,6 +201,7 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
     assert all(part in text for part in ("zoo_coder/task", head_sha(DRAWN[0])[:7], str(handin), "Plain tester"))
     assert (handin / "new__test.py").is_file()
 
+    assert world.synced == {"with", "without"}
     assert [path.name for path in (world.home / "NN").iterdir()] == ["work.txt"]
 
     (line,) = world.lines()
@@ -207,13 +213,14 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
     assert (results["wrong"][0], results["stuck"][0], results["missing"][0]) == (False, None, None)
 
 
-def test_the_message_says_when_the_fault_was_there_before(world, tmp_path, capsys):
+def test_the_message_says_when_the_test_also_fails_without_the_change(world, tmp_path, capsys):
     other = World(tmp_path / "other/home", capsys)
     other.pulls, other.proofs = world.pulls, {"fault": (FAILED, FAILED)}
     world.start()
     other.start()
     ((_, new),), ((_, old),) = world.messages, other.messages
-    assert new.replace(str(world.home), "HOME") != old.replace(str(other.home), "HOME")
+    (added,) = set(old.replace(str(other.home), "HOME").splitlines()) - set(new.replace(str(world.home), "HOME").splitlines())
+    assert "fail" in added and "without" in added and "before" not in added
 
 
 @pytest.mark.parametrize(
@@ -307,7 +314,7 @@ def test_codex_without_a_list_of_findings_is_no_result_and_is_not_tried_again(wo
     assert [(line["output_state"], line["cost_usd"]) for line in world.lines()] == [("no_result", None)]
 
 
-@pytest.mark.parametrize("program", ["gh", "git", "uv"])
+@pytest.mark.parametrize("program", ["gh", "git", "sync", "slow sync"])
 def test_a_failure_before_codex_is_an_error_and_the_next_run_tries_again(world, program):
     world.broken = program
     assert world.states(1) == ["error"]
