@@ -14,7 +14,7 @@ It then tells the agent to write its session handoff note to a file, unless --no
 (named_agent_session_handoff_note.py), the agent's talk with the user, and the beginnings of its last messages with other agents. It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
-reports a failed park).
+reports a failed park). Then, if the config switches it on, it starts the check of Pinfo pages in the background (named_agent_page_corrections_start.py).
 
 A park then keeps the session open until it has been quiet for NAMED_AGENT_PARK_QUIET_WAIT_S, because the next message
 often comes within minutes and would cost a new start. After a message from the user it waits NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
@@ -83,6 +83,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
 )
 from nn.agent_systems.named_agents.named_agent_hand_off_chime import play_hand_off_chime
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
+from nn.agent_systems.named_agents.named_agent_page_corrections_start import ProgramStarter, start_page_corrections_if_due
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_FLAG,
@@ -146,6 +147,10 @@ class NamedAgentParkPaths(NamedAgentStartPaths):
     config: Path = field(default_factory=lambda: nn_agents_config_path())
     sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")  # Claude Code's records of running sessions
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
+    main_checkout: Path = field(default_factory=lambda: Path.home() / "NN")
+    session_end_page_corrections_log: Path = field(  # what the check of Pinfo pages prints
+        default_factory=lambda: Path.home() / ".local" / "state" / "NN_logs" / "pinfo" / "session_end_page_corrections" / "program_output.log"
+    )
 
     def log(self, name: str) -> Path:
         return self.state_folder / name / "park.log"
@@ -236,6 +241,7 @@ def run_named_agent_park_helper(
     log: Callable[[str], None] = print,
     wall_time: Callable[[], float] = time.time,
     platform: str = sys.platform,
+    start_program: ProgramStarter = subprocess.Popen,
 ) -> int:
     """Inside the helper session: end NAME's session once it is quiet, and for a hand-off start it again.
 
@@ -255,6 +261,9 @@ def run_named_agent_park_helper(
         waited_s = wait_for_turn_to_end(name, paths, sleep, log)
         if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
             return report_failure(f"{name} was still working {waited_s}s after it asked to park, so its session was left running", ask_again)
+        start_page_corrections_if_due(
+            name, paths, lambda: find_running_session_transcript(name, paths), lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"), start_program
+        )
     if plays_hand_off_chime(name, hand_off=hand_off, platform=platform):
         play_hand_off_chime(run, lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"))
         waited_s = watch_for_new_turn(name, paths, sleep, log)

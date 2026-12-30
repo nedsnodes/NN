@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -1293,9 +1296,9 @@ def write_entries(box, *entries, session_id=OLD_ID):
 def close_session(ready):
     """Runs the helper of a coder, whose session record may stay, to its end. Returns the exit code."""
 
-    def run_helper(*, hand_off=False, quiet_wait_s=0, log=lambda line: None):
+    def run_helper(*, hand_off=False, quiet_wait_s=0, log=lambda line: None, **options):
         ready.tmux.add(QUIET.replace("trial", ready.name) if quiet_wait_s else f"{ready.name}-park")
-        return run_to_its_end(ready, hand_off, quiet_wait_s, log)
+        return run_to_its_end(ready, hand_off, quiet_wait_s, log, **options)
 
     return run_helper
 
@@ -1478,6 +1481,141 @@ def test_the_pull_requests_count_as_they_are_at_the_end_of_the_session(ready, cl
         ready.at(35, lambda: setattr(ready, "open_pull_requests", ""))
     assert (close_session(quiet_wait_s=60), ready.alerts) == (0, []) and ready.name not in ready.tmux
     assert record_after(ready) == (PARKED_RECORD if opened else None)
+
+
+# --- the check of Pinfo pages, which a park or hand-off starts in the background
+
+EARLIER_ID = "2c9de0b7-5a41-4a0e-8b0c-3f1f6f0f9a11"
+CHECK_KEYS = {"session_end_page_corrections_on": True, "session_end_page_corrections_min_context_tokens": 200_000}
+HAND_OFF, PARK_AT_ONCE, PARK_AFTER_QUIET = {"hand_off": True}, {}, {"quiet_wait_s": 60}
+
+
+class PageCheckStarter:
+    """A fake start_program. Its program prints one line to each of the two outputs that it was given."""
+
+    def __init__(self, box, error=None):
+        self.box, self.error = box, error
+        self.calls = []  # (when, whether the agent's session still ran, the arguments, the options)
+        self.program = MagicMock()
+
+    def __call__(self, arguments, **options):
+        self.calls.append((self.box.now, self.box.name in self.box.tmux, arguments, options))
+        if self.error:
+            raise self.error
+        output, errors = options["stdout"], options["stderr"]
+        for file, line in ((output, b"PRINTED\n"), (output if errors == subprocess.STDOUT else errors, b"AN ERROR\n")):
+            os.write(file if isinstance(file, int) else file.fileno(), line)
+        return self.program
+
+
+@pytest.fixture
+def end_checked_session(ready, close_session):
+    """Runs the helper for a session for which the check is due, unless the options say otherwise. Returns the exit code and how long the session went on."""
+
+    def run_helper(start_program, *, keys=CHECK_KEYS, tokens=200_000, resumed=(False,), change=lambda box: None, turn=5, **kind):
+        ready.tmux.clear()
+        ready.write_config(**keys)
+        ready.start_session(status="busy", sessionId=OLD_ID)
+        ready.write_record(OLD_ID)
+        write_entries(ready, said(900_000), session_id=EARLIER_ID)
+        write_entries(ready, said(100_000), said(tokens), USER)
+        starts = [(EARLIER_ID, False), *((OLD_ID, is_resumed) for is_resumed in resumed)]
+        lines = [
+            {"event": "start", "at": "2026-12-08T16:00:00-08:00", "session_id": ID, "resumed": is_resumed, "previous_session_id": None}
+            for ID, is_resumed in starts
+        ]
+        ready.write_state(ready.session_list_file, "".join(json.dumps(line) + "\n" for line in lines))
+        change(ready)
+        began, ended = ready.now, []
+        ready.at(began + turn, lambda: ready.change_session(status="idle"))
+        ready.answers.append(lambda command: ended.append(ready.now) if command == ["tmux", "kill-session", "-t", f"={ready.name}"] else None)
+        code = close_session(start_program=start_program, **kind)
+        return code, ended[0] - began
+
+    return run_helper
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "kind", "options", "older_output", "is_due"),
+    [
+        (NAME, HAND_OFF, {}, None, True),
+        (NAME, PARK_AT_ONCE, {}, "AN OLDER LINE\n", True),
+        (NAME, PARK_AFTER_QUIET, {}, None, True),
+        (NAME, PARK_AT_ONCE, {"resumed": (True, False)}, None, True),
+        (NAME, PARK_AT_ONCE, {"resumed": (False, True)}, None, False),
+        (NAME, PARK_AT_ONCE, {"keys": {}}, None, False),
+        *((NAME, PARK_AT_ONCE, {"keys": {key: value}}, None, False) for key, value in CHECK_KEYS.items()),
+        (NAME, PARK_AT_ONCE, {"keys": {**CHECK_KEYS, "session_end_page_corrections_on": False}}, None, False),
+        (NAME, PARK_AT_ONCE, {"tokens": 199_999}, None, False),
+        (CODER, PARK_AT_ONCE, {}, None, False),
+        ("trial_test_coder", PARK_AT_ONCE, {}, None, False),
+    ],
+    ids=[
+        "hand-off", "park at once", "park after a quiet wait", "resumed, then new", "new, then resumed", "no keys", "only turned on", "only the tokens",
+        "turned off", "199,999 tokens", "coder", "test_coder",
+    ],
+)  # fmt: skip
+def test_the_check_of_pinfo_pages_starts_once_after_the_turn_if_it_is_due(ready, end_checked_session, kind, options, older_output, is_due):
+    if older_output:
+        ready.page_check_log.parent.mkdir(parents=True)
+        ready.page_check_log.write_text(older_output)
+    start_program = PageCheckStarter(ready)
+    code, _ = end_checked_session(start_program, turn=100, **options, **kind)
+    assert (code, len(start_program.calls)) == (0, is_due)
+    if not is_due:
+        return
+    [(started_at, still_ran, arguments, given)] = start_program.calls
+    assert still_ran and 100 <= started_at < 100 + kind.get("quiet_wait_s", 25)
+    program = ["-m", "nn.pinfo.session_end_page_corrections", "propose", "--agent", NAME, "--transcript", str(ready.transcript)]
+    assert [str(argument) for argument in arguments] == [sys.executable, *program]
+    assert str(given["cwd"]) == str(ready.park_paths.main_checkout) and given["start_new_session"] is True
+    assert ready.page_check_log.read_text() == (older_output or "") + "PRINTED\nAN ERROR\n"
+    waits = {"wait", "poll", "communicate", "__enter__", "__exit__"}  # leaving a with block waits for the program too
+    assert [call[0] for call in start_program.program.mock_calls if call[0] in waits] == []
+
+
+def put_a_file_in_the_place_of_the_logs_folder(box):
+    folder = box.page_check_log.parent
+    folder.parent.mkdir()
+    folder.write_text("A FILE")
+
+
+NO_CHECK_CAN_START = {
+    "a file in the place of the log's folder": {"change": put_a_file_in_the_place_of_the_logs_folder},
+    "no transcript": {"change": lambda box: box.transcript.unlink()},
+    "no assistant entry": {"change": lambda box: write_entries(box, USER)},
+    "no session list": {"change": lambda box: box.session_list_file.unlink()},
+    "a session list that isn't JSON": {"change": lambda box: box.session_list_file.write_text("not JSON\n")},
+    "a session list without this session": {"resumed": ()},
+    "a config that isn't JSON": {"change": lambda box: box.config.write_text("not JSON")},
+    "turned on with a text": {"keys": {**CHECK_KEYS, "session_end_page_corrections_on": "true"}},
+    **{
+        f"{value!r} as the smallest context": {"keys": {**CHECK_KEYS, "session_end_page_corrections_min_context_tokens": value}}
+        for value in (-1, "200000", True)
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("case", "kind"),
+    [
+        pytest.param(case, kind, id=f"{case}, {name}")
+        for case in ["the program can't start", *NO_CHECK_CAN_START]
+        for name, kind in [("park", PARK_AT_ONCE), ("hand-off", HAND_OFF)]
+        if (case, name) != ("a config that isn't JSON", "hand-off")  # the start after a hand-off needs the config itself
+    ],
+)
+def test_a_check_of_pinfo_pages_that_cannot_start_never_stops_or_delays_a_park(ready, end_checked_session, case, kind):
+    _, ordinary_length = end_checked_session(PageCheckStarter(ready), keys={}, **kind)
+    ready.commands.clear()
+    start_program = PageCheckStarter(ready, error=OSError("no such program") if case == "the program can't start" else None)
+    code, length = end_checked_session(start_program, **NO_CHECK_CAN_START.get(case, {}), **kind)
+    assert (code, ready.alerts) == (0, []) and length == pytest.approx(ordinary_length, abs=1)
+    if case == "the program can't start":
+        assert len(start_program.calls) == 1
+    elif case != "a file in the place of the log's folder":  # there the contract leaves open whether it is called
+        assert start_program.calls == []
+    assert helpers(ready) == ([NAME] if "hand_off" in kind else []) and (NAME in ready.tmux) is ("hand_off" in kind)
 
 
 # --- the automatic park of a coder's reopened session
