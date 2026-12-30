@@ -103,7 +103,7 @@ The digest covers every failed tool call, not only the kinds that the sweep flag
 
 ## 7. The Weekly Check
 
-The alert can't see a timer that has stopped, or a failure that the unit counts as success. Six of your jobs have SuccessExitStatus=1, because they exit 1 when they find something: the transcript sweep, the drift check, the disk space check, the failed-calls digest, agent\_task\_user\_questions\_check and maintenance\_jobs\_check itself. So maintenance\_jobs\_check looks at all that the two tables below name, except instructions-drift-check.log, each day at 08:30 PST, and tells you what is wrong. Each week, see only that nn-maintenance-jobs-check.timer had a run in the last day, look at instructions-drift-check.log, ask nn-leader whether the Mac's job com.nedschorus.mount-ned-box-home-share still mounts the volume nedhome, and do what stands under "Also each week".
+The alert can't see a timer that has stopped, or a failure that the unit counts as success. Six of your jobs have SuccessExitStatus=1, because they exit 1 when they find something: the transcript sweep, the drift check, the disk space check, the failed-calls digest, agent\_task\_user\_questions\_check and maintenance\_jobs\_check itself. So maintenance\_jobs\_check looks at all that the two tables below name, except instructions-drift-check.log and records-cloud-copy.log, each day at 08:30 PST, and tells you what is wrong. Each week, see only that nn-maintenance-jobs-check.timer had a run in the last day, look at those two logs, ask nn-leader whether the Mac's job com.nedschorus.mount-ned-box-home-share still mounts the volume nedhome, and do what stands under "Also each week".
 
 **On ned-box** (the first four files are in `~/.local/state/nn-agents/maintenance_manager/`):
 
@@ -211,7 +211,7 @@ Each one's time is in its unit file.
 
 - nn-tool-message-cold-read: daily at 03:30 PST; AI readers read the messages that `NN`'s programs give agents, new ones and some old ones, and each program's owner gets those that mislead a reader. At most about $8 a run, and $0 when nothing is unread. Every four weeks its owner fixes, slows or ends it if owners accept fewer than one in three.
 - nn-changed-docs-cold-read: daily at 01:00 PST; AI readers cold-read the docs that changed and that nobody had read within a day, and each doc's owner gets the findings. It also makes the full cold read of docs that have settled. At most 10 fast reads (about $2.50) and 10 full reads (about $10) a run. Its owner ends the fast reads after two weeks if owners take under a third of the findings. The full reads stay.
-- nn-changed-paragraphs-cold-reads: every 15 minutes; finds docs that changed a little and have been quiet for an hour. That means that at most 100 words have changed since the last read of the whole doc, and that no reader has seen more than 10 of them. A doc whose owner hasn't dealt with its last findings waits. AI readers read the changed paragraphs, and each doc's owner gets the findings: at most 100 reads in 24 hours, about 4 to 8 cents each.
+- nn-changed-paragraphs-cold-reads: every 15 minutes; finds docs that changed a little and have been quiet for an hour. That means that at most 100 words have changed since the last read of the whole doc, and that more than 10 of them have been seen by no reader. A doc whose owner hasn't dealt with its last findings waits. AI readers read the changed paragraphs, and each doc's owner gets the findings: at most 100 reads in 24 hours, about 4 to 8 cents each.
 
 **code\_review\_system\_manager**
 

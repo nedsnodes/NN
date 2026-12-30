@@ -90,7 +90,7 @@ The agent runs named\_agent\_park with its note on standard input, as for a hand
 
 ### Wake
 
-The wake daemon starts a parked agent with named\_agent\_start when a message for it arrives, from another agent's SendMessage or from a program through send\_named\_agent\_message ([agent\_messaging\_\_HLD](../../coordination/agent_messaging/docs/agent_messaging__HLD.md), section 3). GitHub issues, reviews and new tasks wake nobody, but a program messages the owner of a task row when everything that it waits for in `#blocked_by` is over, such as a date, a pull request or another task, and when a future date in it has no written reason ("Date because:"), so whoever sees work for a parked agent messages it.
+The wake daemon starts a parked agent with named\_agent\_start when a message for it arrives, from another agent's SendMessage or from a program through send\_named\_agent\_message ([agent\_messaging\_\_HLD](../../coordination/agent_messaging/docs/agent_messaging__HLD.md), section 3). GitHub issues, reviews and new tasks wake nobody, so whoever sees such work for a parked agent messages it. A program messages the owner of a task row when everything that it waits for in `#blocked_by` is over, such as a date, a pull request or another task, when a date later than tomorrow in it has no written reason ("Date because:"), and when such a date was moved later for the second time or more, even with a reason.
 
 - Once awake with nothing assigned, an agent whose instructions say so takes its next task from the task list ([agent\_tasks\_\_runbook](../../agent_tasks/docs/agent_tasks__runbook.md), Picking a Task).
 - The daemon has no limit on starts or running agents.

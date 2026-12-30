@@ -14,7 +14,7 @@ For whoever builds, tests or changes changed\_files\_check, or adds rules to it.
 
 changed\_files\_check looks at the files that an agent has just made, changed or deleted, asks a list of rules about them, puts right what it safely can, and tells the agent. Plain code decides, and no model is asked.
 
-All of it is live: the four steps of section 10, with two rule sets, path\_rules and program\_file\_length. In this doc, the maker of a file is the agent whose session made it, and the `merge gate` is this check's run in GitHub's CI and in the combined test before each merge (section 6), not the launcher that [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) calls `merge_gate`.
+All of it is live: the four steps of section 10, with two rule sets, path\_rules and program\_file\_length. In this doc, the maker of a file is the agent whose session made it, and the merge check is this check's run in GitHub's CI and in the combined test before each merge (section 6).
 
 ## 1. Two parts
 
@@ -33,7 +33,7 @@ The shared part has only what these two need.
 A rule set is one function, judge(changes, file\_lookup), which returns a list of findings. The types are in one small module of the shared part, which every rule set may import.
 
 - **changes:** every file to judge, with its path and whether it is new, changed, moved (then with its old path too) or deleted. The function gets them all at once, because a rule can be about two files.
-- **file\_lookup:** answers whether a path exists, what its text is, and what text main has for it (origin/main as last fetched; for the `merge gate`, the commit that the pull request is merged into). The hook reads files from the folder, the commit check from Git's index, and the merge gate from the commit that it tests. The text is None if the file is missing, isn't UTF-8 or is larger than 1 MB. A file is read only when a rule asks.
+- **file\_lookup:** answers whether a path exists, what its text is, and what text main has for it (origin/main as last fetched; for the merge check, the commit that the pull request is merged into). The hook reads files from the folder, the commit check from Git's index, and the merge check from the commit that it tests. The text is None if the file is missing, isn't UTF-8 or is larger than 1 MB. A file is read only when a rule asks.
 
 A finding is never about a deleted file. With check\_path, the file may not exist yet: then its text is None. A finding has:
 
@@ -50,7 +50,7 @@ The first row that fits decides.
 
 | **The file** | **The hook sees it as** |
 | --- | --- |
-| A merge, rebase, cherry-pick or revert is unfinished | Not judged until it is finished. The commit that finishes it isn't checked either, but the `merge gate` judges its files |
+| A merge, rebase, cherry-pick or revert is unfinished | Not judged until it is finished. The commit that finishes it isn't checked either, but the merge check judges its files |
 | The hook moved it or set it aside in this session, and it is back at its old path | Not judged again: its maker wants it there. The commit check still judges it |
 | Judged earlier in this session by the same rule set, at the same path | Not judged. For a rule set with judges\_changed\_files, this row counts only once it has found something in the file, because a file can grow |
 | Moved from another folder, whether or not Git knows of the move: a file of the same name, which main, the last commit or this session had elsewhere, is gone | Not judged for its path, so that a big rename doesn't set the hook off. The commit check judges it (section 6). A new \_\_init\_\_.py is missed too when another one was deleted, which does little harm |
@@ -59,7 +59,7 @@ The first row that fits decides.
 | Not tracked by Git, and not covered by .gitignore | New |
 | Staged or committed on this branch, and not on main | New, but the hook only tells |
 | On main too, but this branch changes its text, committed or not | Changed. Only a rule set with judges\_changed\_files gets it, such as program\_file\_length; path\_rules is only about paths. Such a rule set also gets the new files, and once they are staged those that were moved and changed, all as changed |
-| Deleted | Not judged. Only the commit check and the `merge gate` give deleted files to the rule sets |
+| Deleted | Not judged. Only the commit check and the merge check give deleted files to the rule sets |
 | Anything else, such as a file that a finished merge or pull brought | Not judged |
 
 The hook looks only at the agent's own worktree. path\_rules needs no place outside it, so that part isn't built. When a rule set does, such as one for loose files in /tmp, it should only tell, and only about paths that the call names: about 45 agents share ned-box, and a list of files doesn't say who made one.
@@ -102,13 +102,13 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 | --- | --- | --- | --- |
 | Hook after each Bash, Edit, Write and NotebookEdit call | Claude Code | Section 3 | Moves, sets aside or tells |
 | Commit check: check\_changes --staged, run by Git's pre-commit hook | All | Those that the commit adds, changes, moves or deletes, read from Git's index. None while a merge, rebase, cherry-pick or revert is unfinished | Refuses the commit, whatever the action, and gives the commands |
-| Merge gate: check\_changes --base HEAD^, run by GitHub's CI and by the combined test before each merge ([merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md), section 2.5) | All | Those that the pull request adds, changes, moves or deletes | Fails, which blocks the merge |
+| Merge check: check\_changes --base HEAD^, run by GitHub's CI and by the combined test before each merge ([merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md), section 2.5) | All | Those that the pull request adds, changes, moves or deletes | Fails, which blocks the merge |
 | check\_path PATH, a command | Whoever asks, before making a file | The one path | Says that it is right, or gives the rule, and the right path if one alone is right. Its list unchecked is for rules that need the file's text. It is always empty, because no such rule set names check\_path as a caller |
 
-- Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, on main for the `merge gate`. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
+- Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, on main for the merge check. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
 - **Every finding stops a commit,** because the maker can always answer it: put it right, or run keep\_file. A rule set that only suspects a mistake names the hook as its only caller (section 7).
-- **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge gate runs the rules of the pull request combined with main, as all tests do. A pull request can therefore change a rule that judges it, and the reviewers see that.
-- **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge gate prints a warning and passes, because a bug in the check would otherwise stop every merge. If only one rule set fails, that holds for it alone, and the others count. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
+- **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge check runs the rules of the pull request combined with main, as all tests do. A pull request can therefore change a rule that judges it, and the reviewers see that.
+- **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge check prints a warning and passes, because a bug in the check would otherwise stop every merge. If only one rule set fails, that holds for it alone, and the others count. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
 
 ## 7. Adding a rule set
 
@@ -121,15 +121,15 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 ## 8. When a rule set fails or is slow
 
 - Each rule set is imported and run by itself. If one fails, the note names it and its owner, once per session, and the others go on.
-- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left, and says which one was stopped and what it skipped. It also looks at the clock before each move. Rule sets run in the order of RULE\_SETS. In the commit check and the `merge gate` too, the rule sets together get 4 seconds, and a timer stops one that takes longer.
+- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left. The note says which one was stopped. The skipped ones are only in the log, because they judge the same files at the next call. It also looks at the clock before each move. Rule sets run in the order of RULE\_SETS. In the commit check and the merge check too, the rule sets together get 4 seconds, and a timer stops one that takes longer.
 - When Git takes longer than 3 seconds to list the files, the hook only logs it (git\_too\_slow), and the next call looks again. On 2026-12-28 this happened in three sessions within an hour, while ned-box had a load of about 60. A message to the agent would be the other way, but the agent can do nothing about it, and nothing is lost. The hook doesn't wait longer, because every call of the agent waits for it.
 - What a rule set has judged is remembered for that rule set alone, so files that it skipped because the time was up are judged at the next call. A rule set that failed or was stopped isn't run again in that session: one that hangs would cost every call 4 seconds. The commit check still runs it.
 - The timer can't stop one long call into C code that never looks at signals. Then Claude Code stops the hook after 10 seconds, and the findings of that call are lost, but nothing has moved yet.
-- The budget is 60 ms for a call with nothing to judge. new\_file\_check, measured on ned-box on 2026-12-26, takes about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
+- The budget is 60 ms for a call with nothing to judge. changed\_files\_check, when it judged only new files, measured on ned-box on 2026-12-26, takes about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
 
 ## 9. Counts
 
-The hook and the commit check write each finding to \~/.local/state/NN\_logs/tools/changed\_files\_check/findings.jsonl. The merge gate can't, because it runs on GitHub and as another Unix user. A forgotten reason in kept\_files/ is neither logged nor given an ID, because no owner would retire that rule. Each other finding has an ID, made from its worktree, branch, path and rule, and the note gives it. So the same mistake counts once, whoever found it and however often.
+The hook and the commit check write each finding to \~/.local/state/NN\_logs/tools/changed\_files\_check/findings.jsonl. The merge check can't, because it runs on GitHub and as another Unix user. A forgotten reason in kept\_files/ is neither logged nor given an ID, because no owner would retire that rule. Each other finding has an ID, made from its worktree, branch, path and rule, and the note gives it. So the same mistake counts once, whoever found it and however often.
 
 The command rule\_counts sorts each rule's findings by how they ended:
 
@@ -148,7 +148,7 @@ Once a month tools\_manager runs rule\_counts and asks the owner about each rule
 
 1. **The shared part with path\_rules, for the hook, and check\_path.**
 2. set\_aside, keep\_file, rule\_counts, mark\_false\_alarm and the commit check, live since 2026-12-27 (`NN` PR 808). Git's pre-commit hook starts the commit check in git\_hook\_check.py, which git\_and\_github\_manager owns.
-3. **The merge gate,** as one command in ci.yml and in the command list of pull\_request\_combined\_test, live since 2026-12-27 (`NN` PR 840).
+3. The merge check, as one command in ci.yml and in the command list of pull\_request\_combined\_test, live since 2026-12-27 (`NN` PR 840).
 
 4\. program\_file\_length, a second rule set, for the hook alone, live since 2026-12-28 (`NN` PR 1010): a reminder about a program file with over 800 lines (tools\_\_contract (Drive only), section 16). A rule set with judges\_changed\_files judges a file at each call until it finds something, because a file can grow.
 
