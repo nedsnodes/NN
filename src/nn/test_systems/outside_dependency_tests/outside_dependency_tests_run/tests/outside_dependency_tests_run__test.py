@@ -307,18 +307,41 @@ def test_no_record_writes_no_result_and_sends_no_message(paths, capsys, fake) ->
     assert not paths.results_folder.exists() or not [path for path in paths.results_folder.rglob("*") if path.is_file()]
 
 
-def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys) -> None:
+RUNS = {"pass": (PASS, 0), "fail": (FAIL, 1), "step_malfunctioned": (STEP_MALFUNCTIONED, 1), "error": ("", 2)}
+
+
+@pytest.mark.parametrize(
+    ("states", "what_happened", "advice"),
+    [
+        (["fail"], "token gone", None),
+        (["step_malfunctioned", "fail"], "token gone", None),
+        (["step_malfunctioned", "error"], "", None),
+        (["fail", "step_malfunctioned"], "HTTP 502", "timer"),
+        (["step_malfunctioned", "pass", "step_malfunctioned"], "HTTP 502", "timer"),
+        (["step_malfunctioned", "step_malfunctioned"], "HTTP 502", "act now"),
+    ],
+    ids=lambda value: "-".join(value) if isinstance(value, list) else None,
+)
+def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys, states, what_happened, advice) -> None:
     messages = []
-    fake = FakePytestAndGdocs(exit_code=1, cases=(FAIL,))
+    for state in states:
+        case, pytest_exit = RUNS[state]
+        fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ())
 
-    def run(cmd, **kwargs):
-        if "nn.agent_systems.named_agents.send_named_agent_message" in cmd:
-            messages.append(kwargs["input"])
-        return fake(cmd, **kwargs)
+        def run(cmd, fake=fake, **kwargs):
+            if "nn.agent_systems.named_agents.send_named_agent_message" in cmd:
+                messages.append(kwargs["input"])
+            return fake(cmd, **kwargs)
 
-    _run(paths, run, capsys)
-    (message,) = messages
+        _, out = _run(paths, run, capsys)
+        assert out["output_state"] == state, out
+    assert len(messages) == len([state for state in states if state != "pass"])
+    message = messages[-1]
     assert "outside_dependency_tests" in message and str(paths.results_folder) in message and "outside_dependency_tests_run" in message
+    assert what_happened in message
+    assert ("unavailable" in message) == (states[-1] == "step_malfunctioned"), message
+    # Only after step_malfunctioned: wait for the timer's next run, or act now if the run before ended so too.
+    assert [words for words in ("timer", "act now") if words in message.lower()] == ([advice] if advice else []), message
 
 
 def test_a_run_that_doesnt_pass_says_why_in_one_stderr_line(paths, capsys) -> None:
