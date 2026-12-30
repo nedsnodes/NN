@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
 from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
@@ -1227,6 +1228,7 @@ LAST_FULL = {
     "full_read_at": "2026-11-01T00:00:00+00:00",
     "full_read_fingerprint": "v1:last",
     "full_read_session_id": "session-0",
+    "full_read_check_version": 7,
 }
 
 
@@ -1248,6 +1250,8 @@ LAST_FULL = {
     ],
 )
 def test_a_snapshot_keeps_the_text_of_the_last_full_read(tool, monkeypatch, argv, earlier, full_read_text, checked_revision):
+    """The version of the full read's check is 8 now, and was 7 at the last full read."""
+    monkeypatch.setattr(run_cold_read, "FULL_READ_CHECK_VERSION", 8)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
     tool.check["revision_id"] = checked_revision
     tool.snapshots.mkdir()
@@ -1258,6 +1262,7 @@ def test_a_snapshot_keeps_the_text_of_the_last_full_read(tool, monkeypatch, argv
     assert record["text"] == TEXT and record.get("full_read_text") == full_read_text and ("full_read_text" in record) == (full_read_text is not None)
     fingerprint = "v1:abc" if checked_revision == "REV" else None
     now = {"full_read_text": TEXT, "full_read_at": record["read_at"], "full_read_fingerprint": fingerprint, "full_read_session_id": "session-1"}
+    now["full_read_check_version"] = 8
     fields = now if argv else LAST_FULL
     if full_read_text == fields["full_read_text"]:
         assert {field: record[field] for field in fields} == fields
