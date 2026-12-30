@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot
+from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot, list_comment_replies, read_comment_quote
 
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "nn-gdocs" / "human-edits-watch"
 
@@ -71,7 +71,7 @@ def build_state_snapshot(
 
 def _seed_tracked_comments(comments: list[dict[str, Any]]) -> tuple[dict[str, _TrackedComment], str | None]:
     tracked: dict[str, _TrackedComment] = {}
-    max_mod: str | None = None
+    max_mod = ""
     for cm in comments:
         if not isinstance(cm, dict) or cm.get("deleted"):
             continue
@@ -79,29 +79,17 @@ def _seed_tracked_comments(comments: list[dict[str, Any]]) -> tuple[dict[str, _T
         if not cid:
             continue
         mod = str(cm.get("modifiedTime") or "")
-        if mod and (max_mod is None or mod > max_mod):
-            max_mod = mod
-        replies_map: dict[str, tuple[str, str | None]] = {}
-        for rp in cm.get("replies") or []:
-            if not isinstance(rp, dict) or rp.get("deleted"):
-                continue
-            rid = str(rp.get("id") or "")
-            if not rid:
-                continue
-            rmod = str(rp.get("modifiedTime") or "")
-            if rmod and (max_mod is None or rmod > max_mod):
-                max_mod = rmod
-            replies_map[rid] = (str(rp.get("content") or ""), rp.get("action"))
-        quote = str((cm.get("quotedFileContent") or {}).get("value") or "")
+        replies = list_comment_replies(cm)
+        max_mod = max(max_mod, mod, *(reply.modified_time for reply in replies))
         tracked[cid] = _TrackedComment(
             comment_id=cid,
             content=str(cm.get("content") or ""),
             resolved=bool(cm.get("resolved")),
-            quote=quote,
+            quote=read_comment_quote(cm),
             modified_time=mod,
-            replies=replies_map,
+            replies={reply.reply_id: (reply.content, reply.action) for reply in replies},
         )
-    return tracked, max_mod
+    return tracked, max_mod or None
 
 
 def _load_watch_state(state_file: Path, doc_id: str) -> dict[str, Any] | None:

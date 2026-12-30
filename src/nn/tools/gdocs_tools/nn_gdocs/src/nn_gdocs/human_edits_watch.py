@@ -41,7 +41,15 @@ from nn_gdocs.compare_human_edits import (
 )
 from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_header_edit import without_notified_entry
-from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot, SuggestionSnapshot, _sha256_canonical, compute_comments_sha, parse_doc_snapshot
+from nn_gdocs.human_edits_doc_snapshot__common import (
+    DocSnapshot,
+    SuggestionSnapshot,
+    _sha256_canonical,
+    compute_comments_sha,
+    list_comment_replies,
+    parse_doc_snapshot,
+    read_comment_quote,
+)
 from nn_gdocs.human_edits_watch_state__common import _load_watch_state, _save_watch_state, _seed_tracked_comments, _TrackedComment, _utc_now_iso
 from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 
@@ -144,161 +152,79 @@ def watch_human_edits(
     def _process_comments(delta_comments: list[dict[str, Any]], snapshot_for_anchor: DocSnapshot) -> bool:
         nonlocal comment_watermark
         emitted_any = False
-        if not delta_comments:
-            return False
-        for cm in delta_comments:
-            if not isinstance(cm, dict) or cm.get("deleted"):
-                continue
-            cid = str(cm.get("id") or "")
-            if not cid:
-                continue
-            all_known_comments[cid] = cm
+        comments = [cm for cm in delta_comments if isinstance(cm, dict) and cm.get("id") and not cm.get("deleted")]
+        all_known_comments.update({str(cm["id"]): cm for cm in comments})
         comments_sha = compute_comments_sha(list(all_known_comments.values()))
 
-        for cm in delta_comments:
-            if not isinstance(cm, dict) or cm.get("deleted"):
-                continue
-            cid = str(cm.get("id") or "")
-            if not cid:
-                continue
+        for cm in comments:
+            cid = str(cm["id"])
             mod = str(cm.get("modifiedTime") or "")
-            if mod and mod > comment_watermark:
-                comment_watermark = mod
-            quote = str((cm.get("quotedFileContent") or {}).get("value") or "")
+            quote = read_comment_quote(cm)
             content = str(cm.get("content") or "")
             resolved = bool(cm.get("resolved"))
             author = cm.get("author") if isinstance(cm.get("author"), dict) else {}
             item_title, orphaned = _match_comment_quote(snapshot_for_anchor, quote)
+            replies = list_comment_replies(cm)
+            comment_watermark = max(comment_watermark, mod, *(reply.modified_time for reply in replies))
 
             prev_cm = tracked_comments.get(cid)
-            if prev_cm is None:
-                replies_map: dict[str, tuple[str, str | None]] = {}
-                if not ignored_accounts.matches(author):
-                    _emit(
-                        {
-                            "kind": "comment",
-                            "document_id": doc_id,
-                            "settled": True,
-                            "comment_id": cid,
-                            "author": _author_label(author),
-                            "quote": quote,
-                            "text": content,
-                            "resolved": resolved,
-                            "item_title": item_title,
-                            "orphaned": orphaned,
-                            "comments_sha": comments_sha,
-                            "modified_time": mod,
-                            "timestamp_utc": _utc_now_iso(),
-                        }
-                    )
-                    emitted_any = True
-                for rp in cm.get("replies") or []:
-                    if not isinstance(rp, dict) or rp.get("deleted"):
-                        continue
-                    rid = str(rp.get("id") or "")
-                    if not rid:
-                        continue
-                    rmod = str(rp.get("modifiedTime") or "")
-                    if rmod and rmod > comment_watermark:
-                        comment_watermark = rmod
-                    r_content = str(rp.get("content") or "")
-                    r_action = rp.get("action")
-                    r_author = rp.get("author") if isinstance(rp.get("author"), dict) else {}
-                    replies_map[rid] = (r_content, r_action)
-                    if not ignored_accounts.matches(r_author):
-                        _emit(
-                            {
-                                "kind": "reply",
-                                "document_id": doc_id,
-                                "settled": True,
-                                "comment_id": cid,
-                                "reply_id": rid,
-                                "author": _author_label(r_author),
-                                "quote": quote,
-                                "text": r_content,
-                                "action": r_action,
-                                "item_title": item_title,
-                                "orphaned": orphaned,
-                                "comments_sha": comments_sha,
-                                "modified_time": rmod or mod,
-                                "timestamp_utc": _utc_now_iso(),
-                            }
-                        )
-                        emitted_any = True
-                tracked_comments[cid] = _TrackedComment(
-                    comment_id=cid,
-                    content=content,
-                    resolved=resolved,
-                    quote=quote,
-                    modified_time=mod,
-                    replies=replies_map,
+            known_replies = prev_cm.replies if prev_cm else {}
+            # A resolve or reopen comes as a reply, whose event says it already.
+            has_news = (
+                prev_cm is None or content != prev_cm.content or (resolved != prev_cm.resolved and all(reply.reply_id in known_replies for reply in replies))
+            )
+            if has_news and not ignored_accounts.matches(author):
+                _emit(
+                    {
+                        "kind": "comment",
+                        "document_id": doc_id,
+                        "settled": True,
+                        **({"updated": True} if prev_cm else {}),
+                        "comment_id": cid,
+                        "author": _author_label(author),
+                        "quote": quote,
+                        "text": content,
+                        "resolved": resolved,
+                        "item_title": item_title,
+                        "orphaned": orphaned,
+                        "comments_sha": comments_sha,
+                        "modified_time": mod,
+                        "timestamp_utc": _utc_now_iso(),
+                    }
                 )
-            else:
-                if (content != prev_cm.content or resolved != prev_cm.resolved) and not ignored_accounts.matches(author):
-                    new_replies_exist = any(
-                        isinstance(rp, dict) and not rp.get("deleted") and str(rp.get("id") or "") not in prev_cm.replies for rp in (cm.get("replies") or [])
-                    )
-                    if content != prev_cm.content or not new_replies_exist:
-                        _emit(
-                            {
-                                "kind": "comment",
-                                "document_id": doc_id,
-                                "settled": True,
-                                "updated": True,
-                                "comment_id": cid,
-                                "author": _author_label(author),
-                                "quote": quote,
-                                "text": content,
-                                "resolved": resolved,
-                                "item_title": item_title,
-                                "orphaned": orphaned,
-                                "comments_sha": comments_sha,
-                                "modified_time": mod,
-                                "timestamp_utc": _utc_now_iso(),
-                            }
-                        )
-                        emitted_any = True
-                prev_cm.content = content
-                prev_cm.resolved = resolved
-                prev_cm.quote = quote
-                prev_cm.modified_time = mod
-
-                for rp in cm.get("replies") or []:
-                    if not isinstance(rp, dict) or rp.get("deleted"):
-                        continue
-                    rid = str(rp.get("id") or "")
-                    if not rid:
-                        continue
-                    rmod = str(rp.get("modifiedTime") or "")
-                    if rmod and rmod > comment_watermark:
-                        comment_watermark = rmod
-                    r_content = str(rp.get("content") or "")
-                    r_action = rp.get("action")
-                    r_author = rp.get("author") if isinstance(rp.get("author"), dict) else {}
-                    prev_rp = prev_cm.replies.get(rid)
-                    if prev_rp != (r_content, r_action):
-                        prev_cm.replies[rid] = (r_content, r_action)
-                        if not ignored_accounts.matches(r_author):
-                            _emit(
-                                {
-                                    "kind": "reply",
-                                    "document_id": doc_id,
-                                    "settled": True,
-                                    "updated": prev_rp is not None,
-                                    "comment_id": cid,
-                                    "reply_id": rid,
-                                    "author": _author_label(r_author),
-                                    "quote": quote,
-                                    "text": r_content,
-                                    "action": r_action,
-                                    "item_title": item_title,
-                                    "orphaned": orphaned,
-                                    "comments_sha": comments_sha,
-                                    "modified_time": rmod or mod,
-                                    "timestamp_utc": _utc_now_iso(),
-                                }
-                            )
-                            emitted_any = True
+                emitted_any = True
+            for reply in replies:
+                known_reply = known_replies.get(reply.reply_id)
+                if known_reply == (reply.content, reply.action) or ignored_accounts.matches(reply.author):
+                    continue
+                _emit(
+                    {
+                        "kind": "reply",
+                        "document_id": doc_id,
+                        "settled": True,
+                        **({"updated": known_reply is not None} if prev_cm else {}),
+                        "comment_id": cid,
+                        "reply_id": reply.reply_id,
+                        "author": _author_label(reply.author),
+                        "quote": quote,
+                        "text": reply.content,
+                        "action": reply.action,
+                        "item_title": item_title,
+                        "orphaned": orphaned,
+                        "comments_sha": comments_sha,
+                        "modified_time": reply.modified_time or mod,
+                        "timestamp_utc": _utc_now_iso(),
+                    }
+                )
+                emitted_any = True
+            tracked_comments[cid] = _TrackedComment(
+                comment_id=cid,
+                content=content,
+                resolved=resolved,
+                quote=quote,
+                modified_time=mod,
+                replies={**known_replies, **{reply.reply_id: (reply.content, reply.action) for reply in replies}},
+            )
         return emitted_any
 
     def _process_suggestion_replies(snapshot: DocSnapshot) -> bool:

@@ -82,16 +82,12 @@ def _reconcile_title_renames(
 
 
 def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None, bool]:
-    """Return ``(item_title, orphaned)`` for a comment's quoted anchor text."""
+    """Return ``(item_title, orphaned)`` for a comment's quoted anchor text. Words in several items give no title: nothing says which one is meant."""
     q = quote.strip()
     if not q:
         return None, True
-    for title, block in snapshot.item_blocks:
-        if q in block:
-            return title, False
-    if q in snapshot.full_accepted_text:
-        return None, False
-    return None, True
+    titles = [title for title, block in snapshot.item_blocks if q in block]
+    return titles[0] if len(titles) == 1 else None, not titles and q not in snapshot.full_accepted_text
 
 
 def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str], overwritten_lines: list[str]) -> list[str]:
