@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+from nn.agent_systems.agent_tasks.agent_tasks_table__common import (
     AGENT_TASK_CLOSED_STATES,
     AGENT_TASK_UNCLAIMED_OWNER,
     AGENT_TASKS_CONFIG_KEY,

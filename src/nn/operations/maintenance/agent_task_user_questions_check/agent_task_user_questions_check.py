@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+from nn.agent_systems.agent_tasks.agent_tasks_table__common import (
     AGENT_TASK_CLOSED_STATES,
     AgentTask,
     parse_agent_tasks_table,
