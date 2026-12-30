@@ -43,7 +43,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs i
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import find_kept_cases_file
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
-from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, move_code_blocks, move_spans
+from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import find_comments, find_suggestions, has_unplaced_thread, move_code_blocks, move_spans
 from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     Cut,
     build_changes,
@@ -179,13 +179,15 @@ def read_about(outside: Outside, doc: Json) -> Json:
 
 
 def find_page_header(about: Json, text: str) -> str:
-    """The page's header. PageLeftOutError if the header, or the lack of one, says that this job never cuts the page."""
+    """The page's header. PageLeftOutError if the header, or the lack of one, or an open comment or suggestion says that this job doesn't cut the page."""
     before_rule = about.get("header_before_first_hr")
     header = find_header(text, None if before_rule is None else accept_suggestions(before_rule))
     if header is None:
         raise PageLeftOutError("it has no NN header")
     if "archived" in TAG.findall(header):
         raise PageLeftOutError("its header has the tag #archived")
+    if has_unplaced_thread(text, about):
+        raise PageLeftOutError("it has an open comment or suggestion, and nn-gdocs doesn't say which of its words that is about")
     return header
 
 

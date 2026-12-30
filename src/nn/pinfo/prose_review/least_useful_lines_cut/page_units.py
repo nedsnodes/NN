@@ -73,8 +73,9 @@ def split_into_units(
     put_back_forms = [compare_form(words) for words in put_back]
     units: list[Unit] = []
     in_header = bool(header_lines)
-    for line, (match, sentences) in enumerate(find_sentences(text)):
+    for match, sentences in find_sentences(text):
         block = match[0]
+        line = text.count("\n", 0, match.start())  # not by match, because a paragraph with line breaks inside is several
         header_line = block.strip().replace("\\_", "_")
         in_header = in_header and (header_line in header_lines or not units)  # a title can stand above the header
         is_fixed = (

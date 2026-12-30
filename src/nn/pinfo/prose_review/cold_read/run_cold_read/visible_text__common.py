@@ -44,8 +44,10 @@ def visible_text_from_gdocs_read(text: str) -> str:
 def find_sentences(text: str) -> Iterator[tuple[re.Match, list[tuple[int, int]]]]:
     """Each line that isn't blank, or each fenced code block, with where its sentences start and stop in the text.
 
-    A new sentence starts after a SENTENCE_END. A table row or a fenced code block is one sentence.
+    A new sentence starts after a SENTENCE_END. A table row or a fenced code block is one sentence. nn-gdocs read gives a line break inside a paragraph
+    or a table cell as \\x0b: it ends a line here too, but not in a table row, which is kept whole.
     """
+    text = "\n".join(line if TABLE_ROW.fullmatch(line) else line.replace("\x0b", "\n") for line in text.split("\n"))
     for match in FENCED_BLOCK_OR_LINE.finditer(text):
         block, starts = match[0], [0]
         if not match["fence"] and not TABLE_ROW.fullmatch(block):

@@ -23,6 +23,7 @@ EXACT_FACTS = (
     re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
     re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
     re.compile(rf"({_NUMBER}[ -]?{_THING})", re.IGNORECASE),
+    re.compile(r"(\$\d[\d.,]*\w*)"),  # an amount of money
 )
 
 
@@ -158,7 +159,7 @@ def list_facts(text: str) -> set[str]:
 
 def _stands_in(fact: str, text: str) -> bool:
     """Whether the text has the whole fact, not only as a part of a longer name, number or path."""
-    return re.search(rf"(?<![\w/~])(?<!\w[.-]){re.escape(fact)}(?![\w/]|[.-]\w)", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![\w/~])(?<!\w[.,-]){re.escape(fact)}(?![\w/]|[.,-]\w)", text, re.IGNORECASE) is not None
 
 
 def _has_quote(quote: str, text_form: str) -> bool:
@@ -215,7 +216,8 @@ def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut]) -> list
     for number, cut in enumerate(cuts, 1):
         verdicts = {item.get("verdict"): item for item in items if item["cut"] == number}
         if verdicts and verdicts.keys() <= {"said", "needless"}:
-            proven.append(replace(cut, proof=str(verdicts["said"].get("quote") or "")) if "said" in verdicts else cut)
+            quote = verdicts["said"].get("quote") if "said" in verdicts else None
+            proven.append(replace(cut, proof=quote if isinstance(quote, str) else "") if "said" in verdicts else cut)
     return keep_harmless(page, proven)
 
 

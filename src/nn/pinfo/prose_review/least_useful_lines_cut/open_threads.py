@@ -72,6 +72,20 @@ def find_comments(text: str, comments: Sequence[dict[str, Any]]) -> list[Span]:
     return spans
 
 
+def has_unplaced_thread(text: str, about: dict[str, Any]) -> bool:
+    """Whether an open comment or suggestion is about words that can't be told from what nn-gdocs read gives (about).
+
+    A comment stays on words that were changed since, but is given with the old ones. A suggestion that changes only the format is given without a place.
+    """
+    placed = {id_ for suggestion in about.get("suggestions") or [] for id_ in suggestion.get("ids") or []}
+    if any(thread["suggestionId"] not in placed for thread in about.get("suggestion_threads") or []):
+        return True
+    return any(
+        re.search(r"\w", comment.get("plainTextQuote") or "") and not comment.get("text_gone") and not find_comments(text, [comment])
+        for comment in about.get("comments") or []
+    )
+
+
 if __name__ == "__main__":
     print("open_threads: a library module. Run this tool as: uv run python -m nn.pinfo.prose_review.least_useful_lines_cut", file=sys.stderr)
     sys.exit(2)
