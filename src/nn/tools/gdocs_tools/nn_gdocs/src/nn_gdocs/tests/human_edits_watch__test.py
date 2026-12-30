@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import html
 import io
 import json
@@ -112,6 +113,20 @@ def _user_tasks_doc(
     return doc
 
 
+def _with_positions(doc: dict[str, Any]) -> dict[str, Any]:
+    """The doc with the place of each part in it, which Google gives too."""
+    doc = copy.deepcopy(doc)
+    end = 1  # a section break comes first
+    for part in doc["tabs"][0]["documentTab"]["body"]["content"]:
+        part["startIndex"] = end
+        for element in part["paragraph"]["elements"]:
+            start, words = end, element.get("textRun", {}).get("content", "-")  # a horizontal line takes one place
+            end += len(words.encode("utf-16-le")) // 2
+            element |= {"startIndex": start, "endIndex": end}
+        part["endIndex"] = end
+    return doc
+
+
 def _agent_ignores() -> IgnoredAccounts:
     return IgnoredAccounts(
         emails=frozenset({"agent-alpha@example.com", "agent-beta@example.com", "agent-gamma@example.com"}),
@@ -198,7 +213,7 @@ def _run_timeline(
         if current_state["read_error"] is not None:
             raise current_state["read_error"]
         override = current_state.pop("_override_return_doc", None)
-        return override if override is not None else current_state["doc"]
+        return _with_positions(override if override is not None else current_state["doc"])
 
     out_buf = io.StringIO()
     err_buf = io.StringIO()
