@@ -402,7 +402,7 @@ def make_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             f"    {body}",
         ]
         (tmp_path / f"{name}.py").write_text("\n".join(lines) + "\n")
-        (tmp_path / f"{name}__prompt.md").write_text("# Messages\n\n## a_rule\n\nWhy.\n")
+        (tmp_path / f"{name}__messages.md").write_text("# Messages\n\n## a_rule\n\nWhy.\n")
         return RuleSet(name, name, "maker", frozenset({"commit", "merge"}))
 
     return make

@@ -75,7 +75,7 @@ def run_rule_set(rule_set: RuleSet, changes: Collection[Change], file_lookup: Fi
 
 def read_messages(module_file: Path) -> dict[str, str]:
     """The sections of the rule set's message file, by rule."""
-    text = module_file.with_name(f"{module_file.stem}__prompt.md").read_text(encoding="utf-8")
+    text = module_file.with_name(f"{module_file.stem}__messages.md").read_text(encoding="utf-8")
     sections = (section.partition("\n") for section in f"\n{text}".split("\n## ")[1:])
     return {rule.strip(): " ".join(message.split()) for rule, _, message in sections}
 

@@ -1,7 +1,7 @@
 """What a rule set of changed_files_check gets and returns.
 
 A rule set is a module with a function judge(changes, file_lookup) that returns its findings. Beside it stands
-MODULE__prompt.md, with one "## RULE" section for each rule: the rule and why it exists, as the agent reads them.
+MODULE__messages.md, with one "## RULE" section for each rule: the rule and why it exists, as the agent reads them.
 {NAME} in a section stands for the finding's value of that name. A rule set may import only this module, the standard
 library and files of its own folder, and never touches a file. changed_files_check__HLD says how to add one.
 """
