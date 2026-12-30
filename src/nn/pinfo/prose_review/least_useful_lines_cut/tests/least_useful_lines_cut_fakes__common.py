@@ -158,6 +158,11 @@ class World:
         assert len(new) == count // 10
         page.change(self.now, f"{page.text}{' '.join([*new[:2], *sentences, *new[2:]])}\n")
 
+    def add_share(self, title, percent, *sentences, already=0):
+        """As add_words, with as many words as it takes for the new ones, with those already there, to be about this share of the page's words."""
+        words = len(self.pages[title].shown().split())
+        self.add_words(title, round((percent * words - 100 * already) / (100 - percent) / 10) * 10, *sentences)
+
     def find(self, doc):
         for page in self.pages.values():
             if doc in (page.title, page.doc_id) or f"/d/{page.doc_id}/" in f"{doc}/":

@@ -346,7 +346,7 @@ def test_a_line_that_its_owner_put_back_stays(world, way):
     earlier = {file: file.read_bytes() for file in (world.passes, world.cut_lines)}
     world.now += timedelta(hours=1)
     page.change(world.now, page.text.replace("The fence is high.", f"The fence is high. {back}"))
-    world.add_words(FIRST, 120, NEW_TEN)
+    world.add_share(FIRST, 12, NEW_TEN)
     put_back = page.text
     assert back in put_back and GATE[0] not in put_back and HISTORY not in put_back
     world.cuts[FIRST] = [cut(back), cut(NEW_TEN)]
@@ -363,8 +363,8 @@ def test_a_line_that_its_owner_put_back_stays(world, way):
 # A later pass cuts only new units
 
 
-@pytest.mark.parametrize(("words", "by_hand"), [(120, False), (120, True), (80, False)], ids=["120 new words", "after a pass by hand", "80 new words"])
-def test_a_later_pass_cuts_only_new_units(world, words, by_hand):
+@pytest.mark.parametrize(("percent", "by_hand"), [(12, False), (12, True), (8, False)], ids=["12% new", "12% new after a pass by hand", "8% new"])
+def test_a_later_pass_cuts_only_new_units(world, percent, by_hand):
     page = world.add_page(FIRST, *LINES)
     before = page.text
     if by_hand:
@@ -373,11 +373,11 @@ def test_a_later_pass_cuts_only_new_units(world, words, by_hand):
     else:
         world.cuts[FIRST] = [cut(GOOD)]
         assert world.command("run")[1]["output_state"] == "cut"
-    world.add_words(FIRST, words, NEW_TEN)
+    world.add_share(FIRST, percent, NEW_TEN)
     before = page.text
     world.cuts[FIRST] = [cut(HISTORY, reason="history"), cut(NEW_TEN)]
     code, result = world.run_later()
-    if words < 100:
+    if percent < 10:
         assert (code, result["output_state"], world.starts) == (0, "nothing_cut", []) and page.text == before
     else:
         assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(before, NEW_TEN))
@@ -469,8 +469,9 @@ def test_a_page_of_the_user_gets_no_direct_edit_although_only_one_of_two_runs_se
     short.user_changed_at = read.user_changed_at = None
     edited_later.user_changed_at = unread.user_changed_at = failing.user_changed_at = OF_USER["user_changed_at"]
     unread.unread, failing.check_fails = None, False
-    for title, words in {short.title: 300, edited_later.title: 300, read.title: 120}.items():
-        world.add_words(title, words, NEW_TEN)
+    world.add_share(read.title, 12, NEW_TEN, already=20)
+    for page in (short, edited_later):
+        world.add_words(page.title, 300, NEW_TEN)
     assert cut_by(world.run_later) == ({busy.title}, {page.title for page in (read, short, edited_later, unread, failing)})
 
 
