@@ -362,7 +362,7 @@ def test_format_text_prints_the_text_or_the_outline_and_one_line_break(google, p
 
 
 def test_format_text_says_on_stderr_what_stdout_leaves_out(google, read, run_command) -> None:
-    google.add(google.text(HEADER + "Text.\n")).hides_revision = True
+    google.add(google.text(HEADER + "Text"), google.text(" more", inserted_by="suggest.a"), google.text(".\n")).hides_revision = True
     options = ("--pending_suggestions", "apply")
     warnings = run_command("read", google.doc_id, *options).out["warnings"]
     exit_code, _, err = read(options=("--format", "text", *options))

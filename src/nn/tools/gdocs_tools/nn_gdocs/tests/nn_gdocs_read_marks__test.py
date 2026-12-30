@@ -171,8 +171,8 @@ def _add_doc_with_changes(google, how: str = "mark", drive: dict | None = None):
 def test_a_read_applies_the_suggestions_or_leaves_them_out_and_gives_all_else_as_it_is(google, run_command, options, how) -> None:
     """Without --pending_suggestions, a read applies them, but it leaves them out in a doc that anyone with its link can open."""
 
-    def read(way: str | None) -> dict:
-        part = {"apply": "Part two", "exclude": "Part one"}.get(way or how, "Part")
+    def read(way: str | None, part: str | None = None) -> dict:
+        part = part or {"apply": "Part two", "exclude": "Part one"}.get(way or how, "Part")
         words = [part if option == "PART" else option for option in options]
         out = run_command("read", google.doc_id, *words, *(("--pending_suggestions", way) if way else ())).out
         return out | ({"applied_suggestion_ids": sorted(out["applied_suggestion_ids"])} if "applied_suggestion_ids" in out else {})
@@ -183,7 +183,7 @@ def test_a_read_applies_the_suggestions_or_leaves_them_out_and_gives_all_else_as
     doc.hides_revision = True
     unsure = [read(how), read(None)]
     _add_doc_with_changes(google, how, drive)
-    clean, without_any = run_command("read", google.doc_id, *("Part" if option == "PART" else option for option in options), *MARK).out, read(how)
+    clean, without_any = read("mark", "Part two" if how == "apply" else "Part one"), read(how)
 
     assert by_default == shown
     assert shown.pop("pending_suggestions_note") and not any("pending_suggestions_note" in out for out in (marked, clean, without_any))
@@ -253,7 +253,7 @@ def test_a_strangers_suggestion_is_no_text_of_a_doc_that_anyone_can_open(google,
     }
     for out in reads["default"]:
         assert out["text"] == HEADER + "Pay Ann.\nEnd.", out
-        assert "STRANGER" not in json.dumps([out.get("links"), out.get("outline"), out["header_before_first_hr"]]), out
+        assert "STRANGER" not in json.dumps([out.get("links"), out.get("outline"), out.get("header_before_first_hr")]), out
     assert all("\n# STRANGER\n" in out["text"] and "[+SUGGESTED" not in out["text"] for out in reads["apply"]), reads["apply"]
     assert all("[+SUGGESTED_INS: STRANGER]" in out["text"] for out in reads["mark"]), reads["mark"]
 
