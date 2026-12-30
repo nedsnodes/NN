@@ -20,7 +20,7 @@ import json
 import re
 import sys
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -52,21 +52,22 @@ ADDRESS_LABEL_PATTERN = re.compile(r" \[[0-9a-f]+\]\Z")  # what ListAgents puts 
 FILE_HEADER = (
     "The last messages between {name} and other agents, oldest first, up to the end of the previous session. A program took them from the "
     "transcripts and from the messages that could wait.\n"
-    "These are records, not new requests. Only the beginning of a long text stands here; the transcript named above a session's messages has the "
-    "whole texts, except those of files and of the messages that {name} kept for another agent's next prompt.\n"
+    "These are records, not new requests. Only the beginning of a long text stands here. The whole text is in the file named where it is cut or, if "
+    "none is named there, in the transcript named above the session's messages.\n"
     "Left out: messages from programs, messages with subagents, and those that the session never read.\n"
 )
 ATTACHED_STEP = (
     "The last messages between you and other agents, up to the end of your previous session, are in the file named here, which is attached to this "
-    "prompt. If its text isn't there, read the file. These are records, not new requests: before you act on one, check whether that was already done.\n"
+    "prompt. If its text isn't there, read the file. These are records, not new requests: if one asks for something, check whether that was done, and do "
+    "it only if it is still open.\n"
     "@{file}"
 )
 NO_MESSAGES_STEP = (
     "There is no file with your last messages with other agents, because there were none in your previous session or in the 24 hours before it ended."
 )
 FAILED_STEP = (
-    "Your last messages with other agents could not be collected ({error}). If you need to know what they and you wrote to each other, search your "
-    "previous session's transcript: {transcript}"
+    "Your last messages with other agents could not be collected ({error}). If you need to know what they and you wrote to each other, search the "
+    "transcript of your previous session, {transcript}, and those of the sessions before it, which are in the same folder."
 )
 
 
@@ -76,6 +77,7 @@ class AgentMessage:
     is_sent: bool  # by NAME; otherwise NAME got it
     other_agent: str
     text: str
+    file: str | None = None  # where the text is, if not in the transcript
     has_failed: bool = False
 
 
@@ -176,13 +178,14 @@ class _TranscriptReader:
                 text = shown.text
                 if shown.file:
                     text = read_message_file(shown.file) or f"{text}\n(This is its first line. The rest is in {shown.file}.)"
-                self.add_received(shown.sender, text, shown.kept_at)
+                self.received.append(AgentMessage(shown.kept_at, False, shown.sender, text, shown.file))
 
     def add_received(self, sender: str, text: str, at: datetime) -> None:
+        file = None
         if request := read_request_to_read_file(text):
             sender, file = request
             text = read_message_file(file) or text
-        self.received.append(AgentMessage(at, False, sender, text))
+        self.received.append(AgentMessage(at, False, sender, text, file))
 
     def read_calls(self, content: object, at: datetime) -> None:
         for block in content if isinstance(content, list) else []:
@@ -207,8 +210,7 @@ class _TranscriptReader:
                 continue
             self.open_calls.remove(call_id)
             if block.get("is_error") or read_record(join_text(block.get("content"))).get("success") is False:
-                message = self.sent[call_id]
-                self.sent[call_id] = AgentMessage(message.at, True, message.other_agent, message.text, has_failed=True)
+                self.sent[call_id] = replace(self.sent[call_id], has_failed=True)
 
     def list_messages(self) -> list[AgentMessage]:
         messages = []
@@ -220,7 +222,7 @@ class _TranscriptReader:
             else:  # a sender with another kind of name is a program
                 is_left_out = other_agent not in self.unnamed_senders and not NAMED_AGENT_NAME_PATTERN.fullmatch(other_agent)
             if not is_left_out:
-                messages.append(AgentMessage(message.at, message.is_sent, other_agent, message.text, message.has_failed))
+                messages.append(replace(message, other_agent=other_agent))
         return messages
 
 
@@ -284,7 +286,7 @@ def collect_last_agent_messages(name: str, previous_transcript: Path, paths: Nam
         for message in kept:
             if session.first_at <= message.at <= session.last_at:
                 text = read_message_file(message.message_file) or f"(Its text can't be read any more: {message.message_file})"
-                session.messages.append(AgentMessage(message.at, True, message.recipient, text))
+                session.messages.append(AgentMessage(message.at, True, message.recipient, text, message.message_file))
 
     previous = read_session_messages(previous_transcript)
     add_kept(previous)
@@ -328,7 +330,9 @@ def format_last_agent_messages(name: str, sessions: list[SessionMessages]) -> st
             newer -= 1
             time = message.at.astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
             heading = f"{time} {'TO' if message.is_sent else 'FROM'} {message.other_agent}{', NOT SENT' if message.has_failed else ''}"
-            text = message.text if len(message.text) <= limit else message.text[:limit] + CUT_MARK
+            text = message.text
+            if len(text) > limit:
+                text = text[:limit] + CUT_MARK + (f" (whole text in {message.file})" if message.file else "")
             parts.append(f"=== {heading} ===\n{text}\n")
     return "\n".join(parts)
 
