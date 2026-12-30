@@ -21,6 +21,14 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs
+from nn.pinfo.docs_system.pages_folder_update.user_typing import (
+    LEFT_OUT_TITLES,
+    UserTyping,
+    build_typing_message,
+    is_quiet,
+    list_passages,
+    note_version,
+)
 
 TOOL_NAME = "pages_folder_update"
 MESSAGES_RECIPIENT = "docs_manager"
@@ -58,6 +66,7 @@ class Page:
     title: str
     changed_at: str  # Drive's time of the newest change that is known
     written_version: str = ""  # changed_at of the version in the file; empty until the first one is written
+    is_changed_by_user: bool = False  # whether the user made the newest change that is known
     owner: str | None = None
     linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the version in the file links to
     open_to_anyone: bool = True  # then its pending suggestions stay out, because someone outside NN could have made them
@@ -69,6 +78,7 @@ class UpdateState:
     full_look_at: str = ""  # empty: look at the whole folder in the next round
     pages: dict[str, Page] = field(default_factory=dict)  # by doc ID
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
+    user_typing: dict[str, UserTyping] = field(default_factory=dict)  # by doc ID, until the owner has heard of it
     not_before: dict[str, str] = field(default_factory=dict)  # by doc ID, after a failed export
     is_writing: bool = False  # true from a round's first write to its commit, so that what a stop leaves isn't taken for someone else's change
     behind_since: str = ""  # since when each round had a failure
@@ -88,7 +98,9 @@ def load_update_state(path: Path) -> UpdateState:
     """An empty state, which makes the next round a full look, if there is no usable file: every page can be exported again."""
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        return UpdateState(**{**saved, "pages": {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}})
+        pages = {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}
+        user_typing = {doc_id: UserTyping(**typing) for doc_id, typing in saved["user_typing"].items()}
+        return UpdateState(**{**saved, "pages": pages, "user_typing": user_typing})
     except FileNotFoundError:
         return UpdateState()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -118,6 +130,8 @@ class PagesFolderUpdate:
         run_git: RunGit,
         now: Callable[[], datetime],
         send_message: Callable[[str, str, bool], None],
+        user_permission_ids: frozenset[str] = frozenset(),
+        find_recipient: Callable[[str], str] = lambda owner: owner,
     ) -> None:
         self._pages_folder = pages_folder
         self._closed_folder = closed_folder
@@ -127,6 +141,8 @@ class PagesFolderUpdate:
         self._run_git = run_git
         self._now = now
         self._send_message = send_message
+        self._user_permission_ids = user_permission_ids
+        self._find_recipient = find_recipient
         self._state = load_update_state(state_path)
         self._saved_text = ""
         self._has_looked_at_whole_folder = False
@@ -167,6 +183,7 @@ class PagesFolderUpdate:
             done.reasons.append(str(error))
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
+        self._tell_typing()
         self._note_if_behind(done)
         self.save()
         return done
@@ -229,6 +246,7 @@ class PagesFolderUpdate:
                 needs_full_look = True  # its text is the same, so it was moved, or shared with others
             else:
                 page.changed_at = change["modified_time"]
+                page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
             self._look_at_whole_folder()
             state.full_look_at = format_time(self._now())
@@ -257,6 +275,8 @@ class PagesFolderUpdate:
             )
             if old and (old.title, old.owner, old.open_to_anyone) == (page.title, page.owner, page.open_to_anyone):
                 page.written_version, page.linked_docs = old.written_version, old.linked_docs
+            if old and old.changed_at == page.changed_at:
+                page.is_changed_by_user = old.is_changed_by_user
             pages[file["id"]] = page
         old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
@@ -288,11 +308,38 @@ class PagesFolderUpdate:
                     continue
                 kind = find_closed_kind(page.title)
                 text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
+                self._note_typing(doc_id, page, text)
                 write_file_atomically(self.path_of(page.title), text, 0o444)
                 page.written_version = page.changed_at
                 page.linked_docs = list_linked_docs(exported["markdown"])
                 done.written.append(page.title)
                 append_json_line(self._log_path, {"at": format_time(self._now()), "title": page.title, "changed_at": page.changed_at})
+
+    def _note_typing(self, doc_id: str, page: Page, text: str) -> None:
+        path = self.path_of(page.title)
+        if not page.written_version or page.title in LEFT_OUT_TITLES or not path.is_file():
+            return  # it is new here, or written again because of a link or a new title
+        before = path.read_text(encoding="utf-8")
+        typing = note_version(self._state.user_typing.get(doc_id), before, text, is_users=page.is_changed_by_user, changed_at=page.changed_at)
+        if typing:
+            self._state.user_typing[doc_id] = typing
+
+    def _tell_typing(self) -> None:
+        """Tell the owner of each page in which the user has been quiet for a while. If the message fails, the next round tries again after an hour."""
+        now = self._now()
+        for doc_id, typing in list(self._state.user_typing.items()):
+            page = self._state.pages.get(doc_id)
+            if page and (page.changed_at != page.written_version or not is_quiet(typing, now) or typing.not_before > format_time(now)):
+                continue
+            passages = list_passages(typing.text_without_it, self.path_of(page.title).read_text(encoding="utf-8")) if page else []
+            if page and passages:
+                recipient = self._find_recipient(page.owner or "")
+                if not self._send(build_typing_message(page.title, doc_id, passages, typing), recipient=recipient):
+                    typing.not_before = format_time(now + RETRY_MESSAGE_AFTER)
+                    continue
+                told = {"at": format_time(self._now()), "title": page.title, "doc_id": doc_id, "typed_from": typing.started_at, "typed_until": typing.last_at}
+                append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
+            del self._state.user_typing[doc_id]
 
     def _export(self, doc_id: str) -> dict[str, Any] | str:
         """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
@@ -333,11 +380,11 @@ class PagesFolderUpdate:
             # A message that failed is tried again after an hour, not each round, because each try can start a program and cost money.
             self._state.told_behind_at = format_time(self._now() - (timedelta(0) if was_sent else TIME_BETWEEN_MESSAGES - RETRY_MESSAGE_AFTER))
 
-    def _send(self, text: str, *, can_wait: bool = False) -> bool:
+    def _send(self, text: str, *, can_wait: bool = False, recipient: str = MESSAGES_RECIPIENT) -> bool:
         try:
-            self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}", can_wait)
+            self._send_message(recipient, f"{TOOL_NAME}: {text}", can_wait)
         except RuntimeError as error:
-            print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
+            print(f"{TOOL_NAME}: couldn't tell {recipient}: {error}. The message was: {text}", file=sys.stderr, flush=True)
             return False
         return True
 
