@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from dataclasses import dataclass, field
@@ -80,6 +81,10 @@ class Proposing:
         lines = self.log.read()
         if any(line["kind"] == "session_done" and line["session_id"] == self.session_id for line in lines):
             return {"output_state": "already_handled"}
+        if not is_drawn(self.session_id, self.settings.share or 0):
+            if not any(line["kind"] == "session_not_drawn" and line["session_id"] == self.session_id for line in lines):
+                self.log.add("session_not_drawn", agent=self.agent, session_id=self.session_id)
+            return {"output_state": "not_drawn"}
         if add_prices_of_day(lines, self.log.now()) >= (self.settings.max_usd_a_day or 0):
             return {
                 "output_state": "over_daily_limit",
@@ -222,6 +227,12 @@ class Proposing:
             is_done = now is not None and is_change_in_page(op, proposal["sentence"], proposal["new_text"], now.text)
             return done if is_done else "for_owner", None
         return done, None
+
+
+def is_drawn(session_id: str, share: float) -> bool:
+    """By lot and not first come, first served: else the daily limit would leave out every evening. Falls the same way each time."""
+    digits = hashlib.sha256(f"session_end_page_corrections:{session_id}".encode()).hexdigest()[:8]
+    return int(digits, 16) / 2**32 < share
 
 
 def is_usable(proposal: Any) -> bool:

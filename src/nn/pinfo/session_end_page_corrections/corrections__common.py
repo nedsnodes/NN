@@ -23,6 +23,7 @@ NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 SWITCH_KEY = "session_end_page_corrections_on"
 HELD_PAGES_KEY = "session_end_page_corrections_held_pages"
 MAX_USD_KEY = "session_end_page_corrections_max_usd_a_day"
+SHARE_KEY = "session_end_page_corrections_share"
 UNKNOWN_PRICE_COUNTS_AS_USD = 1.0
 DEFAULT_OWNER, LEADER, TEST_SYSTEMS_MANAGER = "pinfo_manager", "nn-leader", "test_systems_manager"
 TEST_SIDE_ENDINGS = ("_test_manager", "_test_coder")
@@ -40,6 +41,7 @@ class Settings:
     agents: frozenset[str]
     held_pages: frozenset[str]
     max_usd_a_day: float | None  # None if it is missing or can't be used
+    share: float | None  # of the sessions, chosen by lot; None if it can't be used
 
 
 def read_settings(home: Path) -> Settings:
@@ -49,13 +51,17 @@ def read_settings(home: Path) -> Settings:
     except NnAgentsConfigError as error:
         raise SettingsError(str(error)) from error
     if config.get(SWITCH_KEY) is not True:
-        return Settings(False, frozenset(), frozenset(), None)
+        return Settings(False, frozenset(), frozenset(), None, None)
     held = config.get(HELD_PAGES_KEY, [])
     if not isinstance(held, list) or not all(isinstance(title, str) for title in held):
         raise SettingsError(f"{HELD_PAGES_KEY} in {path} isn't a list of page titles; correct it there")
-    limit = config.get(MAX_USD_KEY)
-    is_usable = isinstance(limit, int | float) and not isinstance(limit, bool) and limit > 0
-    return Settings(True, frozenset(config.get("agents") or ()), frozenset(held), float(limit) if is_usable else None)
+    limit = _read_number_above_0(config.get(MAX_USD_KEY))
+    share = _read_number_above_0(config.get(SHARE_KEY, 1))
+    return Settings(True, frozenset(config.get("agents") or ()), frozenset(held), limit, share if share is not None and share <= 1 else None)
+
+
+def _read_number_above_0(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and value > 0 else None
 
 
 @dataclass(frozen=True)

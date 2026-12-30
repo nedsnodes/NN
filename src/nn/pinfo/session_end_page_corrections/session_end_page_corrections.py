@@ -18,6 +18,7 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     COMMAND,
     LOG_FILE,
     MAX_USD_KEY,
+    SHARE_KEY,
     TOOL_NAME,
     CorrectionsLog,
     Now,
@@ -28,7 +29,7 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
 from nn.pinfo.session_end_page_corrections.daily import Telling
 from nn.pinfo.session_end_page_corrections.propose import Proposing
 
-EXIT_CODES = {"done": 0, "already_handled": 0, "switched_off": 0, "sent": 0, "nothing_to_send": 0, "over_daily_limit": 1}
+EXIT_CODES = {"done": 0, "already_handled": 0, "switched_off": 0, "not_drawn": 0, "sent": 0, "nothing_to_send": 0, "over_daily_limit": 1}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,6 +74,11 @@ def run_command(args: argparse.Namespace, home: Path, run: Runner, now: Now) -> 
         return Telling(home, run, log, args.dry_run).go()
     if settings.max_usd_a_day is None:
         return {"output_state": "error", "reasons": [f"{MAX_USD_KEY} in nn-agents.json is missing or isn't a number above 0; set it there"]}
+    if settings.share is None:
+        return {
+            "output_state": "error",
+            "reasons": [f"{SHARE_KEY} in nn-agents.json isn't a number above 0 and at most 1; correct it there, or take it out to handle every session"],
+        }
     return Proposing(args.agent, args.transcript, home, run, settings, log).go()
 
 
