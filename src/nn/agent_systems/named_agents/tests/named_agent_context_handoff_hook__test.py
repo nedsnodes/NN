@@ -11,6 +11,7 @@ import pytest
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build_park_waits_reminder
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
+from nn.agent_systems.named_agents.tests.park_and_hand_off_texts__common import advice_by_kind
 
 LIMITS = {
     **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2"), 36),
@@ -234,6 +235,9 @@ def remind(box_without_git):
     return build
 
 
+NOT = r"(\bnot|n't|\bnever|\bwithout|\bno need)\b[^,.;:]*"  # in one clause, so that "when no work is left, run it" is no prohibition
+
+
 def cancels(text, helper):
     """Whether the text gives the tmux command that ends this helper."""
     return re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
@@ -247,7 +251,11 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert re.search(r"\bcancel\b", text) and cancels(text, helper)
     assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
     sentences = re.split(r"(?<=[.;])\s+", text)
-    assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
+    advice = advice_by_kind(text)  # about work that goes on after this turn
+    assert re.search(r"\bwork\b[^.;]*\bafter (this|the) turn\b", text), text
+    assert re.search(r"\bcancel\b", advice["park"]) and not re.search(NOT + r"\bcancel\b", advice["park"]) and cancels(advice["park"], helper), text
+    assert re.search(NOT + r"\bcancel\b", advice["hand-off"]) and re.search(r"(?<!don't )(?<!not )\bwrite\b[^.;]*\bnote\b", advice["hand-off"]), text
+    assert not cancels(advice["hand-off"], helper), text
     after_the_cancel = text.split(f"={helper}", 1)[1]
     # It names the park and not only the tmux command, and a hand-off stays one.
     assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b[^.]*\b(same|--hand-off)\b", after_the_cancel)
@@ -256,7 +264,6 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert remind() == text
 
 
-NOT = r"(\bnot|n't|\bnever|\bwithout|\bno need)\b[^,.;:]*"  # in one clause, so that "when no work is left, run it" is no prohibition
 AN_AUTOMATIC_PARK = {  # what one sentence of the text must hold, each as patterns that all fit it
     "it parks by itself": [r"\bparks?\b", r"\b(by itself|on its own)\b"],
     "end the turn": [r"\bend\b[^.;]*\bturn\b"],

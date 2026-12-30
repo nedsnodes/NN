@@ -18,6 +18,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
 )
 from nn.agent_systems.named_agents.named_agent_start import main as start_main
 from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
+from nn.agent_systems.named_agents.tests.park_and_hand_off_texts__common import advice_by_kind
 from nn.agent_systems.tests.claude_terminals__common import api_error
 
 # --- The promises in section 3 of agent_systems__contract, through the functions that it names.
@@ -74,6 +75,10 @@ def assert_says_to_leave_it_to_the_running_helper(output, helper):
     """The exception: a park or hand-off is already ending the session. The agent does what its reason says, and only fixes whatever else is wrong."""
     [reason] = [reason.lower() for reason in output["reasons"] if ends_session(reason, helper)]
     assert re.search(r"\b(by itself|on its own)\b[^.]*\bturn\b", reason) and re.search(r"(\bnot|n't|\bnever)\b[^.]*\banother\b", reason), reason
+    advice = advice_by_kind(reason)
+    assert re.search(r"\bcancel\b", advice["park"]) and re.search(r"\bwork\b", advice["park"]), reason
+    assert re.search(r"\bwork\b", advice["hand-off"]) and re.search(r"\bnote\b", advice["hand-off"]), reason
+    assert not ends_session(advice["hand-off"], helper) and not re.search(r"(?<!don't )(?<!not )\bcancel\b", advice["hand-off"]), reason
     said = output["next"].lower()
     assert re.search(r"\bdo what\b[^.]*\b(says?|reasons?)\b", said), said
     again = [part for part in re.split(r"(?<=[.;:])\s+", said) if re.search(r"\bagain\b", part)]
@@ -156,7 +161,27 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     assert_says_how_to_end_the_turn(output["next"], helper)
 
 
+WORK_TO_CANCEL_FOR = r"\bhave work\b|\bwork that you can do\b|\bstarted yourself\b"
+LEAVE_WORK = r"\bleave\b[^.;]*\bwork\b"
+
+
+def assert_says_what_to_do_with_unfinished_work(said, kind):
+    """A park is cancelled for it. A hand-off leaves it to the next session. The text says which of the two this is."""
+    says_which = [re.search(r"\bis a (park|hand-off)\b", part) for part in sentences(said) if not re.search(r"\b(if|when|because)\b", part, re.IGNORECASE)]
+    assert {found[1] for found in says_which if found} == {kind}, said
+    advice = advice_by_kind(said)
+    if kind == "park":
+        assert re.search(WORK_TO_CANCEL_FOR, advice["park"]) and re.search(r"\bstarted yourself\b", advice["park"]), said
+        assert re.search(r"\bcancel\b", advice["park"]) and re.search(r"\bnamed_agent_park\b[^.;]*\bagain\b", advice["park"]), said
+    else:
+        assert re.search(r"\bnext session\b", advice["hand-off"]) and re.search(LEAVE_WORK, advice["hand-off"]), said
+        assert re.search(r"\bnote\b[^.;]*\bno task row\b", advice["hand-off"]), said
+    assert not re.search(WORK_TO_CANCEL_FOR, advice["hand-off"] + advice["both"]) and not re.search(LEAVE_WORK, advice["park"] + advice["both"]), said
+
+
 def assert_only_a_hand_off_is_told_about_work_that_goes_on(of_a_park, of_a_hand_off):
+    assert_says_what_to_do_with_unfinished_work(of_a_park, "park")
+    assert_says_what_to_do_with_unfinished_work(of_a_hand_off, "hand-off")
     of_a_park = sentences(of_a_park)
     extra = " ".join(sentence for sentence in sentences(of_a_hand_off) if sentence not in of_a_park)
     topics = [r"\bstill (runs?|running)\b", r"\bwatchers?\b", r"\brows?\b", r"\bscratch\b", r"\buser\b", r"\b(other|another) agents?\b"]
@@ -420,6 +445,7 @@ def test_a_note_on_standard_input_is_never_lost(ready, park, give_stdin, helper,
         assert str(file) in said and any(re.search(r"\bcorrect\b", part) and re.search(r"\bchang", part) for part in sentences(said)), said
         assert not asks_for_a_note(said), said
         assert_says_how_to_end_the_turn(said, PARK if options else QUIET)
+        assert_says_what_to_do_with_unfinished_work(said, "hand-off" if options else "park")
     elif PARK not in ready.tmux:  # the park fixture checks what next says while NAME-park runs
         again = [part for part in sentences(said) if re.search(r"\bagain\b", part) and "without --note" in part]
         assert any(re.search(r"\bunless\b[^.]*\bnote\b", part) for part in again), said
