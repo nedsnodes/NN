@@ -57,6 +57,7 @@ class Page:
     revision: int = 1
     pending: list[tuple[str, str]] = field(default_factory=list)  # old and new words of each suggestion
     comments: list[str] = field(default_factory=list)  # the words that each open comment quotes: those it was made on, also if they were changed since
+    googles_code: list[str] = field(default_factory=list)  # lines that are in code blocks of Google Docs
     gives_time: bool = True  # check_cold_read says when the page was last changed
     refuses: str | None = None  # nn-gdocs refuses a change of these words
     unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
@@ -187,7 +188,9 @@ class World:
         if options.get("--format") == "text":
             return subprocess.CompletedProcess(cmd, 0, page.shown(marks), f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
         answer = {"output_state": "ok", "document_id": page.doc_id, "title": page.title, "tab_id": "t.0", "revision_id": f"R{page.revision}"}
-        answer |= {"header_before_first_hr": page.header, "text": page.shown(marks), "owner": page.owner, "owner_from": "drive", "code_blocks": []}
+        text = page.shown(marks)
+        code_blocks = [[text.index(f"{line}\n"), text.index(f"{line}\n") + len(line) + 1] for line in page.googles_code]
+        answer |= {"header_before_first_hr": page.header, "text": text, "owner": page.owner, "owner_from": "drive", "code_blocks": code_blocks}
         answer["how_to_change"] = f"#{'suggest' if page.is_suggest else 'edit'} doc: only the user changes the #edit or #suggest tag."
         pending = [{"type": kind, "text": text} for one in page.pending for kind, text in zip(("deletion", "insertion"), one, strict=True) if text]
         comments = [

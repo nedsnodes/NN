@@ -107,6 +107,7 @@ def test_only_the_cuts_that_nn_gdocs_made_count(world, answer, gone):
 # Which cuts are refused
 
 CODE = "```\nwalrus wash all pools today\n```"
+GOOGLES_CODE = "walrus feed all pools at noon"  # a line in a code block of Google Docs, which has no marks in the text
 ROW = "| north pool | the old keeper |"
 FIRST_OF_ITEM = "Count the animals."
 ELSEWHERE_FACT, PAIR = "The count is in walrus_count every night.", ("Fish is cold.", "Fish is wet.")
@@ -145,6 +146,9 @@ SPECIAL = [
     f"Close the book. {PATH_TOO} Go home.",
     f"Dry your hands. {FISH_LIST} Hang up the towel.",
     "Bring a basket. Pay $20 for the fish at the market. Say thank you.",
+    GOOGLES_CODE,
+    "Fill the tub. Start the pump with --water=cold on Mondays. Wait for it.",
+    "Take --water=hot in the winter.",
 ]
 
 
@@ -157,6 +161,7 @@ def elsewhere(*old, quote=SAID):
     [
         pytest.param(cut("### Where the herd sleeps"), {}, False, id="a heading"),
         pytest.param(cut(CODE), {}, False, id="code"),
+        pytest.param(cut(GOOGLES_CODE), {}, False, id="code in a code block of Google Docs"),
         pytest.param(cut(ROW), {}, False, id="a table row"),
         pytest.param(cut("Read to change: [[herd__HLD]]"), {}, False, id="the header"),
         pytest.param(cut("Open the gate slowly."), {}, False, id="a whole numbered item"),
@@ -174,6 +179,7 @@ def elsewhere(*old, quote=SAID):
         pytest.param(elsewhere(SAID_TWICE, quote="your work before you report it"), {}, False, id="elsewhere with a quote from another cut"),
         pytest.param(cut("Start the wash with walrus_wash_start each morning."), {}, False, id="anyway, with a name"),
         pytest.param(elsewhere("Give it the option --cold_water each time."), {}, False, id="elsewhere, with an option"),
+        pytest.param(cut("Start the pump with --water=cold on Mondays."), {}, False, id="anyway, with an option that has another value elsewhere"),
         pytest.param(cut("The plan is in /srv/herd/plan.txt as always."), {}, False, id="anyway, with a path"),
         pytest.param(elsewhere("Wait 45 minutes before you feed them again."), {}, False, id="elsewhere, with an amount"),
         pytest.param(cut("Pay $20 for the fish at the market."), {}, False, id="anyway, with an amount of money"),
@@ -199,7 +205,7 @@ def test_which_cuts_are_refused(world, wanted, verdict, goes):
     """Beside a good cut, which always goes. If two are wanted, the second depends on the first, which goes too. Where they depend on each other, the first
     in the answer is the lower one on the page.
     The second reader calls every cut needless that has no other verdict here."""
-    page = world.add_page("red_walrus__runbook", *SPECIAL, comments=[UNDER_COMMENT])
+    page = world.add_page("red_walrus__runbook", *SPECIAL, comments=[UNDER_COMMENT], googles_code=[GOOGLES_CODE])
     before = page.shown()
     *others, wanted = wanted if isinstance(wanted, list) else [wanted]
     world.cuts[page.title] = [cut(GOOD), *others, wanted]
