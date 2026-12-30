@@ -249,13 +249,13 @@ def test_a_suggest_page_is_never_changed_directly(world: World, held_pages: list
 
 
 def test_the_page_spells_the_sentence_differently(world: World) -> None:
-    page = world.add_page(NOTES, body="See [Rules](http://address) and stop at `a_b`.")
+    page = world.add_page(NOTES, body="See [[demo__AA]] and stop at a_b.")
     before = page.text
 
-    world.propose(proposal(NOTES, sentence="See Rules and stop at a_b.", new_text="See Rules and stop at c_d."))
+    world.propose(proposal(NOTES, sentence="See demo__AA and stop at a\\_b.", new_text="See [[demo__AA]] and stop at c_d."))
 
     assert world.outcomes() == ["changed"]
-    assert page.text == before.replace("`a_b`", "c_d")
+    assert page.text == before.replace("a_b", "c_d")
 
 
 @pytest.mark.parametrize("mark", ["## ", "- ", "1. "])
@@ -279,34 +279,53 @@ def test_the_place_that_has_the_sentence_letter_for_letter_is_changed(world: Wor
     assert page.text == before.replace("Run it twice.", "Run it once.")
 
 
-@pytest.mark.parametrize(
-    ("sentence", "new_text", "written"),
-    [
-        (SENTENCE, "Keep **the list** in the `cabinet`, as demo\\_notes says.", "Keep the list in the cabinet, as demo_notes says."),
-        ("Run `it` twice.", "Run `them` twice.", "Run `them` twice."),
-    ],
-)
-def test_the_marks_of_an_export_are_written_only_if_the_page_has_them(world: World, sentence: str, new_text: str, written: str) -> None:
-    page = world.add_page(NOTES, body=sentence)
+def test_the_marks_of_an_export_are_not_written(world: World) -> None:
+    page = world.add_page(NOTES)
     before = page.text
 
-    world.propose(proposal(NOTES, sentence=sentence, new_text=new_text))
+    world.propose(proposal(NOTES, new_text="Keep **the list** in the `cabinet`, as demo\\_notes says."))
 
     assert world.outcomes() == ["changed"]
-    assert page.text == before.replace(sentence, written)
+    assert page.text == before.replace(SENTENCE, "Keep the list in the cabinet, as demo_notes says.")
 
 
-@pytest.mark.parametrize("number", ["", "3. "])
-def test_a_deletion_is_made_and_its_owner_told(world: World, number: str) -> None:
-    page = world.add_page(NOTES, owner="other_manager", body=number + SENTENCE)
+@pytest.mark.parametrize(
+    ("body", "sentence", "new_text"),
+    [
+        ("See [Rules](http://address) and stop.", "See Rules and stop.", "See Rules and go."),
+        (SENTENCE, SENTENCE, "Keep the list in [the cabinet](http://address)."),
+        ("Run `it` twice.", "Run it twice.", "Run them twice."),
+        (SENTENCE, SENTENCE, "Keep the *whole* list in the drawer."),
+        ("| List | the drawer |", "| List | the drawer |", "| List | the cabinet |"),
+        (SENTENCE, SENTENCE, "Keep the list in the cabinet.\nLock it."),
+        (SENTENCE, SENTENCE, "Keep **the list** in the drawer."),  # only marks differ
+        (SENTENCE, SENTENCE, f"- {NEW_TEXT}"),
+        (f"- {SENTENCE}", f"- {SENTENCE}", NEW_TEXT),
+        # Deletions after which no words are left in the line
+        (SENTENCE, SENTENCE, ""),
+        (f"## {SENTENCE}", f"## {SENTENCE}", ""),
+        (f"- {SENTENCE}", SENTENCE, ""),
+        (f"3. {SENTENCE}", f"3. {SENTENCE}", ""),
+        (f"3. {SENTENCE}", SENTENCE, ""),
+    ],
+)
+def test_what_is_not_plain_is_left_to_the_owner(world: World, body: str, sentence: str, new_text: str) -> None:
+    world.add_page(NOTES, body=body)
+
+    world.propose(proposal(NOTES, op="change" if new_text else "delete", sentence=sentence, new_text=new_text))
+
+    assert (world.outcomes(), world.writes) == (["for_owner"], [])
+
+
+def test_a_deletion_is_made_and_its_owner_told(world: World) -> None:
+    page = world.add_page(NOTES, owner="other_manager", body=f"3. Open it. {SENTENCE} Then lock it.")
     before = page.text
 
-    world.propose(proposal(NOTES, op="delete", sentence=number + SENTENCE, new_text=""))
+    world.propose(proposal(NOTES, op="delete", new_text=""))
     world.daily()
 
     assert world.outcomes() == ["changed"]
-    assert SENTENCE not in page.text
-    assert [line for line in page.text.splitlines() if line] == [line for line in before.splitlines() if line and line != number + SENTENCE]
+    assert page.text.replace("  ", " ") == before.replace(f" {SENTENCE}", "")
     [(owner, text)] = world.messages
     assert owner == "other_manager" and SENTENCE in text
 
@@ -370,6 +389,7 @@ def test_what_only_looks_repeated_or_forbidden_reaches_the_owner(world: World) -
         ("after_writing", False, NEW_TEXT, "changed"),
         ("before_writing", False, NEW_TEXT, "for_owner"),
         ("before_writing", True, NEW_TEXT, "for_owner"),
+        ("nothing_changed", False, NEW_TEXT, "for_owner"),
         ("before_writing", False, "Keep the list", "for_owner"),  # the page holds this already, as a part of the sentence
     ],
 )
@@ -390,17 +410,6 @@ def test_the_write_fails(world: World, write_fault: Any, reads_fail: bool, new_t
         world.daily()
         [(_, text)] = world.messages
         assert write_problem and write_problem in text
-
-
-@pytest.mark.parametrize(("write_fault", "outcome"), [("after_writing", "changed"), ("before_writing", "for_owner")])
-def test_the_write_of_a_new_address_fails(world: World, write_fault: Any, outcome: str) -> None:
-    """Old and new sentence have the same words, so only the letters tell whether the change is there."""
-    world.add_page(NOTES, body="See [Rules](http://old).")
-    world.write_fault = write_fault
-
-    world.propose(proposal(NOTES, sentence="See [Rules](http://old).", new_text="See [Rules](http://new)."))
-
-    assert world.outcomes() == [outcome]
 
 
 @pytest.mark.parametrize("answers", [[copy_answer(), copy_answer()], [None, "I have nothing to say."]])

@@ -55,14 +55,6 @@ def verdict(word: str, why: str = "I checked it.") -> str:
     return json.dumps({"output_state": "judged", "verdict": word, "why": why})
 
 
-def find_pattern(find: str, text: str) -> re.Pattern[str]:
-    """nn-gdocs finds the words of a link, not its address, although a read gives both, as [WORDS](ADDRESS): a find text in that form isn't found."""
-    pattern = re.escape(find)
-    for link, words in re.findall(r"(\[([^\[\]]+)\]\([^()]+\))", text):
-        pattern = pattern.replace(re.escape(words), re.escape(link))
-    return re.compile(pattern)
-
-
 @dataclass
 class World:
     home: Path
@@ -71,7 +63,7 @@ class World:
     copy_answers: list[str | None] = field(default_factory=list)  # None: this copy's claude exits 1
     reader_answer: str = verdict("right")
     stop_at: str | None = None  # the second reader's brief that holds this ends the program
-    write_fault: Literal["after_writing", "before_writing"] | None = None
+    write_fault: Literal["after_writing", "before_writing", "nothing_changed"] | None = None
     reads_fail_after_write: bool = False
     writes_directly: bool = False  # as in a header line of a #suggest page
     edited_meanwhile: tuple[Page, str] | None = None  # a page, and the text that somebody gives it while the second reader reads
@@ -201,14 +193,15 @@ class World:
             return 1, json.dumps({"output_state": "conflict", "changed": False, "reasons": ["The doc has changed since it was read."]})
         self.writes.append(changes)
         text = page.suggested_text or page.text
-        finds = [find_pattern(change["find"], text) for change in changes]
         # The mark of a heading or a bullet is no text, so it can't be found.
         has_mark = any(re.match(r"(#+|-) ", change["find"]) for change in changes)
-        if has_mark or any(len(find.findall(text)) != 1 for find in finds):
+        if has_mark or any(text.count(change["find"]) != 1 for change in changes):
             return 1, json.dumps({"output_state": "refused", "changed": False, "changes": [{"index": 0, "op": "replace", "status": "not_found"}]})
-        for change, find in zip(changes, finds, strict=True):
+        if self.write_fault == "nothing_changed":
+            return 0, json.dumps({"output_state": "applied", "changed": False, "write_mode": "EDIT", "changes": []})
+        for change in changes:
             assert change["op"] == "replace"
-            text = find.sub(lambda _, new=change["text"]: new, text)
+            text = text.replace(change["find"], change["text"])
         suggests = page.tag == "#suggest" and "edit" not in command and not self.writes_directly
         if self.write_fault != "before_writing":
             if suggests:
