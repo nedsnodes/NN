@@ -163,6 +163,8 @@ def test_only_a_drawn_session_is_handled(world: World) -> None:
         ("demo_manager", proposal("Demo__notes"), "page_not_found"),  # also a held page, in another letter case
         ("demo_manager", proposal(NOTES, sentence="Nobody wrote this."), "sentence_not_found"),
         ("demo_manager", proposal(OTHER_NOTES), "sentence_not_found"),
+        ("demo_manager", proposal("brackets__notes", sentence="Start it with --dry-run."), "sentence_not_found"),
+        ("demo_manager", proposal("ownerless__notes"), "read_failed"),
     ],
 )
 def test_not_written_and_the_second_reader_not_asked(world: World, agent: str, proposed: Proposal, outcome: str) -> None:
@@ -170,10 +172,13 @@ def test_not_written_and_the_second_reader_not_asked(world: World, agent: str, p
     world.add_page(NOTES)
     world.add_page("demo__test_plan")
     world.add_page(OTHER_NOTES, body=f"{SENTENCE} Then lock it. {SENTENCE}")
+    world.add_page("brackets__notes", body="Start it with [--dry-run].")
+    world.add_page("ownerless__notes", owner=None).drive_values_error = "Drive gave no answer."
 
-    exit_code, _ = world.propose(proposed, agent=agent)
+    exit_code, output = world.propose(proposed, agent=agent)
 
     assert (exit_code, world.outcomes(), world.writes, world.briefs) == (0, [outcome], [], [])
+    assert bool(output.get("warnings")) == bool(world.log("proposal")[0].get("failure")) == (outcome == "read_failed")
 
 
 @pytest.mark.parametrize(
@@ -183,6 +188,7 @@ def test_not_written_and_the_second_reader_not_asked(world: World, agent: str, p
         ("demo_manager", verdict("wrong"), "wrong"),
         ("demo_manager", verdict("unknown"), "unknown"),
         ("demo_manager", "It looks right to me.", "unknown"),
+        ("demo_manager", json.dumps({"output_state": "judged", "verdict": "right"}), "unknown"),
         ("demo_manager", verdict("tells_other_side"), "unknown"),
         ("demo_test_manager", verdict("tells_other_side"), "tells_other_side"),
     ],
@@ -239,15 +245,56 @@ def test_a_suggest_page_is_never_changed_directly(world: World, held_pages: list
 
 
 def test_the_page_spells_the_sentence_differently(world: World) -> None:
-    spelling = "See [Rules](http://address) and stop at a_b."
-    page = world.add_page(NOTES, body=spelling)
+    page = world.add_page(NOTES, body="See [Rules](http://address) and stop at `a_b`.")
     before = page.text
 
     world.propose(proposal(NOTES, sentence="See Rules and stop at a_b.", new_text="See Rules and stop at c_d."))
 
     assert world.outcomes() == ["changed"]
-    assert [change["find"] for change in world.writes[0]] == [spelling]
-    assert page.text == before.replace(spelling, "See Rules and stop at c_d.")
+    assert page.text == before.replace("`a_b`", "c_d")
+
+
+def test_the_place_that_has_the_sentence_letter_for_letter_is_changed(world: World) -> None:
+    page = world.add_page(NOTES, body="Run `it` twice.\nRun it twice.")
+    before = page.text
+
+    world.propose(proposal(NOTES, sentence="Run it twice.", new_text="Run it once."))
+
+    assert world.outcomes() == ["changed"]
+    assert page.text == before.replace("Run it twice.", "Run it once.")
+
+
+def test_a_deletion_is_made_and_its_owner_told(world: World) -> None:
+    page = world.add_page(NOTES, owner="other_manager")
+    before = page.text
+
+    world.propose(proposal(NOTES, op="delete", new_text=""))
+    world.daily()
+
+    assert world.outcomes() == ["changed"]
+    assert SENTENCE not in page.text
+    assert [line for line in page.text.splitlines() if line] == [line for line in before.splitlines() if line and line != SENTENCE]
+    [(owner, text)] = world.messages
+    assert owner == "other_manager" and SENTENCE in text
+
+
+def test_a_page_edited_since_it_was_read_is_not_changed(world: World) -> None:
+    page = world.add_page(NOTES)
+    edited = page.text.replace("This line stays.", "The drawer is the right place.")
+    world.edited_meanwhile = (page, edited)
+
+    world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), page.text) == (["for_owner"], edited)
+
+
+def test_a_direct_change_of_a_suggest_page_is_called_a_change(world: World) -> None:
+    world.add_page(NOTES, tag="#suggest")
+    world.writes_directly = True
+
+    world.propose(proposal(NOTES))
+
+    assert world.outcomes() == ["changed"]
 
 
 def test_the_same_proposal_is_not_handled_twice(world: World) -> None:

@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -34,6 +35,8 @@ class Page:
     tag: str
     text: str
     suggested_text: str | None = None
+    revision: int = 1
+    drive_values_error: str | None = None
 
 
 def session_id(number: int) -> str:
@@ -52,6 +55,14 @@ def verdict(word: str, why: str = "I checked it.") -> str:
     return json.dumps({"output_state": "judged", "verdict": word, "why": why})
 
 
+def find_pattern(find: str, text: str) -> re.Pattern[str]:
+    """nn-gdocs finds the words of a link, not its address, although a read gives both, as [WORDS](ADDRESS)."""
+    pattern = re.escape(find)
+    for link, words in re.findall(r"(\[([^\[\]]+)\]\([^()]+\))", text):
+        pattern = pattern.replace(re.escape(words), re.escape(link))
+    return re.compile(pattern)
+
+
 @dataclass
 class World:
     home: Path
@@ -62,6 +73,8 @@ class World:
     stop_at: str | None = None  # the second reader's brief that holds this ends the program
     write_fault: Literal["after_writing", "before_writing"] | None = None
     reads_fail_after_write: bool = False
+    writes_directly: bool = False  # as in a header line of a #suggest page
+    edited_meanwhile: tuple[Page, str] | None = None  # a page, and the text that somebody gives it while the second reader reads
     refusing_owner: str | None = None
     calls: list[list[str]] = field(default_factory=list)
     copies_made: int = 0
@@ -129,6 +142,9 @@ class World:
             self.briefs.append(text)
             if self.stop_at and self.stop_at in text:
                 raise ProgramStopped
+            if self.edited_meanwhile:
+                page, page.text = self.edited_meanwhile
+                page.revision += 1
             return 0, claude_output(self.reader_answer, session_id="reader", total_cost_usd=0.5)
         if any("send_named_agent_message" in part for part in command):
             assert "--can_wait" in command
@@ -163,20 +179,24 @@ class World:
             return 1, json.dumps({"output_state": "not_found", "reasons": ["No Google Doc has that title."]})
         text = page.suggested_text if page.suggested_text and "apply" in command else page.text
         header = page.text.split("# How it works")[0]
-        result = {"output_state": "ok", "title": page.title, "document_id": f"id-{page.title}", "revision_id": "r1", "owner": page.owner, "text": text}
+        result = {"output_state": "ok", "title": page.title, "document_id": f"id-{page.title}", "revision_id": f"r{page.revision}", "text": text}
+        result |= {"owner": page.owner} | ({"drive_values_error": page.drive_values_error} if page.drive_values_error else {})
         return 0, json.dumps(result | {"how_to_change": f"{page.tag} doc: the rules.", "header_before_first_hr": header})
 
     def _write(self, command: list[str], changes: list[dict[str, Any]]) -> tuple[int, str]:
-        self.writes.append(changes)
         page = self._find_page(command)
         assert page is not None
+        if command[command.index("--expected-revision-id") + 1] != f"r{page.revision}":
+            return 1, json.dumps({"output_state": "conflict", "changed": False, "reasons": ["The doc has changed since it was read."]})
+        self.writes.append(changes)
         text = page.suggested_text or page.text
-        if any(text.count(change["find"]) != 1 for change in changes):
+        finds = [find_pattern(change["find"], text) for change in changes]
+        if any(len(find.findall(text)) != 1 for find in finds):
             return 1, json.dumps({"output_state": "refused", "changed": False, "changes": [{"index": 0, "op": "replace", "status": "not_found"}]})
-        for change in changes:
+        for change, find in zip(changes, finds, strict=True):
             assert change["op"] == "replace"
-            text = text.replace(change["find"], change["text"])
-        suggests = page.tag == "#suggest" and "edit" not in command
+            text = find.sub(lambda _, new=change["text"]: new, text)
+        suggests = page.tag == "#suggest" and "edit" not in command and not self.writes_directly
         if self.write_fault != "before_writing":
             if suggests:
                 page.suggested_text = text
