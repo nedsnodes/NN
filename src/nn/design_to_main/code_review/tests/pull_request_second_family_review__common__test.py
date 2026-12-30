@@ -35,6 +35,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     github_review,
     make_codex_environ,
     markdown_outside_code,
+    read_fake_codex_version,
     run_command,
     write_nn_files,
 )
@@ -81,6 +82,7 @@ class Setting:
 
         def review(repo, number, **asked):
             fakes = {"nn_dir": self.nn_dir, "runner": reviewers, "environ": self.environ, "log_path": self.log}
+            fakes["read_codex_version"] = read_fake_codex_version
             return review_pull_request(repo, number, **{**asked, **fakes})
 
         def build_gh(token):
