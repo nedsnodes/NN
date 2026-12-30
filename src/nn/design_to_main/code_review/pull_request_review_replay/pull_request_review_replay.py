@@ -190,7 +190,7 @@ def replay_review(
         if candidates is None:
             last = result["find"] = run_find_pass(run_pass, job.find_brief, prompts)
         found = candidates if candidates is not None else last["answer"]["findings"] if last["output_state"] == "answered" else None
-        if not find_only and found is not None and (found or not job.focus.ends_if_nothing_found):
+        if not find_only and found is not None and (found or candidates is not None or not job.focus.ends_if_nothing_found):
             last = result["check"] = run_check_pass(run_pass, job.pack, job.brief, found, job.focus, prompts)
         answered = last["output_state"] == "answered"
         result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
