@@ -510,6 +510,12 @@ def test_a_line_that_is_no_numbered_line_stays_as_typed_without_a_warning(make, 
     _assert_lines(doc, [("text", "Above."), ("text", line), ("text", "Below.")])
 
 
+def test_numbers_without_words_stay_as_typed(google, make, run_command) -> None:
+    doc = make(("text", "Old."), header="")
+    assert run_command("edit-replace-all", google.doc_id, "--text", "1. \n2. ", "--expected-revision-id", doc.revision_id).state == "ok"
+    assert doc.lines() == [("text", "1. "), ("text", "2. ")]
+
+
 # Where a numbered line lands -> the doc's lines, the text to find, the new text, and the doc's lines after it.
 TYPED_WITHOUT_A_WARNING = {
     "heading": ([("h2", "Part")], "Part", "1. one", [("h2", "1. one")]),

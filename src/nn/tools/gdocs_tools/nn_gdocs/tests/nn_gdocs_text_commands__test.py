@@ -289,12 +289,17 @@ def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_com
     assert doc.snapshot() == before
 
 
-@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture"])
-def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
+FOOTNOTE = {"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}
+
+
+@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture", "footnote"])
+def test_a_match_across_a_pending_deletion_a_cell_edge_a_picture_or_a_footnote_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
     if middle == "cell_edge":
         doc, find = google.add(google.text(HEADER), google.table(["one", "two"]), google.text("End.\n")), "one\ntwo"
     elif middle == "picture":
         doc, find = google.add(google.text(HEADER + "one "), google.picture(), google.text("two\nEnd.\n")), "one two"
+    elif middle == "footnote":
+        doc, find = google.add(google.text(HEADER + "one"), [FOOTNOTE], google.text(" two\nEnd.\n")), "one two"
     else:
         doc = google.add(google.text(HEADER + "one "), google.text("gone ", deleted_by="suggest.a"), google.text("two\nEnd.\n"))
         find = "one two"
@@ -304,6 +309,31 @@ def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "replace", "find": "End", "text": "Fin"}, dry_run=True)
     assert [c["status"] for c in out["changes"]] == ["invalid", "would_apply"], out
     assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("op", "place"),
+    [
+        ("insert_after", "tab_end"),
+        ("replace", "tab_end"),
+        ("insert_after", "cell_end"),
+        ("insert_after", "before_a_table"),
+        ("insert_after", "before_contents"),
+    ],
+)
+def test_a_change_behind_a_line_break_that_must_stay_does_not_stop_the_others(google, run_mcp_tool, op, place) -> None:
+    """Google refuses the whole write when one of its changes lands behind such a line break, or takes it out."""
+    below = {
+        "tab_end": [google.text("Last.\n")],
+        "cell_end": [google.table(["a", "Last."]), google.text("End.\n")],
+        "before_a_table": [google.text("Last.\n"), google.table(["a", "b"]), google.text("End.\n")],
+        "before_contents": [google.text("Last.\n"), google.table_of_contents(google.text("Part\n")), google.text("End.\n")],
+    }[place]
+    doc = google.add(google.text(HEADER + "A beta.\n"), *below)
+    before = doc.text()
+    out = _apply(run_mcp_tool, google, {"op": op, "find": "Last.\n", "text": "More"}, {"op": "replace", "find": "beta", "text": "NEW"})
+    assert [change["status"] for change in out["changes"]] == ["invalid", "applied"], out
+    assert doc.text() == before.replace("beta", "NEW")
 
 
 CODE_BLOCK = "Intro\n\ue907uv sync\nls\n\ue907\nAfter.\n"  # Google puts a hidden character at each edge

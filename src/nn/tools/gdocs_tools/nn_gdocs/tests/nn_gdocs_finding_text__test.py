@@ -257,6 +257,33 @@ def test_edit_links_occurrence_skips_pending_insertions(google, run_command, hea
     assert doc.view() == f"{header}beta one beta, two [beta]({URL}).\n"
 
 
+def _replace_occurrence(google, run_command, find: str, occurrence: int | None = None):
+    return run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW", *([f"--occurrence={occurrence}"] if occurrence else []))
+
+
+def test_matches_that_overlap_count_one_by_one(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "banana and analysis.\n"))
+    repeated = _replace_occurrence(google, run_command, "ana")
+    assert repeated.state == "refused" and re.search(r"\b3\b", repeated.reasons), repeated
+    assert _replace_occurrence(google, run_command, "ana", 2).state == "ok" and doc.text() == HEADER + "banNEW and analysis.\n"
+
+
+def test_a_match_that_can_not_be_changed_still_counts(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "red "), google.text("X", deleted_by="suggest.a"), google.text("fox and red fox.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    before = doc.snapshot()
+    assert _replace_occurrence(google, run_command, "red fox").state == "refused" and doc.snapshot() == before
+    assert _replace_occurrence(google, run_command, "red fox", 1).state == "error" and doc.snapshot() == before
+    assert _replace_occurrence(google, run_command, "red fox", 2).state == "ok" and doc.view() == HEADER + "red fox and NEW.\n"
+
+
+def test_the_lines_of_a_table_of_contents_do_not_count(google, run_command) -> None:
+    contents = google.table_of_contents(google.text("Budget\n"))
+    doc = google.add(google.text(HEADER), contents, google.text("Budget\n", style="HEADING_1"), google.text("See Budget.\n"))
+    assert _replace_occurrence(google, run_command, "Budget", 2).state == "ok"
+    assert doc.text() == HEADER + "Budget\nBudget\nSee NEW.\n"
+
+
 @pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
 def test_a_doc_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
     google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))
