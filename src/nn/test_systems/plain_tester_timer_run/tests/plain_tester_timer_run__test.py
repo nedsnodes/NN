@@ -64,6 +64,7 @@ class World:
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps({"agents": {name: {} for name in ("zoo_coder", "test_systems_manager", "coordination_manager", "nn-leader")}}))
         (home / "NN").mkdir()
+        (home / "NN/work.txt").write_text("An agent's work.")
 
     def run(self, command, **kwargs) -> subprocess.CompletedProcess:
         command = [str(part) for part in command]
@@ -127,8 +128,13 @@ class World:
                 (folder / "findings.json").write_text(json.dumps(self.handed_in))
                 for name in self.proofs:
                     (folder / f"{name}__test.py").write_text(f"def test_{name}():\n    assert {TEST_CODE} == 4\n")
+            if self.broken == "codex":
+                raise subprocess.TimeoutExpired(command, 1)
             return self._done(command, 0, json.dumps(self.codex))
         proof, checkout = (Path(command[command.index(option) + 1]) for option in ("--proof", "--checkout"))
+        assert not checkout.is_relative_to(self.home / "NN"), checkout
+        if self.broken == "proof":
+            raise OSError("zoo: no memory left")
         if not proof.is_file():
             return self._done(command, 4, "")
         version = (checkout / "version.txt").read_text()
@@ -184,6 +190,8 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
     assert TEST_CODE not in text
     assert all(part in text for part in (str(DRAWN[0]), "zoo_coder/task", head_sha(DRAWN[0])[:7], str(handin), "Plain tester"))
     assert (handin / "new__test.py").is_file()
+
+    assert [path.name for path in (world.home / "NN").iterdir()] == ["work.txt"]
 
     (line,) = world.lines()
     expected = {"number": DRAWN[0], "head_sha": head_sha(DRAWN[0]), "branch": "zoo_coder/task", "output_state": "tested"}
@@ -303,6 +311,15 @@ def test_findings_that_reach_nobody_are_an_error_and_stay_in_the_log(world):
     (line,) = world.lines()
     assert (line["sent_to"], [one["title"] for one in line["findings"]], len(world.tested)) == (None, ["fault-title"], 1)
     assert line["reasons"]
+
+
+@pytest.mark.parametrize("program", ["codex", "proof"])
+def test_a_pull_request_is_not_tested_again_when_codex_or_a_proof_breaks_off(world, program):
+    world.broken = program
+    world.start()
+    world.broken = None
+    assert world.states(1) == ["nothing_due"]
+    assert (len(world.tested), len(world.lines()), world.messages) == (1, 1, [])
 
 
 def test_a_contract_that_cannot_be_read_is_left_out(world):
