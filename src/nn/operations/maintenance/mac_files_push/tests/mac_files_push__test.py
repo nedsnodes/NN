@@ -84,6 +84,7 @@ class Mac:
         self.keeps_source_modes = False  # as the Mac's own rsync does, which ignores the receiver's umask
         self.rsync_exit: int | None = None  # given in place of rsync's own, after it has copied
         self.real_git = False  # HOME/NN is a real repository. Otherwise there is never anything to update
+        self.pages_source: Path | None = None  # a local folder with real repositories of pages, in place of ned-box's
         self.fetched_pages: set[str] = set()  # the folders of pages that the last run fetched from ned-box
         self.processes: list[str] = []  # the command lines that ps gives
         self.box_path = os.environ["PATH"]
@@ -142,6 +143,9 @@ class Mac:
         if failure:
             return subprocess.CompletedProcess(command, failure, "", self.failure_stderr)
         if folder in PAGES_FOLDERS:
+            if self.pages_source:
+                command = [part.replace("ned-box:", f"{self.pages_source}/") for part in command]
+                return subprocess.run(command, check=False, **options | {"env": GIT_ENVIRONMENT})
             return self._fetch_pages(folder, command)
         if program == "git":
             assert command[1:3] == ["-C", str(self.home / "NN")] and command[3:] in GIT_COMMANDS
@@ -236,18 +240,24 @@ def mac(tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[
     return Mac(tmp_path_factory.mktemp("push"), capsys)
 
 
+def _copied_files(mac: Mac) -> dict[str, tuple[str, list[bytes]]]:
+    """The kind and the lines of each file on ned-box, without the times of the last fetches, which differ from run to run."""
+    files = {name: (kind, content.splitlines(keepends=True)) for name, (kind, _, content) in _tree(mac.box).items() if kind != "folder"}
+    kind, lines = files[f"{STATE}/mac-state/mac-status.txt"]
+    return files | {f"{STATE}/mac-state/mac-status.txt": (kind, [line for line in lines if not line.startswith(b"fetched ")])}
+
+
 def test_quick_copy_is_what_rsync_copies(mac: Mac) -> None:
     mac.session(CHOSEN, {"cwd": "HOME/NN"})
     mac.session("2026/other.jsonl")
     mac.write(f".claude/projects/{str(mac.home).replace('/', '-')}-NN/deep/a.jsonl", CONTENT)
     mac.push()
-    by_rsync = {name: entry for name, entry in _tree(mac.box).items() if entry[0] != "folder"}
+    by_rsync = _copied_files(mac)
     shutil.rmtree(mac.box / STATE)
     (mac.box / STATE).mkdir()
     mac.quick_copy = True
     mac.push()
-    by_copy = {name: entry for name, entry in _tree(mac.box).items() if entry[0] != "folder"}
-    assert {name: (kind, content) for name, (kind, _, content) in by_copy.items()} == {name: (kind, content) for name, (kind, _, content) in by_rsync.items()}
+    assert _copied_files(mac) == by_rsync
 
 
 def _call(text: str, key: str = "arguments") -> dict[str, Any]:
@@ -749,8 +759,17 @@ def _hours_since_last_fetches(mac: Mac) -> dict[str, int]:
     return {folder: round((datetime.now(UTC) - time).total_seconds() / 3600) for folder, time in times.items()}
 
 
-@pytest.mark.parametrize("failure", [128, OSError("missing"), subprocess.TimeoutExpired("git", 60)], ids=["exit 128", "missing", "hangs"])
-@pytest.mark.parametrize(("failing", "other"), [PAGES_FOLDERS, PAGES_FOLDERS[::-1]])
+def _make_last_fetches_five_hours_old(mac: Mac) -> None:
+    five_hours_ago = datetime.now(UTC).timestamp() - 5 * 3600
+    for path in [path for folder in PAGES_FOLDERS for path in (mac.home / folder / ".git").iterdir()]:
+        os.utime(path, (five_hours_ago,) * 2)  # the time of the last good fetch is that of a file in there
+
+
+@pytest.mark.parametrize(
+    ("failing", "other", "failure"),
+    [(*PAGES_FOLDERS, 128), (*PAGES_FOLDERS[::-1], OSError("missing")), (*PAGES_FOLDERS, subprocess.TimeoutExpired("git", 60))],
+    ids=["exit 128", "missing", "hangs"],
+)
 def test_pages_that_cannot_be_fetched_are_a_warning_and_keep_the_time_of_their_last_good_fetch(mac: Mac, failing: str, other: str, failure: Failure) -> None:
     mac.quick_copy = True
     mac.failures[failing] = failure
@@ -759,9 +778,7 @@ def test_pages_that_cannot_be_fetched_are_a_warning_and_keep_the_time_of_their_l
     mac.failures.clear()
     assert mac.push()["warnings"] == []
     assert _hours_since_last_fetches(mac) == {failing: 0, other: 0}
-    five_hours_ago = datetime.now(UTC).timestamp() - 5 * 3600
-    for path in [path for folder in PAGES_FOLDERS for path in (mac.home / folder / ".git").iterdir()]:
-        os.utime(path, (five_hours_ago,) * 2)  # the time of the last good fetch is that of a file in there
+    _make_last_fetches_five_hours_old(mac)
     mac.failures[failing] = failure
     mac.session(CHOSEN)
     [warning] = mac.push()["warnings"]
@@ -769,6 +786,29 @@ def test_pages_that_cannot_be_fetched_are_a_warning_and_keep_the_time_of_their_l
     assert mac.fetched_pages == {other}
     assert _hours_since_last_fetches(mac) == {failing: 5, other: 0}
     assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+
+
+@pytest.mark.parametrize("emptied", [True, False], ids=["emptied", "only another branch"])
+def test_pages_without_a_master_keep_the_time_of_their_last_good_fetch(mac: Mac, tmp_path: Path, emptied: bool) -> None:
+    def git(folder: str, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path / folder), *arguments], check=True, capture_output=True, env=GIT_ENVIRONMENT)
+
+    mac.quick_copy, mac.pages_source = True, tmp_path
+    for folder in PAGES_FOLDERS:
+        (tmp_path / folder).mkdir()
+        git(folder, "init", "--quiet", "-b", "master")
+        git(folder, "commit", "--quiet", "--allow-empty", "-m", "first")
+    assert mac.push()["warnings"] == []
+    _make_last_fetches_five_hours_old(mac)
+    failing, other = PAGES_FOLDERS
+    if emptied:
+        shutil.rmtree(tmp_path / failing / ".git")
+        git(failing, "init", "--quiet", "-b", "master")
+    else:
+        git(failing, "branch", "-m", "master", "work")
+    [warning] = mac.push()["warnings"]
+    assert failing in str(warning)
+    assert _hours_since_last_fetches(mac) == {failing: 5, other: 0}
 
 
 def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:

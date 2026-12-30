@@ -170,8 +170,8 @@ def test_no_commit_is_lost_and_it_is_kept_once(pages: Pages, change: Callable[[P
     change(pages)
     held, on_branches = pages.commits(), branches(pages.mac)
     failed = pages.run()
-    if change is not make_empty:  # which has no master to show
-        assert failed == []
+    assert len(failed) == (change is make_empty)  # which has no master to show
+    if not failed:
         pages.assert_is_as_on_ned_box(PAGES)
     pages.assert_is_as_on_ned_box(CLOSED)
     assert held <= pages.commits()
@@ -193,6 +193,22 @@ def break_source(pages: Pages) -> Callable[[], object]:
     return lambda: (pages.source / "away").rename(pages.box)
 
 
+def empty_source(pages: Pages) -> Callable[[], object]:
+    put_back = break_source(pages)
+    make_repository(pages.box)
+
+    def mend() -> None:
+        shutil.rmtree(pages.box)
+        put_back()
+
+    return mend
+
+
+def rename_master(pages: Pages) -> Callable[[], object]:
+    git(pages.box, "branch", "-m", "master", "other")
+    return lambda: git(pages.box, "branch", "-m", "other", "master")
+
+
 def lock_index(pages: Pages) -> Callable[[], object]:
     lock = pages.mac / ".git/index.lock"
     lock.write_text("")
@@ -200,7 +216,7 @@ def lock_index(pages: Pages) -> Callable[[], object]:
     return lock.unlink
 
 
-@pytest.mark.parametrize(("break_it", "words"), [(break_source, PAGES), (lock_index, "index.lock")])
+@pytest.mark.parametrize(("break_it", "words"), [(break_source, PAGES), (empty_source, PAGES), (rename_master, PAGES), (lock_index, "index.lock")])
 def test_a_folder_that_fails_is_named_and_the_other_is_fetched(pages: Pages, break_it: Callable[[Pages], Callable[[], object]], words: str) -> None:
     pages.fetch()
     before = shown(pages.mac)
