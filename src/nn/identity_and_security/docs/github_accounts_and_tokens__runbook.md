@@ -43,7 +43,7 @@ When the `user` has said that our Claude agents can't work, agy and Codex follow
 `If NN_GITHUB_APP is set, your session acts as your own App. It has no GH_TOKEN, and doesn't use gh's saved sign-in: named_agent_start has set up gh and git push to get the App's token by themselves. For git push, this too works only over an HTTPS remote.`
 
 - `GH_TOKEN` controls `git push` only over an HTTPS remote (`https://github.com/nedsnodes/NN.git`, not SSH), on a machine where `gh auth setup-git` has run once. Without that setup, `git push` ignores `GH_TOKEN` and can fall back to a sign-in saved on that machine.
-- In any other session without GH\_TOKEN, gh and git push both use gh's saved sign-in. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there get their token in `GH_TOKEN`.
+- In any other session without GH\_TOKEN, gh uses its saved sign-in, and so does git push under the same two conditions. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there get their token in `GH_TOKEN`.
 
 Force pushes are blocked on every branch, not only main.
 
@@ -62,10 +62,10 @@ Reviews and merges go through the `merge gate`'s launcher on ned-box. [git\_and\
 
 | **VERB** | **What it does** |
 | --- | --- |
-| `run_reviews` | runs every review that the PR needs now, each as a launcher run of its own |
+| `run_reviews` | runs every review that the PR needs now, agy's included, each as a launcher run of its own; this is the one to start |
 | `claude_review` | runs the Claude reviewer, which posts as `nn-review1` |
 | `codex_review` | posts codex's review of the PR's head, as nn-codex |
-| `agy_review` | posts agy's review, as nn-agy; the PR's author starts it |
+| `agy_review` | posts agy's review, as nn-agy |
 | `merge` | merges the PR |
 
 To measure the gate's reviewer on one commit, use the verb `review_replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log.
@@ -106,5 +106,5 @@ If it fails:
 
 - Never pass a key through a chat, a doc, a PR or a model's context.
 - Never mint a token for nn-merge or `nn-review1`, or read their keys, unless the `user` has approved it. Only the merge and review tools do that.
-- Never run a command as nn-merge-gate other than its launcher, even where your sudo rights would allow it, unless the `user` has approved it. The launcher's verb `store_agy_token` is for the `user` only.
+- Never run a command as nn-merge-gate other than its launcher, even where your sudo rights would allow it, unless the `user` has approved it. The launcher's verbs store\_codex\_token and store\_agy\_token are for the `user` only.
 - Never use an nn-tools token on `.github/`. Only `pull_request_workflow_push` may.

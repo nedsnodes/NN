@@ -21,7 +21,7 @@ NN's work is done by AI agents. A named agent is long-lived: it has a name, an a
 - You need another agent, or another AI model: [coordination\_\_AA](./coordination/coordination__AA.md) and the call-agent skill. A message starts an agent that has parked; an issue, a review or a task row doesn't.
 - One step of your work needs judgment but little context: give it to a mini-agent, if everything it needs can be written down beforehand, and its answer is short and in a form that code can check. If the step needs no judgment, write plain code. In any other case, do it yourself. The call-agent skill has the command.
 - An agent hangs, crashed or doesn't answer: tell agent\_systems\_manager, or coordination\_manager if it is agent\_systems\_manager. If it crashed, so that its tmux session is gone, you may start it yourself, as [agent\_systems\_manager\_\_runbook](./docs/agent_systems_manager__runbook.md) says.
-- NN needs a new named agent, or no longer needs one: tell agent\_systems\_manager. The user approves both.
+- NN needs a new named agent, or no longer needs one: tell agent\_systems\_manager. The `user` approves both.
 - You need a skill or plugin of the `user`'s claude.ai account that your session doesn't have, such as docx, pdf, Figma or Slack: ask agent\_systems\_manager, who can turn them all on for you from your next start. They are off for the named agents on ned-box, because their lists make every start dearer.
 - You write or change an agent's instructions: [agent\_instructions\_\_AA](./agent_instructions/agent_instructions__AA.md).
 

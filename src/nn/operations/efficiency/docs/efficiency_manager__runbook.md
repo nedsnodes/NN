@@ -59,3 +59,16 @@ For whoever changes a program that reads the logs.
 ## 5. Scripts Kept on ned-box
 
 - The critical path from design to main ([efficiency\_\_AA](../efficiency__AA.md), section 11): \~/.local/state/nn-agents/efficiency\_manager/critical-path-2026-12-25/
+
+## 6. Keep the Limits on Session Length Right
+
+When to read this: when the check below says DUE. Who does it: efficiency\_manager. Done when: nn-leader has the result, and the check has been run with --round\_done.
+
+The question is at how many tokens of context a session should hand off or be compacted. Quality decides, and no saving pays for more forgotten details. Cost decides only between limits of equal quality.
+
+- Check every Monday, at no cost: in \~/.local/state/nn-agents/efficiency\_manager/session-length on ned-box, run PYTHONPATH=\~/NN/src \~/NN/.venv/bin/python due.py. It says DUE, and why, when one of these has changed since the last round: the model that most sessions use, our file of Claude prices, the hand-off reminder, the program that writes the hand-off note, the compaction setting, or the median size of a session's first request by more than 25%. It also says DUE after 2,000 new sessions of over 200,000 tokens, about two weeks at the pace of December 2026.
+- If only the wording or the layout of a hand-off file or of the price file changed, no round is needed: run due.py --round\_done.
+- Otherwise wait until about 60 sessions have handed off since the change, then run SINCE=TIME ./round.sh in the same folder. TIME is the moment of the change in UTC, such as 2027-01-12T00:00. If the check says DUE only for the number of sessions or the size of the first request, nothing changed at one moment: then don't wait, and take the time in last\_round.json as TIME. A round may cost $200. round.sh stops after six sessions if it would cost over $180. Six sessions are no result, so run it again with SAMPLE=40 in front, or fewer (60 is the default), which takes that many sessions into each of the two groups.
+- size.txt then has the price per useful request at each size, for managers, coders, test\_managers and test\_coders. quality.txt has the confirmed lost details and other mistakes per 60 requests, after a hand-off and in sessions that went on, and what lost each detail. Check the serious ones by hand with show.py.
+- Change a limit yourself if the evidence is clear and no trial is disturbed, and tell nn-leader in a line. One exception: if the limit with the better quality costs over 10% more, ask nn-leader before you change it. Send the most frequent causes of lost details to whoever can remove them; for hand-offs that is agent\_systems\_manager.
+- The first round, of 2026-12-29, is in the folders handoff-size-2026-12-29 and handoff-quality-2026-12-29 beside it. Their NOTES.md files have the results.

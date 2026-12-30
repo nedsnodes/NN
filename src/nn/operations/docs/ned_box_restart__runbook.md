@@ -20,7 +20,7 @@ Done when: ned-box runs the newest installed kernel, its services are up, and ev
 
 ## Who Decides
 
-operations\_manager decides, once nn-leader agrees on the time. The user's approval isn't needed: a restart isn't on the list of things that need it in [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md), section 5. There is one exception: if the user has work of their own open on ned-box (Before the Restart, step 1), wait until they have closed it or have said yes through nn-leader.
+operations\_manager decides, once nn-leader agrees on the time. The `user`'s approval isn't needed, with one exception: if the user has work of their own open on ned-box (Before the Restart, step 1), wait until they have closed it or have said yes through nn-leader.
 
 Never restart while a session holds unsaved work, unless it is the user's own and they have said that the restart may end it. Automatic restarts are off. Updates still install by themselves, and nothing announces that one is waiting for a restart. The file `/var/run/reboot-required` exists when one is. That alone is no reason to hurry: pick a quiet time.
 
