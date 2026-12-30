@@ -3466,6 +3466,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
         "type": "attachment",
         "attachment": {"type": "hook_additional_context", "content": [deliver_at_a_prompt(box, NAME)], "hookEvent": "UserPromptSubmit"},
     }
+    keep(box, "other_manager", NAME, "GONE, it still waits", at(16))
     keep(box, NAME, "other_manager", "KEPT AND DELIVERED", at(14))
     assert "KEPT AND DELIVERED" in deliver_at_a_prompt(box, "other_manager")
     keep(box, NAME, "other_manager,third_manager", "STILL WAITS", at(15))
