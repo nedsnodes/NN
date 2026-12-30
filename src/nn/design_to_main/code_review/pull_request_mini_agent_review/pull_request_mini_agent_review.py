@@ -27,7 +27,7 @@ except the review itself:
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
-     findings kept and dropped, cost, time and tokens.
+     findings suspected by the first pass, kept and dropped, cost, time and tokens.
 
 --review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
@@ -261,6 +261,7 @@ def review_pull_request_with_mini_agent(
         if past_commit:
             record = run_two_pass_review(run_pass, pack, find_brief, brief)
             result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
+            result.replay.pop("suspected", None)  # pull_request_review_replay prints the first pass
             answered = record["output_state"] == "answered"
             problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
             result.output_state = "replayed" if answered and not problems else "error"
@@ -293,7 +294,7 @@ def review_pull_request_with_mini_agent(
             "pack": "small" if small_pack else "full",
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
-            **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates")},
+            **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
         }
         answer = record.get("answer")
         problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])

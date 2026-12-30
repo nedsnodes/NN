@@ -216,7 +216,8 @@ def run_check_pass(
 
 
 def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pack: MiniAgentContextPack, find_brief: str, brief: str) -> dict:
-    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs.
+    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs
+    and suspected, the find pass's findings.
 
     A pass that fails ends the review with its record, so unchecked findings are never returned as an answer."""
     first = run_find_pass(run_job, find_brief)
@@ -225,7 +226,7 @@ def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pa
     candidates = first["answer"]["findings"]
     second = run_check_pass(run_job, pack, brief, candidates)
     totals = {k: (first.get(k) or 0) + (second.get(k) or 0) for k in PASS_TOTAL_KEYS if first.get(k) is not None or second.get(k) is not None}
-    return {**second, **totals, "candidates": len(candidates)}
+    return {**second, **totals, "candidates": len(candidates), "suspected": candidates}
 
 
 if __name__ == "__main__":

@@ -142,6 +142,8 @@ class ReviewerOutcome:
     findings: list[dict] = field(default_factory=list)
     candidates: int | None = None  # how many findings the first pass handed to the second
     dropped: list[dict] = field(default_factory=list)  # findings whose evidence isn't there, for the log only
+    suspected: list[dict] | None = None  # the first pass's findings, as the second got them, for the log only
+    program_version: str | None = None  # of codex or agy, for the log only
     problems: list[str] = field(default_factory=list)
 
 
@@ -167,6 +169,24 @@ def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Pat
             out, err = proc.communicate()
             return None, out, err
         return proc.returncode, out, err
+
+
+def read_reviewer_program_version(reviewer: Reviewer, environ: dict[str, str]) -> str | None:
+    """The version of the installed codex or agy, for the log (None if it can't say), since a review can change with it."""
+    name, path = ("codex", REVIEWER_JAIL_PATH) if reviewer.family == "gpt" else ("agy", environ.get("PATH"))
+    try:
+        proc = subprocess.run(
+            [shutil.which(name, path=path) or name, "--version"],
+            env={"PATH": REVIEWER_JAIL_PATH, "HOME": str(Path.home())},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (proc.stdout.strip() or None) if proc.returncode == 0 else None
 
 
 def extract_tarball(data: bytes, dest: Path) -> None:
@@ -400,6 +420,8 @@ def review_pull_request(
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
+    for reviewer, outcome in zip(reviewers, outcomes, strict=True):
+        outcome.program_version = read_reviewer_program_version(reviewer, environ if environ is not None else dict(os.environ))
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -465,7 +487,7 @@ def run_reviewers_in_parallel(
             outcome.output_state = "approve"
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
-        outcome.candidates = len(candidates)
+        outcome.candidates, outcome.suspected = len(candidates), candidates
         check_brief = build_reviewer_check_brief(brief, candidates)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
