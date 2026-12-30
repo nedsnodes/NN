@@ -89,25 +89,26 @@ def redirect_response(target: str) -> bytes:
     return f"HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode()
 
 
-def as_web_address(number: str) -> str:
-    return f"http://[{number}]/" if ":" in number else f"http://{number}/"
+def as_web_address(number: str, scheme: str) -> str:
+    return f"{scheme}://[{number}]/" if ":" in number else f"{scheme}://{number}/"
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
 @pytest.mark.parametrize("number", ADDRESSES_TO_REFUSE)
-def test_an_address_of_this_computer_or_the_home_network_is_refused(number: str) -> None:
+def test_an_address_of_this_computer_or_the_home_network_is_refused(number: str, scheme: str) -> None:
     """Written in the address itself, as any one of a name's numbers, and as the target of a redirect."""
     written_out = FakeInternet({})
     with pytest.raises(PageRefused):
-        written_out.fetch(as_web_address(number))
+        written_out.fetch(as_web_address(number, scheme))
     assert written_out.connections == []
 
     for numbers in ([number], [PUBLIC_IPV4, number], [number, PUBLIC_IPV4]):
         behind_a_name = FakeInternet({"page.example.com": numbers})
         with pytest.raises(PageRefused):
-            behind_a_name.fetch("http://page.example.com/")
+            behind_a_name.fetch(f"{scheme}://page.example.com/")
         assert behind_a_name.connections == []
 
-    for target in (as_web_address(number), "http://inside.example.com/"):
+    for target in (as_web_address(number, scheme), f"{scheme}://inside.example.com/"):
         redirected = FakeInternet({"page.example.com": [PUBLIC_IPV4], "inside.example.com": [number]}, [redirect_response(target)])
         with pytest.raises(PageRefused):
             redirected.fetch("http://page.example.com/")
@@ -153,12 +154,12 @@ def test_only_http_and_https_are_read(address: str) -> None:
     assert redirected.connections == [(PUBLIC_IPV4, 80)]
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
-def test_the_command_itself_refuses_a_server_on_this_computer(host: str, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("start", ["http://127.0.0.1", "http://localhost", "https://127.0.0.1"])
+def test_the_command_itself_refuses_a_server_on_this_computer(start: str, capsys: pytest.CaptureFixture[str]) -> None:
     """Without any fake, so that it shows that the command uses the checks."""
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.setblocking(False)
-        exit_code = run_web_page_read_cli([f"http://{host}:{server.getsockname()[1]}/"])
+        exit_code = run_web_page_read_cli([f"{start}:{server.getsockname()[1]}/"])
         with pytest.raises(BlockingIOError):
             server.accept()
     printed = capsys.readouterr()
