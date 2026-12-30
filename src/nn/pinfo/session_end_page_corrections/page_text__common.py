@@ -15,7 +15,8 @@ from nn.pinfo.session_end_page_corrections.corrections__common import refuse_dir
 # Single brackets, as in [--dry-run], are text.
 _MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[\\*`]|\s+")
 _LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
-_LINK_TO_FILE = re.compile(r"\[([^\[\]]*)\]\((?!https?://)[^()\s]*\)")
+# [NN\_glossary](./docs/NN_glossary.md), as an export has it. nn-gdocs links such a name by itself.
+_LINK_TO_PAGE = re.compile(r"\[([\w\\]*_[\w\\]*)\]\((?!https?://)(?:[^()\s]*/)?(\w+)\.md\)")
 _EXPORT_MARKS = re.compile(r"\*\*|`|\\(?=[\\`*_\[\]<>~|#.()+!-])")
 _LINE_START = re.compile(r"(?:#{1,6}|-|\d+\.) ")  # how a heading or a list item is shown
 _NOT_PLAIN = re.compile(r"\]\(|[*`\\\n|]")
@@ -45,7 +46,7 @@ def plan_plain_change(sentence: str, new_text: str, text: str) -> PlainChange | 
     if new_text and (old_start and old_start.group()) != (new_start and new_start.group()):  # as when an item gets another number
         return None
     old_text = find_sentence(sentence, text)[0]
-    new_text = _EXPORT_MARKS.sub("", _LINK_TO_FILE.sub(r"\1", _without_line_start(new_text)))
+    new_text = _EXPORT_MARKS.sub("", _LINK_TO_PAGE.sub(_name_only, _without_line_start(new_text)))
     if any(_NOT_PLAIN.search(part) or _LINE_START.match(part) for part in (old_text, new_text)):
         return None
     if _plain(old_text)[0] == _plain(new_text)[0]:  # only a mark would change
@@ -63,8 +64,14 @@ def is_change_in_page(op: str, sentence: str, new_text: str, text: str) -> bool:
     is_old_there = bool(find_sentence(sentence, text))
     if op == "delete":
         return not is_old_there
-    is_part_of_old = bool(find_sentence(new_text, sentence))  # as when a sentence was only shortened: then it is in the page before the change too
-    return bool(find_sentence(new_text, text)) and not (is_part_of_old and is_old_there)
+    is_old_part_of_new = bool(find_sentence(sentence, new_text))
+    return bool(find_sentence(new_text, text)) and (not is_old_there or is_old_part_of_new)
+
+
+def _name_only(link: re.Match[str]) -> str:
+    """The page's name, or the link as it is if it has other words, which nn-gdocs wouldn't link."""
+    name = link[1].replace("\\", "")
+    return name if name == link[2] else link.group()
 
 
 def _without_line_start(text: str) -> str:
