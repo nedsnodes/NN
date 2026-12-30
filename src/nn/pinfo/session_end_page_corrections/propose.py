@@ -107,7 +107,7 @@ class Proposing:
         for number, answer in zip(COPIES, answers, strict=True):
             for position, proposal in enumerate(answer.proposals, start=1):
                 outcome = self._handle(proposal)
-                self._log_proposal(f"{self.session_id}/{number}/{position}", number, proposal, outcome)
+                self._log_proposal(number, proposal, outcome)
                 outcomes[outcome.word] += 1
                 spent += count_price(outcome.verdict.cost_usd)
                 if outcome.failure:
@@ -130,14 +130,14 @@ class Proposing:
         )
         return answer
 
-    def _log_proposal(self, proposal_id: str, number: int, proposal: Any, outcome: Outcome) -> None:
+    def _log_proposal(self, number: int, proposal: Any, outcome: Outcome) -> None:
         fields = proposal if isinstance(proposal, dict) else {}
         owner = find_owner(outcome.page, self.settings.agents) if outcome.page else None
         self.log.add(
             "proposal",
             agent=self.agent,
             session_id=self.session_id,
-            id=proposal_id,
+            id=build_proposal_id(fields),
             copy=number,
             **{name: fields.get(name) for name in FIELDS},
             owner=owner,
@@ -263,6 +263,12 @@ def is_drawn(session_id: str, share: float) -> bool:
     """By lot and not first come, first served: else the daily limit would leave out every evening. Falls the same way each time."""
     digits = hashlib.sha256(f"session_end_page_corrections:{session_id}".encode()).hexdigest()[:8]
     return int(digits, 16) / 2**32 < share
+
+
+def build_proposal_id(proposal: dict[str, Any]) -> str:
+    """The same for the same correction, also from another session."""
+    parts = [proposal.get(name) for name in ("op", "page", "sentence", "new_text")]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
 def is_usable(proposal: Any) -> bool:
