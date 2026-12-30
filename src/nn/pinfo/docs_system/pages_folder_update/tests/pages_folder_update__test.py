@@ -47,6 +47,7 @@ class Pages:
         self.calls: list[list[str]] = []
         self.during_export: Step | None = None  # called once, after an export has taken its text
         self.messages: list[tuple[str, str]] = []
+        self.can_wait: list[bool] = []  # one for each of messages
         self.fake_git = False  # whether run_git below stands in for the program's own
         self.git_calls, self.failing_git_call, self.git_failed = 0, 0, False
         self.undelivered = 0  # how many of the next messages don't arrive
@@ -134,11 +135,12 @@ class Pages:
             ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
         ).stdout
 
-    def send(self, recipient: str, text: str) -> None:
+    def send(self, recipient: str, text: str, can_wait: bool) -> None:
         if self.undelivered:
             self.undelivered -= 1
             raise RuntimeError("not delivered")
         self.messages.append((recipient, text))
+        self.can_wait.append(can_wait)
 
     def run(self, *steps: Step, once: bool = False, interval: int = 20) -> tuple[int, list[dict[str, Any]]]:
         """One round, and then one more after each step. The end is a Ctrl-C."""
@@ -165,7 +167,9 @@ class Pages:
             replace=lambda *_: pytest.fail("no new code is ready"),
         )
         self.errors = self.capsys.readouterr()
-        return code, [json.loads(line) for line in self.errors.out.splitlines()]
+        outputs = [json.loads(line) for line in self.errors.out.splitlines()]
+        assert all(output["changed"] == bool(output["written"] or output["removed"] or output["restored"]) for output in outputs if "written" in output)
+        return code, outputs
 
     def later(self, **time: float) -> None:
         self.now += timedelta(**time)
@@ -356,14 +360,20 @@ def test_a_page_that_changes_again_during_its_export_is_written_again(pages: Pag
     assert "Third." in pages.read("a__AA.md")
 
 
-def test_what_the_list_of_changes_misses_is_found_within_an_hour(pages: Pages) -> None:
+@pytest.mark.parametrize("restarted", [False, True])
+def test_what_the_list_of_changes_misses_is_found_within_an_hour_and_at_each_start(pages: Pages, restarted: bool) -> None:
     pages.put("A", "a__AA", "Old.\n")
 
     def change_unnamed() -> None:
         pages.put("A", text="New.\n", named=False)
         pages.put("B", "b__AA", "B.\n", named=False)
 
-    pages.run(change_unnamed, lambda: pages.later(hours=1))
+    if restarted:
+        pages.run(change_unnamed)
+        assert "Old." in pages.read("a__AA.md")  # so only the start that follows can find the change
+        pages.run()
+    else:
+        pages.run(change_unnamed, lambda: pages.later(hours=1))
     assert "New." in pages.read("a__AA.md") and "b__AA.md" in pages.files()
 
 
@@ -477,7 +487,7 @@ def test_an_agents_edits_are_undone_and_kept_in_git_and_docs_manager_hears_of_ea
     assert {stat.S_IMODE((pages.folder / name).stat().st_mode) for name in ("a__AA.md", "b__AA.md")} == {0o444}
     kept = undone(pages)
     assert "An agent's own file.\n" in undone(pages, "mine.md").values()
-    assert [recipient for recipient, _ in pages.messages] == ["docs_manager"] * 3
+    assert [recipient for recipient, _ in pages.messages] == ["docs_manager"] * 3 and pages.can_wait == [True] * 3
     for words, (_, message) in zip(("An agent's work.\n", "More work.\n", "Work while the program was stopped.\n"), pages.messages, strict=True):
         assert any(text == words and commit[:7] in message for commit, text in kept.items())
         assert words not in pages.versions("a__AA.md")  # the older versions of a page are only the program's own
@@ -539,7 +549,7 @@ def test_docs_manager_hears_once_a_day_when_nothing_works_for_15_minutes(pages: 
     pages.run(fail, wait(13), wait(3), wait(30), wait(31), wait(0))
     assert sent == expected
     ((recipient, message),) = pages.messages
-    assert recipient == "docs_manager" and "no answer to list-" in message
+    assert recipient == "docs_manager" and "no answer to list-" in message and pages.can_wait == [False]
 
 
 @pytest.mark.parametrize("title, other, file", [("Page", "page", "Page.md"), ("a/b", "a_b", "a_b.md")])
