@@ -27,6 +27,7 @@ CONTAINED_SHARE, CONTAINED_NODES = 0.8, 80  # or this share of the smaller funct
 MIN_BLOCK_NODES, MAX_BLOCK_STATEMENTS = 50, 12
 MIN_SHARED_CALLS = 0.5  # of the functions that a block's copies call
 GIT_TIMEOUT_S = 60
+_BUILDS_PARSER = re.compile(r"build_\w*parser(?:#\d+)?$")  # option parsers look alike, but each has its own options and help
 _TEST_FILE = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
 
 
@@ -86,7 +87,8 @@ def list_python_files(repo: Path, *, tests: bool) -> list[str]:
 def find_repeats(repo: Path, *, tests: bool) -> list[Repeat]:
     trees = {path: ast.parse((repo / path).read_text(encoding="utf-8"), filename=path) for path in list_python_files(repo, tests=tests)}
     functions = [function for path, tree in trees.items() for function in _list_functions(path, tree)]
-    return sorted([*_find_similar_functions(functions), *_find_repeated_blocks(trees)], key=lambda repeat: repeat.key)
+    repeats = [*_find_similar_functions(functions), *_find_repeated_blocks(trees)]
+    return sorted((repeat for repeat in repeats if not all(map(_BUILDS_PARSER.search, repeat.functions))), key=lambda repeat: repeat.key)
 
 
 def _walk_with_names(path: str, tree: ast.Module) -> list[tuple[ast.AST, str]]:

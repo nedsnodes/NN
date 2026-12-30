@@ -668,7 +668,9 @@ def run_failed_calls_digest_cli(
     )
     parser.add_argument("--hours", type=int, help="search now, whatever the wait says, and look this far back")
     parser.add_argument(
-        "--dry-run", action="store_true", help="show the message, but write no files and send nothing (if a search is due, the model still runs)"
+        "--dry-run",
+        action="store_true",
+        help="show the message, but record and send nothing (if a search is due, the model still runs, and its request and answer are saved)",
     )
     parser.add_argument(
         "--judged", nargs=2, metavar=("ROUND", "RESULT"), help="record that a round, named by its time, was 'found' (a repeat worth fixing) or 'empty'"

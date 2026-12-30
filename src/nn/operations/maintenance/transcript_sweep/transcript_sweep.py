@@ -135,8 +135,8 @@ _GDOCS_TEXT_CALL = re.compile(
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|denied by a built-in Claude Code safety check")
-# The user rejected the call in the prompt: a choice, not a permission rule.
-_USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
+# The user rejected the call in the prompt, or stopped it while it waited there: a choice, not a permission rule.
+_USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to (?:proceed|take this action right now)")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
 # Claude Code logs these as a config reject, but no permission check refused the call: a tool whose backend is offline, and a review that doesn't
