@@ -31,8 +31,6 @@ class Box(ScratchHome):
         super().__init__(home, monkeypatch, capsys)
         self.folder = home / ".local/state/nn-agents/code-review/code_writer_rules_trial"
         self.settings, self.log = self.folder / "trial.json", self.folder / "draws.jsonl"
-        # The trial of simplifying new code warns if its log's folder is missing.
-        (home / ".local/state/NN_logs/design_to_main/git_and_github/simplify_new_code_trial").mkdir(parents=True)
 
     def set_up(self, settings: str) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)

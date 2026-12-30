@@ -16,14 +16,13 @@ FIELD = "simplify_before_review"
 
 
 class Box(ScratchHome):
-    """Half of the sessions are in the trial, and its log's folder is there."""
+    """Half of the sessions are in the trial. Its log's folder is missing, as before the first run."""
 
     session = IN
 
     def __init__(self, home: Path, monkeypatch, capsys):
         super().__init__(home, monkeypatch, capsys)
         self.log = home / ".local/state/NN_logs/design_to_main/git_and_github/simplify_new_code_trial/draws.jsonl"
-        self.log.parent.mkdir(parents=True)
         self.config = home / ".config/nn-agents/nn-agents.json"
         self.config.parent.mkdir(parents=True)
         self.config.write_text(json.dumps({"trial_percentages": {"simplify_new_code": 50}}))
@@ -77,11 +76,11 @@ def test_without_a_percentage_nobody_is_in_and_the_line_is_still_written(box):
 
 @pytest.mark.parametrize(
     "options",
-    [{"session": None}, {"session": ""}, {"platform": "darwin"}, {"agent": "tools_test_coder"}, {"agent": "tools-test-coder"}],
-    ids=["no session ID", "empty session ID", "Mac", "test_coder", "test-coder"],
+    [{"session": None}, {"session": ""}, {"platform": "darwin"}, {"agent": "tools_test_coder"}, {"agent": "tools-test-coder-2"}],
+    ids=["no session ID", "empty session ID", "Mac", "test_coder", "numbered test-coder"],
 )
 def test_nothing_happens_in_sessions_that_are_left_out(box, options):
-    cwd = box.add_worktree("tools_test_coder") if "agent" in options else box.worktree
+    cwd = box.add_worktree(options["agent"]) if "agent" in options else box.worktree
     code, result = box.start(cwd=cwd, **options)
     assert (code, result["output_state"], result["warnings"]) == (0, "started", []) and FIELD not in result
     box.commit(cwd, "mine")
@@ -103,8 +102,9 @@ def test_dry_blocked_and_failed_runs_do_nothing(box):
     assert box.lines() == [] and not any(FIELD in result for _, result in outcomes)
 
 
-def test_without_the_logs_folder_the_work_is_done_and_every_session_gets_the_same_warning(box):
-    box.log.parent.rmdir()
+def test_when_the_line_cannot_be_written_the_work_is_done_and_every_session_gets_the_same_warning(box):
+    box.log.parent.parent.mkdir(parents=True)
+    box.log.parent.write_text("")  # a file in the folder's place
     runs = [box.tool("start", "one", session=IN), box.tool("start", "two", session=OUT)]
     box.commit(box.worktree, "mine")
     runs.append(box.open(session=IN))
@@ -112,4 +112,3 @@ def test_without_the_logs_folder_the_work_is_done_and_every_session_gets_the_sam
     assert not any(FIELD in result for _, result in runs)
     [first], [second], [third] = [result["warnings"] for _, result in runs]
     assert first == second and "maintenance_manager" in first and "maintenance_manager" in third
-    assert not box.log.parent.exists()
