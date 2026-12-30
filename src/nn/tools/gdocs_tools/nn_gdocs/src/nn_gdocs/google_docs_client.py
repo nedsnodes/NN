@@ -88,6 +88,7 @@ from nn_gdocs.nn_gdocs_errors import (
     WriteUnconfirmedError,
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
+from nn_gdocs.page_words import PageBeforeChange, WordChange, count_words, text_after_change
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
@@ -178,12 +179,15 @@ class WriteResult:
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = dataclasses.field(default_factory=list)
+    page_words: dict[str, int] | None = None  # this and the next one: see page_words.py; to_dict leaves them out when they don't apply
+    page_growth: str | None = None
     how_to_change: str | None = None  # only the command prints it, so to_dict leaves it out
     is_agent_settled: bool = False  # not in to_dict either: by the read before this write, notified_agents.py needn't note the calling agent
 
     def to_dict(self) -> dict[str, Any]:
         """The result as commands print it and MCP tools return it."""
-        return {name: value for name, value in dataclasses.asdict(self).items() if name not in ("how_to_change", "is_agent_settled")}
+        without = {"how_to_change", "is_agent_settled", *(name for name in ("page_words", "page_growth") if getattr(self, name) is None)}
+        return {name: value for name, value in dataclasses.asdict(self).items() if name not in without}
 
 
 _NO_NN_FOLDER = (
@@ -1161,6 +1165,10 @@ class GoogleDocsClient:
                 warnings=replacement.number_warnings(write_mode),
                 how_to_change=how,
             )
+        text_after = text_after_change(
+            raw, target.start_index, target.end_index, replace, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=write_mode == "EDIT"
+        )
+        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(count_words(replace), count_words(find)), text_after)
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -1172,10 +1180,17 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
                 warnings=warnings,
                 how_to_change=how,
+                **words,
             )
         result = self.batch_update(doc_id, {"requests": requests, "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")}})
         return dataclasses.replace(
-            result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), mode_reason=mode_reason, cold_read=cold_read_line(raw), warnings=warnings
+            result,
+            how_to_change=how,
+            is_agent_settled=is_calling_agent_settled(raw),
+            mode_reason=mode_reason,
+            cold_read=cold_read_line(raw),
+            warnings=warnings,
+            **words,
         )
 
     def insert_after(
@@ -1190,7 +1205,7 @@ class GoogleDocsClient:
         dry_run: bool = False,
     ) -> WriteResult:
         """Insert text immediately after ``after`` as a Suggested Edit (default) or direct Edit."""
-        requested = write_mode
+        requested, given_text = write_mode, text
         doc_id, effective_tab, tab_id_only, raw, how, write_mode, mode_reason, anchor = self._open_for_edit(
             doc_id_or_url, tab_id, requested, find=after, occurrence=occurrence
         )
@@ -1221,6 +1236,10 @@ class GoogleDocsClient:
             "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")},
         }
         warnings = [*names.warnings, *settled.warnings()]
+        text_after = text_after_change(
+            raw, anchor.end_index, anchor.end_index, given_text, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=write_mode == "EDIT"
+        )
+        words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(given_text)), text_after)
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -1232,10 +1251,17 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
                 warnings=warnings,
                 how_to_change=how,
+                **words,
             )
         result = self.batch_update(doc_id, payload)
         return dataclasses.replace(
-            result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), mode_reason=mode_reason, cold_read=cold_read_line(raw), warnings=warnings
+            result,
+            how_to_change=how,
+            is_agent_settled=is_calling_agent_settled(raw),
+            mode_reason=mode_reason,
+            cold_read=cold_read_line(raw),
+            warnings=warnings,
+            **words,
         )
 
     def _build_append_payload(
@@ -1305,9 +1331,10 @@ class GoogleDocsClient:
         requested = write_mode
         number_warnings: list[str] = []
         names: DocNameLinker | None = None  # kept for the retries, so that they load the titles once
+        words: dict[str, Any] = {}
 
         def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any]]:
-            nonlocal names, number_warnings
+            nonlocal names, number_warnings, words
             raw = self.get_raw_doc(doc_id, include_comments=False)
             if names is None:
                 names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
@@ -1322,6 +1349,9 @@ class GoogleDocsClient:
             )
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
+            end, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+            text_after = text_after_change(raw, end, end, f"\n{text}", tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=mode == "EDIT")
+            words = PageBeforeChange.of(raw, effective_tab, tab_id_only).fields(WordChange(added=count_words(text)), text_after)
             return raw, mode, reason, payload
 
         raw, write_mode, mode_reason, payload = read_and_plan()
@@ -1336,6 +1366,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
                 warnings=[*(names.warnings if names else []), *number_warnings],
                 how_to_change=how_to_change(raw, effective_tab, tab_id_only),
+                **words,
             )
         # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, headings, a
         # last list item or heading). Appends from several agents must not block
@@ -1363,6 +1394,7 @@ class GoogleDocsClient:
             mode_reason=mode_reason,
             cold_read=cold_read_line(raw),
             warnings=[*(names.warnings if names else []), *number_warnings],
+            **words,
         )
 
     def export_html(self, doc_id: str) -> str:
@@ -1766,6 +1798,9 @@ class GoogleDocsClient:
                 "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
                 "page's header lines, with any #tags in them, as a read shows them."
             )
+        page = PageBeforeChange.of(raw, effective_tab, tab_id_only)
+        text_after = text_after_change(raw, start_idx, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only, is_edit=True)
+        words = page.fields(WordChange(count_words(text), page.words_below_rule), text_after)
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -1776,9 +1811,10 @@ class GoogleDocsClient:
                 revision_id=current_rev,
                 warnings=warnings,
                 how_to_change=how,
+                **words,
             )
         result = self.batch_update(doc_id, payload)
-        return dataclasses.replace(result, how_to_change=how, cold_read=cold_read_line(raw), warnings=warnings)
+        return dataclasses.replace(result, how_to_change=how, cold_read=cold_read_line(raw), warnings=warnings, **words)
 
     def accept_suggestions(
         self,

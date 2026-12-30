@@ -27,6 +27,7 @@ from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.find_draft_changes import _ChangeFinder
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.page_words import words_changed_between
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -149,19 +150,27 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             f"read {this_doc} --pending_suggestions mark shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
         )
     before = base["text"].removesuffix("\n").split("\n")
-    after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
+    draft_text = draft.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    after = draft_text.removesuffix("\n").split("\n")
     if not _keeps_marks_as_typed(base):  # there, an empty line is a part of the file's text
         after = _without_added_blank_lines(before, after)
     items = [before[n] for n in base.get("numbered", ())]
     before, after = _numbers_as_marks(before, frozenset(base.get("numbered", ())), after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
+    word_change = words_changed_between(base["text"].split("\n"), draft_text.split("\n"))
     busy = RevisionConflictError(
         f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
     )
     for attempt in range(1, _ATTEMPTS + 1):
         raw = client.get_raw_doc(doc_id, include_comments=True)
         apply = functools.partial(
-            apply_doc_change_list, client, default_doc=doc_id, mode=mode, tab_id=tab, expected_revision_id=str(raw.get("revisionId") or "")
+            apply_doc_change_list,
+            client,
+            default_doc=doc_id,
+            mode=mode,
+            tab_id=tab,
+            expected_revision_id=str(raw.get("revisionId") or ""),
+            word_change=word_change,
         )
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
