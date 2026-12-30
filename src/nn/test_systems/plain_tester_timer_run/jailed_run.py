@@ -1,0 +1,153 @@
+"""Run codex as a plain tester, or one of its proofs, in a jail (test_systems__contract, section 10).
+
+Usage: python -m nn.test_systems.plain_tester_timer_run.jailed_run --codex --handin FOLDER < BRIEF
+       python -m nn.test_systems.plain_tester_timer_run.jailed_run --proof FILE --checkout FOLDER
+
+The jail has no home folder and sees of the disk only the system and what it is given. It sees a checkout as an overlay: what it changes
+there is gone when it ends. codex finds before/, after/ and in/ beside FOLDER, and reaches only the hosts of its own model. A proof has no
+network: exit code 1 is a failed test, 0 a passed one, and 3 means that it couldn't run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from nn.common.command_frame__common import ToolArgumentParser
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    build_reviewer_jail,
+    find_codex_auth_file,
+    parse_codex_usage,
+    save_refreshed_codex_login,
+)
+from nn.pinfo.prose_review.cold_read.codex_reader_run import find_codex_error, price_codex_usage
+
+MODEL = "gpt-6.3-astra"
+MODEL_HOSTS = ("openai.com", "chatgpt.com")
+CODEX_LIMIT_S = 40 * 60
+PROOF_LIMIT_S = 120
+COULD_NOT_RUN = 3
+TESTING_PAGES = "src/nn/test_systems/docs"  # a plain tester gets none of our pages on testing
+JAIL_VARIABLES = {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
+BRIDGE_TO_PROXY = 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/proxy.sock & sleep 0.5; exec "$@"'
+
+
+def mount_read_only(path: Path) -> list[str]:
+    return ["--ro-bind", str(path), str(path)]
+
+
+def mount_checkout(checkout: Path) -> list[str]:
+    return ["--overlay-src", str(checkout), "--tmp-overlay", str(checkout)]
+
+
+def mount_python() -> list[str]:
+    """The Python versions that uv installed, which the checkouts' environments link to."""
+    return mount_read_only(Path.home() / ".local/share/uv/python")
+
+
+def build_codex_command(case: Path, handin: Path, codex_home: Path, socket: Path) -> list[str]:
+    mounts = [*mount_python(), "--ro-bind", str(Path.home() / ".local/bin/uv"), "/tmp/bin/uv", "--unshare-net"]
+    for checkout in (case / "before", case / "after"):
+        mounts += mount_checkout(checkout)
+        if (checkout / TESTING_PAGES).is_dir():
+            mounts += ["--tmpfs", str(checkout / TESTING_PAGES)]
+    mounts += ["--bind", str(handin), str(handin), "--bind", str(codex_home), "/tmp/codex_home", "--ro-bind", str(socket), "/tmp/proxy.sock"]
+    proxy = "http://127.0.0.1:3128"
+    variables = {**JAIL_VARIABLES, "CODEX_HOME": "/tmp/codex_home", "HTTPS_PROXY": proxy, "https_proxy": proxy, "PATH": "/tmp/bin:/usr/local/bin:/usr/bin:/bin"}
+    command = ["codex", "exec", "-m", MODEL, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never", "-c", "project_doc_max_bytes=0"]
+    # The login brings the account's connectors, such as Gmail, which no jail keeps out.
+    command += ["--web-search", "disabled", "--ignore-user-config", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
+    command += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "-"]
+    return [*build_reviewer_jail(case / "in", case / "in", mounts, variables), "bash", "-c", BRIDGE_TO_PROXY, "bash", *command]
+
+
+def run_codex(handin: Path, brief: str) -> dict:
+    """Run codex once. Its output so far counts when it is stopped at its time limit, but then its cost isn't known."""
+    auth_file = find_codex_auth_file(dict(os.environ))
+    login = auth_file.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="plain_tester_", dir="/tmp") as folder:  # a socket's path may have at most 107 characters
+        socket, codex_home, events, errors = (Path(folder) / name for name in ("proxy.sock", "codex_home", "events.jsonl", "errors.txt"))
+        codex_home.mkdir(mode=0o700)
+        copy = codex_home / "auth.json"
+        copy.touch(mode=0o600)
+        copy.write_bytes(login)
+        proxy = subprocess.Popen([sys.executable, str(Path(__file__).with_name("model_proxy.py")), str(socket), *MODEL_HOSTS])
+        try:
+            while not socket.exists():
+                if proxy.poll() is not None:
+                    raise RuntimeError(f"model_proxy ended with exit code {proxy.returncode}")
+                time.sleep(0.05)
+            command = build_codex_command(handin.parent, handin, codex_home, socket)
+            with events.open("w") as stdout, errors.open("w") as stderr:
+                environment = {"PATH": "/usr/local/bin:/usr/bin:/bin"}  # the jail can read bwrap's own environment
+                try:
+                    exit_code = subprocess.run(
+                        command, check=False, input=brief, text=True, stdout=stdout, stderr=stderr, timeout=CODEX_LIMIT_S, env=environment
+                    ).returncode
+                except subprocess.TimeoutExpired:
+                    exit_code = None
+        finally:
+            proxy.kill()
+            proxy.wait()
+            save_refreshed_codex_login(login, copy, auth_file)
+        output, error_output = events.read_text(encoding="utf-8"), errors.read_text(encoding="utf-8")
+    problem = None
+    if exit_code is None:
+        problem = f"codex was stopped after {CODEX_LIMIT_S // 60} minutes"
+    elif exit_code != 0:
+        problem = f"codex exited {exit_code}: {find_codex_error(output, error_output)}"
+    return {"exit_code": exit_code, "cost_usd": price_codex_usage(MODEL, parse_codex_usage(output)), "problem": problem}
+
+
+def find_proof_folder(proof: Path, checkout: Path) -> Path:
+    """The folder of the checkout that the proof's first lines name, or its top."""
+    first_lines = "\n".join(proof.read_text(encoding="utf-8").splitlines()[:8])
+    named = (checkout / path.rstrip("/.") for path in re.findall(r"src/nn/[\w/\-.]*", first_lines))
+    return next((folder for folder in named if folder.is_dir()), checkout)
+
+
+def run_proof(proof: Path, checkout: Path) -> int:
+    folder = find_proof_folder(proof, checkout)
+    project = next((parent for parent in (folder, *folder.parents) if (parent / ".venv").is_dir()), None)
+    if project is None or not project.is_relative_to(checkout):
+        return COULD_NOT_RUN
+    place = str(folder / proof.name)
+    mounts = [*mount_python(), *mount_checkout(checkout), "--ro-bind", str(proof), place, "--unshare-net"]
+    command = [str(project / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "0", "-p", "no:cacheprovider", "--tb=no", place]
+    try:
+        done = subprocess.run(
+            [*build_reviewer_jail(checkout, folder, mounts, JAIL_VARIABLES), *command], check=False, capture_output=True, text=True, timeout=PROOF_LIMIT_S
+        )
+    except subprocess.TimeoutExpired:
+        return COULD_NOT_RUN
+    print(done.stdout[-2000:], done.stderr[-2000:], file=sys.stderr)
+    counts = done.stdout.strip().rpartition("\n")[2]  # pytest exits 1 for a test that failed and also for a fixture that broke
+    if done.returncode == 1 and " failed" in counts and " error" not in counts:
+        return 1
+    return 0 if done.returncode == 0 and " passed" in counts else COULD_NOT_RUN
+
+
+def main(arguments: list[str]) -> int:
+    parser = ToolArgumentParser(tool_name="jailed_run", description="Run codex as a plain tester, or one of its proofs, in a jail.")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--codex", action="store_true", help="run codex with the brief on stdin; needs --handin")
+    what.add_argument("--proof", type=Path, help="run this pytest file; needs --checkout")
+    parser.add_argument("--handin", type=Path, help="the folder for what codex hands in, beside in/, before/ and after/")
+    parser.add_argument("--checkout", type=Path, help="the code to run the proof on")
+    options = parser.parse_args(arguments)
+    if options.codex and options.handin:
+        print(json.dumps(run_codex(options.handin.resolve(), sys.stdin.read())))
+        return 0
+    if options.proof and options.checkout:
+        return run_proof(options.proof.resolve(), options.checkout.resolve())
+    parser.error("--codex needs --handin, and --proof needs --checkout")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
