@@ -3555,6 +3555,7 @@ def test_without_a_note_the_dialog_holds_all_that_agents_said_and_no_text_of_the
         *of_time(at(4), types(typed_then), waited, works("I begin.")),
         *of_time(at(6), *is_heard_at_work(*at_work[0]), *is_heard_at_work(*at_work[1])),
         {"type": "api-request-blob", "hash": "f0", "message": {"role": "user", "content": [result, *copies]}},  # what Claude Code sent to the model
+        *of_time(at(7), *(is_never_read(hears(text, "other_manager")["message"]["content"].split("\n", 1)[1]) for text in joined)),  # but then it is
         *of_time(at(7), hears_joined(joined, "other_manager")),
         *of_time(at(7), is_never_read("GONE, queued first"), desktop_app_puts_in("GONE, queued first"), desktop_app_puts_in("GONE")),
         *of_time(at(7), is_never_read("GONE two\nGONE three"), desktop_app_puts_in("GONE one\nGONE two\nGONE three\nGONE four")),
