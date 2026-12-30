@@ -93,7 +93,7 @@ class CodeFontVerdict:
         command = f"nn-gdocs --account {account}"
         apply = f"doc_change_list_apply {doc_id}{f' --tab {tab_id}' if tab_id else ''} --mode {write_mode.lower()}"
         take_back = (
-            f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
+            f"take back each of its suggestions, whose IDs {command} read {doc_id} lists under suggestion_threads: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
             "But if any of them also holds other changes, leave them all as they are, and stop here"
         )
         fence = "~~~" if "```" in self.new_text else "```"  # one that no line of the new text closes

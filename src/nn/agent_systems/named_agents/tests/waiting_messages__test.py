@@ -16,6 +16,7 @@ from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_sen
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents import send_named_agent_message
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 
 REPOSITORY = Path(__file__).parents[5]
 KEPT_AT = datetime(2027, 1, 3, 18, 5, tzinfo=UTC)  # 10:05 PST
@@ -100,7 +101,7 @@ class Home:
     def run(self, command, **options) -> subprocess.CompletedProcess:
         """What due_agent_messages_send gets in place of subprocess.run."""
         command = [str(part) for part in command]
-        if Path(command[0]).name == "nn-gdocs" and command[3] == "read":
+        if Path(command[0]).name == "nn-gdocs" and without_mark_option(command):
             rows = "".join(f"| {row} | A title | trial | $agent_task_proposed | {blocked_by} | | | A step |\n" for row, blocked_by in self.rows.items())
             answer = (0, json.dumps({"text": TABLE_HEAD + rows}), "") if self.table_can_be_read else (1, "", "it failed")
         elif Path(command[0]).name == "nn-gdocs" and command[3] == "doc_change_list_apply":
@@ -371,7 +372,7 @@ def test_the_command_finds_the_waiting_messages_without_being_told_where(home):
 import json, subprocess, sys
 from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import main
 def run(command, **options):
-    if "read" in command:
+    if "read" in command and command[command.index("--pending_suggestions") + 1] == "mark":
         return subprocess.CompletedProcess(command, 0, json.dumps({"text": sys.argv[1]}), "")
     print(json.dumps([command[-1], options["input"]]), file=sys.stderr)
     return subprocess.CompletedProcess(command, 0, "{}", "")

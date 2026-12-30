@@ -146,7 +146,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if base.get("applied"):
         raise ValueError(
             f"{draft} was sent already. If that run ended without a clear answer, its changes may or may not be in the doc: nn-gdocs --account {client.account} "
-            f"read {this_doc} shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
+            f"read {this_doc} --pending_suggestions mark shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
         )
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")

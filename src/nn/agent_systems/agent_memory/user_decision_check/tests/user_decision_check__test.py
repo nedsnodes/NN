@@ -16,6 +16,7 @@ import pytest
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
 from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, type_line_to_go_on
+from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.common.tests.claude_output__common import claude_output
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
@@ -172,7 +173,7 @@ class World:
             verb, target, *more = command[3:]
             if verb == "list-folder" and target == FOLDER_ID and more == ["--drive_values"]:
                 return self.breaking("list-folder", target) or done(command, json.dumps({"files": self.files}))
-            if verb == "read" and target in self.texts and not more:
+            if target in self.texts and without_mark_option(command[3:]) == ["read", target]:
                 with self.lock:
                     self.read.append(target)
                 return self.breaking("read", target) or done(command, json.dumps({"text": self.texts[target]}))

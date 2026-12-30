@@ -84,7 +84,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
     cold_read_snapshot_file = home / COLD_READ_SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
     snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
-    page = nn_gdocs("read", check["doc_id"], "--link_addresses")  # without the tab of a URL: the text is that of all tabs
+    page = nn_gdocs("read", check["doc_id"], "--link_addresses", "--pending_suggestions", "mark")  # without the tab of a URL: the text is that of all tabs
     return DocChange(
         title=check["title"],
         text=check["text"],

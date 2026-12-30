@@ -127,9 +127,9 @@ def export_plain_text_masters(
         target = repo_root / relative
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
-        suggestions = ["--pending_suggestions", "apply"] if ids[title] in closed_ids else []
+        suggestions = "apply" if ids[title] in closed_ids else "mark"
         try:
-            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses", *suggestions], run)
+            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses", "--pending_suggestions", suggestions], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)
