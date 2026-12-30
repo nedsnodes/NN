@@ -1616,12 +1616,18 @@ class FakeGoogle:
         if host == "www.googleapis.com" and path == "/drive/v3/changes":
             return self._answer_changes(request)
         if host == "www.googleapis.com" and path == "/drive/v3/files":
-            self.lists_received += 1
+            query = request.url.params.get("q", "")
+            by_name = re.match(r"name = '((?:[^'\\]|\\.)*)'", query)
+            self.lists_received += not by_name
             if self.list_failure:
                 return self._fail(self.list_failure, request)
-            query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
-            files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
+            files = [*(d.drive_file() for d in self.docs.values()), *folders]
+            if by_name:  # Drive looks everywhere, not only in the NN folder, and ignores the letter case
+                name, kind = re.sub(r"\\(.)", r"\1", by_name[1]), re.search(r"mimeType\s*=\s*'([^']*)'", query)
+                files = [f for f in files if f["name"].lower() == name.lower() and (not kind or f["mimeType"] == kind[1])]
+            else:
+                files = [f for f in files if any(f"'{p}' in parents" in query for p in f["parents"])]
             files = [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]
             return self._drive_list(request, "files", files, "nextPageToken,files(id,name,mimeType)", 100)
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
