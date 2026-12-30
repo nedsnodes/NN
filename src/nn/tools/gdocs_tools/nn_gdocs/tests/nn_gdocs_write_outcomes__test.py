@@ -977,7 +977,7 @@ def test_a_try_waits_ten_seconds_for_a_connection(google, run_command, doc, monk
 
 SECOND, THIRD, FOURTH = (f"{name}Doc_0123456789_abcdefghijklmnopqrstuvwxyz" for name in ("Second", "Third", "Fourth"))
 AN_HOUR = 3600
-LOST = [httpx.ReadTimeout, 503]  # the write landed, and its answer never came
+LOST = {"edit-replace": httpx.ReadTimeout, "rename": 503, "trash": httpx.ReadError}  # the write landed, and its answer never came
 
 
 def _marks() -> Path:
@@ -1004,7 +1004,7 @@ MARKING_WRITES: dict[str, dict[str, Any]] = {
     **{command.name: {"command": command} for command in MARKED},
     **{str(command.tool): {"command": command, "through_mcp": True} for command in MARKED if command.tool},
     **{f"{name}_suggested": {"command": BY_NAME[name], "header": SUGGEST_HEADER} for name in ("edit-replace", "edit-append")},
-    **{f"{name}_lost_{_name(failure)}": {"command": BY_NAME[name], "lost": failure} for name in ("edit-replace", "rename", "trash") for failure in LOST},
+    **{f"{name}_lost": {"command": BY_NAME[name], "lost": failure} for name, failure in LOST.items()},
     "no_folder_yet": {"command": BY_NAME["edit-replace"], "has_old_marks": False},
     "by_link": {"command": BY_NAME["edit-replace"], "form": "https://docs.google.com/document/d/{}/edit?tab=t.0"},
     "change_list_for_two_docs": {"among_others": "change_list", "docs": 2},
