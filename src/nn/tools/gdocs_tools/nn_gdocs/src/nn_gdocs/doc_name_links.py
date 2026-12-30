@@ -91,9 +91,10 @@ class CodeFontVerdict:
         start = f"{start[:40]}..." if len(start) > 40 else start
         is_suggested = write_mode == "SUGGEST" and not dry_run
         command = f"nn-gdocs --account {account}"
-        apply = f"doc_change_list_apply {doc_id}{f' --tab {tab_id}' if tab_id else ''} --mode {write_mode.lower()}"
+        doc_and_tab = f"{doc_id} --tab {tab_id}" if tab_id else doc_id
+        apply = f"doc_change_list_apply {doc_and_tab} --mode {write_mode.lower()}"
         take_back = (
-            f"take back each of its suggestions, whose IDs {command} read {doc_id} --pending_suggestions mark lists under suggestions: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
+            f"take back each of its suggestions, whose IDs {command} read {doc_and_tab} --pending_suggestions mark lists under suggestions: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
             "But if any of them also holds other changes, leave them all as they are, and stop here"
         )
         fence = "~~~" if "```" in self.new_text else "```"  # one that no line of the new text closes
