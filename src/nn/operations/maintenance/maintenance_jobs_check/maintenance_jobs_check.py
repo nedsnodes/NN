@@ -21,6 +21,7 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import Runner, run_command
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
@@ -52,8 +53,6 @@ UPDATES_LIMIT = timedelta(days=3)  # they run daily
 COMMAND_TIMEOUT_S = 60
 ASK_FOR_RESTART = "Please agree on a time with operations_manager, who restarts ned-box as ned_box_restart__runbook says."
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
-
-Runner = Callable[..., subprocess.CompletedProcess]
 
 
 @dataclass(frozen=True)
@@ -299,10 +298,7 @@ class Check:
         return sorted(file for pattern in patterns for file in (self.paths.repo / "src/nn").rglob(pattern) if file.name.startswith(("nn-", "NN_job")))
 
     def _run(self, *command: str) -> subprocess.CompletedProcess:
-        done = self.run(list(command), capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
-        if done.returncode != 0:
-            raise RuntimeError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
-        return done
+        return run_command(command, self.run, timeout=COMMAND_TIMEOUT_S, error=RuntimeError)
 
 
 def group_by_recipient(problems: list[Problem]) -> dict[str, list[Problem]]:

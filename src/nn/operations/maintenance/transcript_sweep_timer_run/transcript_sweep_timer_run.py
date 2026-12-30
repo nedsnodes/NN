@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,6 +23,7 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import Runner, run_command
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
 from nn.operations.maintenance.reported_items__common import read_reported_items
@@ -40,8 +40,6 @@ MAX_FLAGS_POSTED = 10
 STUCK_REVIEW_AFTER = timedelta(minutes=30)
 REVIEW_REPOS = ("nedsnodes/NN",)
 MAX_OPEN_PRS_READ = 100
-
-Runner = Callable[..., subprocess.CompletedProcess]
 
 
 @dataclass
@@ -89,21 +87,11 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
         fields = "number,title,url,author,isDraft,headRefName,headRefOid,reviews"
         try:
             command = ["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", str(MAX_OPEN_PRS_READ), "--json", fields]
-            listed = run(command, capture_output=True, text=True, timeout=120)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            warnings.append(f"couldn't list open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
-            continue
-        if listed.returncode != 0:
-            warnings.append(
-                f"couldn't list open PRs in {repo} (gh exit {listed.returncode}: {listed.stderr.strip()[:200]}); stuck reviews there weren't checked"
-            )
-            continue
-        try:
-            prs = json.loads(listed.stdout)
+            prs = json.loads(run_command(command, run, timeout=120, error=OSError).stdout)
             if not isinstance(prs, list):
                 raise TypeError(f"expected a list, got {type(prs).__name__}")
             stuck += [found for pr in prs if (found := _find_stuck_review(repo, pr, run, now))]
-        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             warnings.append(f"couldn't read the open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
             continue
         if len(prs) >= MAX_OPEN_PRS_READ:
@@ -113,9 +101,7 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
 
 def _read_commit_date(repo: str, sha: str, run: Runner) -> datetime:
     """Asked for on its own, because gh lists only a PR's first 100 commits, so the last one listed may not be the head."""
-    read = run(["gh", "api", f"repos/{repo}/commits/{sha}"], capture_output=True, text=True, timeout=60)
-    if read.returncode != 0:
-        raise OSError(f"gh exit {read.returncode} for commit {sha[:7]}: {read.stderr.strip()[:200]}")
+    read = run_command(["gh", "api", f"repos/{repo}/commits/{sha}"], run, timeout=60, error=OSError)
     return datetime.fromisoformat(json.loads(read.stdout)["commit"]["committer"]["date"])
 
 
