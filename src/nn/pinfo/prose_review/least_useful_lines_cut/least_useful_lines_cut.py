@@ -296,9 +296,12 @@ def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], revision_id
         raise PageFailedError(
             f"nn-gdocs made no change: {result.get('output_state')}: {'; '.join(result.get('reasons') or []) or 'the doc has changed meanwhile'}"
         )
-    return [
-        (cut, change["status"]) for place, change in zip(places, changes, strict=True) if change["status"] in ("applied", "suggested") for cut in place.cuts
+    made = [
+        (place, "suggested" if change.get("write_mode", result.get("write_mode")) == "SUGGEST" else "applied")
+        for place, change in zip(places, changes, strict=True)
+        if change["status"] in ("applied", "unverified")  # unverified: written, but the second look at the doc couldn't confirm it
     ]
+    return [(cut, status) for place, status in made for cut in place.cuts]
 
 
 def cut_page(run: Run, doc: Json) -> Json:
