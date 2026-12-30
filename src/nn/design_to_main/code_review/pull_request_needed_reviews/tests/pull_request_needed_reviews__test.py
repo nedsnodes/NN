@@ -28,6 +28,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     github_review,
     make_codex_environ,
+    read_fake_codex_version,
     run_command,
     write_nn_files,
 )
@@ -48,6 +49,7 @@ BETWEEN = "The description after the author had declined the first findings, but
 FAILS = "fails"  # exit 2
 NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
+ALREADY_REVIEWED = "already_reviewed"  # exit 1, because a review of the head stands
 SILENT = "silent"  # says that it approved, but GitHub has no such review
 # When an agy that was started with start does its work
 AT_ONCE = "at once"  # before start returns
@@ -193,6 +195,8 @@ class FakeLauncher:
         elif does in (FAILS, STILL_GOING):
             reason = f"{reviewer} gave no usable answer" if does == FAILS else f"A review of PR {NUMBER} by {reviewer} is still going"
             code, result = 2, result | {"output_state": "error", "reasons": [reason]}
+        elif does == ALREADY_REVIEWED:
+            code, result = 1, result | {"reasons": [f"nn-{reviewer} already reviewed {head[:7]}; push a new commit for a new review"]}
         else:
             code, result = 1, result | {"reasons": [f"The PR is {does}"]}
         if reviewer == "claude":  # its tool leaves out what is null or empty, and has no base_ref, body or dry_run
@@ -753,17 +757,24 @@ def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run
     assert not not_awaited_log.exists()
 
 
+@pytest.mark.parametrize(
+    ("posts_during", "agy", "words"),
+    [("claude", STILL_GOING, "was posted by a run that began earlier"), ("agy", ALREADY_REVIEWED, "already reviewed")],
+    ids=["later", "before the started agy looked"],
+)
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
-def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, not_awaited_log, verdict, code):
-    github = FakeGitHub()
+def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, not_awaited_log, verdict, code, posts_during, agy, words):
+    github, review = FakeGitHub(), posted("agy", verdict)
 
     def earlier_agy_posts(reviewer):
-        if reviewer == "claude":
-            add_reviews(github, posted("agy", verdict), place=30)
+        if reviewer == posts_during:
+            add_reviews(github, review, place=30)
 
-    exit_code, result, launcher = run(posted("codex", YES), github=github, during=earlier_agy_posts, agy=STILL_GOING)
+    exit_code, result, launcher = run(posted("codex", YES), github=github, during=earlier_agy_posts, agy=agy)
     assert (exit_code, result["output_state"], launcher.ran.count("agy")) == (code, verdict, 1)
-    assert ("agy", verdict) in [(review["reviewer"], review["verdict"]) for review in result["reviews"]]
+    assert ("agy", verdict, review["html_url"]) in [(shown["reviewer"], shown["verdict"], shown["review_url"]) for shown in result["reviews"]]
+    assert not [found for found in result["findings"] if found["reviewer"] == "agy"]
+    assert_reasons_say(result, words)
     assert not result["not_awaited"] and not result["still_running"] and not result["couldnt_review"] and not not_awaited_log.exists()
 
 
@@ -1404,7 +1415,8 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     reviewers = FakeReviewers(gemini=answer(NO, finding("important")))
 
     def review(repo, number, **asked):
-        return review_pull_request(repo, number, **asked | {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl"})
+        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl"}
+        return review_pull_request(repo, number, read_codex_version=read_fake_codex_version, **asked | fakes)
 
     for reviewer in ("codex", "agy"):
         github = FakeGitHub(login=ACCOUNTS[reviewer][0], head=world.head)
