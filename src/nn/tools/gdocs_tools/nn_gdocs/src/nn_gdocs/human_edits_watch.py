@@ -311,7 +311,7 @@ def watch_human_edits(
         known_suggestion_replies = saved.get("suggestion_replies", known_suggestion_replies)
         startup_now = now()
         emitted_answers = {key: str(text) for key, text in saved.get("emitted_answers", {}).items()}
-        saved_body_shas = saved.get("answer_body_shas", {})
+        saved_body_shas = {key: str(sha) for key, sha in saved.get("answer_body_shas", {}).items()}
         _reconcile_title_renames(saved_body_shas, init_snapshot.answers, emitted_answers, pending_answers, recent_human_answer_activity)
         tracked_comments = {cid: _restore_tracked_comment(tracked) for cid, tracked in saved.get("tracked_comments", {}).items()}
         comment_watermark = str(saved.get("comment_watermark") or _utc_now_iso())
