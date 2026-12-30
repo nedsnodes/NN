@@ -2,7 +2,7 @@
 
 Plain code, no model. This module only reads; doc_owners_write.py, run by --apply, writes the owners to Drive. For each doc it lists each field that differs
 from the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out
-"NN Test —" and trial_ docs, and docs whose export docs_export never overwrites (the manifesto).
+"NN Test —" and trial_ docs, and the manifesto (manifesto_doc_id in docs_export's config).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's
     instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
@@ -387,13 +387,11 @@ def build_doc(file: dict[str, Any]) -> Doc:
 
 
 def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
-    export_paths, roster_id = config.export.doc_export_map, config.roster_id
+    roster_id = config.roster_id
     docs = {
         file["id"]: build_doc(file)
         for file in run(["list-folder", config.folder_id, "--drive_values"]).get("files", [])
-        if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
-        and not file["name"].startswith(TEST_DOC_PREFIXES)
-        and export_paths.get(file["id"]) not in config.export.never_overwrite_files
+        if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE and not file["name"].startswith(TEST_DOC_PREFIXES) and file["id"] != config.export.manifesto_doc_id
     }
     if roster_id not in docs:
         raise DocHeaderSweepError(f"the roster, doc {roster_id}, isn't in the Drive folder's list: check agents_roster_id in the config")
