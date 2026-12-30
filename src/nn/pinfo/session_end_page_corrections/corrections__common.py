@@ -94,6 +94,7 @@ class Page:
     owner: str  # as nn-gdocs gives it, or ""
     text: str
     is_suggest: bool
+    revision_id: str | None  # the version that text is from
 
 
 def read_page(title: str, home: Path, run: Runner) -> Page | None:
@@ -106,7 +107,10 @@ def read_page(title: str, home: Path, run: Runner) -> Page | None:
         return None
     if doc.get("output_state") == "not_found":
         return None
-    return Page(doc.get("title") or "", doc.get("owner") or "", doc.get("text") or "", "#suggest" in (doc.get("header_before_first_hr") or ""))
+    if doc.get("drive_values_error"):  # else its owner would be taken for unknown
+        raise NnGdocsError(f"nn-gdocs doesn't know the owner of {title}: {doc['drive_values_error']}")
+    is_suggest = "#suggest" in (doc.get("header_before_first_hr") or "")
+    return Page(doc.get("title") or "", doc.get("owner") or "", doc.get("text") or "", is_suggest, doc.get("revision_id"))
 
 
 def has_known_owner(page: Page, agents: frozenset[str]) -> bool:
@@ -127,8 +131,11 @@ def is_test_side(agent: str) -> bool:
     return agent.endswith(TEST_SIDE_ENDINGS)
 
 
-# Agents quote a page from its export or from nn-gdocs, which mark links, names and bold words in different ways.
-_MARKS = re.compile(r"\]\([^()\s]*\)|[\\*`\[\]]|\s+")
+# Agents quote a page from its export or from nn-gdocs, which mark links, names and bold words in different ways. Single brackets, as in [--dry-run], are text.
+_MARKS = re.compile(r"\]?\]\([^()\s]*\)|\[\[|\]\]|\[(?=[^\[\]]*\]\([^()\s]*\))|[\\*`]|\s+")
+_LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
+_LINK_OR_NAME = re.compile(r"\[\[?(?P<words>[^\[\]]*)(?:\]\]|\]\([^()\s]*\))")
+_WEB_ADDRESS = re.compile(r"https?://")
 
 
 def _plain(text: str) -> tuple[str, list[int]]:
@@ -148,12 +155,36 @@ def _plain(text: str) -> tuple[str, list[int]]:
 
 
 def find_sentence(sentence: str, text: str) -> list[str]:
-    """Each place in text where sentence stands, as text spells it."""
+    """Each place in text where sentence stands, as text spells it: letter for letter, or else apart from the marks."""
+    if sentence.strip() and sentence in text:
+        return [_with_whole_links(text, *found.span()) for found in re.finditer(re.escape(sentence), text)]
     wanted = _plain(sentence)[0].strip()
     if not wanted:
         return []
     plain, places = _plain(text)
-    return [text[places[found.start()] : places[found.end() - 1] + 1] for found in re.finditer(re.escape(wanted), plain)]
+    return [_with_whole_links(text, places[found.start()], places[found.end() - 1] + 1) for found in re.finditer(re.escape(wanted), plain)]
+
+
+def _with_whole_links(text: str, start: int, end: int) -> str:
+    """text from start to end, and the marks of a link whose words begin or end there."""
+    for link in _LINK_OR_NAME.finditer(text):
+        start = link.start() if start == link.start("words") else start
+        end = link.end() if end == link.end("words") else end
+    return text[start:end]
+
+
+def write_as_searched(text: str) -> str:
+    """text as nn-gdocs looks for it in a page: a link with an address is only its words."""
+    return _LINK.sub(r"\1", text)
+
+
+def write_new_text(new_text: str, old_text: str) -> str:
+    """new_text without the marks of an export, and with the web links that old_text has on the same words."""
+    new_text = _LINK.sub(lambda link: link.group() if _WEB_ADDRESS.match(link[2]) else link[1], new_text).replace("\\_", "_")
+    for words, address in _LINK.findall(old_text):
+        if _WEB_ADDRESS.match(address) and words.strip() and f"[{words}](" not in new_text:
+            new_text = new_text.replace(words, f"[{words}]({address})", 1)
+    return new_text
 
 
 def is_change_in_page(op: str, sentence: str, new_text: str, text: str) -> bool:

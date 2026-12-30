@@ -30,6 +30,8 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     is_test_side,
     read_page,
     refuse_direct_run,
+    write_as_searched,
+    write_new_text,
 )
 from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
 
@@ -52,6 +54,7 @@ class Verdict:
     word: str
     why: str | None = None
     cost_usd: float | None = 0.0  # None if it isn't known
+    failure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,8 @@ class Outcome:
     word: str
     page: Page | None = None
     verdict: Verdict = field(default_factory=lambda: Verdict(""))
-    write_problem: str | None = None
+    write_problem: str | None = None  # what the owner must know about a write that may have landed
+    failure: str | None = None  # why a read or the second reader gave nothing
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,7 @@ class Proposing:
         problems = [f"copy {number}: {answer.problem}" for number, answer in zip(COPIES, answers, strict=True) if answer.problem]
         if len(problems) == len(COPIES):
             return {"output_state": "error", "reasons": problems}
+        failed_copies = len(problems)
         outcomes: Counter[str] = Counter()
         spent = sum(count_price(answer.cost_usd) for answer in answers)
         for number, answer in zip(COPIES, answers, strict=True):
@@ -103,8 +108,10 @@ class Proposing:
                 self._log_proposal(f"{self.session_id}/{number}/{position}", number, proposal, outcome)
                 outcomes[outcome.word] += 1
                 spent += count_price(outcome.verdict.cost_usd)
+                if outcome.failure:
+                    problems.append(f"proposal {number}/{position}: {outcome.failure}")
         self.log.add("session_done", agent=self.agent, session_id=self.session_id, outcomes=dict(outcomes))
-        return {"output_state": "done", "outcomes": dict(outcomes), "failed_copies": len(problems), "cost_usd": round(spent, 4), "warnings": problems}
+        return {"output_state": "done", "outcomes": dict(outcomes), "failed_copies": failed_copies, "cost_usd": round(spent, 4), "warnings": problems}
 
     def _ask_copy(self, number: int) -> CopyAnswer:
         answer = ask_session_copy(self.transcript, self.home, self.run)
@@ -137,6 +144,7 @@ class Proposing:
             verdict_reason=outcome.verdict.why,
             cost_usd=outcome.verdict.cost_usd,
             **({"write_problem": outcome.write_problem} if outcome.write_problem else {}),
+            **({"failure": outcome.failure} if outcome.failure else {}),
         )
 
     def _handle(self, proposal: Any) -> Outcome:
@@ -151,8 +159,8 @@ class Proposing:
             return Outcome("repeated")
         try:
             page = read_page(title, self.home, self.run)
-        except NnGdocsError:
-            return Outcome("read_failed")
+        except NnGdocsError as error:
+            return Outcome("read_failed", failure=str(error))
         if page is None or page.title != title:
             return Outcome("page_not_found")
         places = find_sentence(proposal["sentence"], page.text)
@@ -160,7 +168,7 @@ class Proposing:
             return Outcome("sentence_not_found", page)
         verdict = self._judge(proposal, page)
         if verdict.word != "right":
-            return Outcome(verdict.word, page, verdict)
+            return Outcome(verdict.word, page, verdict, failure=verdict.failure)
         word, write_problem = self._apply(proposal, page, places[0])
         return Outcome(word, page, verdict, write_problem)
 
@@ -197,9 +205,13 @@ class Proposing:
         )
         answer = record.get("answer") or {}
         word = answer.get("verdict")
-        is_known = answer.get("output_state") == "judged" and word in ("right", *TURNED_DOWN, "unknown", *([TELLS_OTHER_SIDE] if crosses else []))
-        why = str(answer.get("why") or "") if is_known else "; ".join(record.get("reasons") or ["its answer has no verdict"])
-        return Verdict(word if is_known else "unknown", why, record.get("cost_usd"))
+        why = answer.get("why")
+        has_why = isinstance(why, str) and bool(why.strip())
+        is_known = answer.get("output_state") == "judged" and has_why and word in ("right", *TURNED_DOWN, "unknown", *([TELLS_OTHER_SIDE] if crosses else []))
+        if is_known:
+            return Verdict(word, why, record.get("cost_usd"))
+        failure = "; ".join(record.get("reasons") or ["the second reader's answer has no verdict with a reason"])
+        return Verdict("unknown", None, record.get("cost_usd"), failure)
 
     def _apply(self, proposal: dict[str, str], page: Page, old_text: str) -> tuple[str, str | None]:
         """(the outcome, what the owner must know about a write that may have landed)."""
@@ -208,10 +220,12 @@ class Proposing:
         if is_owners or not has_known_owner(page, self.settings.agents) or crosses_sides(self.agent, find_owner(page, self.settings.agents)):
             return "for_owner", None
         done = "suggested" if page.is_suggest else "changed"
-        changes = json.dumps([{"op": "replace", "find": old_text, "text": proposal["new_text"]}])
+        changes = json.dumps([{"op": "replace", "find": write_as_searched(old_text), "text": write_new_text(proposal["new_text"], old_text)}])
+        # The version that the second reader saw: an edit since then can have changed what the sentence means there.
+        version = ["--expected-revision-id", page.revision_id] if page.revision_id else []
         try:
-            run_nn_gdocs(
-                ["doc_change_list_apply", title, "--changes", "-"],
+            written = run_nn_gdocs(
+                ["doc_change_list_apply", title, "--changes", "-", *version],
                 account="claude",
                 nn_gdocs=self.home / NN_GDOCS,
                 run=lambda command, **options: self.run(command, input=changes, **options),
@@ -226,7 +240,8 @@ class Proposing:
                 )
             is_done = now is not None and is_change_in_page(op, proposal["sentence"], proposal["new_text"], now.text)
             return done if is_done else "for_owner", None
-        return done, None
+        # In a #suggest page, nn-gdocs changes a line of the header directly.
+        return {"EDIT": "changed", "SUGGEST": "suggested"}.get(written.get("write_mode"), done), None
 
 
 def is_drawn(session_id: str, share: float) -> bool:
