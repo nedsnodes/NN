@@ -279,7 +279,10 @@ def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Ru
         return build_denial(f"nn-leader couldn't be opened on the Mac ({state}): {reasons} {retry} coordination_manager.")
     if not session_id:
         return build_denial(
-            "nn-leader is open on the Mac but isn't on Remote Control, so no message can reach it. Don't send again. Tell coordination_manager."
+            "nn-leader is open on the Mac but isn't on Remote Control, so SendMessage can't reach it now. Don't send again with SendMessage. "
+            "Put the message in a file on ned-box and run this instead, which works without Remote Control: "
+            "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from YOUR_NAME --to nn-leader --can_wait < FILE\n"
+            "nn-leader gets it at its next prompt. If somebody is held up until then, also tell coordination_manager."
         )
     address = f"{BRIDGE_PREFIX}{session_id}"
     if permission_mode != "bypassPermissions":
