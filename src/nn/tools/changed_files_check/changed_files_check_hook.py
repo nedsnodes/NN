@@ -23,7 +23,7 @@ session's own file in STATE_FOLDER holds what was judged, how many calls and new
 took, without Python's start.
 
 If it or a rule set fails, it says so in one line, once per session, and the agent's work goes on. If Git is too slow to list the files,
-it only logs that, and the next call looks again. A rule set that failed or
+it only logs that and remembers a command that started others elsewhere, and the next call looks again. A rule set that failed or
 took too long isn't run again in that session. It runs ~/NN's copy, so
 a branch can't change its own check. changed_files_check__HLD gives the reasons.
 """
@@ -109,6 +109,8 @@ def write_note(entries: list[dict], failures: list[Failure], worktree: Path, log
     if entries:
         lines = ["changed_files_check, on files that are new or changed in your worktree:", *lines, write_ending(entries)]
     for failure in failures:
+        if failure.skipped:  # it judges the same files at the next call
+            continue
         which = "new or changed" if failure.rule_set.judges_changed_files else "new"
         lines.append(
             f"changed_files_check: the rules {failure.rule_set.name} didn't judge your {which} files ({failure.cause}). "
@@ -144,7 +146,7 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         fcntl.flock(file, fcntl.LOCK_EX)  # subagents and parallel calls share a session
         file.seek(0)
         session = {"worktree": worktree.name, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "elsewhere": False}
-        session |= {"looked": False, "known": [], "older": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
+        session |= {"looked": False, "known": [], "older": [], "judged": {}, "moved_from": [], "failed": []} | (saved := json.loads(file.read() or "{}"))
         unlogged = ""
         reminder = "" if session["calls"] else write_reminder(worktree)
         command = (call.get("tool_input") or {}).get("command", "") if call.get("tool_name") == "Bash" else ""
@@ -162,7 +164,11 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
             listed = list_new_files(worktree, known - set(session["moved_from"]))
             untracked, new, changed = listed or (set(), set(), set())
             on_main = list_on_main(worktree, new - known, untracked)
-        except TimeoutExpired as error:  # the machine is busy; nothing is moved or remembered yet, so the next call does all of this again
+        except TimeoutExpired as error:  # the machine is busy; nothing is moved or judged yet, so the next call does all of this again
+            if session["elsewhere"]:  # but it doesn't see this call's command
+                file.seek(0)
+                file.truncate()
+                file.write(json.dumps(saved | {"elsewhere": True}))
             about = {"caller": "hook", "session": call["session_id"], "worktree": worktree.name}
             write_lines(home, [about | {"action": "git_too_slow", "cause": str(error)}])
             return None

@@ -350,12 +350,17 @@ def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google
     assert doc.lines()[-2:] == [("text", "New."), ("text", "End.")] and doc.lines(accepted=False)[0] == ("text", "Owner: y and x · #suggest")
 
 
-def _line_stays_normal_text(google, doc, words: str) -> None:
-    """After each write, the line that ends with these words is normal text, whatever kind the write gave it."""
+def _line_stays_normal_text(google, doc, words: str, keeps_suggestions: bool = False) -> None:
+    """After each write, the line that ends with these words is normal text, whatever kind the write gave it.
+
+    With keeps_suggestions, the write's suggestions of a kind stay pending, but each only takes a bullet away."""
 
     def take_kind_off() -> None:
         _, end = doc.find(words)
-        doc.tokens[end].update(paragraph_style={"namedStyleType": "NORMAL_TEXT"}, bullet=None, paragraph_changes={})
+        normal = {"namedStyleType": "NORMAL_TEXT"}
+        kept = {name: {"paragraph_style": normal, "bullet": {}} for name in doc.tokens[end]["paragraph_changes"] if keeps_suggestions}
+        assert kept or not keeps_suggestions, doc.tokens[end]
+        doc.tokens[end].update(paragraph_style=normal, bullet=None, paragraph_changes=kept)
 
     google.after_write = take_kind_off
 
@@ -364,11 +369,13 @@ def _says_that_the_words_are_in_the_doc(warnings: list[str], words: str) -> bool
     return any(words in warning and re.search(r"(?<!not )(?<!n't )\bin the doc", warning) for warning in warnings)
 
 
-@pytest.mark.parametrize("kind", ["h2", "bullet"])
-def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply, kind) -> None:
+@pytest.mark.parametrize(
+    ("kind", "mode"), [("h2", "edit"), ("bullet", "edit"), ("bullet", "suggest")], ids=["h2", "bullet", "suggestion_that_takes_a_bullet_away"]
+)
+def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply, kind, mode) -> None:
     doc = _doc(google, google.text("Some words.\n"))
-    _line_stays_normal_text(google, doc, "Some words.")
-    result = apply(_set("Some", kind))
+    _line_stays_normal_text(google, doc, "Some words.", keeps_suggestions=mode == "suggest")
+    result = apply(_set("Some", kind), mode=mode)
     assert result.out["changed"] is True and _statuses(result) == ["unverified"], result
     assert _says_that_the_words_are_in_the_doc(result.out["warnings"], "Some words"), result
 

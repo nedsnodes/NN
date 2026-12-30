@@ -74,6 +74,31 @@ class ChangesPlan:
         ]
 
 
+_OPS_THAT_MERGE = {"replace", "insert_after", "insert_before", "table_cell_set"}  # one of them can say what two would do
+
+
+def _overlap_reason(other: int, doc_id: str, *, can_merge: bool) -> str:
+    start = f"overlaps change {other} in this batch (the first change is 0), so this change was not made."
+    correct = f"If change {other} was refused, first correct what its own reason names"
+    if not can_merge:
+        return (
+            f"{start} These two can't be one change:\n"
+            f"- Once change {other} is made, send this one in a list of its own, written for the doc's new text.\n"
+            f"- If change {other} was applied as a suggestion, and this one is then refused because it touches that suggestion, send it again once the user has "
+            f"accepted the suggestion. But if this one is a comment, post it at once: nn-gdocs --account NAME reply {doc_id} --suggestion-id ID --text COMMENT\n"
+            f"- {correct}"
+        )
+    return (
+        f"{start}\n"
+        "- In a dry run, merge the two into one change.\n"
+        f"- If change {other} was applied as a direct edit, send only this change again, written for the doc's new text.\n"
+        f"- If change {other} was applied as a suggestion, look at each of its suggestion_ids in the doc. If they hold only change {other}, withdraw each with "
+        f"nn-gdocs --account NAME delete-suggestion {doc_id} --suggestion-id ID, and send one change that holds both. If any of them also holds other changes, "
+        "leave them all as they are, and say what this change would add with reply --suggestion-id ID.\n"
+        f"- {correct}, and then merge the two into one change"
+    )
+
+
 def plan_doc_changes(
     raw: dict[str, Any],
     changes: list[dict[str, Any]],
@@ -287,13 +312,18 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "overlaps_pending_suggestion", str(PendingSuggestionRefusedError(find, ids))))
             continue
         if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
-            plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
+            reason = (
+                "the doc is #suggest, and it changed after this change was checked: this is no longer a change to its header alone, so it was not made. "
+                "Send this change again, unchanged, and it becomes a suggestion. If it has an occurrence, first check in the doc that the number still fits"
+            )
+            plan.results.append(_refuse(i, op, "not_in_header", reason))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
+            can_merge = {op, changes[clash.indices[0]]["op"]} <= _OPS_THAT_MERGE
+            plan.results.append(_refuse(i, op, "overlaps_other_change", _overlap_reason(other, str(raw.get("documentId") or "DOC"), can_merge=can_merge)))
             continue
         if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
             losing_font[verdict.line_start] = verdict.staying

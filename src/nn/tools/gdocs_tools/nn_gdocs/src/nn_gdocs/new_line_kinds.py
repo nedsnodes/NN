@@ -69,7 +69,7 @@ def lines_without_kind(loc: _Located, doc_tab: dict[str, Any], text_start: int, 
 def _bullets_of(paragraph: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """The bullet that a paragraph has, and those that suggestions give it."""
     for holder in (paragraph, *(paragraph.get("suggestedBulletChanges") or {}).values()):
-        if isinstance(bullet := holder.get("bullet"), dict):
+        if isinstance(bullet := holder.get("bullet"), dict) and bullet.get("listId"):  # a suggestion that takes a bullet away has {}
             yield bullet
 
 
