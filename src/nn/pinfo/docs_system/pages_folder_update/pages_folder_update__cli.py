@@ -19,6 +19,7 @@ from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePath
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive, with_sign_of_life
+from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
@@ -50,9 +51,10 @@ def read_user_permission_ids(config: Path) -> frozenset[str]:
     if not config.is_file():
         print(f"{TOOL_NAME}: there is no {config}, so nobody is told what the user types", file=sys.stderr, flush=True)
         return frozenset()
-    ids = json.loads(config.read_text(encoding="utf-8"))["human_permission_ids"]
+    what_to_do = 'give it "human_permission_ids": the list of the user\'s permission IDs, as nn-gdocs probe-doc shows them'
+    ids = read_JSON_file(config, dict, what_to_do).get("human_permission_ids")
     if not isinstance(ids, list) or not ids or not all(isinstance(one, str) for one in ids):
-        raise ValueError(f"human_permission_ids in {config} must be a list of texts that isn't empty")
+        raise ValueError(f"human_permission_ids in {config} isn't a list with at least one text; {what_to_do}")
     return frozenset(ids)
 
 
@@ -180,7 +182,7 @@ def run_pages_folder_update_cli(
                 }
                 if args.once:
                     return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
-                if changed or (done.reasons and asks_google):
+                if changed or done.new_failures or (done.reasons and asks_google):
                     print_json(output)
                     if done.reasons:
                         print(f"{TOOL_NAME}: incomplete: {' '.join('; '.join(done.reasons).split())}", file=sys.stderr, flush=True)

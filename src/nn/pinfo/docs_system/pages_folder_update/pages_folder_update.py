@@ -21,6 +21,7 @@ from nn import log_unusual_event
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import parse_doc_header
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     LEFT_OUT_TITLES,
@@ -109,6 +110,7 @@ class Round:
     removed: list[str] = field(default_factory=list)
     restored: list[str] = field(default_factory=list)  # paths that someone else had changed
     reasons: list[str] = field(default_factory=list)
+    new_failures: bool = False  # whether an export failed in this round
     knows_changes: bool = False  # whether Google said what changed
 
 
@@ -274,7 +276,7 @@ class PagesFolderUpdate:
         if not page.is_changed_by_user:
             if typing and self._is_unmarked_change_by_agent(doc_id, page):
                 typing.may_hold_agents_words = True  # the agent wrote without a mark, and its words were taken for the user's
-        elif agents and abs(agents.mark / 1e9 - changed_at) <= MARK_IS_NEAR_S:
+        elif agents and abs(agents.mark / 1e9 - changed_at) <= MARK_IS_NEAR_S and changed_at <= agents.read_at + CLOCKS_DIFFER_S:
             # The version that was taken for an agent's holds words of the user too.
             now = format_time(self._now())
             started_at, not_before = (typing.started_at, typing.not_before) if typing else (now, "")
@@ -336,6 +338,7 @@ class PagesFolderUpdate:
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
+        waiting: set[str] = set()
         self._state.left_out = []
         titles = {doc_id: page.title for doc_id, page in self._state.pages.items()}
         for file in sorted(files, key=lambda file: titles.get(file["id"]) != file["name"]):  # of two docs with one title, the one that has the file keeps it
@@ -359,18 +362,20 @@ class PagesFolderUpdate:
                 page.needs_rewrite = old.needs_rewrite or (old.title, old.owner, old.open_to_anyone) != (page.title, page.owner, page.open_to_anyone)
                 is_same = old.changed_at == page.changed_at
                 is_users = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
-                if is_users is None:  # the change waits for list-changes, which names who made it, or for the next look
-                    page.changed_at, is_users = old.changed_at, old.is_changed_by_user
-                    self._state.may_have_moved = True  # so that this look comes in 5 minutes
-                elif not is_same:
+                if is_users is None:  # all that changed waits for list-changes, which names who made it, or for the next look, in 5 minutes
+                    pages[file["id"]] = old
+                    waiting.add(file["id"])
+                    self._state.may_have_moved = True
+                    continue
+                if not is_same:
                     page.is_changed_by_user = is_users
                     self._check_report(file["id"], page)
                 page.is_changed_by_user = is_users
             pages[file["id"]] = page
         old_titles, new_titles = ({doc_id: page.title for doc_id, page in some.items()} for some in (self._state.pages, pages))
         retitled = {doc_id for doc_id, _ in old_titles.items() ^ new_titles.items()}
-        for page in pages.values():
-            if not retitled.isdisjoint(page.linked_docs):
+        for doc_id, page in pages.items():
+            if doc_id not in waiting and not retitled.isdisjoint(page.linked_docs):
                 page.needs_rewrite = True  # a [[TITLE]] in it is no longer right
         self._state.pages = pages
 
@@ -380,7 +385,10 @@ class PagesFolderUpdate:
             return False
         try:
             user = self._run_gdocs(["probe-doc", doc_id]).get("last_modifying_user") or {}
-        except NnGdocsError:
+        except NnGdocsError as error:
+            log_unusual_event(
+                "cd8a978d370d07de957a54b21e5bf01f", "outside_service_failed", "Google didn't say who changed a page, so its file stays as it is for now", error
+            )
             return None
         return user.get("permission_id") in self._user_permission_ids
 
@@ -416,6 +424,7 @@ class PagesFolderUpdate:
                 self._read_at[doc_id] = self._now()
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
+                    done.new_failures = True
                     state.export_errors[doc_id] = exported
                     state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
                     continue
@@ -464,7 +473,7 @@ class PagesFolderUpdate:
         before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
         typing = state.user_typing.get(doc_id)
         if is_marked and not is_users and doc_id in state.user_active_at:
-            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, before, self._marks[doc_id])
+            state.agents_versions[doc_id] = AgentsVersion(typing.text_without_it if typing else before, before, self._marks[doc_id], self._now().timestamp())
         typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
         if typing:
             typing.may_hold_agents_words |= is_users and (is_marked or (is_reported and self._is_unmarked_change_by_agent(doc_id, page)))
@@ -474,6 +483,8 @@ class PagesFolderUpdate:
 
     def _tell_typing(self) -> None:
         """Tell the owner of each page in which the user has been quiet for a while. If the message fails, the next round tries again after an hour."""
+        if not self._user_permission_ids:
+            return  # what is noted waits until the list of the user's accounts is there again
         now = self._now()
         for doc_id, typing in list(self._state.user_typing.items()):
             page = self._state.pages.get(doc_id)
@@ -484,11 +495,13 @@ class PagesFolderUpdate:
             )
             if page and (is_out_of_date or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
-            passages = list_passages(typing.text_without_it, remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8"))) if page else []
-            recipient = self._find_recipient(page.owner or "") if page and passages else ""
+            text = remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8")) if page else ""
+            passages = list_passages(typing.text_without_it, text) if page else []
+            owner = (page.owner if page else None) or parse_doc_header(text).owner  # a new page can have its owner only in the header
+            recipient = self._find_recipient(owner) if passages else ""
             may_read = bool(recipient) and (not page.title.endswith("__test_plan") or may_read_test_plans(recipient))
             if page and may_read:
-                if not self._send(build_typing_message(page.title, doc_id, passages, typing, owner=page.owner or "", recipient=recipient), recipient=recipient):
+                if not self._send(build_typing_message(page.title, doc_id, passages, typing, owner=owner, recipient=recipient), recipient=recipient):
                     typing.not_before = format_time(now + RETRY_MESSAGE_AFTER)
                     self.save()
                     continue

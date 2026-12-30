@@ -43,6 +43,7 @@ class AgentsVersion:
     text_before: str  # without the user's typing that the owner hasn't heard of
     file_before: str  # with it
     mark: int
+    read_at: float  # a later change of the user's isn't in it
 
 
 def merge_change(ours: str, before: str, after: str) -> str | None:
