@@ -310,7 +310,11 @@ class PagesFolderUpdate:
             or self._has_new_doc()
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
         )
+        by_user: dict[tuple[str, str], bool] = {}  # by doc ID and modified time
         for change in changes["changes"]:
+            if not change.get("removed"):
+                editor = (change.get("last_modifying_user") or {}).get("permission_id")
+                by_user[change["doc_id"], change["modified_time"]] = editor in self._user_permission_ids
             page = state.pages.get(change["doc_id"])
             if page is None:
                 is_doc = not (change.get("removed") or change["trashed"]) and change["mime_type"] == _GOOGLE_DOC_MIME_TYPE
@@ -322,19 +326,20 @@ class PagesFolderUpdate:
                 state.may_have_moved = True
             else:
                 page.changed_at = change["modified_time"]
-                page.is_changed_by_user = (change.get("last_modifying_user") or {}).get("permission_id") in self._user_permission_ids
+                page.is_changed_by_user = by_user[change["doc_id"], change["modified_time"]]
                 self._check_report(change["doc_id"], page)
         since_look = self._now() - datetime.fromisoformat(state.full_look_at) if state.full_look_at else TIME_BETWEEN_FULL_LOOKS
         needs_full_look |= state.may_have_moved and since_look >= TIME_BETWEEN_LOOKS_FOR_MOVES
         if needs_full_look:  # after the token was asked for, so that a change during the look comes with the next round
             state.may_have_moved = False
-            self._look_at_whole_folder()
+            self._look_at_whole_folder(by_user)
             state.full_look_at = format_time(self._now())
             self._has_looked_at_whole_folder = True
             state.newest_mark = max(self._marks.values(), default=0)
         state.page_token = changes["next_token"]
 
-    def _look_at_whole_folder(self) -> None:
+    def _look_at_whole_folder(self, by_user: Mapping[tuple[str, str], bool]) -> None:
+        """by_user: what list-changes has just said of who made which change."""
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
@@ -361,7 +366,9 @@ class PagesFolderUpdate:
                 page.written_title = old.written_title or old.title
                 page.needs_rewrite = old.needs_rewrite or (old.title, old.owner, old.open_to_anyone) != (page.title, page.owner, page.open_to_anyone)
                 is_same = old.changed_at == page.changed_at
-                is_users = old.is_changed_by_user if is_same else self._was_changed_by_user(file["id"])
+                is_users = old.is_changed_by_user if is_same else by_user.get((file["id"], file["modifiedTime"]))
+                if is_users is None:
+                    is_users = self._was_changed_by_user(file["id"])
                 if is_users is None:  # all that changed waits for list-changes, which names who made it, or for the next look, in 5 minutes
                     pages[file["id"]] = old
                     waiting.add(file["id"])
