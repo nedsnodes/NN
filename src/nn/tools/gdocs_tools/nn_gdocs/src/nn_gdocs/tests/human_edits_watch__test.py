@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import io
 import json
 from pathlib import Path
@@ -447,6 +448,32 @@ def test_retraction_retype_updated_flag_and_title_edit_stability() -> None:
     assert answers[2]["previous_answer"] == "No"
 
 
+NEW_TITLE = "Task: merge the three PRs today"
+
+
+@pytest.mark.parametrize("answer", ["", "Approved"], ids=["without_an_answer", "with_an_old_answer"])
+def test_a_persons_new_title_reports_no_answer_and_the_next_one_comes(answer: str) -> None:
+    steps = [
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1=answer, title1=NEW_TITLE)},
+        {"at": 300.0},
+        {"at": 310.0, "version": "3", "user": _human_user(), "doc": _user_tasks_doc(ans1=answer, title1=NEW_TITLE, ans2="Yes")},
+        {"at": 600.0},
+    ]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(ans1=answer))
+    assert [(e["item_title"], e["answer"]) for e in events if e["kind"] == "answer"] == [("Question: OK to draft the merge process HLD?", "Yes")]
+
+
+def test_an_answer_still_to_be_reported_comes_once_under_the_new_title() -> None:
+    steps = [
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1="Approved")},
+        {"at": 50.0, "version": "3", "user": _human_user(), "doc": _user_tasks_doc(ans1="Approved", title1=NEW_TITLE)},
+        {"at": 300.0},
+        {"at": 600.0},
+    ]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
+    assert [(e["item_title"], e["answer"]) for e in events if e["kind"] == "answer"] == [(NEW_TITLE, "Approved")]
+
+
 def test_state_file_persists_pending_answers_across_once_restart(tmp_path: Path) -> None:
     state_file = tmp_path / "watch-state.json"
     init = _user_tasks_doc()
@@ -565,6 +592,73 @@ def test_comments_replies_permission_id_filtering_and_orphaned_comments() -> Non
     assert events[1]["kind"] == "reply"
     assert events[1]["reply_id"] == "doco.rp_human"
     assert events[1]["action"] == "resolve"
+
+
+def _comment(words: str, *replies: str, resolved: bool = False) -> dict[str, Any]:
+    """A person's comment on these words, with a person's replies, as Drive gives it."""
+    author = {"displayName": "Human Reviewer", "permissionId": "perm-human", "me": False}
+    times = [f"2026-12-08T22:0{number}:00.000Z" for number in range(len(replies) + 1)]
+    return {
+        "id": "comment.a",
+        "modifiedTime": times[-1],
+        "resolved": resolved,
+        "quotedFileContent": {"value": html.escape(words, quote=False).replace("'", "&#39;")},
+        "author": author,
+        "content": "Is this right?",
+        "replies": [{"id": f"reply.{n}", "modifiedTime": times[n], "author": author, "content": text} for n, text in enumerate(replies, 1)],
+    }
+
+
+def _comments_and_replies(events: list[dict[str, Any]]) -> list[tuple[str, str, str, bool]]:
+    return [(e["kind"], e["comment_id"], e["text"], bool(e.get("updated"))) for e in events if e["kind"] in ("comment", "reply")]
+
+
+def test_a_reply_to_a_known_comment_is_reported_once_and_again_when_its_words_change() -> None:
+    words = "PRs 20, 22, 21"
+    replied, changed = _comment(words, "Not yet"), _comment(words, "Not yet, wait")
+    changed["modifiedTime"] = changed["replies"][0]["modifiedTime"] = "2026-12-08T22:05:00.000Z"
+    steps = [{"at": 10.0, "comments": [replied]}, {"at": 20.0}, {"at": 30.0, "comments": [changed]}, {"at": 40.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), init_comments=[_comment(words)])
+    assert _comments_and_replies(events) == [("reply", "comment.a", "Not yet", False), ("reply", "comment.a", "Not yet, wait", True)]
+
+
+def test_a_reply_in_a_thread_that_is_resolved_by_then_is_reported() -> None:
+    words = "PRs 20, 22, 21"
+    steps = [{"at": 10.0, "comments": [_comment(words, "Not yet", resolved=True)]}, {"at": 20.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), init_comments=[_comment(words)])
+    # Other events may come for the resolving.
+    assert [event for event in _comments_and_replies(events) if event[2] == "Not yet"] == [("reply", "comment.a", "Not yet", False)], events
+
+
+def test_a_reply_while_the_watcher_was_down_is_reported_without_its_comment(tmp_path: Path) -> None:
+    words, state_file = "PRs 20, 22, 21", tmp_path / "state.json"
+    _run_timeline([{"at": 10.0}], init_doc=_user_tasks_doc(), init_comments=[_comment(words)], state_file=state_file)
+    steps = [{"at": 100.0}, {"at": 110.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), init_comments=[_comment(words, "Not yet")], state_file=state_file)
+    assert _comments_and_replies(events) == [("reply", "comment.a", "Not yet", False)]
+
+
+@pytest.mark.parametrize(
+    ("words", "below", "item_title"),
+    [
+        ("Don't join R&D if a < b", ["Recommendation: nn-leader"], "Question: OK to draft the merge process HLD?"),
+        ("Do join them", ["Recommendation: nn-leader"], "Question: OK to draft the merge process HLD?"),
+        ("Do join them", ["Index: NN Working Docs"], None),
+        ("Do join them", ["PRs 20, 22, 21", "Recommendation: nn-leader"], None),
+    ],
+    ids=["special_characters", "plain_words", "in_no_item", "in_two_items"],
+)
+def test_a_comment_on_words_in_the_doc_names_their_item_if_there_is_only_one(words: str, below: list[str], item_title: str | None) -> None:
+    doc = _user_tasks_doc()
+    content = doc["tabs"][0]["documentTab"]["body"]["content"]
+    for start in below:  # a new paragraph with the words goes below the one that starts like this
+        (place,) = [
+            number for number, element in enumerate(content) if element["paragraph"]["elements"][0].get("textRun", {}).get("content", "").startswith(start)
+        ]
+        content.insert(place + 1, _para(f"Note: {words}, please."))
+    _rc, events, _ = _run_timeline([{"at": 10.0, "comments": [_comment(words)]}, {"at": 20.0}], init_doc=doc)
+    assert _comments_and_replies(events) == [("comment", "comment.a", "Is this right?", False)]
+    assert [(e["quote"], e["orphaned"], e["item_title"]) for e in events] == [(words, False, item_title)]
 
 
 def test_ignores_agent_edits_comments_suggestions_and_emits_human_suggestion_and_text() -> None:
@@ -883,6 +977,35 @@ def _two_suggestions(second_text: str | None) -> dict[str, Any]:
         extra_elements=[_para("first", ins_id="suggest.human1"), *([_para(second_text, ins_id="suggest.human2")] if second_text else [])],
         suggestion_threads=[{"suggestionId": i, "headPost": {"author": {"displayName": "Human Reviewer", "user": "users/human"}}} for i in ids],
     )
+
+
+def _suggested_replacement(new: str) -> dict[str, Any]:
+    """The doc with a person's suggestion to put these words in place of others in one line."""
+    paragraph = _para("Take the ")
+    runs = [
+        ("Take the ", {}),
+        ("old road", {"suggestedDeletionIds": ["suggest.human1"]}),
+        (new, {"suggestedInsertionIds": ["suggest.human1"]}),
+        (" home.\n", {}),
+    ]
+    paragraph["paragraph"]["elements"] = [{"textRun": {"content": words, **ids}} for words, ids in runs]
+    thread = {"suggestionId": "suggest.human1", "headPost": {"author": {"displayName": "Human Reviewer", "user": "users/human"}}}
+    return _user_tasks_doc(extra_elements=[paragraph], suggestion_threads=[thread])
+
+
+def test_a_suggestion_is_reported_with_its_words_and_again_when_they_change() -> None:
+    steps = [
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _suggested_replacement("new path")},
+        {"at": 100.0},
+        {"at": 110.0, "version": "3", "user": _human_user(), "doc": _suggested_replacement("new long path")},
+        {"at": 200.0},
+        {"at": 300.0},
+    ]
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
+    assert [(e["suggestion_id"], e["deleted_text"], e["inserted_text"], bool(e.get("updated"))) for e in events if e["kind"] == "suggestion"] == [
+        ("suggest.human1", "old road", "new path", False),
+        ("suggest.human1", "old road", "new long path", True),
+    ]
 
 
 @pytest.mark.parametrize("has_author", [True, False], ids=["with_its_author", "without_an_author"])

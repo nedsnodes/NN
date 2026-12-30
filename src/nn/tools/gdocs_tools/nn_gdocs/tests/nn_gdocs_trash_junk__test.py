@@ -411,6 +411,13 @@ def test_what_a_person_did_in_the_last_7_days_stops_it(junk, stops, kind) -> Non
     stops("refused", "7 days|last week")
 
 
+def test_the_refusal_says_from_when_a_persons_edit_and_reply_no_longer_stand_in_the_way(junk, stops) -> None:
+    _recent(junk, "edit", USER, timedelta(days=3))
+    posted = (datetime.now(UTC) - timedelta(days=1)).replace(second=20)
+    _recent(junk, "reply", USER, timedelta(days=1))["createTime"] = posted.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    stops("refused", f"{posted + timedelta(days=7, minutes=1):%Y-%m-%dT%H:%MZ}", "--approved-by-user")
+
+
 @pytest.mark.parametrize(("name", "age"), [(USER, JUST_OVER_7_DAYS), (OTHER_AGENT, timedelta(minutes=1))], ids=["a_person_before", "an_agent_now"])
 @pytest.mark.parametrize("kind", RECENT_KINDS)
 def test_older_or_an_agents_own_does_not_stop_it(junk, passes, kind, name, age) -> None:

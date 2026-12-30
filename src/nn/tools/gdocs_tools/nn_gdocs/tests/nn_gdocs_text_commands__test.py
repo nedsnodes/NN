@@ -579,6 +579,18 @@ def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(
     assert len(doc.suggestions) <= (1 if in_one_write else 2), doc.suggestions  # Google may make one of two that touch
 
 
+def test_text_suggested_between_a_link_and_other_suggested_text_has_no_link_once_accepted(google, run_command) -> None:
+    more = google.text(" more", link=PAGE, inserted_by="suggest.a")
+    for token in more:  # until it is decided, Google counts suggested text right after a link as part of that link
+        token["style_changes"] = {"suggest.a": {}}
+    doc = google.add(google.text(SUGGEST_HEADER + "See "), google.text("the page", link=PAGE), more, google.text(" now.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert run_command("suggest-insert", google.doc_id, "--after", "page", "--text", " NEW").state == "ok"
+    for thread in list(doc.suggestions):
+        doc._settle(thread["suggestionId"], accept=True)
+    assert doc.view() == f"{SUGGEST_HEADER}See [the page]({PAGE}) NEW more now.\n" and not doc.suggestions, doc.view()
+
+
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
