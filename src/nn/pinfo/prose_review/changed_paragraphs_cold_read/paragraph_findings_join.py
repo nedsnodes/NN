@@ -32,12 +32,16 @@ class PlacedFinding:
     where: tuple[int, float]  # the line and the place in it
     reader: str
     finding: dict[str, Any]
+    job: int = 1  # which of the several place_readers, or general_prompt_readers, gave it
     joined: tuple[PlacedFinding, ...] = ()
     is_judged: bool = False  # whether a judge has said which others are the same
 
     @property
     def found_by(self) -> list[str]:
         return list(dict.fromkeys(finding.reader for finding in (self, *self.joined)))
+
+
+SectionOf = Callable[[PlacedFinding], Hashable]
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,11 @@ class JudgedFindings:
 
 def _name(finding: PlacedFinding) -> NamedFinding:
     return NamedFinding(finding.reader, str(finding.finding["anchor"] or ""), finding.finding["problem"])
+
+
+def _name_for_judge(finding: PlacedFinding) -> NamedFinding:
+    """Each place_reader, and each general_prompt_reader, has a name of its own there, because the prompt tells the judge to take only one finding of each reader."""
+    return replace(_name(finding), shown_reader=finding.reader if finding.job == 1 else f"{finding.reader}_{finding.job}")
 
 
 def _is_same(one: NamedFinding, other: NamedFinding) -> bool:
@@ -63,24 +72,31 @@ def _join(findings: Sequence[PlacedFinding], groups: Sequence[Sequence[int]], or
     return result
 
 
-def join_by_rule(findings: Sequence[PlacedFinding]) -> list[PlacedFinding]:
-    joinable = [finding for finding in findings if finding.reader in ORDER_OF_RULE]
-    groups = group_by_rule([_name(finding) for finding in joinable], _is_same, one_for_each_reader=False)
-    return [*_join(joinable, groups, ORDER_OF_RULE), *(finding for finding in findings if finding.reader not in ORDER_OF_RULE)]
-
-
-def join_by_judge(
-    findings: Sequence[PlacedFinding], section_of: Callable[[PlacedFinding], Hashable], *, job_runner: JobRunner, pack_dir: Path
-) -> JudgedFindings:
-    """section_of: in a file of messages, the finding's message, because each has a judge of its own."""
+def _list_by_section(findings: Sequence[PlacedFinding], section_of: SectionOf) -> list[list[PlacedFinding]]:
     lists: dict[Hashable, list[PlacedFinding]] = {}
     for finding in findings:
-        if finding.reader in ORDER_OF_JUDGE:
-            lists.setdefault(section_of(finding), []).append(finding)
-    to_judge = [found for found in lists.values() if len({finding.reader for finding in found}) > 1]
+        lists.setdefault(section_of(finding), []).append(finding)
+    return list(lists.values())
+
+
+def join_by_rule(findings: Sequence[PlacedFinding], section_of: SectionOf) -> list[PlacedFinding]:
+    """section_of: in a file of messages, the finding's message. An agent gets only one of them, so findings of two are never the same."""
+    result = [finding for finding in findings if finding.reader not in ORDER_OF_RULE]
+    for found in _list_by_section([finding for finding in findings if finding.reader in ORDER_OF_RULE], section_of):
+        result += _join(found, group_by_rule([_name(finding) for finding in found], _is_same, one_for_each_reader=False), ORDER_OF_RULE)
+    return result
+
+
+def join_by_judge(findings: Sequence[PlacedFinding], section_of: SectionOf, *, job_runner: JobRunner, pack_dir: Path) -> JudgedFindings:
+    """section_of: as in join_by_rule. Each message has a judge of its own.
+
+    A finding whose quote wasn't found isn't given to it, as in run_cold_read: if it stood for the others, nobody could place their comment.
+    """
+    joinable = [finding for finding in findings if finding.reader in ORDER_OF_JUDGE and finding.finding["anchor_found"]]
+    to_judge = [found for found in _list_by_section(joinable, section_of) if len({finding.reader for finding in found}) > 1]
 
     def judge(found: Sequence[PlacedFinding]) -> Repeats:
-        return judge_repeats([_name(finding) for finding in found], _is_same, job_runner=job_runner, pack_dir=pack_dir, one_for_each_reader=False)
+        return judge_repeats([_name_for_judge(finding) for finding in found], _is_same, job_runner=job_runner, pack_dir=pack_dir, one_for_each_reader=False)
 
     with ThreadPoolExecutor(JUDGES_AT_ONCE) as pool:
         verdicts = list(pool.map(judge, to_judge))

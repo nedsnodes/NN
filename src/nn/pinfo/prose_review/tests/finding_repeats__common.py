@@ -6,10 +6,18 @@ import re
 JUDGE = "finding-repeats"  # the kind of its setup
 
 
-def find_ids(brief):
-    """The ID of each finding in the judge's brief, by its problem. The problems of a test hold no colon."""
+def find_lines(brief):
+    """The ID and the reader of each finding in the judge's brief, by its problem. The problems of a test hold no colon."""
     lines = [line for line in brief.splitlines() if re.match(r"f\d+, \w+, on ", line)]
-    return {line.rpartition(": ")[2]: line.partition(",")[0] for line in lines}
+    return {line.rpartition(": ")[2]: tuple(line.split(", ")[:2]) for line in lines}
+
+
+def find_ids(brief):
+    return {problem: found_id for problem, (found_id, _) in find_lines(brief).items()}
+
+
+def find_readers(brief):
+    return {problem: reader for problem, (_, reader) in find_lines(brief).items()}
 
 
 def judged(groups, cost=0.0):

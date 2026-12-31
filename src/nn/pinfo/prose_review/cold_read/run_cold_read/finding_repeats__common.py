@@ -32,6 +32,7 @@ class NamedFinding:
     reader: str
     anchor: str
     problem: str
+    shown_reader: str | None = None  # the name that the judge sees, if it isn't reader
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,10 @@ def judge_repeats(
     """is_same decides if the judge fails twice. one_for_each_reader: ignore a group with two findings of one reader, because one of them would be lost."""
     setup = read_mini_agent_setup(SETUP_FILE)
     pack = build_mini_agent_context_pack(setup, REPO_ROOT)
-    shown = [f'f{number}, {finding.reader}, on "{_in_one_line(finding.anchor)}": {_in_one_line(finding.problem)}' for number, finding in enumerate(findings, 1)]
+    shown = [
+        f'f{number}, {finding.shown_reader or finding.reader}, on "{_in_one_line(finding.anchor)}": {_in_one_line(finding.problem)}'
+        for number, finding in enumerate(findings, 1)
+    ]
     brief = "\n\n".join([read_judge_prompt(), *shown]) + "\n"
     cost_usd, why = 0.0, ""
     for _ in range(TRIES):

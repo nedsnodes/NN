@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.review_results_log__common import ReviewTarget
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ListedFinding
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER, ListedFinding
 from nn.pinfo.prose_review.cold_read.run_cold_read.reader_jobs import ReaderJob
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import add_up_reader, build_finding, compare_form, write_run_line
 
@@ -33,7 +33,8 @@ def log_cold_read(
     text_form = compare_form(text).replace(compare_form(header or ""), "", 1)  # a quote in the header doesn't count, because settle doesn't see it
 
     def is_judged(finding: ListedFinding) -> bool:
-        others = [found for job, found in answers.items() if job.section == finding.section and job.reader != finding.reader]
+        # No finding of writing_guide_checker is ever joined.
+        others = [found for job, found in answers.items() if job.section == finding.section and job.reader not in (finding.reader, WRITING_GUIDE_READER)]
         return finding.is_judged or all(found == [] for found in others)
 
     findings = [build_finding(number, f.finding, f.found_by, text_form, repeats_judged=is_judged(f)) for number, f in enumerate(listed, 1)]

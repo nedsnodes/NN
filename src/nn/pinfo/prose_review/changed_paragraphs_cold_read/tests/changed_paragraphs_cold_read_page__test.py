@@ -85,7 +85,7 @@ PLAIN_NEW = [*PLAIN[:4], "The change is here.", *PLAIN[5:10], "Three feet", *PLA
 SUGGESTED = BASE[1].replace("p01w3", "[+SUGGESTED_INS:p01w3]")  # so the code block stands further down than in the text without the marker
 AS_READ = join(["# Zebra one", SUGGESTED, CODE.strip(), *PLAIN_NEW[3:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
-NO_GENERAL = {"general_answer": FAILS, "general_first": True}
+NO_GENERAL = {"general_answer": FAILS, "general_first": 1}
 
 
 @pytest.mark.parametrize(
@@ -360,7 +360,8 @@ def test_a_run_writes_one_line_to_the_log_of_reviews(tool, monkeypatch):
     tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
     save_snapshot(tool)
     ran = tool.run_doc()
-    [line] = [json.loads(line) for line in (tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len((tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    line = tool.run_line()
     assert ran.code == 1 and (line["run_id"], line["kind"], line["settled_by"]) == (ran.review_run_id, "changed_paragraphs", "text")
     assert line["target"]["words"] == len(FIRST[2].split())
     assert ran.finding_ids == [found["id"] for found in line["findings"]] == ["f1"] and line["findings"][0]["quote"] == ran["findings"][0]["anchor"]
@@ -368,7 +369,7 @@ def test_a_run_writes_one_line_to_the_log_of_reviews(tool, monkeypatch):
 
 def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):
     tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
-    tool.general_first = True  # so that both reads have its answer
+    tool.general_first = 1  # so that both reads have its answer
 
     def read():
         """What a read of the doc gives and saves, without the times."""
