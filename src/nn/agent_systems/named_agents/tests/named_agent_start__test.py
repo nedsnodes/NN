@@ -3902,26 +3902,28 @@ REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True), park
 REOPENED_TWICE = [opens(0, resumed=False), parks_at(3), opens(5, resumed=True), parks_at(11), opens(20, resumed=True), parks_at(30)]
 NEVER_REOPENED = [opens(20, resumed=False), parks_at(30)]
 ANOTHER_WAS_REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True, session_id=NEW_ID)]
-NOTES = {  # when the note was written, the session list, the option, and whether the note is outdated
-    "opened again later, --fresh": (10, REOPENED, "--fresh", True),
-    "opened again later, --previous_transcript": (10, REOPENED, "--previous_transcript", True),
-    "opened again later, --first_prompt_only": (10, REOPENED, FIRST_PROMPT_ONLY, True),
-    "written between two openings": (10, REOPENED_TWICE, "--fresh", True),
-    "changed after the last opening": (25, REOPENED, "--fresh", False),
-    "another session was opened again": (10, ANOTHER_WAS_REOPENED, "--previous_transcript", False),
-    "never opened again": (10, NEVER_REOPENED, "--fresh", False),
-    "no session list": (10, None, "--previous_transcript", False),
+NOTES = {  # when the note was written, the session list, the option, whether the user typed something, and whether the note is outdated
+    "opened again later, --fresh": (10, REOPENED, "--fresh", True, True),
+    "opened again later, --previous_transcript": (10, REOPENED, "--previous_transcript", True, True),
+    "opened again later, --first_prompt_only": (10, REOPENED, FIRST_PROMPT_ONLY, True, True),
+    "the user typed nothing, --fresh": (10, REOPENED, "--fresh", False, True),
+    "written between two openings": (10, REOPENED_TWICE, "--fresh", True, True),
+    "changed after the last opening": (25, REOPENED, "--fresh", True, False),
+    "another session was opened again": (10, ANOTHER_WAS_REOPENED, "--previous_transcript", True, False),
+    "never opened again": (10, NEVER_REOPENED, "--fresh", True, False),
+    "no session list": (10, None, "--previous_transcript", True, False),
 }
 
 
 @A_CODER
-@pytest.mark.parametrize(("written_at", "session_list", "option", "is_outdated"), NOTES.values(), ids=NOTES)
+@pytest.mark.parametrize(("written_at", "session_list", "option", "user_typed", "is_outdated"), NOTES.values(), ids=NOTES)
 def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_dialog_holds_what_came_later(
-    opened, start, read_prompt, written_at, session_list, option, is_outdated
+    opened, start, read_prompt, written_at, session_list, option, user_typed, is_outdated
 ):
     """The test's name leaves out the word that the prompt must hold: the temporary folder has that name, and its path is in the prompt."""
+    talk = [types("THE USER ASKED"), writes("THE ANSWER")] if user_typed else []
     records = [
-        *of_time(NOON + 1 * MINUTE, types("THE USER ASKED"), writes("THE ANSWER")),
+        *of_time(NOON + 1 * MINUTE, *talk),
         *of_time(NOON + 21 * MINUTE, hears("A LATER MESSAGE", "other_manager"), works("LATER WORK")),
         *of_time(NOON + 29 * MINUTE, writes("THE LATER END")),
     ]
@@ -3929,16 +3931,18 @@ def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_d
     note, moment = opened.write_note(OLD_ID, NOTE), (NOON + written_at * MINUTE).timestamp()
     os.utime(note, (moment, moment))
     opened.write_record(OLD_ID, parked=True)
+    last_messages = opened.record.parent / LAST_MESSAGES
+    last_messages.write_text("FROM AN EARLIER START")
     if session_list:
         opened.session_list_file.write_text("".join(json.dumps(line) + "\n" for line in session_list))
 
     code, output, _ = start(option, *([str(opened.transcript)] if option == "--previous_transcript" else []))
     assert code == 0
     text = opened.first_prompt.read_text() if option == FIRST_PROMPT_ONLY else read_prompt(output["tmux_command"])
-    dialog, last_messages = opened.dialog.read_text(), opened.record.parent / LAST_MESSAGES
+    dialog = opened.dialog.read_text()
     assert NOTE in text and "THE LATER END" not in text and str(opened.dialog) in text
     assert bool(re.search(r"\boutdated\b", text)) is is_outdated
-    assert all(said in dialog for said in ("THE USER ASKED", "THE ANSWER"))
+    assert all((said in dialog) is user_typed for said in ("THE USER ASKED", "THE ANSWER"))
     if is_outdated:
         assert all(said in dialog for said in ("A LATER MESSAGE", "LATER WORK", "THE LATER END"))
         assert not last_messages.exists() and str(last_messages) not in text
