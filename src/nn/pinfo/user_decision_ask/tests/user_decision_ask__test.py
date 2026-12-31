@@ -168,20 +168,23 @@ def test_the_note_warns_when_the_users_words_dont_prove_the_answer(world: World)
     assert min(map(len, unproven)) > len(proven) > 0
 
 
-def test_the_command_in_the_note_finds_the_users_words(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    transcript = world.talk(agent("The red list stays?", 0), user("Yes, the red list stays.", 1))
-    _, result = world.ask(reply(quote("the red list stays", "2027-01-12 12:01")))
+def test_the_command_in_the_note_finds_the_users_words(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    words = 'pay $5 for "red" `tea`'  # as an argument in quotation marks, the shell would change them
+    transcript = world.talk(agent(f"You'll {words}?", 0), user(f"Yes, {words}.", 1))
+    _, result = world.ask(reply(quote(words, "2027-01-12 12:01")))
     before, command, rest = result["note"].partition("uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check ")
-    arguments = shlex.split(rest[: rest.index("SESSION_ID") + len("SESSION_ID")])
-    assert before and command and "WORDS" in arguments
+    *arguments, redirect, file = shlex.split(rest[: rest.index("FILE") + len("FILE")])
+    assert before and command and (redirect, file) == ("<", "FILE")
     [given] = result["quotes"]
-    real = {"WORDS": given["words"], "SESSION_ID": given["session_id"]}
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(f"{given['words']}\n".encode()), encoding="utf-8"))
     empty = world.home / "empty"
     empty.mkdir()
     (empty / "renames.txt").write_text("")
     folders = SessionFolders(projects=empty, mac_transcripts=transcript.parents[1], links=empty, agent_renames=empty / "renames.txt")
 
-    exit_code = run_citation_check_cli([real.get(argument, argument) for argument in arguments], session_folders=folders, run=world.run)
+    exit_code = run_citation_check_cli(
+        [given["session_id"] if argument == "SESSION_ID" else argument for argument in arguments], session_folders=folders, run=world.run
+    )
 
     assert (exit_code, [spot["line"] for spot in json.loads(capsys.readouterr().out)["spots"]]) == (0, [2])
 
