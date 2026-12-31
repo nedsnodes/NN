@@ -21,7 +21,6 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     validate_merge_gate_app_mint,
     validate_mini_agent_sandbox,
     validate_nn_gdocs_accounts,
-    validate_nn_gdocs_doc_round_trip,
     why_paid_run_not_due,
 )
 
@@ -102,82 +101,17 @@ def test_a_missing_or_empty_token_file_fails(tmp_path) -> None:
 
 
 class FakeNnGdocs:
-    """nn-gdocs over a one-doc store; fail_on makes one subcommand answer like nn-gdocs does on an error."""
+    """nn-gdocs auth status."""
 
-    def __init__(self, *, fail_on: str | None = None, failure: str = "HTTP 503 backendError", accounts=None, replace_appends: bool = False):
-        self.body, self.fail_on, self.failure, self.replace_appends = "Outside dependency baseline old.", fail_on, failure, replace_appends
+    def __init__(self, accounts=None, failure: str = ""):
+        self.failure = failure
         self.accounts = accounts if accounts is not None else [{"account": "claude", "status": "ok"}]
-        self.calls: list[list[str]] = []
 
     def __call__(self, cmd, **kwargs):
-        args = cmd[3:]
-        self.calls.append(args)
-        if args[0] == self.fail_on:
+        assert cmd[-2:] == ["auth", "status"], cmd
+        if self.failure:
             return subprocess.CompletedProcess(cmd, 2, json.dumps({"output_state": "error"}), f"nn-gdocs: {self.failure}")
-        if args[0] == "auth":
-            return self._ok(cmd, accounts=self.accounts)
-        if args[0] == "read":
-            return self._ok(cmd, revision_id="REV", text=f"Index: x\n\n{self.body}")
-        if args[0] == "edit-replace-all":
-            assert args[args.index("--expected-revision-id") + 1] == "REV"
-            text = args[args.index("--text") + 1]
-            self.body = f"{self.body}\n{text}" if self.replace_appends else text
-        elif args[0] == "edit-append":
-            self.body += args[args.index("--text") + 1]
-        return self._ok(cmd)
-
-    @staticmethod
-    def _ok(cmd, **fields):
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "ok", **fields}), "")
-
-
-def test_the_doc_round_trip_passes_and_replaces_the_body(tmp_path) -> None:
-    fake = FakeNnGdocs()
-    validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
-    assert "old" not in fake.body and [call[0] for call in fake.calls] == ["read", "edit-replace-all", "edit-append", "read"]
-    validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S2", fake)
-    assert "S1" not in fake.body
-
-
-@pytest.mark.parametrize(
-    ("fake", "kind"),
-    [
-        (FakeNnGdocs(fail_on="edit-append"), OutsideDependencyStepMalfunctioned),
-        (FakeNnGdocs(fail_on="read", failure="HTTP 429 rate"), OutsideDependencyStepMalfunctioned),
-        (FakeNnGdocs(fail_on="read", failure="HTTP 404 NOT_FOUND"), OutsideDependencyFailed),
-        (FakeNnGdocs(fail_on="edit-replace-all", failure="invalid_grant: token revoked"), OutsideDependencyFailed),
-        (FakeNnGdocs(replace_appends=True), OutsideDependencyFailed),
-    ],
-)
-def test_doc_round_trip_outages_are_step_malfunctioned_and_other_errors_fail(tmp_path, fake, kind) -> None:
-    with pytest.raises(kind):
-        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
-
-
-def test_a_write_that_doesnt_show_in_the_read_fails(tmp_path) -> None:
-    fake = FakeNnGdocs()
-    original = fake.__call__
-
-    def losing_appends(cmd, **kwargs):
-        answer = original(cmd, **kwargs)
-        if cmd[3] == "edit-append":
-            fake.body = fake.body.replace("Outside dependency append S1.", "")
-        return answer
-
-    with pytest.raises(OutsideDependencyFailed):
-        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", losing_appends)
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        subprocess.CompletedProcess([], 0, "not json", ""),
-        subprocess.CompletedProcess([], 0, json.dumps({"output_state": "ok"}), ""),
-    ],
-)
-def test_a_read_without_a_revision_or_json_fails(tmp_path, answer) -> None:
-    with pytest.raises(OutsideDependencyFailed):
-        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", lambda cmd, **kwargs: answer)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "ok", "accounts": self.accounts}), "")
 
 
 def test_accounts_must_all_be_logged_in(tmp_path) -> None:
@@ -508,7 +442,7 @@ def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_s
 
 def test_accounts_when_google_is_down_are_step_malfunctioned(tmp_path) -> None:
     with pytest.raises(OutsideDependencyStepMalfunctioned):
-        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(fail_on="auth"))
+        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(failure="HTTP 503 backendError"))
 
 
 def test_a_claude_that_accepts_any_flag_fails() -> None:
@@ -569,12 +503,6 @@ PROGRAM_CHECKS = {
         OutsideDependencyStepMalfunctioned,
     ),
     "nn-gdocs accounts": (lambda run, folder: validate_nn_gdocs_accounts(folder / "nn-gdocs", run), FakeNnGdocs, 120, OutsideDependencyStepMalfunctioned),
-    "nn-gdocs round trip": (
-        lambda run, folder: validate_nn_gdocs_doc_round_trip(folder / "nn-gdocs", "claude", "DOC", "S1", run),
-        FakeNnGdocs,
-        120,
-        OutsideDependencyStepMalfunctioned,
-    ),
 }
 
 
@@ -611,19 +539,6 @@ def test_a_program_that_cant_start_or_is_too_slow(program_folder, name, error) -
 
     with pytest.raises(raised):
         check(run, program_folder)
-
-
-@pytest.mark.parametrize("command", ["edit-replace-all", "edit-append"])
-def test_a_later_nn_gdocs_command_that_is_too_slow_is_step_malfunctioned(tmp_path, command) -> None:
-    fake = FakeNnGdocs()
-
-    def run(cmd, **kwargs):
-        if command in cmd:
-            raise subprocess.TimeoutExpired(cmd, 120)
-        return fake(cmd, **kwargs)
-
-    with pytest.raises(OutsideDependencyStepMalfunctioned):
-        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", run)
 
 
 @pytest.mark.parametrize(

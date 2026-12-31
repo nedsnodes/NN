@@ -194,36 +194,6 @@ def validate_nn_gdocs_accounts(nn_gdocs: Path, run: Runner) -> list[str]:
     return [entry["account"] for entry in accounts]
 
 
-def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, stamp: str, run: Runner) -> None:
-    """Rewrite the outside_dependency_test doc's body and append to it, then read both back.
-
-    The body below the doc's horizontal rule is replaced on every run, so the doc doesn't grow.
-    """
-    revision = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id, "--pending_suggestions", "mark"], run).get("revision_id")
-    if not isinstance(revision, str) or not revision:
-        raise OutsideDependencyFailed(f"nn-gdocs read {doc_id} returned no revision_id")
-    texts = {
-        "baseline": f"Outside dependency baseline {stamp}.",
-        "append": f"Outside dependency append {stamp}.",
-    }
-    run_nn_gdocs_for_outside_dependency_test(
-        nn_gdocs, account, ["edit-replace-all", doc_id, "--text", texts["baseline"], "--expected-revision-id", revision], run
-    )
-    run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["edit-append", doc_id, "--text", texts["append"]], run)
-    text = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id, "--pending_suggestions", "mark"], run).get("text")
-    if not isinstance(text, str):
-        raise OutsideDependencyFailed(f"nn-gdocs read {doc_id} returned no text")
-    missing = [name for name, expected in texts.items() if expected not in text]
-    if missing:
-        raise OutsideDependencyFailed(
-            f"after writing the outside_dependency_test doc {doc_id}, a read doesn't show the {', '.join(missing)}: ...{text[-300:]!r}"
-        )
-    if text.count("Outside dependency baseline") != 1:
-        raise OutsideDependencyFailed(
-            f"the outside_dependency_test doc {doc_id} holds more than one baseline, so edit-replace-all no longer replaces the body below the rule"
-        )
-
-
 def call_mcp_server_whoami(command: Sequence[str], environment: dict[str, str], timeout: float = OUTSIDE_DEPENDENCY_MCP_TIMEOUT_S) -> dict:
     """Start an MCP server over stdio, initialize it, call gdocs_whoami, and return the call's result."""
     deadline = time.monotonic() + timeout
@@ -291,18 +261,6 @@ def validate_mcp_whoami(command: Sequence[str], account: str, timeout: float = O
             answer = {}
     if not isinstance(answer, dict) or answer.get("output_state") != "ok" or answer.get("account") != account:
         raise OutsideDependencyFailed(f"gdocs_whoami over MCP didn't answer ok for {account}: {text[:300]}")
-
-
-def read_outside_dependency_test_doc_settings(test_config: Path) -> tuple[str, str]:
-    """The outside_dependency_test doc's ID and the nn-gdocs account that writes it, from the test config."""
-    try:
-        config = json.loads(test_config.read_text(encoding="utf-8"))
-        doc_id, account = config["outside_dependency_test_doc_id"], config.get("nn_gdocs_account", "claude")
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise OutsideDependencyFailed(f"can't read outside_dependency_test_doc_id from {test_config}: {type(error).__name__}: {error}") from None
-    if not isinstance(doc_id, str) or not doc_id or not isinstance(account, str) or not account:
-        raise OutsideDependencyFailed(f"{test_config} needs outside_dependency_test_doc_id (and nn_gdocs_account, if set) as non-empty strings")
-    return doc_id, account
 
 
 OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S = 180
