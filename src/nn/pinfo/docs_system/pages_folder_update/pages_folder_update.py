@@ -514,7 +514,7 @@ class PagesFolderUpdate:
                         )
                     # While Google was asked, the list can have changed, and page_change the file. No lock, because the other thread asks Google.
                     self._home_pages = read_pages_with_file_as_home(self._home_list)
-                    if path in self._list_home_paths():
+                    if doc_id in self._home_pages.values() or path in self._list_home_paths():
                         continue
                     write_file_atomically(path, text, 0o444)
                     written_paths.add(path)
