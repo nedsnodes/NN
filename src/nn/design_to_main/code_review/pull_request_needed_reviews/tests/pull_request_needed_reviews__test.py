@@ -459,6 +459,8 @@ DECISIONS = {
     "take out": (6, before_round(6), {"body": decided(6, "take out")}, False),
     "split": (6, before_round(6), {"body": decided(6, "split")}, False),
     "rewrite": (6, before_round(6), {"body": decided(6, "rewrite")}, False),
+    "simpler promise": (6, before_round(6), {"body": decided(6, "simpler promise")}, False),
+    "count": (6, before_round(6), {"body": decided(6, "count")}, False),
     "go on": (6, before_round(6), {"body": decided(6)}, False),
     "another decision": (6, before_round(6), {"body": decided(6, "wait")}, True),
     "without a reason": (6, before_round(6), {"body": "Round 6 decision by some_manager: go on\n\nThe design: code_review__HLD"}, True),
@@ -1325,7 +1327,7 @@ def test_when_github_cannot_be_read_the_result_is_an_error(run):
 # What the author does next
 
 
-THE_DECISIONS = ["take out", "split", "rewrite", "go on"]
+THE_DECISIONS = ["take out", "split", "rewrite", "simpler promise", "count", "go on"]
 
 
 def says(result: dict, words: str) -> bool:
@@ -1371,8 +1373,8 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
     assert says(result, AGY_AGREES) == (case == LOST_TIE_BREAK), result["next_step"]
 
 
-STEP_BACK = ["in common", "take that part out", "rewritten"]
-# The head's round, the PR's description, who requests changes on the head, and the round that next_step wants a decision for or steps back in
+COMMON_PART_ANSWERS = ["taken out", "simpler promise", "counted", "rewritten", "unchanged"]
+# The head's round, the PR's description, who requests changes on the head, the round that next_step wants a decision for, and the one whose common part it asks for
 ROUNDS_OF_AN_OPEN_REQUEST = {
     "round 3": (3, "", "codex", None, None),
     "round 4": (4, "", "codex", None, 4),
@@ -1386,8 +1388,8 @@ ROUNDS_OF_AN_OPEN_REQUEST = {
 
 
 @pytest.mark.parametrize("case", ROUNDS_OF_AN_OPEN_REQUEST)
-def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_a_step_back(run, case):
-    number, body, asks, decision_for, steps_back_in = ROUNDS_OF_AN_OPEN_REQUEST[case]
+def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_the_common_part(run, case):
+    number, body, asks, decision_for, common_part_of = ROUNDS_OF_AN_OPEN_REQUEST[case]
     earlier = before_round(number, by="claude" if asks == "codex" else "codex")  # so that the request on the head is a first one
     code, result, _ = run(*earlier, *(posted(name, NO if name == asks else YES) for name in ACCOUNTS), github=FakeGitHub(body=body))
     assert (code, result["output_state"], result["round"]) == (1, NO, number)
@@ -1396,10 +1398,11 @@ def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_a_step_back
         assert_says(result, f"round {decision_for} decision by", *THE_DECISIONS, "manager")
     else:
         assert not says(result, "decision by")
-    if steps_back_in:
-        assert_says(result, f"round {steps_back_in}", *STEP_BACK)
+    if common_part_of:
+        line = f"common part after round {common_part_of}: "
+        assert_says(result, line + "part: answer: reason", line + "none", *COMMON_PART_ANSWERS)
     elif not decision_for:
-        assert not any(says(result, words) for words in STEP_BACK)
+        assert not any(says(result, words) for words in ["common part after", *COMMON_PART_ANSWERS])
 
 
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
