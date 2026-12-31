@@ -1,13 +1,19 @@
 """Read project_settings.json, the file at the top of a project's repo that tells NN's programs how to set the project up, check it and test it.
 
-NN is one such project. Each setting:
+NN is one such project. Each setting that every project has:
+  main_branch    the branch that work is merged into, such as main
+  worktrees      the folder that holds the worktrees, relative to the main checkout, such as ../NN-worktrees
   setup          the commands that get a fresh checkout ready, such as uv sync; may be empty
   checks         the commands that check it without testing it, such as a linter; may be empty
   tests          the commands that test it; at least one
   required_test  the start of a command that tests must hold at the top of the repo, so that nobody drops the project's tests unseen
   review_rules   the files of the project that the reviewers get as its rules; may be empty
-  review_brief_parts  a file with the project's own words for the reviewers' prompts (review_brief_parts__messages.md in code_review); may be left out
-  review_trials  whether NN's running trials with reviews, and what spares its reviewers' weekly limits, hold for this project; left out: no
+One may be left out:
+  review_brief_parts  a file with the project's own words for the reviewers' prompts, as review_brief_parts__messages.md in code_review says
+Three more are true or false, and false if they are missing. Only NN's file has them:
+  branch_owner_from_session_name  whether NN_AGENT_NAME says whose branch it is; otherwise the worktree's folder does
+  pages_line                      whether a pull request's description needs the line "Pages: ..."
+  trials                          whether NN's running trials apply
 A command is a pair [FOLDER, COMMAND]: bash runs COMMAND in FOLDER, which is relative to the top of the repo and "" for the top.
 
 Names that aren't listed here are ignored. Otherwise the merge gate, which runs main's code, would refuse the pull request that adds a setting.
@@ -16,6 +22,8 @@ Names that aren't listed here are ignored. Otherwise the merge gate, which runs 
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 PROJECT_SETTINGS_FILE_NAME = "project_settings.json"
@@ -29,42 +37,67 @@ class ProjectSettingsError(ValueError):
 
 @dataclass(frozen=True)
 class ProjectSettings:
+    main_branch: str
+    worktrees: str
     setup: tuple[FolderCommand, ...]
     checks: tuple[FolderCommand, ...]
     tests: tuple[FolderCommand, ...]
     required_test: str
+    branch_owner_from_session_name: bool
+    pages_line: bool
+    trials: bool
 
 
 @dataclass(frozen=True)
 class ReviewSettings:
     review_rules: tuple[str, ...]
     review_brief_parts: str | None = None
-    review_trials: bool = False
+    trials: bool = False
 
 
 def parse_project_settings(text: str) -> ProjectSettings:
-    """The settings for setting up, checking and testing in the text of a project_settings.json, or ProjectSettingsError."""
+    """The settings in the text of a project_settings.json, or ProjectSettingsError. Those for reviews are left out: parse_review_settings reads them."""
     settings = _parse_object(text)
     setup, checks, tests = (_parse_commands(settings, name) for name in ("setup", "checks", "tests"))
     if not tests:
         raise ProjectSettingsError(f"tests in {PROJECT_SETTINGS_FILE_NAME} must hold at least one command")
-    required_test = settings.get("required_test")
-    if not isinstance(required_test, str) or not required_test.strip():
-        raise ProjectSettingsError(f"required_test in {PROJECT_SETTINGS_FILE_NAME} must be the start of a command in tests")
-    return ProjectSettings(setup, checks, tests, required_test)
+    return ProjectSettings(
+        main_branch=_parse_text(settings, "main_branch", "the name of the branch that work is merged into"),
+        worktrees=_parse_text(settings, "worktrees", "the folder of the worktrees, relative to the main checkout"),
+        setup=setup,
+        checks=checks,
+        tests=tests,
+        required_test=_parse_text(settings, "required_test", "the start of a command in tests"),
+        branch_owner_from_session_name=_parse_switch(settings, "branch_owner_from_session_name"),
+        pages_line=_parse_switch(settings, "pages_line"),
+        trials=_parse_switch(settings, "trials"),
+    )
 
 
 def parse_review_settings(text: str) -> ReviewSettings:
     """The settings for reviews in the text of a project_settings.json, or ProjectSettingsError."""
     settings = _parse_object(text)
-    rules, parts, trials = settings.get("review_rules"), settings.get("review_brief_parts"), settings.get("review_trials", False)
+    rules, parts = settings.get("review_rules"), settings.get("review_brief_parts")
     if not isinstance(rules, list) or not all(isinstance(path, str) for path in rules):
         raise ProjectSettingsError(f"review_rules in {PROJECT_SETTINGS_FILE_NAME} must be a list of paths, or [] if the reviewers get no rules")
     if not isinstance(parts, str | None):
         raise ProjectSettingsError(f"review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} must be a path, or left out")
-    if not isinstance(trials, bool):
-        raise ProjectSettingsError(f"review_trials in {PROJECT_SETTINGS_FILE_NAME} must be true or false, or left out")
-    return ReviewSettings(tuple(rules), parts, trials)
+    return ReviewSettings(tuple(rules), parts, _parse_switch(settings, "trials"))
+
+
+def has_required_test(tests: tuple[FolderCommand, ...], required_test: str) -> bool:
+    """Whether one of the commands, at the top of the repo, is required_test, alone or with more arguments."""
+    return any(folder == "" and f"{command} ".startswith(f"{required_test} ") for folder, command in tests)
+
+
+def environment_without_nn_python(environ: Mapping[str, str]) -> dict[str, str]:
+    """The environment for a project's own commands. uv run --project ~/NN puts NN's Python into it, and they would run with that."""
+    environment = dict(environ)
+    nn_python = environment.pop("VIRTUAL_ENV", None)
+    if nn_python and "PATH" in environment:
+        programs = os.path.join(nn_python, "bin")
+        environment["PATH"] = os.pathsep.join(folder for folder in environment["PATH"].split(os.pathsep) if folder != programs)
+    return environment
 
 
 def _parse_object(text: str) -> dict:
@@ -77,9 +110,18 @@ def _parse_object(text: str) -> dict:
     return settings
 
 
-def has_required_test(tests: tuple[FolderCommand, ...], required_test: str) -> bool:
-    """Whether one of the commands, at the top of the repo, is required_test, alone or with more arguments."""
-    return any(folder == "" and f"{command} ".startswith(f"{required_test} ") for folder, command in tests)
+def _parse_text(settings: dict, name: str, meaning: str) -> str:
+    text = settings.get(name)
+    if not isinstance(text, str) or not text.strip():
+        raise ProjectSettingsError(f"{name} in {PROJECT_SETTINGS_FILE_NAME} must be {meaning}")
+    return text
+
+
+def _parse_switch(settings: dict, name: str) -> bool:
+    switch = settings.get(name, False)
+    if not isinstance(switch, bool):
+        raise ProjectSettingsError(f"{name} in {PROJECT_SETTINGS_FILE_NAME} must be true or false")
+    return switch
 
 
 def _parse_commands(settings: dict, name: str) -> tuple[FolderCommand, ...]:

@@ -1,10 +1,12 @@
-"""Install NN's Git hooks in a machine's ~/NN, for every worktree of it.
+"""Install NN's Git hooks in a machine's ~/NN, or in another project's main checkout, for every worktree of it.
 
 Usage: uv run python -m nn.design_to_main.git_and_github.git_hooks_install [--repo ~/NN] [--dry-run]
 
 Run it once on each machine, after ~/NN has git_hook_check.py on main. It writes pre-commit, pre-merge-commit and
 pre-push in the repo's shared .git/hooks. Each is a short script that runs the main checkout's git_hook_check.py, so
 a git pull there updates the check and the hooks never need reinstalling. While that file is missing they do nothing.
+A repo without that file but with a project_settings.json is another project's. It gets only pre-push, which runs ~/NN's git_hook_check.py.
+Push the project's first project_settings.json to its main branch before you install the hook, because the hook refuses pushes to that branch.
 It never replaces a hook it didn't write. To uninstall, delete the three files.
 """
 
@@ -18,20 +20,26 @@ import sys
 from pathlib import Path
 
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME
 from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import REFUSED
 
 TOOL_NAME = "git_hooks_install"
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-push")
+PROJECT_HOOK_NAMES = ("pre-push",)
 HOOK_MARKER = "Written by nn.design_to_main.git_and_github.git_hooks_install"
 CHECK_PATH_IN_REPO = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
 
 
-def hook_text(hook: str) -> str:
+def hook_text(hook: str, *, in_project: bool) -> str:
+    if in_project:
+        find_check = f'check="$HOME/NN/{CHECK_PATH_IN_REPO}"'
+    else:
+        find_check = f"""common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+check="$(dirname "$common_dir")/{CHECK_PATH_IN_REPO}\""""
     return f"""#!/bin/sh
 # {HOOK_MARKER}; run that again rather than edit this.
-common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
-check="$(dirname "$common_dir")/{CHECK_PATH_IN_REPO}"
+{find_check}
 [ -f "$check" ] && command -v python3 >/dev/null || exit 0
 python3 "$check" {hook} "$@"
 [ $? -ne {REFUSED} ]
@@ -51,8 +59,10 @@ def install_git_hooks(repo: Path, *, dry_run: bool) -> dict:
     if hooks_path:
         reason = fill_message("hooks_path_is_set", path=hooks_path)
         return {**result, "output_state": "blocked", "reasons": [reason]}
-    folder = Path(common.stdout.strip()) / "hooks"
-    texts = {folder / hook: hook_text(hook) for hook in HOOK_NAMES}
+    common_dir = Path(common.stdout.strip())
+    main_checkout, folder = common_dir.parent, common_dir / "hooks"
+    in_project = (main_checkout / PROJECT_SETTINGS_FILE_NAME).is_file() and not (main_checkout / CHECK_PATH_IN_REPO).is_file()
+    texts = {folder / hook: hook_text(hook, in_project=in_project) for hook in (PROJECT_HOOK_NAMES if in_project else HOOK_NAMES)}
     current = {path: path.read_text(encoding="utf-8", errors="replace") if path.exists() else None for path in texts}
     foreign = [str(path) for path, text in current.items() if text is not None and HOOK_MARKER not in text]
     if foreign:

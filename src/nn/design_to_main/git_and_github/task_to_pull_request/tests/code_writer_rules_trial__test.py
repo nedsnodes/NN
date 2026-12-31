@@ -122,7 +122,7 @@ def test_other_names_with_coder_in_them_take_part(box, agent):
 def test_dry_blocked_and_failed_runs_do_nothing(box):
     box.set_up(SHOW)
     outcomes = [box.start("--dry-run"), box.tool("start", "Not valid")]
-    box.failing = ["uv"]
+    box.failing = ["bash"]
     outcomes.append(box.start())
     box.failing = None
     outcomes.append(box.open())  # no commit yet

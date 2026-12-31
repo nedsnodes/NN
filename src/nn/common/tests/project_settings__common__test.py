@@ -4,15 +4,36 @@ import json
 
 import pytest
 
-from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, has_required_test, parse_project_settings
+from nn.common.project_settings__common import (
+    PROJECT_SETTINGS_FILE_NAME,
+    ProjectSettingsError,
+    environment_without_nn_python,
+    has_required_test,
+    parse_project_settings,
+)
 
-GOOD = {"setup": [], "checks": [["", "ruff"]], "tests": [["", "test it"], ["inner", "test more"]], "required_test": "test"}
+GOOD = {
+    "main_branch": "trunk",
+    "worktrees": "../its-worktrees",
+    "setup": [],
+    "checks": [["", "ruff"]],
+    "tests": [["", "test it"], ["inner", "test more"]],
+    "required_test": "test",
+}
+ONLY_IN_NN = ("branch_owner_from_session_name", "pages_line", "trials")
 
 
 def test_good_settings_are_read_and_other_names_ignored():
     read = parse_project_settings(json.dumps(GOOD | {"a_later_setting": 5}))
     assert (read.setup, read.checks, read.tests) == ((), (("", "ruff"),), (("", "test it"), ("inner", "test more")))
-    assert read.required_test == "test"
+    assert (read.main_branch, read.worktrees, read.required_test) == ("trunk", "../its-worktrees", "test")
+
+
+@pytest.mark.parametrize("name", ONLY_IN_NN)
+def test_each_setting_that_only_nn_has_is_false_unless_the_file_says_true(name):
+    for value in (True, False):
+        read = parse_project_settings(json.dumps(GOOD | {name: value}))
+        assert {one: getattr(read, one) for one in ONLY_IN_NN} == dict.fromkeys(ONLY_IN_NN, False) | {name: value}
 
 
 @pytest.mark.parametrize("text", ["", "{not json", "[]", "null"])
@@ -31,6 +52,8 @@ BAD_LISTS = [None, 5, "ab", {}, *([["", "good"], bad] for bad in (5, "ab", ["tru
         *(("tests", value) for value in [*BAD_LISTS, []]),
         *((name, value) for name in ("setup", "checks") for value in (None, [["", 5]])),
         *(("required_test", value) for value in (None, 5, "", ["test"])),
+        *((name, value) for name in ("main_branch", "worktrees") for value in (None, 5)),
+        *((name, "false") for name in ONLY_IN_NN),
     ],
 )
 def test_a_setting_of_another_shape_is_refused_and_named(name, value):
@@ -52,3 +75,13 @@ def test_a_missing_setting_is_refused_and_named(name):
 )
 def test_the_required_test_is_a_command_at_the_top_that_starts_with_it(command, expected):
     assert has_required_test((("", "true"), command), "npm test") is expected
+
+
+def test_a_projects_commands_do_not_get_nns_own_python():
+    """Otherwise a project's python or pytest would be the one of NN, which starts them."""
+    environment = {"PATH": "/usr/local/bin:/nn/.venv/bin:/nn/.venv/bin-of-another:/usr/bin", "HOME": "/home/x"}
+    before = environment | {"VIRTUAL_ENV": "/nn/.venv"}
+    given = dict(before)
+    assert environment_without_nn_python(given) == {"PATH": "/usr/local/bin:/nn/.venv/bin-of-another:/usr/bin", "HOME": "/home/x"}
+    assert given == before
+    assert environment_without_nn_python(environment) == environment

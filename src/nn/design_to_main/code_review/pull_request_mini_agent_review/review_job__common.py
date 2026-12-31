@@ -132,7 +132,7 @@ def read_project_review(
     """Read the project's settings, rules and words for the prompts into folder. read_file gives a file of the default branch by its path."""
     try:
         settings = parse_review_settings(read_file(PROJECT_SETTINGS_FILE_NAME).decode("utf-8"))
-        is_small_pack = use_small_pack and settings.review_trials
+        is_small_pack = use_small_pack and settings.trials
         rules = SMALL_PACK_FILES if is_small_pack else settings.review_rules
         for name in {*rules, *filter(None, [settings.review_brief_parts])}:
             if problem := check_mini_agent_setup_file_path(name):

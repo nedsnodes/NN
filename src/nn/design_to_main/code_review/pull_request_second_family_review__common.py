@@ -247,7 +247,7 @@ def review_pull_request_with_second_family(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so it wasn't reviewed")
         return result
-    has_trials = read_review_settings(gh, repo, pr).review_trials
+    has_trials = read_review_settings(gh, repo, pr).trials
     if tool.agent == "agy" and has_trials:
         tool = replace(tool, reviewer=replace(tool.reviewer, model=choose_agy_model(number, now())))
     reviews = [item for page in json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])) for item in page]

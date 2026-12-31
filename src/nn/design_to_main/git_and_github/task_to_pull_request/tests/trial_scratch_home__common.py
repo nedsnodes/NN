@@ -11,6 +11,17 @@ from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import cop
 
 ME = "tools_manager"
 URL = "https://github.com/nedsnodes/NN/pull/7"
+SETTINGS = {
+    "main_branch": "main",
+    "worktrees": "../NN-worktrees",
+    "setup": [["", "uv sync"]],
+    "checks": [],
+    "tests": [["", "true"]],
+    "required_test": "true",
+    "branch_owner_from_session_name": True,
+    "pages_line": True,
+    "trials": True,
+}
 
 
 class ScratchHome:
@@ -41,6 +52,8 @@ class ScratchHome:
     def build(self) -> None:
         self.git(self.home, "init", "-q", "--template=", "--bare", "origin.git")
         self.git(self.home, "clone", "-q", "--template=", str(self.home / "origin.git"), str(self.nn))
+        (self.nn / "project_settings.json").write_text(json.dumps(SETTINGS))
+        self.git(self.nn, "add", ".")
         self.commit(self.nn, "f")
         self.git(self.nn, "push", "-q", "-u", "origin", "main")
         self.add_worktree(ME)

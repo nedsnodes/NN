@@ -60,9 +60,18 @@ Otherwise, as when you checked out a branch that someone else pushed, or if you 
 the branch {branch} belongs to {owner}, and {caller}. Only a branch's own agent pushes to it.
 Send {owner} the change, as the call-agent skill says, or push it to your own branch: git push {remote} {commit}:refs/heads/{agent}/TASK
 
+## push_to_main_branch
+
+nobody pushes to {branch} or deletes it: a change reaches it only through a reviewed pull request.
+Push your commits to a branch of your own from your own worktree, git push {remote} HEAD:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder, and open a pull request from it.
+
+## project_settings_unusable
+
+the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Put it right there, or tell the project's manager, and push again.
+
 ## branch_owner_not_checked
 
-git_hook_check: didn't check whether the branch {branch} is yours: {variable} isn't set, and this isn't a worktree under {worktrees}. This check doesn't stop the push. But only a branch's own agent pushes to it.
+git_hook_check: didn't check whether the branch {branch} is yours: this isn't a worktree under {worktrees}, and no agent's name is known here. This check doesn't stop the push. But only a branch's own agent pushes to it.
 
 ## secret_in_push
 
@@ -107,9 +116,17 @@ the search for text of the user's private projects failed ({error_type}), so not
 
 {task} can't be a task name: use lowercase letters, digits, _ and -, without the agent's name
 
-## uv_sync_left_to_do
+## setup_left_to_do
 
-{error}. You are on {branch}, and only uv sync is left: run it, or this command, again.
+{error}. You are on {branch}, and only the setup commands are left: run this command again.
+
+## no_remote_to_start_from
+
+this repo has no remote named origin, so the branch starts from the local {branch}, and nobody's pull requests could be listed
+
+## no_remote_for_pull_request
+
+this repo has no remote named origin, so no pull request can be opened. The project's manager adds the remote once the project has a repo on GitHub.
 
 ## branch_exists
 
@@ -178,7 +195,7 @@ there are uncommitted changes, which the pull request would lack: {files}. Commi
 
 ## base_not_on_github
 
-GitHub has no branch {base} to build on. Name one it has with --base, or leave --base out for main.
+GitHub has no branch {base} to build on. Name one it has with --base, or leave --base out for {main}.
 
 ## conflict_with_base
 
@@ -186,7 +203,7 @@ GitHub has no branch {base} to build on. Name one it has with --base, or leave -
 
 ## changes_already_in_base
 
-{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK
+{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run task_to_pull_request start TASK, in the way you ran this command.
 
 ## github_has_more_commits
 
@@ -207,6 +224,10 @@ the pull request was already open, so its title, description and base are unchan
 ## after_pull_request_opened
 
 get it reviewed, then merge it, as the merge skill says: PR {number}
+
+## after_pull_request_opened_in_project
+
+PR {number} is open. The project's own rules, or its manager, say who reviews and merges it. NN's merge skill is only for NN.
 
 ## push_may_have_landed
 

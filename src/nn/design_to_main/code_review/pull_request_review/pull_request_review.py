@@ -466,7 +466,7 @@ def review_pull_request(
         pack = project.pack
         tarball = gh(["api", f"repos/{repo}/tarball/{head}"])
         started_at = datetime.now(UTC).isoformat(timespec="seconds")
-        codex_effort = choose_codex_effort(now()) if project.settings.review_trials else CODEX_EFFORT
+        codex_effort = choose_codex_effort(now()) if project.settings.trials else CODEX_EFFORT
         jobs = []
         for given_reviewer, (find_brief, brief) in zip(reviewers, briefs, strict=True):
             is_short = short_repeat is not None and given_reviewer.family == "gpt"

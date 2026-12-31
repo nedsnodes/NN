@@ -1,4 +1,6 @@
 {
+  "main_branch": "main",
+  "worktrees": "../NN-worktrees",
   "setup": [
     ["", "uv sync"],
     ["src/nn/tools/gdocs_tools/nn_gdocs", "uv sync --frozen"]
@@ -20,5 +22,7 @@
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md"
   ],
   "review_brief_parts": "src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md",
-  "review_trials": true
+  "branch_owner_from_session_name": true,
+  "pages_line": true,
+  "trials": true
 }

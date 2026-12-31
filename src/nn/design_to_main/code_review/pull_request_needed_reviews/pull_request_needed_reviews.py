@@ -639,7 +639,7 @@ def run_needed_reviews(
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
     started_at = now()
     settings = read_review_settings(gh, repo, pr)
-    is_codex_short, is_agy_short = (settings.review_trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
+    is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     spared = {
         "without_codex": is_codex_short and can_spare_codex(changed, settings.review_rules),
