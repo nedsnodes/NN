@@ -390,23 +390,23 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
     if kept_texts != kept_before:
         outside.save_kept_texts(kept_texts)
         output["changed"] = True
-    for _ in range(reads_per_run):
-        doc = choose_next(outside.read_records())
-        if doc is None:
-            break
+    reads_left = reads_per_run
+    while reads_left and (doc := choose_next(outside.read_records())):
         with_term_checkers = outside.draw() < SHARE_WITH_TERM_CHECKERS
         try:
             read, warnings = read_doc(outside, doc, without_codex, with_term_checkers)
         except Exception as error:  # noqa: BLE001 - a failed read doesn't stop the rest of the run
+            reads_left -= 1
             text = f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due."
             problems.append((doc.doc_id, text))
             both_failed = isinstance(error, BothDefectHuntsFailedError)
             outside.change_records(lambda records, doc=doc, both_failed=both_failed: note_failed_read(records, doc, outside.now(), both_failed))
             output["changed"] = True
             continue
-        if read is None:
+        if read is None:  # that was no read, so the next doc gets its turn
             plan.note_unchecked_promises(doc)
             continue
+        reads_left -= 1
         plan.note_read(doc)
         outside.change_records(lambda records, doc=doc, read=read: note_read(records, doc, read))
         output["changed"] = True

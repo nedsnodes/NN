@@ -278,7 +278,7 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         help="make a fast cold read with sentence_restater in place of defect_hunt, for a time in which codex is to be spared. Not with --full, --reader or --model",
     )
     p.add_argument(
-        "--promises_unchecked",
+        "--allow_unchecked_promises",
         action="store_true",
         help="read a contract also if its changed promises haven't been checked. Only for a time in which contract_promise_checker is down: afterwards they count as read",
     )
@@ -351,12 +351,12 @@ def _run(
     cold_read_snapshot, are_promises_unchecked = (
         read_cold_read_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else (None, False)
     )
-    if keeps_snapshot and are_promises_unchecked and not args.promises_unchecked:
+    if keeps_snapshot and are_promises_unchecked and not args.allow_unchecked_promises:
         reason = (
             f"no reader was started, because {about.title} is a contract with changed promises that contract_promise_checker hasn't seen, and after a read of "
             "the whole page they would count as read. First run this, and settle its findings: "
             f"uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {target.doc_id or target.doc} --account {args.account}\n"
-            "Then run this command again. Only if prose_review__AA, step 2, says that the checker is down, add --promises_unchecked instead."
+            "Then run this command again. Only if prose_review__AA, step 2, says that the checker is down, add --allow_unchecked_promises instead."
         )
         return {"output_state": PROMISES_UNCHECKED, "reasons": [reason]}
     cold_read_snapshot_file = cold_read_snapshots_dir / f"{cold_read_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_snapshot else None
