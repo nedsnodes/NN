@@ -444,6 +444,10 @@ def test_codex_reviews_plain_pages_that_agy_wrote_or_that_it_has_reviewed_before
 RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "an ordinary program": (["src/nn/operations/x.py", "docs/a.md"], False),
     "a workflow": ([".github/workflows/x.yml"], True),
+    "a staged workflow": ([".github/workflows-staged/x.yml"], True),
+    "a program that gives named agents their GitHub tokens": (["src/nn/agent_systems/named_agents/named_agent_git_credential.py"], True),
+    "another program of named agents": (["src/nn/agent_systems/named_agents/named_agent_start.py"], False),
+    "the program for the agents' Google tokens": (["src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/agent_oauth_tokens.py"], True),
     "the code of reviews": (["src/nn/design_to_main/code_review/x.py"], True),
     "the code of Git and GitHub, on the second page of GitHub's list": ([*(f"{i}.py" for i in range(30)), "src/nn/design_to_main/git_and_github/a/x.py"], True),
     "the code of merges": (["src/nn/design_to_main/merge/x.json"], True),
@@ -472,6 +476,8 @@ AGY_IS_SPARED = {
     "codex has approved": ([posted("codex", YES)], FakeGitHub(), ["claude"]),
     "a first request by codex, which the author has answered": ([was("codex", NO)], FakeGitHub(), ["codex"]),
     "codex repeats its request on the same head": ([was("codex", NO), posted("codex", NO)], FakeGitHub(), ["agy"]),
+    "a first request by claude, whose review was started alone, which the author has answered": ([was("claude", NO)], FakeGitHub(), ["codex"]),
+    "the same, on a risky program": ([was("claude", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
     "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), ["agy", "codex"]),
 }
 
