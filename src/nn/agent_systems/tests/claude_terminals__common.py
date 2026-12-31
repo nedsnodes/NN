@@ -18,14 +18,14 @@ from pathlib import Path
 
 NOW = datetime(2026, 12, 1, 18, tzinfo=UTC)  # the moment when a test's clock says 0
 MINUTE = 60
-RECONNECT = "/remote-control"
+RECONNECT, RENAME = "/remote-control", "/rename"
 SENDER = "named_agents_reconnect_and_continue"
 END_OF_THE_LINE = "the user did not type it."
 NEVER = float("inf")
 FIRST_ACCOUNT, SECOND_ACCOUNT, THIRD_ACCOUNT = (f"{digit * 8}-1111-4111-8111-111111111111" for digit in "abc")
 ORGANIZATION = "dddddddd-1111-4111-8111-111111111111"
 EXIT_CODES = {"acted": 0, "would_act": 0, "nothing_to_do": 0, "error": 2}
-FIELDS = {"output_state", "dry_run", "changed", "reconnected", "continued", "waiting", "reasons", "warnings"}
+FIELDS = {"output_state", "dry_run", "changed", "reconnected", "renamed", "asked_to_park", "continued", "waiting", "reasons", "warnings"}
 
 DEFAULT_COLOR, GREY = "\x1b[39m", "\x1b[38;5;240m"
 SIGN = "❯\N{NO-BREAK SPACE}"
@@ -82,6 +82,22 @@ def session_owner(account: str, organization: str = ORGANIZATION) -> dict:
     return {"type": "session-owner", "accountUuid": account, "organizationUuid": organization, "via": "login"}
 
 
+def user_wrote(moment: datetime, text: str = "Please go on.") -> dict:
+    message = {"role": "user", "content": text}
+    return {"type": "user", "entrypoint": "cli", "origin": {"kind": "human"}, "timestamp": write_timestamp(moment), "message": message}
+
+
+def agent_wrote(moment: datetime) -> dict:
+    """A message from another agent."""
+    message = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
+    origin = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
+    return {**user_wrote(moment, f"Another Claude session sent a message:\n{message}"), "origin": origin, "isMeta": True}
+
+
+def write_timestamp(moment: datetime) -> str:
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def notification() -> dict:
     content = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
     return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": content}, "origin": {"kind": "task-notification"}}
@@ -94,8 +110,10 @@ class Terminal:
         self.trial, self.name, self.pane = trial, name, f"%{number}"
         self.session_id = str(uuid.uuid4())
         self.file = trial.paths.sessions_folder / f"{1_000 + number}.json"
-        self.transcript = trial.paths.claude_projects_folder / f"-home-someone-NN-worktrees-{name}" / f"{self.session_id}.jsonl"
-        self.transcript.parent.mkdir()
+        self.worktree = trial.paths.worktrees_folder / name
+        self.worktree.mkdir(exist_ok=True)
+        self.transcript = trial.paths.claude_projects_folder / re.sub(r"[^A-Za-z0-9]", "-", str(self.worktree)) / f"{self.session_id}.jsonl"
+        self.transcript.parent.mkdir(exist_ok=True)
         self.transcript.touch()
         self.listener = socket.socket(socket.AF_UNIX)
         path = trial.sockets / str(number)
@@ -104,7 +122,7 @@ class Terminal:
         self.listener.setblocking(False)
         self.record = {
             "name": name, "sessionId": self.session_id, "status": "idle", "messagingSocketPath": str(path), "tmux": f"{name}:@{number}.{self.pane}",
-            "startedAt": trial.milliseconds(-60 * MINUTE), "bridgeSessionId": f"session_{number}",
+            "startedAt": trial.milliseconds(-60 * MINUTE), "bridgeSessionId": f"session_{number}", "cwd": str(self.worktree), "entrypoint": "cli",
         }  # fmt: skip
         self.change(**fields)
         self.write(*(records or [answer()]))
@@ -122,6 +140,7 @@ class Terminal:
         self.enlarged_at: float | None = None  # when the program enlarged the window, or None if it has the size of that terminal
         self.ignored_enters = 0.0
         self.connects_after: float | None = 0.0  # seconds from the Enter of /remote-control, or None if it fails
+        self.is_renamed_after: float | None = 0.0  # seconds from the Enter of /rename, or None if the name stays
         self.asks_after: float | None = None  # seconds from the next Enter, which then brings up the account question
         self.asks_after_typing: float | None = None  # the same, but from the next text that is typed, before any Enter
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
@@ -222,18 +241,23 @@ class Terminal:
             self.trial.after(self.asks_after, self.take_the_text_and_ask)
             self.asks_after = None
             return
-        text, self.prompt = self.prompt, ""
+        text, self.prompt, self.is_the_programs = self.prompt, "", False
         self.sent.append((self.trial.clock, text))
         if text.split()[0] == RECONNECT:
             assert not self.record.get("bridgeSessionId"), f"{text} in {self.name}, which is connected"
             if self.connects_after is not None:
                 self.trial.after(self.connects_after, self.connect)
+        elif text.split()[0] == RENAME:
+            assert text == f"{RENAME} {self.name}" and self.record["name"] != self.name, f"{text!r} in a session of {self.name} called {self.record['name']}"
+            assert self.record.get("bridgeSessionId"), f"{text} in {self.name}, which isn't connected"
+            if self.is_renamed_after is not None:
+                self.trial.after(self.is_renamed_after, lambda: self.change(name=self.name))
         elif self.works_on:
             self.change(status="busy")
 
     def take_the_text_and_ask(self) -> None:
         self.sent.append((self.trial.clock, self.prompt))
-        self.prompt = ""
+        self.prompt, self.is_the_programs = "", False
         self.ask_which_account()
 
     def connect(self) -> None:
@@ -249,11 +273,12 @@ class ClaudeTerminals:
         self.folder, self.sockets = folder, sockets
         self.paths = NamedAgentsReconnectAndContinuePaths(
             config=folder / "nn-agents.json", sessions_folder=folder / "sessions", claude_projects_folder=folder / "projects",
-            claude_json=folder / "claude.json", state_folder=folder / "state",
+            worktrees_folder=folder / "worktrees", claude_json=folder / "claude.json", state_folder=folder / "state",
         )  # fmt: skip
         self.sign_in(FIRST_ACCOUNT)
         self.paths.sessions_folder.mkdir()
         self.paths.claude_projects_folder.mkdir()
+        self.paths.worktrees_folder.mkdir()
         self.agents: list[str] = []
         self.write_config()
         self.terminals: list[Terminal] = []
@@ -267,6 +292,8 @@ class ClaudeTerminals:
         self.tmux_exit_code = 0
         self.tmux_error: Exception | None = None
         self.failing_tmux_command: str | None = None  # the only tmux command that fails, such as send-keys
+        self.parks: set[str] = set()  # the tmux sessions of the helpers that park agents, such as trial-quiet-park
+        self.park_look_up_error: Exception | None = None  # what tmux has-session raises
         self.enlarged: list[str] = []  # the sessions whose windows the program enlarged
         self.alerts: list[str] = []  # the texts for a manager, also those of a command that failed
         self.alerts_about: list[str] = []  # the options --about of these alerts
@@ -279,9 +306,9 @@ class ClaudeTerminals:
     def write_config(self) -> None:
         self.paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {name: {"github_account": "nn-claude"} for name in self.agents}}))
 
-    def add(self, name: str, *records: dict, in_config: bool = True, **fields) -> Terminal:
-        """A live session with this name. Its transcript has these records, or else an ordinary answer. fields go into its file."""
-        if in_config:
+    def add(self, name: str, /, *records: dict, in_config: bool = True, **fields) -> Terminal:
+        """A live session of the agent with this name. Its transcript has these records, or else an ordinary answer. fields go into its file, also another name."""
+        if in_config and name not in self.agents:
             self.agents.append(name)
             self.write_config()
         self.terminals.append(Terminal(self, name, len(self.terminals) + 1, list(records), fields))
@@ -296,8 +323,7 @@ class ClaudeTerminals:
         return round((NOW.timestamp() + seconds) * 1000)
 
     def timestamp(self) -> str:
-        moment = NOW + timedelta(seconds=getattr(self, "clock", 0.0))
-        return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return write_timestamp(NOW + timedelta(seconds=getattr(self, "clock", 0.0)))
 
     # --- time
 
@@ -359,6 +385,12 @@ class ClaudeTerminals:
             raise self.tmux_error
         if self.tmux_exit_code or command[1] == self.failing_tmux_command:
             return subprocess.CompletedProcess(command, self.tmux_exit_code or 1, "", "no server running")
+        if command[1] == "has-session":
+            helpers = {f"={terminal.name}-{kind}" for terminal in self.terminals for kind in ("park", "quiet-park", "automatic-park")}
+            assert command[2] == "-t" and len(command) == 4 and command[3] in helpers, f"the contract lists no such tmux command: {command}"
+            if self.park_look_up_error:
+                raise self.park_look_up_error
+            return subprocess.CompletedProcess(command, 0 if command[3][1:] in self.parks else 1, "", "")
         return subprocess.CompletedProcess(command, 0, self.tmux(command[1:]), "")
 
     @staticmethod

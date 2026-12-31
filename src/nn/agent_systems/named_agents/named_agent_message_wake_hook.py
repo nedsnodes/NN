@@ -7,8 +7,8 @@ Usage (how the Mac's hook asks ned-box over ssh):
 
 SendMessage reaches only a running session. When its `to` is NAME or "NAME [ref]", and NAME is in nn-agents.json's
 agents, the hook makes sure that NAME can receive:
-  1. NAME can receive once no NAME-park session exists and a Claude Code session named NAME accepts connections on its
-     messaging socket. NAME-park matters because named_agent_park ends NAME's session while it is still live, so a
+  1. NAME can receive once no NAME-park session exists and NAME's Claude Code session accepts connections on its
+     messaging socket (find_live_session, which also finds it under another name). NAME-park matters because named_agent_park ends NAME's session while it is still live, so a
      message sent then would be lost. If NAME can receive, the send goes ahead at once.
   2. Otherwise the hook writes a request file, which named_agent_wake_daemon looks for every second. The daemon starts
      NAME, or writes a reply file saying why it can't. The hook waits for either, then withdraws the request.
@@ -62,6 +62,8 @@ SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10
 HOOK_TIMEOUT_S = SSH_TIMEOUT_S + 10  # as in .claude/settings.json
 CHECK_EVERY_S = 0.5
 NN_LEADER = "nn-leader"
+# What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
+PROGRAM_ENTRYPOINT = "sdk-cli"
 MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"  # in nn-agents.json; OPEN_NN_LEADER_MODULE reads it too
 # Run as a program, because this file is stdlib only. It has its own, shorter time limit.
 OPEN_NN_LEADER_MODULE = "nn.identity_and_security.mac_requests.open_nn_leader_on_mac"
@@ -99,6 +101,7 @@ class WakePaths:
     config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
     requests: Path = field(default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"))
     sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
+    worktrees: Path = field(default_factory=lambda: Path.home() / "NN-worktrees")
 
 
 def build_hook_settings(python: str, paths: WakePaths, sender: str) -> dict:
@@ -124,24 +127,48 @@ def accepts_connections(socket_path: str) -> bool:
     return True
 
 
-def find_live_session(name: str, sessions: Path) -> dict | None:
-    """Claude Code's own record of a running session named name whose messaging socket accepts connections.
-
-    If none has that name now, one that had it earlier: branching a session (/branch) or /rename changes its name.
-    """
-    formerly_named = []
+def read_session_records(sessions: Path) -> list[dict]:
+    """What Claude Code's files say of the running sessions."""
+    records = []
     for file in sessions.glob("*.json"):
         try:
-            session = json.loads(file.read_text(encoding="utf-8"))
+            record = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue  # the session just ended, or is being written
-        if not isinstance(session, dict):
-            continue
-        if session.get("name") == name and has_open_socket(session):
-            return session
-        if any(former.get("name") == name for former in session.get("formerNames") or []):
-            formerly_named.append(session)
-    return next(filter(has_open_socket, formerly_named), None)
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def is_same_name(one: object, other: str) -> bool:
+    """Whether they differ at most in capitals and in -, _ and spaces, as after the user renamed a session in the Claude app."""
+
+    def simplify(name: str) -> str:
+        return name.casefold().replace("-", "_").replace(" ", "_")
+
+    return isinstance(one, str) and simplify(one) == simplify(other)
+
+
+def runs_in_folder(session: dict, folder: Path) -> bool:
+    """Whether the session runs in folder or below it, and isn't a claude -p, which an agent may have started there itself."""
+    cwd = session.get("cwd")
+    return isinstance(cwd, str) and Path(cwd).is_relative_to(folder) and session.get("entrypoint") != PROGRAM_ENTRYPOINT
+
+
+def find_live_session(name: str, sessions: Path, worktrees: Path) -> dict | None:
+    """Claude Code's own record of the agent's running session whose messaging socket accepts connections.
+
+    A session can have lost the agent's name: the user can change it in the Claude app, and /branch changes it too. So the ways to find it
+    are tried in this order, and of several sessions that one way finds, the newest counts.
+    """
+    records = sorted(read_session_records(sessions), key=lambda session: session.get("startedAt") or 0, reverse=True)
+    ways: list[Callable[[dict], bool]] = [
+        lambda session: session.get("name") == name,
+        lambda session: is_same_name(session.get("name"), name),
+        lambda session: runs_in_folder(session, worktrees / name),
+        lambda session: any(former.get("name") == name for former in session.get("formerNames") or []),
+    ]
+    return next((session for is_found in ways for session in records if is_found(session) and has_open_socket(session)), None)
 
 
 def has_open_socket(session: dict) -> bool:
@@ -149,11 +176,11 @@ def has_open_socket(session: dict) -> bool:
     return bool(socket_path) and accepts_connections(socket_path)
 
 
-def find_receiving_session(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> dict | None:
+def find_receiving_session(name: str, paths: WakePaths, run: Runner, *, over_remote_control: bool) -> dict | None:
     """The session in which name can receive a message now, or None."""
     if is_parking(name, run):  # first: a park that ends after this check takes its old session with it
         return None
-    session = find_live_session(name, sessions)
+    session = find_live_session(name, paths.sessions, paths.worktrees)
     return session if session and (not over_remote_control or session.get("bridgeSessionId")) else None
 
 
@@ -187,7 +214,7 @@ def wake_named_agent(
     sleep: Callable[[float], None] = time.sleep,
 ) -> WakeResult:
     """Return the session once name can receive a message, or why it can't, with what the sender should do."""
-    session = find_receiving_session(name, paths.sessions, run, over_remote_control=over_remote_control)
+    session = find_receiving_session(name, paths, run, over_remote_control=over_remote_control)
     if session:
         return WakeResult(session)
     if not is_daemon_running(paths.requests):
@@ -203,7 +230,7 @@ def wake_named_agent(
     try:
         while clock() < deadline:
             sleep(CHECK_EVERY_S)
-            session = find_receiving_session(name, paths.sessions, run, over_remote_control=over_remote_control)
+            session = find_receiving_session(name, paths, run, over_remote_control=over_remote_control)
             if session:
                 return WakeResult(session)
             reason = read_reply(reply)
@@ -218,7 +245,7 @@ def wake_named_agent(
         return WakeResult(
             refusal=f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
         )
-    if over_remote_control and find_live_session(name, paths.sessions):
+    if over_remote_control and find_live_session(name, paths.sessions, paths.worktrees):
         return WakeResult(
             refusal=f"{name} runs, but isn't on Remote Control, so no message from the Mac can reach it. The program named_agents_reconnect_and_continue "
             f"connects it again within a few minutes, once {name} is idle.\nSend again once, in about 10 minutes.\n{if_it_fails_again}."
