@@ -18,8 +18,9 @@ from nn.pinfo.prose_review.reader_report.report_places__common import PAGE, Plac
 
 DEFAULT_RECIPIENT = "pinfo_manager"
 CODE_FOLDER = PurePosixPath("src/nn")
-SHARED_CODE_FOLDER, SHARED_CODE_OWNER = CODE_FOLDER / "common", LEADER
-OWNER_OUTSIDE_SUBSYSTEMS = "misc_manager"
+SHARED_CODE_FOLDER = CODE_FOLDER / "common"
+SHARED_CODE_OWNER, SHARED_CODE_TEST_OWNER = "maintenance_manager", "maintenance_test_manager"
+OWNER_OUTSIDE_SUBSYSTEMS = "maintenance_manager"
 DEFAULT_TEST_OWNER = "test_systems_manager"
 # Reports on these rules, which another trial shows to agents, go to the agent that runs that trial, whatever file they name.
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
@@ -67,16 +68,17 @@ def _find_header_owner(place: Place, file: Path, checkout: Path) -> str | None:
 
 def _find_folder_owner(file: PurePosixPath, checkout: Path, home: Path) -> str:
     """The owner by the folders that hold the file, whose path starts at the top of the repo."""
+    is_test = "tests" in file.parent.parts
     if file.is_relative_to(SHARED_CODE_FOLDER):
-        return SHARED_CODE_OWNER
+        return SHARED_CODE_TEST_OWNER if is_test else SHARED_CODE_OWNER
     folders = [folder for folder in file.parents if folder.is_relative_to(CODE_FOLDER)]
     pages = [page.relative_to(checkout).as_posix() for folder in folders for page in (checkout / folder).glob("*__AA.md")]
-    if not pages:
+    if not pages and not is_test:
         return OWNER_OUTSIDE_SUBSYSTEMS
     owners = [
         normalize_agent_name(find_owner(str(folder / file.name), pages, lambda page: _read_page(checkout / page)) or "") for folder in folders
     ]  # the nearest first
-    return _find_test_owner(owners, home) if "tests" in file.parent.parts else owners[0]
+    return _find_test_owner(owners, home) if is_test else owners[0]
 
 
 def _find_test_owner(managers: list[str], home: Path) -> str:
