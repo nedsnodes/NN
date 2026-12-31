@@ -59,7 +59,7 @@ pages\_folder\_update writes a page only when it changes, so after a change of p
 
 ## Move Pages to Files, or Back
 
-1. A page can move if the \`user\` has never typed in it, its header has no \`#suggest\`, its Google Doc has no open suggestion, and its file is the same as the doc's export.
+1. A page can move if the \`user\` has never typed in it, its header has no \`#suggest\`, its Google Doc has no open suggestion, nobody outside `NN` can open the doc with its link (nn-gdocs list-folder --open\_to\_anyone gives false), and its file is the same as the doc's export. The `user` also hasn't commented there or decided a suggestion since 2026-12-27 ([docs\_system\_\_HLD](./docs_system__HLD.md), section 4b).
 2. Tell the page's owner. Then put the title and the ID of its Google Doc into src/nn/pinfo/docs\_system/page\_change/pages\_with\_file\_as\_home.json, in a pull request.
 3. A few minutes after the merge, the first line of each file must say that the file is the page's home. If not, docs\_manager has a message that says why, or journalctl --user -u nn-google-docs-from-files-update.service shows it.
 4. To move a page back, wait until its Google Doc has the file's text, and then take the page out of the list. Do that merge by the steps of the section above, but set needs\_rewrite only for this page. pages\_folder\_update then writes the file from the doc again; without this, the old first line would stay until the next change of the doc.
