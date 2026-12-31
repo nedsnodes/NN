@@ -908,12 +908,29 @@ def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first_on_t
 
 
 def test_an_ask_rebuilds_on_the_new_default_model_when_the_default_changes(expert: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    changed = replace(DOCUMENTATION_EXPERT_CONFIG, default_model="claude-sonnet-5-6")
-    for module in (documentation_expert_ask, documentation_expert_refresh):
-        monkeypatch.setattr(module, "DOCUMENTATION_EXPERT_CONFIG", changed)
+    change_config(monkeypatch, default_model="claude-sonnet-5-6")
     code, output = expert.ask("q")
     assert (code, output["refresh_action"], output["model"], expert.resumed()) == (0, "rebuild", "claude-sonnet-5-6", "session-2")
     assert expert.ask("q")[1]["refresh_action"] is None
+
+
+@pytest.mark.parametrize("field, name", [("left_out", "__notes.md"), ("read_anyway", "merge_skill__instructions.md")])
+def test_an_ask_rebuilds_with_the_new_reading_list_when_the_list_changes(expert: World, monkeypatch: pytest.MonkeyPatch, field: str, name: str) -> None:
+    """Without its name in left_out, tools__notes.md is read. Without its name in read_anyway, the merge skill isn't."""
+    names = getattr(DOCUMENTATION_EXPERT_CONFIG, field)
+    assert name in names
+    change_config(monkeypatch, **{field: type(names)(other for other in names if other != name)})
+    code, output = expert.ask("--no-refresh", "q")
+    assert (code, output["refresh_action"], expert.resumed()) == (0, "rebuild", "session-2")
+    build = expert.prompts[0]
+    assert ("# Never read by the expert" in build, "# Merge skill" in build) == ((True, True) if field == "left_out" else (False, False))
+    assert expert.ask("q")[1]["refresh_action"] is None
+
+
+def change_config(monkeypatch: pytest.MonkeyPatch, **changes: Any) -> None:
+    changed = replace(DOCUMENTATION_EXPERT_CONFIG, **changes)
+    for module in (documentation_expert_ask, documentation_expert_refresh):
+        monkeypatch.setattr(module, "DOCUMENTATION_EXPERT_CONFIG", changed)
 
 
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
