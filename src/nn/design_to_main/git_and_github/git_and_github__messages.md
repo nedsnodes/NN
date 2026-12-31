@@ -153,16 +153,19 @@ task_to_pull_request {command} did its work, but a second log can't be written (
 
 gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. Set GH_TOKEN to {author}'s own token for this command, and run it again.
 
-## git_docs_not_mentioned
+## pages_line_missing
 
-this pull request may change how NN uses Git or GitHub, because it changes {files}, and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. But run_reviews starts no review until the description does.
+the description in {file} doesn't say which of NN's pages this change makes wrong or incomplete, so no pull request was opened.
 {step}
-If the pull request is already open, gh pr edit NUMBER --body-file FILE replaces its whole description, so FILE must hold the old text too.
+Then run this command again.
 
-## git_docs_step
+## pages_line_step
 
-If the pull request changes how NN uses Git or GitHub (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), update the Google Doc that it makes out of date ({docs}), and name that doc in the description.
-If it makes none of these docs wrong, put this line in the description, with your reason in place of WHY: {line}
+Put one line in the description that starts with "Pages:", in one of these two forms:
+Pages: TITLE, TITLE
+Pages: none, because REASON
+The titles are those of every page that tells of what this change alters, and is wrong or incomplete once it is merged: any NN doc, prompt, skill or instruction, also of other subsystems. Look above all for behavior that is new or different while the names stayed the same, because a search for changed names misses that. ~/NN-pages has a copy of every page: search it for the programs, files and settings that you changed, and read what the pages say of them.
+Correct these pages just before the merge, not earlier, because agents already go by them. In a page of another agent, tell its owner what becomes wrong instead.
 
 ## pull_request_from_wrong_branch
 
