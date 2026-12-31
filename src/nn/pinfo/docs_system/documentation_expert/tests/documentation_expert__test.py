@@ -556,6 +556,19 @@ def test_a_session_whose_commit_left_the_history_is_rebuilt_once(
 
 
 @pytest.mark.parametrize("old_commit", ["missing", "outside the history"])
+@pytest.mark.parametrize("arguments", [("q",), ("--no-refresh", "q")])
+def test_a_session_whose_commit_left_the_history_never_answers_even_if_the_rebuild_fails(
+    expert: World, monkeypatch: pytest.MonkeyPatch, arguments: tuple[str, ...], old_commit: str
+) -> None:
+    """It can hold the secret that was taken out."""
+    rewrite_history(expert, monkeypatch, old_commit)
+    expert.fails = "build"
+    code, output = expert.ask(*arguments)
+    assert code == 2 and JOINED_ERRORS in " ".join(output["reasons"]) and not output.get("answer")
+    assert expert.commands and not any("--resume" in command for command in expert.commands)
+
+
+@pytest.mark.parametrize("old_commit", ["missing", "outside the history"])
 def test_keep_warm_lets_a_session_expire_whose_commit_left_the_history(expert: World, monkeypatch: pytest.MonkeyPatch, old_commit: str) -> None:
     assert expert.ask("q")[0] == 0
     expert.clock += 45 * 60
