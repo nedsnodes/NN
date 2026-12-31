@@ -1327,6 +1327,18 @@ def test_an_owner_with_both_kinds_of_threads_gets_one_message(command: Command) 
     assert thread_ids(output["told"]) == ["AAAA"] and "GONE" not in command.messages[0]
 
 
+def test_a_question_on_gone_text_is_told_also_while_a_suggestion_for_the_thread_is_pending(command: Command) -> None:
+    pending = {"answered_by": {"suggestion_ids": ["suggest.pending"], "state": "pending"}}
+    agents = asked(command, "AGENTS", "Cut it?") | {"headPost": post(AGY, "I cut this.", 100, "head", command.now)}
+    agents["replies"].insert(0, post(HUMAN, "Say it shorter.", 80, "r1", command.now))
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command) | pending, agents | pending))
+    command.drive.docs["DOC_1"]["suggestion_threads"].append(suggestion("suggest.pending", None, "OPEN"))
+    code, output = command.tell()
+    assert (code, output["closed"], sorted(thread_ids(output["questions_on_gone_text"]))) == (0, [], ["AGENTS", "GONE"])
+    (message,) = command.messages
+    assert sorted(thread_ids(output["told"])) == ["AGENTS", "GONE"] and "Question: keep it or cut it" in message and "Cut it?" in message
+
+
 A_MINUTE, AN_HOUR, A_DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 TURNS = {  # for each run: the time since the run before, who has the last word, how many hours ago they wrote it, and whether the owner is told
     "unanswered first": [
