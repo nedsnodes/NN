@@ -242,7 +242,7 @@ def run_tester(run: Runner, case: Path, line: dict) -> None:
             line["claimed"] = len(findings)
             line["findings"] = [{**finding, "number": None} for finding in findings[:FINDINGS_MAX]]
     except Exception as error:  # noqa: BLE001 - the other tester's findings must still be sent
-        fail_line(line, error)
+        fail_line(line, f"{tester}: {type(error).__name__}: {error}")
     line["seconds"] = round(time.monotonic() - began)
 
 
