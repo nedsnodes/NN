@@ -110,7 +110,6 @@ def user_writes_while_claude_answers(terminal):
 
 
 OBSTACLES = {  # what keeps the program from typing, and how it goes away
-    "busy": (lambda each: each.change(status="busy"), lambda each: each.change(status="idle")),
     "waiting": (lambda each: each.change(status="waiting"), lambda each: each.change(status="idle")),
     "a tmux mode": (lambda each: setattr(each, "in_mode", True), lambda each: setattr(each, "in_mode", False)),
     "a text": (lambda each: setattr(each, "prompt", "Please"), lambda each: setattr(each, "prompt", "")),
@@ -155,6 +154,18 @@ def test_a_background_command_and_grey_text_are_no_obstacle(trial):
         assert_got(terminal, "reconnect")
     for terminal in stopped:
         assert_got(terminal, "go_on")
+
+
+def test_a_busy_session_gets_the_two_commands_but_no_line(trial):
+    lost, halted = trial.add("lost", name="Nice title", status="busy", **DISCONNECTED), trial.add("halted", api_error(), status="busy", **DISCONNECTED)
+    result = trial.check()
+    assert_got(lost, "reconnect", "rename")
+    assert_got(halted, "reconnect")
+    assert (sorted(result["reconnected"]), result["renamed"], result["continued"], list(result["waiting"])) == (["halted", "lost"], ["lost"], [], ["halted"])
+    assert trial.claude_runs() == 0
+    halted.change(status="idle")
+    trial.check(11)
+    assert_got(halted, "reconnect", "go_on")
 
 
 def test_a_session_that_just_started_or_connects_by_itself_is_not_reconnected(trial):
@@ -621,6 +632,7 @@ NOT_ASKED = {  # NAME, the records of its transcript, what else is different, an
     "a test_coder": ("trial_test_coder", AN_HOUR_QUIET, None, ["reconnect"]),
     "a second coder": ("trial_coder_2", AN_HOUR_QUIET, None, ["reconnect"]),
     "a background command": ("trial_manager", AN_HOUR_QUIET, lambda each: each.change(status="shell"), ["reconnect"]),
+    "a turn that goes on": ("trial_manager", AN_HOUR_QUIET, lambda each: each.change(status="busy"), ["reconnect"]),
     "the usage limit": ("trial_manager", [*AN_HOUR_QUIET[:-1], api_error()], None, ["reconnect", "go_on"]),
     "it closes": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-park"), ["reconnect"]),
     "it waits to park": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-quiet-park"), ["reconnect"]),
@@ -685,7 +697,7 @@ def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
             assert result["reconnected"] == ([name] if case not in ("the reconnect fails", "it was connected") else []), case
             assert result["continued"] == ([name] if case == "the usage limit" else []), case
             assert session.prompt == ("Please" if case == "the user writes" else ""), case
-            if case in ("a background command", "the user writes"):
+            if case in ("a background command", "a turn that goes on", "the user writes"):
                 session.prompt = ""
                 session.change(status="idle")
                 assert machine.check(11)["asked_to_park"] == [] and len(session.sent) == len(gets), case

@@ -203,9 +203,10 @@ class Terminal:
 
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
-        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None and self.shows_the_prompt(), (
-            f"{keys} into {self.name}, which can't take them"
-        )
+        commands = (RECONNECT, f"{RENAME} {self.name}")  # Claude Code carries these out at once, also while it is busy
+        text = keys[1] if keys[0] == "-l" else self.prompt
+        takes_text = self.record["status"] in ("idle", "shell") or (self.record["status"] == "busy" and (not text or text in commands))
+        assert takes_text and not self.in_mode and self.menu is None and self.shows_the_prompt(), f"{keys} into {self.name}, which can't take them"
         assert not self.prompt or self.is_the_programs, f"{keys} into the prompt of {self.name}, in which the user is writing"
         if keys[0] == "-l":
             assert len(keys) == 2, keys
