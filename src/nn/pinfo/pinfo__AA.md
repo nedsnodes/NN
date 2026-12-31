@@ -2,7 +2,7 @@ Owner: pinfo_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md) · `#live`
 
-Read to change: [pinfo\_\_HLD](./docs/pinfo__HLD.md) · pinfo\_\_contract (Drive only) · session\_end\_page\_corrections\_\_HLD (Drive only) · user\_dialog\_idea\_check\_\_HLD (Drive only) · user\_decision\_ask\_\_HLD (Drive only) · pull\_request\_pages\_find\_\_HLD (Drive only) · pinfo\_risky\_cases\_\_list (Drive only)
+Read to change: [pinfo\_\_HLD](./docs/pinfo__HLD.md) · pinfo\_\_contract (Drive only) · session\_end\_page\_corrections\_\_HLD (Drive only) · user\_dialog\_idea\_check\_\_HLD (Drive only) · user\_decision\_ask\_\_HLD (Drive only) · pull\_request\_pages\_find\_\_HLD (Drive only)
 
 The Pinfo system: what it is, what it’s for and why
 

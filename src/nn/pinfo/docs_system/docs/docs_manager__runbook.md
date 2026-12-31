@@ -62,7 +62,7 @@ pages\_folder\_update writes a page only when it changes, so after a change of p
 1. A page can move if the \`user\` has never typed in it, its header has no \`#suggest\`, its Google Doc has no open suggestion, nobody outside `NN` can open the doc with its link (nn-gdocs list-folder --open\_to\_anyone gives false), and its file is the same as the doc's export. The `user` also hasn't commented there or decided a suggestion since 2026-12-27 ([docs\_system\_\_HLD](./docs_system__HLD.md), section 4b).
 2. Tell the page's owner. Then put the title and the ID of its Google Doc into src/nn/pinfo/docs\_system/page\_change/pages\_with\_file\_as\_home.json, in a pull request.
 3. A few minutes after the merge, the first line of each file must say that the file is the page's home. If not, docs\_manager has a message that says why, or journalctl --user -u nn-google-docs-from-files-update.service shows it.
-4. To move a page back, wait until its Google Doc has the file's text, and then take the page out of the list. Do that merge by the steps of the section above, but set needs\_rewrite only for this page. pages\_folder\_update then writes the file from the doc again; without this, the old first line would stay until the next change of the doc.
+4. To move a page back, ask its owner not to change it until you are done, wait until its Google Doc has the file's text, and then take the page out of the list. Do that merge by the steps of the section above, but set needs\_rewrite only for this page. pages\_folder\_update then writes the file from the doc again; without this, the old first line would stay until the next change of the doc.
 
 ## When a Page Whose Home Is Its File Is Missing
 
@@ -70,7 +70,7 @@ This is for the pages in src/nn/pinfo/docs\_system/page\_change/pages\_with\_fil
 
 1. On ned-box: systemctl --user stop nn-pages-folder-update.service.
 2. Find a repository that still has the page, with its history. FOLDER is NN-pages or, for test plans and lists of risky cases, NN-closed-pages: the Mac's \~/FOLDER, also in its branches kept/TIME/BRANCH, or an archive ([file\_restore\_\_runbook](../../../operations/maintenance/docs/file_restore__runbook.md), section 11). Look with git -C COPY log --all --oneline -- PATH.
-3. If ned-box has lost its whole folder, put that copy in its place: git clone COPY \~/FOLDER, and git -C \~/FOLDER log --oneline must show the old commits. Pages whose home is Google are written afresh by step 5.
+3. If ned-box has lost its whole folder, put that copy in its place: git clone COPY \~/FOLDER, and git -C \~/FOLDER log --oneline must show the old commits. Then run chmod 700 \~/FOLDER, because the test plans in \~/NN-closed-pages are closed to other accounts. Pages whose home is Google are written afresh by step 5.
 4. If only this page is missing, bring back its text: git -C COPY show COMMIT:PATH \> \~/FOLDER/PATH, then git -C \~/FOLDER add PATH and git -C \~/FOLDER commit -m "Brought back: TITLE".
 5. systemctl --user start nn-pages-folder-update.service. After its first round, "is missing" must be gone from journalctl --user -u nn-pages-folder-update.service.
 
