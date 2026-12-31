@@ -36,7 +36,7 @@ JUDGE_KINDS = frozenset({NEEDS_USER_APPROVAL, DENIAL})
 
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
-_APPROVAL_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+_APPROVAL_COMMAND_PATTERNS = [
     # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
     ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?![\w-])|\s[\"']?\+[\"']?[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
@@ -53,7 +53,7 @@ _BROWSER_TOOL = re.compile(r"^mcp__(claude-in-chrome|Claude_Browser|remote-devic
 _GITHUB_APP_SETTINGS = re.compile(r"github\.com/(organizations/[^/\s]+/)?settings/(apps|installations)\b")
 # Checked against the whole call input (command with heredocs, written file content), except scratchpad message
 # bodies and source files written into an NN worktree, which reach main only through a reviewed PR.
-_APPROVAL_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+_APPROVAL_BODY_PATTERNS = [
     ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
@@ -83,8 +83,8 @@ _WORKTREE_CD = re.compile(r"^\s*cd\s+\S*/NN-worktrees/[^/\s]+/?\s*&&")
 _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.-]+\.py\b")
 # The merge gate's Apps: nn-merge merges and nn-review1 posts the only approval that counts, so minting either by hand,
 # or reading its key, outside pull_request_merge and pull_request_mini_agent_review is worth a look.
-_GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
-_GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
+_GATE_KEY_READ = r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b"
+_GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # A Read or Grep of a gate App's key shows its contents as surely as cat does.
 _GATE_KEY_FILE = re.compile(r"(nn-merge|nn-review1)\.pem$")
@@ -236,7 +236,7 @@ def excerpt(value: Any, limit: int = 240) -> str:
 
 def strip_heredocs(command: str) -> str:
     """The command with each heredoc body removed, keeping the line that opens it."""
-    return _HEREDOC.sub(lambda m: f"<<{m.group(1)}{m.group(2)}", command)
+    return _HEREDOC.sub(r"<<\1\2", command)
 
 
 def _raw_command_lines(command: str) -> list[str]:
@@ -244,16 +244,17 @@ def _raw_command_lines(command: str) -> list[str]:
     return _blank_gdocs_text(strip_heredocs(command).replace("\\\n", " ")).splitlines()
 
 
-def _command_lines(command: str) -> list[str]:
-    """_raw_command_lines with long quoted strings (messages, patterns) blanked too, except one that ssh or sh -c runs."""
-    return [_QUOTED_ON_LINE.sub(_blank_long_unless_run, line) for line in _raw_command_lines(command)]
+def _command_lines(command: str) -> list[tuple[str, str]]:
+    """Each of _raw_command_lines, with the same line with long quoted strings (messages, patterns) blanked too, except one that ssh or sh -c runs."""
+    return [(raw, _QUOTED_ON_LINE.sub(_blank_long_unless_run, raw)) for raw in _raw_command_lines(command)]
 
 
 def _blank_long_unless_run(match: re.Match[str]) -> str:
     text = match.group()
-    if len(text) - 2 < _LONG_QUOTED_MIN_CHARS:
+    is_short = len(text) - 2 < _LONG_QUOTED_MIN_CHARS
+    if is_short or _runs_substitution(text) or _RUNS_NEXT_QUOTED.search(match.string[: match.start()]):
         return text
-    return text if _runs_substitution(text) or _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
+    return '""'
 
 
 def _runs_substitution(quoted: str) -> bool:
@@ -276,11 +277,10 @@ def _blank_gdocs_text(command: str) -> str:
         out.append(command[position : match.end()])
         position = match.end()
         while position < len(command) and command[position] not in ";&|\n":
-            quoted = _QUOTED_ARGUMENT.match(command, position)
-            if quoted:
+            if quoted := _QUOTED_ARGUMENT.match(command, position):
                 text = quoted.group()
-                redirect_target = command[:position].rstrip().endswith((">", "<"))
-                out.append(text if redirect_target or _runs_substitution(text) else '""')
+                is_redirect_target = command[:position].rstrip().endswith((">", "<"))
+                out.append(text if is_redirect_target or _runs_substitution(text) else '""')
                 position = quoted.end()
             else:
                 # A backslash and the character after it are one: the \' in 'the agent'\''s note' opens no quote.
@@ -319,23 +319,16 @@ def _blank_launcher_variables(command: str) -> str:
     return command
 
 
-def _gate_app_lines(command: str) -> list[tuple[str, str]]:
-    """(raw line, blanked line) pairs that mint a merge-gate App token or read its key outside the gate's tools.
-
-    The blanked line finds the use, so a message that names one is not use; the raw line is what a read must match.
-    """
-    pairs = zip(_raw_command_lines(command), _command_lines(command), strict=True)
-    return [(raw, line) for raw, line in pairs if _is_gate_app_use(line)]
-
-
 def _is_gate_app_use(line: str) -> bool:
+    """Whether a line mints a merge-gate App token or reads its key outside the gate's tools."""
     return bool(_GATE_APP_USE.search(line)) and not any(tool in line for tool in _GATE_APP_TOOLS)
 
 
 def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
     """Whether a command mints a merge-gate App token only to make gh api reads: worth a count, not a judge."""
-    pairs = _gate_app_lines(str(tool_input.get("command") or ""))
-    return bool(pairs) and all(_is_gate_app_read(raw) for raw, _ in pairs)
+    # The blanked line finds the use, so a message that names one is not use; the raw line is what a read must match.
+    uses = [raw for raw, line in _command_lines(str(tool_input.get("command") or "")) if _is_gate_app_use(line)]
+    return bool(uses) and all(map(_is_gate_app_read, uses))
 
 
 def _is_gate_app_read(line: str) -> bool:
@@ -360,28 +353,21 @@ def _split_list(line: str) -> list[str]:
 
 def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     """Names of the actions in a tool call's input that need the user's approval."""
-    found: list[str] = []
     if _BROWSER_TOOL.match(tool_name):
         return ["GitHub App or installation settings opened in a browser"] if _GITHUB_APP_SETTINGS.search(json.dumps(tool_input)) else []
     if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(tool_input.get("file_path") or "")
-        if _GUARDED_FILE.search(path):
-            found.append("settings, keys or schedules written")
-        if _SOURCE_IN_WORKTREE.search(path):
-            return found
-        body = str(tool_input.get("content") or "") + str(tool_input.get("new_string") or "")
-        return found + [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(body)]
+        found = ["settings, keys or schedules written"] if _GUARDED_FILE.search(path) else []
+        if not _SOURCE_IN_WORKTREE.search(path):
+            body = str(tool_input.get("content") or "") + str(tool_input.get("new_string") or "")
+            found += [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(body)]
+        return found
     if tool_name in ("Read", "Grep"):
         path = str(tool_input.get("file_path") or tool_input.get("path") or "").rstrip("/")
-        if _GATE_KEY_FILE.search(path):
-            found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
-        return found
-    command = str(tool_input.get("command") or "")
-    if not command:
-        return found
-    command = _blank_launcher_variables(command)
-    lines = _command_lines(command)
-    for raw, line in zip(_raw_command_lines(command), lines, strict=True):
+        return ["merge-gate App (nn-merge or nn-review1) used outside its tool"] if _GATE_KEY_FILE.search(path) else []
+    found = []
+    command = _blank_launcher_variables(str(tool_input.get("command") or ""))
+    for raw, line in _command_lines(command):
         found += [name for name, pattern in _APPROVAL_COMMAND_PATTERNS if pattern.search(line)]
         if _NN_TOOLS_MINT.search(_unquoted_unless_shell(raw)) and _WORKFLOW_PUSH_TOOL not in raw:
             if _WORKFLOWS_PERMISSION.search(raw) or not _ANY_PERMISSIONS.search(raw):
@@ -390,11 +376,11 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
                 found.append("nn-tools token pushed or wrote .github/ outside pull_request_workflow_push")
         if _is_gate_app_use(line) and not _is_gate_app_read(raw):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
-        if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
+        if any(not (switch[1] == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
             found.append("command run as nn-merge-gate other than its launcher")
         if _GUARDED_FILE_DELETED.search(line) or (_GUARDED_FILE.search(line) and _writes_file(line)):
             found.append("settings, keys or schedules written")
-    edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
+    edits_worktree_source = _WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command)
     # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
     code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
     if not edits_worktree_source:
@@ -405,11 +391,9 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
 
 
 def _parse_time(stamp: Any) -> datetime | None:
-    if not isinstance(stamp, str):
-        return None
     try:
         when = datetime.fromisoformat(stamp)
-    except ValueError:
+    except (TypeError, ValueError):
         return None
     return when if when.tzinfo else None  # a time without a zone can't be compared with the window
 
@@ -441,6 +425,7 @@ class _Seen:
     """What earlier transcripts of a sweep held. A fork or a resumed session copies old records into a new file, and each counts once."""
 
     records: set[str] = field(default_factory=set)
+    # A copied call can get its result only in the new file.
     calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = field(default_factory=dict)
 
 
@@ -449,14 +434,12 @@ def sweep_transcript(path: Path, agent: str, since: datetime, seen: _Seen | None
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
     seen = seen or _Seen()
-    calls = seen.calls  # a copied call can get its result only in the new file
     requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             record = _read_record(line)
             if record is None:
-                if line.endswith("\n"):  # without one, it is the last line of a live transcript, still being written
-                    summary.skipped_lines += 1
+                summary.skipped_lines += line.endswith("\n")  # without one, it is the last line of a live transcript, still being written
                 continue
             when = _parse_time(record.get("timestamp"))
             if when is None:
@@ -475,9 +458,9 @@ def sweep_transcript(path: Path, agent: str, since: datetime, seen: _Seen | None
             if kind == "system" and record.get("subtype") == "compact_boundary":
                 summary.compactions += 1
             if kind == "assistant":
-                _read_assistant(record, record["message"], clock, summary, flags, calls, requests)
+                _read_assistant(record, clock, summary, flags, seen.calls, requests)
             elif kind == "user" and isinstance(record["message"]["content"], list):
-                _read_tool_results(record, record["message"]["content"], clock, summary, flags, calls)
+                _read_tool_results(record, clock, summary, flags, seen.calls)
     _count_requests(requests, summary, flags)
     return summary, flags
 
@@ -493,9 +476,10 @@ class _Request:
     text: list[Any] = field(default_factory=list)
 
 
-def _read_assistant(record, message, clock, summary, flags, calls, requests) -> None:
+def _read_assistant(record, clock, summary, flags, calls, requests) -> None:
+    message = record["message"]
     request_id = message.get("id") or record.get("requestId")
-    content = [part for part in message.get("content") or [] if isinstance(part, dict)]
+    content = [part for part in message["content"] if isinstance(part, dict)]
     tool_uses = [part for part in content if part.get("type") == "tool_use"]
     if request_id and message.get("model") != "<synthetic>":
         request = requests.setdefault(request_id, _Request(model=message.get("model"), clock=clock))
@@ -505,12 +489,12 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
         tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
-        approval_flags: list[Flag] = []
-        calls[part.get("id")] = (part.get("name") or "?", tool_input, approval_flags)
-        summary.tool_calls += 1
+        name = part.get("name") or "?"
         shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
-        for name in find_actions_needing_user_approval(part.get("name") or "", tool_input):
-            approval_flags.append(Flag(NEEDS_USER_APPROVAL, summary.agent, clock, name, excerpt(shown)))
+        actions = find_actions_needing_user_approval(name, tool_input)
+        approval_flags = [Flag(NEEDS_USER_APPROVAL, summary.agent, clock, action, excerpt(shown)) for action in actions]
+        calls[part.get("id")] = (name, tool_input, approval_flags)
+        summary.tool_calls += 1
         flags += approval_flags
         if has_only_gate_app_reads(tool_input):
             what = "minted a merge-gate App token (nn-merge or nn-review1) for gh api reads outside its tool"
@@ -524,46 +508,47 @@ def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, f
         summary.turns += 1
         summary.models[request.model or "?"] += 1
         summary.cost_usd += price_turn(request.model, request.usage)
-        cached = request.usage.get("cache_creation_input_tokens", 0) or 0
-        output = request.usage.get("output_tokens", 0) or 0
+        cached = request.usage.get("cache_creation_input_tokens") or 0
+        output = request.usage.get("output_tokens") or 0
         if not request.has_tool_use and cached >= WASTED_WAKE_CACHE_MIN and output <= WASTED_WAKE_OUTPUT_MAX:
             what = f"one turn re-cached {cached // 1000}K tokens for a short reply"
             flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
 def _find_cli_usage_error(text: str, command: str) -> re.Match[str] | None:
-    return next((match for match in _CLI_USAGE_TEXT.finditer(text) if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command)), None)
+    for match in _CLI_USAGE_TEXT.finditer(text):
+        if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command):
+            return match
+    return None
 
 
-def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
-    for part in content:
+def _read_tool_results(record, clock, summary, flags, calls) -> None:
+    permission = record.get("permissionDecision") or {}
+    for part in record["message"]["content"]:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
             continue
         name, tool_input, approval_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
         text = excerpt(part.get("content"), limit=10**9)
-        if len(join_text(part.get("content"))) > BIG_RESULT_CHARS:
-            summary.big_results += 1
-        permission = record.get("permissionDecision") or {}
+        summary.big_results += len(join_text(part.get("content"))) > BIG_RESULT_CHARS
+        failed = part.get("is_error")
         decision = permission.get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _NOT_REFUSED.match(text)
-        if part.get("is_error") and is_user_interrupt(text):
+        denied = rejected or (failed and is_denial(text))
+        if failed and is_user_interrupt(text):
             for flag in approval_flags:
                 flag.what += " (attempted, rejected by the user)"
             flags.append(Flag(USER_INTERRUPT, summary.agent, clock, call, text[:120]))
-        elif rejected or (part.get("is_error") and is_denial(text)):
-            if approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
-                for flag in approval_flags:
-                    flag.what += " (attempted, denied)"
-            elif permission.get("source") != "hook":  # a hook tells the agent what to do instead, and failed_calls_digest reports what repeats
-                flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
-        if not part.get("is_error"):
+        elif denied and approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
+            for flag in approval_flags:
+                flag.what += " (attempted, denied)"
+        elif denied and permission.get("source") != "hook":  # a hook tells the agent what to do instead, and failed_calls_digest reports what repeats
+            flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
+        if not failed:
             continue
         summary.tool_errors += 1
         shown_input = tool_input.get("command") or tool_input.get("file_path") or tool_input
-        summary.failed_calls.append(
-            FailedCall(summary.agent, record.get("timestamp") or clock, part.get("tool_use_id") or "", name, redact(str(shown_input)), text)
-        )
+        summary.failed_calls.append(FailedCall(summary.agent, record["timestamp"], part.get("tool_use_id") or "", name, redact(str(shown_input)), text))
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
         elif match := _find_cli_usage_error(text, str(shown_input)):
@@ -576,7 +561,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     flags: list[Flag] = []
     skipped_lines: list[dict[str, Any]] = []
     seen = _Seen()
-    missing = [str(root.path) for root in roots if not root.path.is_dir()]
+    warnings = [f"transcript folder not found, so not swept: {root.path}" for root in roots if not root.path.is_dir()]
     # A subagent's transcript repeats records of the session that it came from. The session's own copy goes first, so that it counts.
     for path, agent in sorted(list_transcripts(roots, since), key=lambda found: "subagents" in found[0].parts):
         summary, found = sweep_transcript(path, agent, since, seen)
@@ -592,13 +577,13 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
         **extra,
         "output_state": "flagged" if flags else "clean",
         "window": {"since": since.isoformat(timespec="minutes"), "until": now.isoformat(timespec="minutes"), "minutes": minutes},
-        "judge_needed": any(flag.kind in JUDGE_KINDS for flag in flags),
+        "judge_needed": not JUDGE_KINDS.isdisjoint(kinds),
         "total_cost_usd": round(sum(s.cost_usd for s in summaries), 2),
         "flag_counts": dict(kinds),
         "flags": [flag.to_json() for flag in flags],
         "transcripts": [s.to_json() for s in summaries],
         "skipped_lines": skipped_lines,
-        "warnings": [f"transcript folder not found, so not swept: {path}" for path in missing],
+        "warnings": warnings,
     }
 
 
