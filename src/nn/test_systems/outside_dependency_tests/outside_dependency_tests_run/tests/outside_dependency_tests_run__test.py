@@ -395,8 +395,10 @@ EXITS_1 = subprocess.CompletedProcess(["claude"], 1, "9.9.9", "broken")
 def test_if_due_runs_the_checks_when_they_are_due_and_then_not_again(paths, capsys, last, age, new_versions, last_line, due) -> None:
     results = paths.results_folder / "outside_dependency_tests.jsonl"
     case, pytest_exit = RUNS[last]
-    code, out = _run(paths, FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ()), capsys, "--if_due", now=NOW - age)
+    fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ())
+    _, out = _run(paths, fake, capsys, "--if_due", now=NOW - age)
     assert out["output_state"] == last and out["due_reason"], "without a results file they are due"
+    assert len(fake.posts) == int(last != "pass"), "a due run tells maintenance_manager like any other"
     (line,) = _lines(paths)
     assert line["versions"] == out["versions"] == {program: printed.splitlines()[0] for program, printed in VERSIONS.items()}
     if last_line == "no versions":
