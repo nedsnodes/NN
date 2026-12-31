@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass
+from itertools import accumulate
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 MARK_AT_START = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)")
@@ -22,15 +23,18 @@ class PagePlace:
 
 
 def find_place(page_text: str, sentence: str) -> PagePlace | None:
-    """The first place, compared by letters and digits only."""
+    """The first place with these whole sentences, or else the first that holds the words. Compared by letters and digits only."""
     wanted = "".join(_letters(text) for text in _list_sentences(sentence))
     if not wanted:
         return None
     sentences = _list_sentences(page_text)
     texts = [_letters(text) for text in sentences]
-    start = "".join(texts).find(wanted)
-    if start == -1:
+    joined = "".join(texts)
+    if wanted not in joined:
         return None
+    ends = set(accumulate(len(text) for text in texts))
+    whole = (start for start in sorted({0, *ends}) if start + len(wanted) in ends and joined.startswith(wanted, start))
+    start = next(whole, joined.find(wanted))
     end, position, held = start + len(wanted), 0, []
     for number, text in enumerate(texts):
         if position < end and position + len(text) > start:
@@ -50,15 +54,14 @@ def is_corrected(page_text: str | None, place: PagePlace) -> bool:
     if place.count > 1:  # which of them was meant isn't known
         return len(starts) < place.count
 
-    def is_beside(neighbor: str | None, number: int) -> bool:
-        is_on_page = 0 <= number < len(sentences)
+    def is_beside(neighbor: str | None, side: list[str]) -> bool:
+        """side has the page's sentences on that side, the nearest first."""
         if neighbor is None:  # the page began or ended there
-            return not is_on_page
-        if _key(neighbor) not in sentences:  # a neighbor that was changed or taken out says nothing about the sentence
-            return True
-        return is_on_page and sentences[number] == _key(neighbor)
+            return not side
+        # A neighbor that was changed, taken out or moved to the other side, as when a table is sorted, says nothing about the sentence.
+        return _key(neighbor) not in side or side[0] == _key(neighbor)
 
-    return not any(is_beside(place.before, start - 1) and is_beside(place.after, start + len(held)) for start in starts)
+    return not any(is_beside(place.before, sentences[:start][::-1]) and is_beside(place.after, sentences[start + len(held) :]) for start in starts)
 
 
 def _list_starts(sentences: list[str], held: list[str]) -> list[int]:

@@ -329,8 +329,7 @@ class PagesFind:
                 self._tell_author(searched)
 
     def _log_failure(self, number: int, answer: FinderAnswer) -> None:
-        is_at_limit = answer.claude_failed and CLAUDE_USAGE_LIMIT_PATTERN.search(answer.problem or "") is not None
-        is_skipped = not is_at_limit and self._is_last_try(number, answer.claude_failed)
+        is_skipped = not is_usage_limit(answer.problem) and self._is_last_try(number, answer.claude_failed)
         self._add_line("search_failed", number=number, cost_usd=answer.cost_usd, claude_failed=answer.claude_failed, problem=answer.problem, skipped=is_skipped)
         what = f"the search for NN PR {number} failed"
         if is_skipped:
@@ -344,7 +343,9 @@ class PagesFind:
         """Whether the fault seems to lie in the pull request."""
         lines = self.log.read()
         failures = [
-            place for place, line in enumerate(lines) if line["kind"] == "search_failed" and line["number"] == number and line["claude_failed"] == claude_failed
+            place
+            for place, line in enumerate(lines)
+            if line["kind"] == "search_failed" and line["number"] == number and line["claude_failed"] == claude_failed and not is_usage_limit(line["problem"])
         ]
         if claude_failed:  # it can be claude's own trouble, unless another search has ended well meanwhile
             return bool(failures) and any(line["kind"] == "searched" for line in lines[failures[0] :])
@@ -364,6 +365,10 @@ class PagesFind:
             "warnings": self.warnings,
             "reasons": self.reasons,
         }
+
+
+def is_usage_limit(problem: str | None) -> bool:
+    return CLAUDE_USAGE_LIMIT_PATTERN.search(problem or "") is not None
 
 
 def read_page_titles(home: Path) -> dict[str | None, str]:

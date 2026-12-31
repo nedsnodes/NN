@@ -139,13 +139,16 @@ class Repository:
         self._refs.clear()
 
     def read_change(self, pull_request: PullRequest, main: str) -> Change | None:
-        """None if the pull request has to wait: it conflicts with main, or main has its change already, as when it was merged a moment ago."""
+        """None if the pull request has to wait: it conflicts with main, main has its change already, as when it was merged a moment ago,
+        or it has got a new commit since it was listed, so that its description may be a new one too."""
         if pull_request.merge_commit:
             commit = tree = pull_request.merge_commit
             before = f"{commit}^"
         else:
             head = self.fetch(f"refs/pull/{pull_request.number}/head", str(pull_request.number))
             commit = self._git("rev-parse", head).strip()
+            if commit != pull_request.head:
+                return None
             before, tree = main, self._merge_on_trial(main, commit)
             if tree in (None, self._git("rev-parse", f"{main}^{{tree}}").strip()):
                 return None
