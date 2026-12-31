@@ -18,7 +18,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
@@ -46,7 +45,9 @@ from nn.code_to_design.design_code_differences_find.texts_to_compare import (
 )
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import read_JSON_lines
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
@@ -107,36 +108,26 @@ class TextsToCompare:
 
 
 def run_git(repo: Path, arguments: Sequence[str], run: Runner) -> str:
-    done = run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
-    if done.returncode != 0:
-        raise CompareError(f"git {arguments[0]} exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
-    return done.stdout
+    return run_command(["git", "-C", str(repo), *arguments], run, timeout=GIT_TIMEOUT_S, error=CompareError).stdout
 
 
 def read_findings(paths: DesignCodeDifferencesPaths) -> list[Finding]:
-    if not paths.findings_file.exists():
-        return []
-    # Not splitlines: that also splits at the soft line breaks that a quote from a Google Doc can hold.
-    return [json.loads(line) for line in paths.findings_file.read_text(encoding="utf-8").split("\n") if line.strip()]
+    return read_JSON_lines(paths.findings_file)
 
 
 @contextmanager
 def change_findings(paths: DesignCodeDifferencesPaths) -> Iterator[list[Finding]]:
     """Yield all findings to change in place, and save them if they did change, while no other run changes them."""
     paths.state_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    give_up_at = time.monotonic() + LOCK_WAIT_S
-    while True:
-        with hold_lock(paths.state_folder / "lock") as is_held:
-            if is_held:
-                findings = read_findings(paths)
-                before = deepcopy(findings)
-                yield findings
-                if findings != before:
-                    write_file_atomically(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings), 0o600)
-                return
-        if time.monotonic() > give_up_at:
-            raise CompareError(f"another run has held {paths.state_folder / 'lock'} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")
-        time.sleep(0.2)
+    lock_file = paths.state_folder / "lock"
+    with hold_lock(lock_file, wait_s=LOCK_WAIT_S) as is_held:
+        if not is_held:
+            raise CompareError(f"another run has held {lock_file} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")
+        findings = read_findings(paths)
+        before = deepcopy(findings)
+        yield findings
+        if findings != before:
+            write_file_atomically(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings), 0o600)
 
 
 def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, run: Runner, declined: list[Finding], files: list[Path]) -> TextsToCompare:
@@ -154,7 +145,9 @@ def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace,
     if contract not in doc_ids:
         raise CompareInputError(f"the NN folder has no doc titled {contract}")
     if sum(file["name"] == contract for file in files_in_drive) > 1:
-        raise CompareInputError(f"the NN folder has several docs titled {contract}, so it isn't clear which one counts")
+        raise CompareInputError(
+            f"the NN folder has several docs titled {contract}, so it isn't clear which one counts; give all but one another title, or name another doc with --contract"
+        )
     hld = f"{options.program}__HLD" if f"{options.program}__HLD" in doc_ids else None
     design = {title: nn_gdocs("read", doc_ids[title], "--pending_suggestions", "apply")["text"] for title in filter(None, (contract, hld))}
     opening, sections = split_contract(design[contract])
