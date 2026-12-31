@@ -146,14 +146,13 @@ def _list_changes(old: list[str], new: list[str]) -> list[tuple[str, int, int, i
 
 
 def build_review_message(title: str, doc_id: str, words: int, *, owner: str, recipient: str) -> str:
-    return "\n\n".join(
-        [
-            (
-                f"[{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}): the user has changed about {words} words since its last full review.",
-            *_ask_to_pass_on(owner, recipient),
-            read_prompt_file(REVIEW_FILE),
-        ]
-    )
+    link = f"[{title}](https://docs.google.com/document/d/{doc_id}/edit)"
+    parts = [
+        f"{link} (Owner: {owner or 'none'}): the user has changed about {words} words since its last full review.",
+        *_ask_to_pass_on(owner, recipient),
+        read_prompt_file(REVIEW_FILE),
+    ]
+    return "\n\n".join(parts)
 
 
 def _ask_to_pass_on(owner: str, recipient: str) -> list[str]:
