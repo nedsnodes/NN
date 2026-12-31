@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
@@ -126,8 +127,6 @@ class Failure:
     command: str  # the tool name, or for Bash the program and subcommand that failed
     kind: str
     key: str  # the program or tool, and what went wrong; coarse, so that it stays the same when the wording drifts
-    tool_input: str
-    error: str  # head and tail of the result, so a compound command's failing end and a traceback's last line survive
 
 
 def remove_variable_parts(text: str) -> str:
@@ -230,10 +229,6 @@ def build_key(command: str, kind: str, stable: str) -> str:
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
 
 
-def head_and_tail(text: str, each: int = 400) -> str:
-    return text if len(text) <= 2 * each + 5 else f"{text[:each]} … {text[-each:]}"
-
-
 def build_failures(calls: list[FailedCall]) -> list[Failure]:
     """One Failure per distinct tool_use_id (a forked or resumed session repeats its source's records), oldest first."""
     seen: set[str] = set()
@@ -244,7 +239,7 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
             continue
         seen.add(key)
         command = name_command(call.tool, call.tool_input)
-        # Before the key is made from it: the key goes into the message and the log too.
+        # Hidden before the key is made from it, because the key goes into the message and the log.
         error = hide_secrets(call.error.replace(_NEWLINE, "\n")).replace("\n", _NEWLINE)
         kind, stable = classify(call.tool, error)
         failures.append(
@@ -255,8 +250,6 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
                 command=command,
                 kind=kind,
                 key=build_key(command, kind, stable),
-                tool_input=head_and_tail(hide_secrets(call.tool_input, is_shell_command=call.tool == "Bash").replace("\n", _NEWLINE), 200),
-                error=head_and_tail(error),
             )
         )
     return failures
@@ -311,9 +304,9 @@ def summarize_counts(failures: list[Failure]) -> dict[str, Any]:
     }
 
 
-def _short_time(stamp: str) -> str:
-    """2026-12-09T23:08:48.589Z as 12-09 23:08Z."""
-    return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
+def _pacific_time(stamp: str) -> str:
+    """2026-12-09T23:08:48.589Z as 12-09 15:08, the form in which transcript_search shows times."""
+    return f"{datetime.fromisoformat(stamp).astimezone(ZoneInfo('America/Los_Angeles')):%m-%d %H:%M}"
 
 
 def build_entry(grown: list[GrownMistake], counts: dict[str, Any], total_calls: int, since: datetime, runs_log: Path, logged_at: str) -> str:
@@ -327,17 +320,13 @@ def build_entry(grown: list[GrownMistake], counts: dict[str, Any], total_calls: 
         agents = Counter(failure.agent for failure in mistake.failures).most_common(4)
         lines.append(
             f"- {mistake.key}: {len(mistake.failures)} calls ({mistake.count_before} before), most by {', '.join(f'{agent} {n}' for agent, n in agents)}. "
-            f"The last one, {_short_time(last.time)}: {head_and_tail(last.tool_input, 100)} --> {head_and_tail(last.error, 200)}"
+            f"The last one: {_pacific_time(last.time)}, {last.agent}"
         )
     if len(grown) > MAX_MISTAKES_POSTED:
         lines.append(f"- … and {len(grown) - MAX_MISTAKES_POSTED} more")
     lines += [
-        "One line can join calls that failed for different reasons. Many are no mistake, such as a search without a match.",
-        "To see more of its calls, search for words from one line of the error (without ⏎), or, if it says only an exit code, for the command with --kinds call:",
-        f"    uv run --project ~/NN python -m nn.operations.maintenance.transcript_search TEXT --kinds failed --days {COUNT_WAIT.days + 1}",
-        "Check whether a fix was merged after the last call (times are UTC). Otherwise fix the cause of each that costs agents something, or tell its owner.",
-        "For a denial or a refusal by a hook, never loosen the rule or the hook, unless the user has approved that, and never have agents get the same done",
-        "in another way: have them do what the refusal says, or ask for approval.",
+        'What to do with each: maintenance_manager__runbook, section 5. To see its calls (times are Pacific, as above), put the agent for NAME, and for TEXT a word of the error or "Exit code":',
+        f"    uv run --project ~/NN python -m nn.operations.maintenance.transcript_search TEXT --kinds failed --agent NAME --days {COUNT_WAIT.days + 1}",
         f"All counts: {runs_log} (the line with time {logged_at}).",
     ]
     return "\n".join(lines)
