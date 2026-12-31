@@ -29,7 +29,14 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.agent_written_lines__common import forget_agent_edits, last_agent_write_time, load_agent_edits, take_over_agent_lines, take_over_changes_between
+from nn_gdocs.agent_written_lines__common import (
+    forget_agent_edits,
+    has_edit_with_unknown_lines,
+    last_agent_write_time,
+    load_agent_edits,
+    take_over_agent_lines,
+    take_over_changes_between,
+)
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _author_label,
@@ -422,14 +429,13 @@ def watch_human_edits(
             new_suggestions = _list_persons_suggestions(current, last_read.suggestions_by_id, ignored_accounts)
             known_lines, overwritten = take_over_agent_lines(known_lines, agent_edits, watched_tab_id)
             overwritten_lines += overwritten
+            is_agents_text = False  # whether all text that is new since the last read is that of the kept edits
             if agent_edits:
                 has_new_answer = any(a.text and a.text != prev_read_answers.get(a.key) for a in current.answers)
+                is_agents_text = take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
                 # If the last of them led to the doc as it was read, and nobody else changed it, they are a clean agent bump of any number of versions.
                 is_clean_agent = (
-                    list(agent_edits.values())[-1]["revision_after"] == current.revision_id
-                    and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
-                    and not has_new_answer
-                    and not new_suggestions
+                    list(agent_edits.values())[-1]["revision_after"] == current.revision_id and is_agents_text and not has_new_answer and not new_suggestions
                 )
             # An agent's version can hold a person's suggestion, which names its own author.
             if overwritten or (is_clean_agent and new_suggestions):
@@ -452,11 +458,13 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                if agent_edits or current.text_sha != last_read.text_sha or new_suggestions:
+                is_agents_text &= {a.key: a.text for a in current.answers} == prev_read_answers
+                has_persons_text = not is_agents_text and (bool(agent_edits) or current.text_sha != last_read.text_sha)
+                if has_persons_text or new_suggestions:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
                 # claims no other lines, and lines an agent may have written have no known author.
-                if current.non_answer_lines != last_read.non_answer_lines or new_suggestions:
+                if (current.non_answer_lines != last_read.non_answer_lines and not is_agents_text) or new_suggestions:
                     label = None if is_mixed_agent_modifier else _author_label(modifier)
                     last_human_author = label if not prose_dirty or label == last_human_author else None
 
@@ -464,6 +472,8 @@ def watch_human_edits(
                 if current.non_answer_lines != known_lines or _list_persons_suggestions(current, known_suggestions, ignored_accounts):
                     prose_dirty = True
 
+            if has_edit_with_unknown_lines(agent_edits):
+                last_human_author = None
             last_read = current
             last_version = curr_version
             state_changed = True

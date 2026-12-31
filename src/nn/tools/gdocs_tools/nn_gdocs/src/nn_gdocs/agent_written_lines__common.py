@@ -79,22 +79,28 @@ def read_before_watched_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str
 
 
 def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before: dict[str, Any] | None, revision_after: str | None) -> None:
-    """Keep which lines a direct edit changed, if nobody has written between ``before`` and the edit, or since."""
-    if not before or not revision_after:
+    """Keep which lines a direct edit changed in a doc that has a watcher.
+
+    If somebody else may have written between ``before`` and the edit, or since, only that is kept: some lines are the agent's, and nobody can tell which.
+    """
+    state_file = default_state_file_path(doc_id)
+    if not state_file.exists():
         return
+    tabs = None
     with contextlib.suppress(Exception):  # the edit has landed, and its result must reach the caller
         after = read_doc()
-        if after.get("revisionId") != revision_after:
-            return
-        lines_after = _lines_by_tab(after)
-        tabs = {tab_id: _changes_between(old, new) for tab_id, old in _lines_by_tab(before).items() if old != (new := lines_after.get(tab_id, []))}
-        if not tabs:
-            return
-        folder = _folder(default_state_file_path(doc_id))
-        path = folder / f"{time.time_ns()}_{os.getpid()}.json"
+        if before and revision_after and after.get("revisionId") == revision_after:
+            lines_after = _lines_by_tab(after)
+            tabs = {tab_id: _changes_between(old, new) for tab_id, old in _lines_by_tab(before).items() if old != (new := lines_after.get(tab_id, []))}
+    if tabs == {}:
+        return
+    with contextlib.suppress(Exception):
+        path = _folder(state_file) / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
         try:
-            unfinished.write_text(json.dumps({"revision_after": revision_after, "tabs": tabs}, ensure_ascii=False), encoding="utf-8")
+            unfinished.write_text(
+                json.dumps({"revision_after": revision_after, "tabs": tabs or {}, "has_known_lines": tabs is not None}, ensure_ascii=False), encoding="utf-8"
+            )
             unfinished.replace(path)
         finally:
             unfinished.unlink(missing_ok=True)
@@ -110,6 +116,10 @@ def load_agent_edits(state_file: Path | None) -> dict[Path, dict[str, Any]]:
 def forget_agent_edits(paths: Iterable[Path]) -> None:
     for path in paths:
         path.unlink(missing_ok=True)
+
+
+def has_edit_with_unknown_lines(edits: dict[Path, dict[str, Any]]) -> bool:
+    return not all(edit.get("has_known_lines", True) for edit in edits.values())  # a file from before 2026-12-31 doesn't say it
 
 
 def take_over_agent_lines(lines: list[str], edits: dict[Path, dict[str, Any]], tab_id: str | None) -> tuple[list[str], list[str]]:

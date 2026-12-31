@@ -1075,7 +1075,8 @@ class GoogleDocsClient:
             )
         resp_wc = resp.get("writeControl")
         rev_id = resp_wc.get("requiredRevisionId") if isinstance(resp_wc, dict) else None
-        keep_agent_edit(read_doc, doc_id, before, rev_id)
+        if write_mode == "EDIT":
+            keep_agent_edit(read_doc, doc_id, before, rev_id)
         return WriteResult(
             document_id=doc_id,
             url=doc_url(doc_id),

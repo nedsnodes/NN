@@ -163,7 +163,8 @@ def _build_text_requests(
     - Below the whole heading, the new lines go in above the next paragraph instead (``place.below``). Every character is at the same index
       then, and text and style are one suggestion.
     - Where there is no such paragraph, or the text goes into the heading's middle, the style is set before the lines go in: the new line
-      breaks take it over, and the one that now ends the heading gets the heading's style back. A new style also takes away a look that all words
+      breaks take it over, and the one that now ends the heading gets the heading's style back, or the one that a pending suggestion gives it,
+      as when an earlier suggested append made a list item of the heading's old line break. A new style also takes away a look that all words
       of the paragraph have, such as bold, so a plain spare character stands behind the heading's words meanwhile.
     """
 
@@ -232,7 +233,7 @@ def _build_text_requests(
         {"updateTextStyle": {"range": spare, "textStyle": {}, "fields": "*"}},
         *_named_style_requests(_api_range(break_index + 1, break_index + 2, tab_id), last_style),
         *insert_at(break_index + 1, f"\n{lines}"),
-        *([] if base_index in named else _named_style_requests(spare, place.named_style)),
+        *([] if base_index in named else _named_style_requests(spare, place.pending_named_style)),
         {"deleteContentRange": {"range": spare}},
         *(r for r in styles if r is not named[last_line]),
         *text_styles,

@@ -32,6 +32,7 @@ class ParagraphPlace:
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
+    pending_named_style: str = ""  # the same once its pending suggestions are accepted
     indents: dict[str, Any] = field(default_factory=dict, hash=False)  # the paragraph's own indentStart and indentFirstLine, if it has any
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
@@ -83,6 +84,8 @@ def paragraph_at(
             is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
             if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
                 below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
+            style_changes = (el["paragraph"].get("suggestedParagraphStyleChanges") or {}).values()
+            suggested = [(change.get("paragraphStyle") or {}).get("namedStyleType") for change in style_changes]
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
@@ -95,6 +98,7 @@ def paragraph_at(
                 paragraph_start=start,
                 paragraph_end=end,
                 named_style=named_style,
+                pending_named_style=next((new for new in suggested if new and new != named_style), named_style),
                 indents={name: style[name] for name in ("indentStart", "indentFirstLine") if name in style},
                 in_table=in_table,
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
