@@ -63,11 +63,20 @@ Send {owner} the change, as the call-agent skill says, or push it to your own br
 ## push_to_main_branch
 
 nobody pushes to {branch} or deletes it: a change reaches it only through a reviewed pull request.
-Push your commits to a branch of your own from your own worktree, git push {remote} HEAD:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder, and open a pull request from it.
+If the user has said that this project may be pushed, push the same commit to a branch of your own from your own worktree: git push {remote} {commit}:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder. Then open a pull request from it. Otherwise push nothing, and tell the project's manager.
+
+## deletion_of_main_branch
+
+nobody deletes {branch}, the project's main branch.
+
+## push_to_another_owners_branch_in_project
+
+the branch {branch} belongs to {owner}, and you are in the worktree {folder}. In this project, the worktree's folder says whose branch it is, not NN_AGENT_NAME, and only its own owner pushes to a branch.
+Tell the project's manager what should change there, or push your commit to a branch of your own: git push {remote} {commit}:refs/heads/{folder}/TASK
 
 ## project_settings_unusable
 
-the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Put it right there, or tell the project's manager, and push again.
+the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Don't change it yourself: tell the project's manager, and push again once it is repaired.
 
 ## branch_owner_not_checked
 
@@ -182,7 +191,7 @@ Then run this command again.
 Put one line in the description that starts with "Pages:", in one of these two forms:
 Pages: TITLE, TITLE
 Pages: none, because REASON
-The titles are those of every page that tells of what this change alters, and is wrong or incomplete once it is merged: any NN doc, prompt, skill or instruction, also of other subsystems. Look above all for behavior that is new or different while the names stayed the same, because a search for changed names misses that. ~/NN-pages has the copies of NN's pages: search it for the programs, files and settings that you changed, and read what the pages say of them.
+The titles are those of every page that this change makes wrong or incomplete, even if this pull request corrects it: any NN doc, prompt, skill or instruction, also of other subsystems. Look above all for behavior that is new or different while the names stayed the same, because a search for changed names misses that. ~/NN-pages has the copies of NN's pages: search it for the programs, files and settings that you changed, and read what the pages say of them.
 Correct them as the merge skill says: a text that agents read from Git in this pull request itself, by way of its Google Doc if it has one, and any other page just before the merge, not earlier, because agents already go by it.
 
 ## pull_request_from_wrong_branch
