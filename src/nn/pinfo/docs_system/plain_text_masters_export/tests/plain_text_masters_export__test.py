@@ -215,7 +215,15 @@ CAUSES_OF_NO_ANSWER = {FILES[6]: "no records here", FILES[7]: "no such doc", FIL
 RUN = "uv run --project ~/NN python -m nn.pinfo.prose_review."
 FULL_READ = RUN + "cold_read.run_cold_read --doc {} --account claude --full --doc_change_list_file CHANGES.json"
 READ_COMMANDS = {"never": FULL_READ, "changed": FULL_READ, "changed_a_little": RUN + "changed_paragraphs_cold_read --doc {}"}
-TOO_SLOW, IN_GIT = FILES[11], FILES[12]
+TOO_SLOW, IN_GIT, FULLY_READ = FILES[11], FILES[12], FILES[14]
+
+
+def full_review(text_changed: bool | None) -> dict[str, Any]:
+    return {"time": "2026-12-28T15:52Z", "text_changed": text_changed, "from": "drive"}
+
+
+# By path, last_full_review in the read of the master. Only text_changed false shows that Drive has a full read of this text.
+FULL_REVIEWS = {UNREAD["never"]: None, UNREAD["changed"]: full_review(True), UNREAD["changed_a_little"]: full_review(None), FULLY_READ: full_review(False)}
 
 
 @pytest.mark.parametrize("arguments", [[], ["--dry-run"], ["--check"]])
@@ -224,11 +232,11 @@ def test_a_file_whose_master_has_unread_text_is_held_back(setup: Setup, argument
     commit_all(setup.repo, "Old text")
     (setup.repo / IN_GIT).write_text("changed in Git\n")
     commit_all(setup.repo, "A change in Git")
-    exported = [*READ.values(), *NO_ANSWER, TOO_SLOW]
+    exported = [*READ.values(), *NO_ANSWER, TOO_SLOW, FULLY_READ]
     for path in [*UNREAD.values(), *exported]:
-        setup.docs[path] = doc("new\n")
-    states = {**UNREAD, **READ}
-    setup.cold_read_checks = {**{path: cold_read_state(state) for state, path in states.items()}, IN_GIT: cold_read_state("never"), **NO_ANSWER}
+        setup.docs[path] = doc("new\n", **({"last_full_review": FULL_REVIEWS[path]} if path in FULL_REVIEWS else {}))
+    states = {path: cold_read_state(state) for state, path in {**UNREAD, **READ}.items()}
+    setup.cold_read_checks = {**states, IN_GIT: cold_read_state("never"), FULLY_READ: cold_read_state("changed"), **NO_ANSWER}
     before = setup.snapshot()
 
     def nn_gdocs(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
