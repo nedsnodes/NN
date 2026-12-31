@@ -365,7 +365,7 @@ def test_a_password_is_in_neither_the_message_nor_the_output_nor_the_run_log(tmp
     assert len(output["grown"]) == 2 and text.count("DB_PASSWORD=[REDACTED]") >= 3  # the parts that held it are shown
     assert "entry" in planned
     for shown in (text, json.dumps(planned), json.dumps(output), (tmp_path / STATE / RUNS).read_text()):
-        assert "hunter2" not in shown
+        assert "hunter" not in shown  # without the 2, because a key has no digits
 
 
 def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
