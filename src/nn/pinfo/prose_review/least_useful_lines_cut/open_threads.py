@@ -53,17 +53,22 @@ def move_spans(spans: Sequence[Span], text: str, page_text: str) -> list[Span] |
     """Places in text as places in page_text, or None if the two don't have the same lines.
 
     They are the same text, once made here from the marked one and once by nn-gdocs. Where a whole line is suggested to go, only this one still has an
-    empty line, and the numbers of a list can differ.
+    empty line, and the numbers of a list can differ. Such a line's place becomes the end of the line before it.
     """
     lines, page_lines = _list_lines(text), _list_lines(page_text)
     if [line for _, line in lines] != [line for _, line in page_lines]:
         return None
     moved = []
-    for (line_start, line), (page_line_start, _) in zip(lines, page_lines, strict=True):
-        for start, stop in spans:
-            first, last = max(start, line_start), min(stop, line_start + len(line))
+    for start, stop in spans:
+        places, before = [], 0
+        for (line_start, line), (page_line_start, _) in zip(lines, page_lines, strict=True):
+            line_stop = line_start + len(line)
+            first, last = max(start, line_start), min(stop, line_stop)
             if first < last or first == last == start == stop:
-                moved.append((page_line_start + first - line_start, page_line_start + last - line_start))
+                places.append((page_line_start + first - line_start, page_line_start + last - line_start))
+            if line_stop <= start:
+                before = page_line_start + len(line)
+        moved += places or [(before, before)]
     return moved
 
 
