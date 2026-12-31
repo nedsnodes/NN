@@ -225,6 +225,10 @@ the pull request was already open, so its title, description and base are unchan
 
 get it reviewed, then merge it, as the merge skill says: PR {number}
 
+## after_pull_request_opened_in_project
+
+PR {number} is open. The project's own rules, or its manager, say who reviews and merges it. NN's merge skill is only for NN.
+
 ## push_may_have_landed
 
 {error}, so {branch} may or may not have moved. Check before running this again: git ls-remote {remote_url} refs/heads/{branch} prints {commit} if the push landed
