@@ -180,8 +180,10 @@ def run_code_exercise(exercise: Exercise) -> None:
 
     def passes(test: Path) -> bool:
         command = ["uv", "run", "--no-sync", "pytest", "-q", "-n", "0", "-p", "no:cacheprovider", str(test)]
-        exit_code = exercise.run(command, cwd=clone, capture_output=True, text=True, timeout=120).returncode
-        return exit_code == 0
+        try:
+            return exercise.run(command, cwd=clone, capture_output=True, text=True, timeout=120).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
     if not passes(hidden_test):
         exercise.faults.append("the program doesn't do what was asked: hidden_test.py fails")
