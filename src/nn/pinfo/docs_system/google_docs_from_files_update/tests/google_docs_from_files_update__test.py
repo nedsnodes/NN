@@ -337,7 +337,7 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
 def test_lines_that_a_draft_shows_in_another_form_keep_no_page_from_moving_and_stay_as_they_are(world: World) -> None:
     url = "https://docs.google.com/document/d/SOME_DOC/edit"
     in_file = f"See [some doc]({url}), or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n- Outer.\n  - Nested.\n  - Last."
-    in_doc = f"See [[some doc]], or ask ann@example.com.\n\nGo by [the rules]({url}).\n\n- Outer.\nNested.\nLast."
+    in_doc = f"See [[some doc]], or ask ann@example.com.  \nGo by [the rules]({url}).\n\n- Outer.\nNested.\nLast."
     world.add(doc_text=as_draft(BODY).replace("Middle.", in_doc))
     world.edit("Middle.", in_file)
     before = world.doc()
