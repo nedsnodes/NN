@@ -52,7 +52,7 @@ def finding(name: str, proof: str = "") -> dict:
 
 
 @dataclass
-class Tester:
+class FakeTester:
     """What codex or Claude hands in, and how each of its proofs ends with the change and without it."""
 
     proofs: dict[str, tuple[int, int]]
@@ -68,8 +68,8 @@ class World:
         self.home, self.capsys = home, capsys
         self.now = datetime(2026, 12, 29, 20, 0, tzinfo=UTC)  # Noon, Pacific time.
         self.pulls: list[dict] = []
-        self.codex = Tester({"fault": (FAILED, PASSED)}, [finding("fault")])
-        self.claude = Tester({"slip": (FAILED, PASSED)}, [finding("slip")])
+        self.codex = FakeTester({"fault": (FAILED, PASSED)}, [finding("fault")])
+        self.claude = FakeTester({"slip": (FAILED, PASSED)}, [finding("slip")])
         self.broken: str | None = None  # The program that fails.
         self.tested: list[tuple[int, str]] = []  # The pull request and its tester.
         self.messages: list[tuple[str, str]] = []
