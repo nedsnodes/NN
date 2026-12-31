@@ -158,6 +158,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     place_findings,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.finding_joining import join_repeats
+from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common import read_judge_prompt
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import (
     NO_MESSAGES,
@@ -348,7 +349,10 @@ def _run(
     stand_ins = {section: build_job(FAST_READER_STAND_IN, section) for section in due} if has_stand_in else {}
     agent, session_id = os.environ.get("NN_AGENT_NAME"), os.environ.get("CLAUDE_CODE_SESSION_ID")
     counts_rounds = cold_read_snapshot_file and not args.zero_context and agent and session_id and jobs
+    if len(readers) > 1:
+        read_judge_prompt()  # so that a missing file stops the read before a reader costs anything
     if args.dry_run:
+        pack_sha256 = (general_pack if readers == [GENERAL_READER] else pack).sha256
         planned = [f"run {job.description} ({len(job.brief)} characters of brief)" for job in jobs]
         planned += [f"write the brief of {job.description} to {cold_read_brief_file(args.doc_change_list_file, job)}" for job in jobs]
         planned += [f"write the report of {job.description} to {cold_read_report_file(args.doc_change_list_file, job)}" for job in jobs]
@@ -360,7 +364,7 @@ def _run(
             planned.append(f"save what was read to {cold_read_snapshot_file}")
         if counts_rounds:
             planned.append(f"add a line for this read to {rounds_log}")
-        return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
+        return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack_sha256}
 
     def run_reader(job: ReaderJob) -> dict:
         tries: list[dict] = []
@@ -518,7 +522,7 @@ def _run(
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "" if due else "A reader has already seen every message as it is now, so no reader ran. "
     finish += "If the undefined_header_terms list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
-    if is_cold_read:
+    if set(readers) != {WRITING_GUIDE_READER}:
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
         if args.full and target.doc:
