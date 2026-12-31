@@ -724,6 +724,7 @@ LEFT_ALONE = {
     "a young session": lambda each: each.change(startedAt=each.trial.milliseconds(-119)),
     "a headless session": lambda each: each.change(entrypoint="sdk-cli"),
     "it closes": lambda each: each.trial.parks.add("trial_manager-park"),
+    "tmux can't say whether it closes": lambda each: setattr(each.trial, "park_look_up_error", subprocess.TimeoutExpired("tmux", 10)),
 }
 
 
@@ -746,7 +747,8 @@ def test_the_session_record_gets_the_id_of_the_live_session():
             session = machine.add("trial_manager")
             session.write_session_record(**OLD_RECORD)
             prepare(session)
-            assert machine.check()["output_state"] == "nothing_to_do", case  # check sees that no record has changed
+            result = machine.check()  # it also sees that no record has changed
+            assert (result["session_ids_corrected"], result["changed"], session.typed) == ([], False, []), case
 
     with claude_terminals() as machine:  # as on 2026-12-31: the user went on in a copy of the session, which then was busy for hours
         session = machine.add("trial_manager", name="Nice title", status="busy", **DISCONNECTED)
@@ -830,7 +832,7 @@ def run(command, **options):
     return subprocess.CompletedProcess(command, 0, screen, "")
 
 now, *paths = sys.argv[1:]
-fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder"), map(Path, paths)))
+fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder", "agents_state_folder"), map(Path, paths)))
 result = program.run_named_agents_reconnect_and_continue(
     program.NamedAgentsReconnectAndContinuePaths(**fields), datetime.fromisoformat(now), run=run, sleep=lambda seconds: None
 )
@@ -844,7 +846,7 @@ def test_a_second_run_at_the_same_time_does_nothing(trial):
     second = []
 
     def run_again():
-        fields = ("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder")
+        fields = ("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder", "agents_state_folder")
         paths = [getattr(trial.paths, field) for field in fields]
         arguments = [sys.executable, "-c", A_SECOND_RUN, NOW.isoformat(), *map(str, paths)]
         second.append(subprocess.run(arguments, capture_output=True, text=True, timeout=60, check=False))
