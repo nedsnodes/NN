@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily, update ned-box's shared codex before the outside_dependency_tests of 07:00 try it
+Description=Daily, update ned-box's shared codex; the outside_dependency_tests then try the new version within about an hour
 
 [Timer]
 OnCalendar=*-*-* 06:40
