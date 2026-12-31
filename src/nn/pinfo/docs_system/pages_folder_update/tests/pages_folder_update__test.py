@@ -815,7 +815,7 @@ OWNERS = [
     ("gone_manager", None, "pinfo_manager"),
     ("nn-leader", None, "agent_systems_manager"),
     (None, None, "pinfo_manager"),
-    (None, "a_manager", "a_manager"),
+    (None, "a_manager", "pinfo_manager"),  # the header can hold an owner that is only suggested
 ]
 
 
@@ -824,7 +824,6 @@ def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(
     page(pages, owner=in_drive)
     if in_header:
         pages.put("A", text=f"Owner: {in_header}\n\n#live\n\n---\n\n{PAGE}")
-    owner = in_drive or in_header
     sent_before_the_end = []
     events = {
         30: change(pages, "short words", "plain words"),
@@ -839,7 +838,7 @@ def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(
     assert "[a__AA](https://docs.google.com/document/d/A" in message and "Rules" in message
     assert all(words in message for words in ("Write short words.", "Write plain words.", "Test each rule.", "Test every rule."))
     assert not any(words in message for words in ("hammer", "saw", "can be an agent's"))
-    assert f"Owner: {owner or 'none'}" in message and ("pass it on" in message) == (owner not in (None, told))
+    assert f"Owner: {in_drive or 'none'}" in message and ("pass it on" in message) == (in_drive not in (None, told))
 
 
 @pytest.mark.parametrize("old, new, marked", [("plain words", "plain, short words", True), ("Ask Ann", "Ask Bob", False)], ids=["the same line", "no mark"])
@@ -1046,6 +1045,28 @@ def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pag
     pages.follow(events, until=600)
     ((_, message),) = pages.messages
     assert "plain words" in message and "can be an agent's" in message
+
+
+def test_the_users_first_words_are_told_when_only_an_agents_comment_left_a_mark_before_google_reports_them(pages: Pages) -> None:
+    page(pages)
+
+    def type_unreported(old: str, new: str) -> None:
+        pages.put("A", text=pages.docs["A"]["text"].replace(old, new), by=USER, named=False)
+
+    def report_late() -> None:
+        assert "plain words" in pages.read("a__AA.md")  # the program has read them because of the mark
+        pages.name_change("A")
+
+    events: dict[int, Step] = {
+        30: lambda: type_unreported("short words", "plain words"),
+        60: lambda: pages.mark("A"),
+        180: report_late,
+        220: lambda: type_unreported("each rule", "every rule"),  # in the 30 minutes that the report starts
+    }
+    pages.follow(events, until=600)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "can be an agent's" in message
+    assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
 
 
 @pytest.mark.parametrize("second_export_fails", [False, True])
