@@ -23,7 +23,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
-from nn.pinfo.docs_system.pages_folder_update.home_files import (
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
     PagesFolderBusy,
@@ -247,6 +247,11 @@ class PagesFolderUpdate:
             self._tell_typing()
         if asks_google:
             self._note_if_behind(done)
+        done.reasons += [
+            f"{title}: its home, {self.path_of(title)}, is missing. Bring it back as file_restore__runbook, section 11, says"
+            for title in self._home_pages
+            if not self.path_of(title).is_file()
+        ]
         done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
         self.save()
         return done
@@ -459,7 +464,8 @@ class PagesFolderUpdate:
 
     def _write_pages(self, due: list[str], done: Round) -> None:
         state = self._state
-        titles = {doc_id: page.title for doc_id, page in state.pages.items()}
+        # A page whose home is its file keeps that file's name, also if its Google Doc gets another title.
+        titles = {doc_id: page.title for doc_id, page in state.pages.items()} | {doc_id: title for title, doc_id in self._home_pages.items()}
         written_paths: set[Path] = set()
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
-from nn.pinfo.docs_system.pages_folder_update.home_files import LOCK_WAIT_S, PAGES_WITH_FILE_AS_HOME
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import LOCK_WAIT_S, PAGES_WITH_FILE_AS_HOME
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
@@ -33,7 +34,9 @@ GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@loc
 
 
 def run_git(arguments: list[str], folder: Path) -> str:
-    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, capture_output=True, text=True, timeout=120, check=True).stdout
+    # A named agent's session names its GitHub App in these, and they would win over -c user.name.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
 def send_to_named_agent(recipient: str, text: str, can_wait: bool) -> None:

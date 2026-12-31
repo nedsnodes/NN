@@ -22,7 +22,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
-from nn.pinfo.docs_system.pages_folder_update.home_files import (
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
     PagesFolderBusy,
@@ -121,6 +121,7 @@ def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: Ru
     identity = ["-c", f"user.name={agent}", "-c", f"user.email={agent}@localhost"]
     try:
         write_file_atomically(path, new, 0o444)
+        run_git(["read-tree", "HEAD"], folder)  # pages_folder_update can have been stopped with other files in the index
         run_git(["add", "--", name], folder)
         tree, head = run_git(["write-tree"], folder).strip(), run_git(["rev-parse", "HEAD"], folder).strip()
         commit = run_git([*identity, "commit-tree", tree, "-p", head, "-m", f"{agent}: {title}"], folder).strip()
@@ -128,7 +129,7 @@ def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: Ru
     except Exception:
         write_file_atomically(path, old, 0o444)
         with suppress(subprocess.CalledProcessError):  # else the next run finds the index changed, and puts that back
-            run_git(["reset", "--quiet", "HEAD", "--", name], folder)
+            run_git(["read-tree", "HEAD"], folder)
         raise
     return commit
 
@@ -138,7 +139,7 @@ def build_page_change_parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         tool_name=TOOL_NAME,
         description="Change a page whose home is its file in ~/NN-pages or ~/NN-closed-pages, and commit that with your name. All changes of a list are made, or none. "
-        "Exit 0 if the page was changed, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was.",
+        "Exit 0 if the page now has the new text, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was.",
     )
     parser.add_argument("title", help="The page's exact title, such as docs_system__contract.")
     what = parser.add_mutually_exclusive_group(required=True)
@@ -170,7 +171,16 @@ def main(
     git = run_git or run_real_git
     home = Path.home()
     title = args.title
-    output: dict[str, Any] = {"output_state": "error", "changed": False, "title": title, "path": None, "commit": None, "reasons": [], "warnings": []}
+    output: dict[str, Any] = {
+        "output_state": "error",
+        "changed": False,
+        "title": title,
+        "path": None,
+        "commit": None,
+        "reasons": [],
+        "warnings": [],
+        "dry_run": args.dry_run,
+    }
 
     def change() -> dict[str, Any]:
         if (machine or socket.gethostname().partition(".")[0]) != MACHINE:
@@ -187,22 +197,23 @@ def main(
         name = str(path.relative_to(folder))
         output["path"] = str(path)
 
-        def build_new_text() -> str:
+        def build_new_text() -> str | None:
+            """None: the page has that text already."""
             old = git(["show", f"HEAD:{name}"], folder)
             new = apply_changes(old, changes) if changes else undo_commit(args.undo, name, folder, git)
-            if new == old:
-                raise ChangeRefused("the page would stay as it is, so there is nothing to change")
-            return new
+            return new if new != old else None
 
         if args.dry_run:
-            build_new_text()
-            return {**output, "output_state": "changed"}
+            would_change = build_new_text() is not None
+            planned = [f"write {path} and commit it as {agent}"] if would_change else []
+            return {**output, "output_state": "changed", "changed": would_change, "planned_actions": planned}
         undone = ""
         try:
             with hold_folder_lock(folder, lock_wait_s):
                 if list_changed_files(folder, git, name):
                     undone = put_back(folder, [name], git)
-                output["commit"] = save(path, folder, title, build_new_text(), agent, git)
+                if (new := build_new_text()) is not None:
+                    output["commit"] = save(path, folder, title, new, agent, git)
         finally:
             if undone:
                 text = describe_put_back(folder, [name], undone)
@@ -211,7 +222,7 @@ def main(
                     send_message(TOLD_OF_PUT_BACK, f"{TOOL_NAME}: {text}", True)
                 except RuntimeError as error:
                     output["warnings"].append(f"{TOLD_OF_PUT_BACK} couldn't be told of that: {error}")
-        return {**output, "output_state": "changed", "changed": True}
+        return {**output, "output_state": "changed", "changed": output["commit"] is not None}
 
     def change_or_refuse() -> dict[str, Any]:
         try:

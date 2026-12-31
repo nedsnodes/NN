@@ -45,6 +45,7 @@ def hold_folder_lock(folder: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None
 def put_back(folder: Path, names: list[str], run_git: RunGit) -> str:
     """Give these files the text of HEAD, and keep what they had as a commit on a branch of its own, whose ID this returns. The caller holds the lock."""
     # HEAD stays, so if a step fails, the next run finds the change again.
+    run_git(["read-tree", "HEAD"], folder)  # a run that was stopped can have left other files in the index
     run_git(["add", "--all", "--", *names], folder)
     tree = run_git(["write-tree"], folder).strip()
     commit = run_git(["commit-tree", tree, "-p", "HEAD", "-m", "Changed by someone else, and undone"], folder).strip()
@@ -76,5 +77,5 @@ def describe_put_back(folder: Path, names: list[str], commit: str) -> str:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("home_files: Run python -m nn.pinfo.docs_system.page_change instead.\n")
+    sys.stderr.write("home_files__common: Run python -m nn.pinfo.docs_system.page_change instead.\n")
     sys.exit(2)
