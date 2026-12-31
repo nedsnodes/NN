@@ -100,10 +100,10 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
     first = edits(nn_gdocs, LANES, seed, range(EPISODES), RUN_LIMIT_S)
     failed = {failure["episode"]: failure for failure in first.failures}
     second = edits(nn_gdocs, LANES, seed, sorted(failed), RUN_LIMIT_S).failures if failed else []
-    again = {failure["episode"] for failure in second}
+    again = {failure["episode"]: failure for failure in second}  # shown rather than the first ones, which may only say that Google was away
     third = edits(install(MAIN), LANES, seed, sorted(again), RUN_LIMIT_S).failures if again else []
     on_main = {failure["episode"]: failure for failure in third}
-    failures = [failed[number] for number in sorted(again - set(on_main))]
+    failures = [again[number] for number in sorted(set(again) - set(on_main))]
     not_tried = [number for number in sorted(on_main) if on_main[number]["no_answer"]]
     return {
         "output_state": "failed" if failures else "passed",
@@ -111,8 +111,8 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
         "episodes": first.episodes,
         "seconds": first.seconds,
         "failures": failures,
-        "also_on_main": [failed[number] | {"reason_on_main": on_main[number]["reason"]} for number in sorted(on_main)],
-        "only_once": [failed[number] for number in sorted(set(failed) - again)],
+        "also_on_main": [again[number] | {"reason_on_main": on_main[number]["reason"]} for number in sorted(on_main)],
+        "only_once": [failed[number] for number in sorted(set(failed) - set(again))],
         "not_tried_on_main": NOT_TRIED_ON_MAIN.format(episodes=", ".join(map(str, not_tried))) if not_tried else "",
     }
 
