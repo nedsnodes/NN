@@ -334,10 +334,17 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
     assert world.run()[0] == 0 and "page_change a__contract" in world.path().read_text(encoding="utf-8")
 
 
-def test_a_link_to_a_doc_that_is_no_page_keeps_no_page_from_moving(world: World) -> None:
-    world.add(doc_text=as_draft(BODY).replace("Middle.", "See [[some doc]], or ask ann@example.com."))
-    world.edit("Middle.", "See [some doc](https://docs.google.com/document/d/SOME_DOC/edit), or ask [ann@example.com](mailto:ann@example.com).")
+def test_lines_that_a_draft_shows_in_another_form_keep_no_page_from_moving_and_stay_as_they_are(world: World) -> None:
+    url = "https://docs.google.com/document/d/SOME_DOC/edit"
+    in_file = f"See [some doc]({url}), or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n- Outer.\n  - Nested.\n  - Last."
+    in_doc = f"See [[some doc]], or ask ann@example.com.\n\nGo by [the rules]({url}).\n\n- Outer.\nNested.\nLast."
+    world.add(doc_text=as_draft(BODY).replace("Middle.", in_doc))
+    world.edit("Middle.", in_file)
+    before = world.doc()
     assert world.run()[0] == 0 and "page_change a__contract" in world.path().read_text(encoding="utf-8")
+    world.edit("  - Nested.", "  - Changed.")
+    assert world.run()[0] == 0 and world.messages == []
+    assert [line for line in world.doc().splitlines() if line] == [line for line in before.replace("Nested.", "Changed.").splitlines() if line]
 
 
 def test_a_new_owner_in_drive_stands_in_the_file(world: World) -> None:
@@ -365,9 +372,12 @@ def test_what_nn_gdocs_cannot_make_is_told_once_and_leaves_the_doc_as_it_was(wor
     world.add_moved(title)
     before = world.doc(title)
     world.edit("Middle.", "Center.\n\n| New | Table |\n| --- | --- |\n| x | y |", title)
-    for _ in range(3):
+    sizes = []
+    for _ in range(6):
         assert world.run()[0] == 1
+        sizes.append(world.state.stat().st_size)
     assert world.doc(title) == before and world.told() == ["docs_manager"]
+    assert sizes[1:] == sizes[1:2] * 5, "the state file grows in each run"
     assert ("Center." in world.messages[0][1]) == (title == PAGE)  # nn-gdocs's reasons quote the page
     world.edit("\n\n| New | Table |\n| --- | --- |\n| x | y |", "", title)
     assert world.run()[0] == 0 and world.is_up_to_date(title) and world.told() == ["docs_manager"]
@@ -437,6 +447,19 @@ def test_an_id_that_nobody_was_given_replaces_nothing(world: World) -> None:
     typed = world.doc()
     assert world.run("--replace_typed_text", "0123456789abcdef")[0] == 1
     assert world.doc() == typed
+
+
+@pytest.mark.parametrize("timer_ran_first", [False, True])
+def test_replacing_typed_text_that_the_file_has_by_now_is_a_success(world: World, timer_ran_first: bool) -> None:
+    world.add_moved()
+    world.type("Middle.", "Center.")
+    world.run(minutes_later=11)
+    world.edit("Middle.", "Center.")
+    if timer_ran_first:
+        assert world.run()[0] == 0
+    world.calls.clear()
+    assert world.run("--replace_typed_text", replacement_id(world.messages[0][1]))[0] == 0
+    assert set(world.calls) <= {"doc_draft_save"} and world.is_up_to_date() and len(world.messages) == 1
 
 
 def test_typed_text_that_is_taken_back_needs_nothing_more(world: World) -> None:
@@ -609,6 +632,26 @@ def test_a_failed_question_to_google_is_tried_again(world: World, command: str) 
     assert code == 1 and output["reasons"]
     world.failing = set()
     assert world.run()[0] == 0 and world.is_up_to_date() and "a_manager" not in world.told()
+
+
+@pytest.mark.parametrize("command", ["doc_draft_save", "doc_change_list_apply"])
+def test_docs_manager_hears_once_of_questions_that_fail_for_an_hour_until_they_work_again(world: World, command: str) -> None:
+    body = BODY.replace("Middle.", "".join(f"Line {number}.\n\n" for number in range(4)))
+    body = body.replace("| ugly | 2 |\n", "| ugly | 2 |\n" + "".join(f"| row {number} | 0 |\n" for number in range(4)))
+    world.add(doc_text=as_draft(body))
+    world.edit(BODY, body)
+    assert world.run()[0] == 0
+    told = []
+    for number, minutes in enumerate((50, 50, 180, 180)):  # the first two are too short, and Google works in between
+        world.edit(f"| row {number} | 0 |\n", "")
+        world.edit(f"Line {number}.", f"Line {number}, changed.")
+        world.failing = {command}
+        for _ in range(minutes // 2):
+            assert world.run()[0] == 1
+        told.append(world.told())
+        world.failing = set()
+        assert world.run()[0] == 0 and world.is_up_to_date()
+    assert told == [[], [], ["docs_manager"], ["docs_manager"] * 2]
 
 
 @pytest.mark.parametrize("why", ["a damaged list", "a damaged state", "the lock is taken"])
