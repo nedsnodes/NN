@@ -67,7 +67,7 @@ class World:
 
     def __init__(self, home: Path, capsys):
         self.home, self.capsys = home, capsys
-        self.now = datetime(2026, 12, 29, 20, 0, tzinfo=UTC)  # Noon, Pacific time.
+        self.now = datetime(2027, 1, 12, 20, 0, tzinfo=UTC)  # Noon, Pacific time.
         self.pulls: list[dict] = []
         self.codex = FakeTester({"fault": (FAILED, PASSED)}, [finding("fault")])
         self.claude = FakeTester({"slip": (FAILED, PASSED)}, [finding("slip")])
@@ -361,14 +361,28 @@ def test_each_pull_request_is_tested_once_and_the_lowest_number_first(world):
     assert world.tested == [(number, "codex") for number in DRAWN[:2]]
 
 
+def test_claude_alone_tests_while_codex_rests(world):
+    alone = sorted([DRAWN[0], FOR_BOTH])
+    world.pulls = [pull(number) for number in alone]
+    world.now = datetime(2027, 1, 6, 1, 47, tzinfo=UTC)
+    assert world.states(3) == ["tested", "tested", "nothing_due"]
+    assert world.tested == [(number, "claude") for number in alone]
+    assert [(line["number"], line["tester"]) for line in world.lines()] == world.tested
+    assert len(world.messages) == 2 and all("slip-title" in text for _, text in world.messages)
+    world.pulls.append(pull(DRAWN[1]))
+    world.now += timedelta(minutes=2)
+    assert world.states(2) == ["tested", "nothing_due"]
+    assert world.tested[2:] == [(DRAWN[1], "codex")]
+
+
 @pytest.mark.parametrize("cost", [DAY_LIMIT_USD / 2, None], ids=["known", "not known"])
 def test_the_limit_holds_for_one_day_in_pacific_time(world, cost):
     world.codex.answer["cost_usd"] = cost
     runs = math.ceil(DAY_LIMIT_USD / (UNKNOWN_COST if cost is None else cost))
     world.pulls = [pull(number) for number in DRAWN[: runs + 1]]
-    world.now = datetime(2026, 12, 29, 8, 1, tzinfo=UTC)  # One minute after midnight, Pacific time.
+    world.now = datetime(2027, 1, 12, 8, 1, tzinfo=UTC)  # One minute after midnight, Pacific time.
     assert world.states(runs) == ["tested"] * runs
-    world.now = datetime(2026, 12, 30, 7, 59, tzinfo=UTC)
+    world.now = datetime(2027, 1, 13, 7, 59, tzinfo=UTC)
     assert world.states(1) == ["over_day_limit"]
     assert len(world.tested) == len(world.lines()) == runs
     world.now += timedelta(minutes=2)

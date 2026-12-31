@@ -104,11 +104,12 @@ def find_writing_guide(about: ColdReadAbout) -> Path | None:
     return WRITING_GUIDES_DIR / f"{about.subtype.removeprefix('__')}_writing__runbook.md" if about.subtype else None
 
 
-def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_context: bool, full: bool = False) -> list[str]:
+def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_context: bool, full: bool = False, without_codex: bool = False) -> list[str]:
     guide = find_writing_guide(about)
     has_guide = guide is not None and guide.is_file()
     if not asked:
-        return [*(FULL_READERS if full else [FAST_READER]), *([WRITING_GUIDE_READER] if has_guide and not zero_context else []), GENERAL_READER]
+        main_readers = FULL_READERS if full else [FAST_READER_STAND_IN if without_codex else FAST_READER]
+        return [*main_readers, *([WRITING_GUIDE_READER] if has_guide and not zero_context else []), GENERAL_READER]
     if WRITING_GUIDE_READER in asked and not has_guide:
         why = f"{guide} doesn't exist" if guide else f"the title {about.title!r} doesn't end in a subtype, such as __HLD, which says what kind of doc it is"
         raise RunColdReadError(

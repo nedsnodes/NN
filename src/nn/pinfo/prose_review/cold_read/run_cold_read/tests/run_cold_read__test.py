@@ -256,6 +256,7 @@ def tool(tmp_path, capsys, monkeypatch):
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--reader", "sentence_restater"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt_2"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt", "--reader", "defect_hunt_2"],
+        *[["--file", "x.md", "--doc_change_list_file", "o.json", "--without_codex", *more] for more in (["--full"], ["--reader", GENERAL], ["--model", "m"])],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
