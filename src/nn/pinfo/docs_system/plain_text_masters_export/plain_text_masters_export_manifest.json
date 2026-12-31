@@ -12,6 +12,7 @@
   "cold_read_one_message__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_one_message__prompt.md",
   "general_prompt_reader__prompt": "src/nn/pinfo/prose_review/cold_read/general_prompt_reader__prompt.md",
   "finding_repeats__prompt": "src/nn/pinfo/prose_review/cold_read/finding_repeats__prompt.md",
+  "blind_compare__prompt": "src/nn/pinfo/prose_review/blind_compare/blind_compare__prompt.md",
   "changed_paragraphs_general_prompt__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_general_prompt__prompt.md",
   "cold_read_sentence_restater__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_sentence_restater__prompt.md",
   "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
@@ -101,7 +102,13 @@
   "page_corrections_other_side__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_other_side__prompt.md",
   "page_corrections_question__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_question__prompt.md",
   "plain_tester__prompt": "src/nn/test_systems/plain_tester_timer_run/plain_tester__prompt.md",
+  "code_exercise__prompt": "src/nn/test_systems/standard_exercises_run/practice/code_exercise__prompt.md",
+  "doc_change__prompt": "src/nn/test_systems/standard_exercises_run/practice/doc_change__prompt.md",
+  "doc_read__prompt": "src/nn/test_systems/standard_exercises_run/practice/doc_read__prompt.md",
   "user_dialog_idea_reader__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_reader__prompt.md",
   "user_dialog_idea_message__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_message__prompt.md",
-  "user_decision_ask__prompt": "src/nn/pinfo/user_decision_ask/user_decision_ask__prompt.md"
+  "user_decision_ask__prompt": "src/nn/pinfo/user_decision_ask/user_decision_ask__prompt.md",
+  "pull_request_pages_finder__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_finder__prompt.md",
+  "pull_request_pages_author_message__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_author_message__prompt.md",
+  "pull_request_pages_owner_message__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_owner_message__prompt.md"
 }

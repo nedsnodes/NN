@@ -15,15 +15,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import write_state_file
 from nn.common.nn_gdocs_run__common import Runner
+from nn.pinfo.page_owners__common import RecipientFinder
+from nn.pinfo.program_settings__common import ProgramSettings, read_program_settings
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, CorrectionsLog, Now, SettingsError
 from nn.pinfo.session_end_page_corrections.propose import add_prices_of_day, count_price
-from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, TOOL_NAME, Settings, read_settings, refuse_direct_run
+from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, MAX_USD_KEY, SWITCH_KEY, TOOL_NAME, refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.idea_reader import ReaderAnswer, ask_idea_reader
-from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, group_by_recipient, list_due_reports, may_tell_of_tests, send_reports
+from nn.pinfo.user_dialog_idea_check.owner_messages import group_by_recipient, list_due_reports, may_tell_of_tests, send_reports
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
 
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1, "over_daily_limit": 1}
@@ -38,7 +40,7 @@ class IdeaCheck:
 
     home: Path
     run: Runner
-    settings: Settings
+    settings: ProgramSettings
     log: CorrectionsLog
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -233,16 +235,12 @@ def main(
     now: Now = lambda: datetime.now(UTC),
 ) -> int:
     args = build_parser().parse_args(arguments)
-    try:
-        output = run_command(home or Path.home(), run, now, dry_run=args.dry_run)
-    except Exception as error:  # noqa: BLE001 - the caller must get JSON and exit 2
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    return run_and_print_tool_output(TOOL_NAME, lambda: run_command(home or Path.home(), run, now, dry_run=args.dry_run), EXIT_CODES)
 
 
 def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str, Any]:
     try:
-        settings = read_settings(home)
+        settings = read_program_settings(home, SWITCH_KEY, MAX_USD_KEY)
     except SettingsError as error:
         return {"output_state": "error", "reasons": [str(error)]}
     if settings is None:
