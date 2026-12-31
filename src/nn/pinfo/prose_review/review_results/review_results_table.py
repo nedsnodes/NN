@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER, PAGE_READER, SOURCE_CHECKER
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import CONTRACT_CHECKER, NAME_READER, PAGE_READER, SOURCE_CHECKER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER
 
 COLUMNS = (
@@ -28,7 +28,11 @@ COLUMNS = (
 )
 COLD_READS = ("fast", "full", "reader_choice", "changed_paragraphs")  # their owners can't record a mistaken finding
 READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER, SOURCE_CHECKER)  # no finding of theirs is ever compared with another reader's
-READERS_OF_ALL = (PAGE_READER, SOURCE_CHECKER)  # they read the whole text, but words of a changed_paragraphs run counts only the changed paragraphs
+READERS_OF_ALL = (
+    PAGE_READER,
+    CONTRACT_CHECKER,
+    SOURCE_CHECKER,
+)  # they read the whole text, but words of a changed_paragraphs run counts only the changed paragraphs
 Json = dict[str, Any]
 
 

@@ -51,7 +51,10 @@ def log_review(
     def is_judged(finding: PlacedFinding) -> bool:
         return finding.is_judged or others_found_nothing(finding.reader, find_message(finding, change))
 
-    lines = [build_finding(number, item.finding, item.found_by, text_form, repeats_judged=is_judged(item)) for number, item in enumerate(listed, 1)]
+    lines = [
+        replace(build_finding(number, item.finding, item.found_by, text_form, repeats_judged=is_judged(item)), severity=item.severity)
+        for number, item in enumerate(listed, 1)
+    ]
     for number, finding in enumerate(source_findings, len(lines) + 1):
         line = build_finding(number, {"anchor": finding["claim"]}, [SOURCE_CHECKER], text_form, repeats_judged=others_found_nothing(SOURCE_CHECKER, None))
         lines.append(replace(line, severity=finding["kind"]))

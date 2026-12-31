@@ -28,6 +28,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     find_doc_owner,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
 
 MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
@@ -78,6 +79,7 @@ class CheckedDoc:
     due: dict[str, DueDoc]  # by the kind of read
     last_reads: dict[str, str | None]  # what tells the last read that ended the wait for this kind of read from an earlier one
     is_never_read: bool
+    has_unchecked_promises: bool  # whether it is a contract whose changed paragraphs are still to be read, by run_changed_paragraphs_cold_reads
 
     @property
     def needs_first_full_read(self) -> bool:
@@ -143,6 +145,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         due=due,
         last_reads={"fast": f"{check['read_at']} {last_full_time}", "full": last_full_time},  # a full read ends both waits
         is_never_read=state == "never" and not in_drive,
+        has_unchecked_promises=has_unchecked_promises(file["name"], check),
     )
 
 
@@ -218,6 +221,8 @@ class QueuePlan:
 
     def _choose_read(self, queued: QueuedDoc, records: Records, now: datetime) -> DueDoc | None:
         doc, both_failed_at = queued.checked, records.both_defect_hunts_failed_at
+        if doc.has_unchecked_promises:  # run_cold_read would refuse
+            return None
         has_no_codex = self.without_codex or (both_failed_at is not None and now - datetime.fromisoformat(both_failed_at) < A_DAY)
         read = doc.due.get("fast") if has_no_codex else queued.read
         if read is None or (self.without_codex and doc.needs_first_full_read):
@@ -225,6 +230,10 @@ class QueuePlan:
         failures = [failed for failed in records.failed_reads if failed.doc_id == doc.doc_id and now - datetime.fromisoformat(failed.at) < RETRY_AFTER]
         # A read that failed for want of codex says nothing of a fast one.
         return None if any(read.kind == "full" or not failed.both_defect_hunts_failed for failed in failures) else read
+
+    def note_unchecked_promises(self, read: DueDoc) -> None:
+        """The contract was changed after this run had looked at it."""
+        self.checked[read.doc_id] = replace(self.checked[read.doc_id], has_unchecked_promises=True)
 
     def note_read(self, read: DueDoc) -> None:
         """The doc has had this read, so it is no longer due for it. A full read counts as a fast one too."""

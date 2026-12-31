@@ -419,6 +419,7 @@ def review_pull_request_with_mini_agent(
             dropped = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description, failure_label=label)
             return {
                 "dropped": dropped,
+                "rejected": answer.get("rejected"),  # by the second pass, each with its reason; only the code focus asks for it
                 "verdict": answer["output_state"],
                 "findings": {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES},
                 "kept": [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]],

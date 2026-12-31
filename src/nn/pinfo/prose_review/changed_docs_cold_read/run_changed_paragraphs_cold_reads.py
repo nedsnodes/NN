@@ -1,5 +1,7 @@
 """The reads of changed paragraphs in changed_docs_cold_read: a doc that changed a little is read an hour after its last edit, only where it changed.
 
+A contract is read 20 minutes after its last edit, and also if it changed more, because contract_promise_checker looks at its changed promises.
+
 A doc is due if nn-gdocs check_cold_read says changed_a_little: at most 100 of its words changed since its last read as a whole, and more than
 10 of them no reader has seen. It must also have been quiet for QUIET_TIME: nobody has changed its text, and the user hasn't commented. The read
 is changed_paragraphs_cold_read --doc, which notes in the doc's cold_read_snapshot which text it has read. In 24 hours there are at most
@@ -50,20 +52,22 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     save_findings,
     send_notices,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING, has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text
+from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "changed_paragraphs_cold_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
-MAX_CHANGED_PARAGRAPHS_COLD_READS = 100  # in LIMIT_PERIOD: about $4 to $8
+QUIET_TIME_OF_CONTRACT = timedelta(minutes=20)  # so that code and tests are seldom built from a changed promise before it was checked
+MAX_CHANGED_PARAGRAPHS_COLD_READS = 100  # in LIMIT_PERIOD: about $4 to $8, and up to about $1.70 more for each long contract
 LIMIT_PERIOD = timedelta(hours=24)
-MAX_WORDS_UNREAD = 10  # as in nn-gdocs check_cold_read
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 FAILURES_TO_STOP = 3  # in a row: then the cause is probably not the doc, as when claude has hit its usage limit
 DOC_FAILURES_TO_REPORT = 3  # of the same doc in a row, one a run: then the cause probably doesn't pass by itself
 REPORT_AGAIN_AFTER = timedelta(hours=24)
 RETRY_AFTER = timedelta(hours=4)
-READ_TIMEOUT_S = 900  # more than one read needs if each of its readers times out once
+READ_TIMEOUT_S = 1500  # more than one read needs if its slowest reader, contract_promise_checker, times out twice
 READER = "changed_paragraphs_cold_read"  # stands for all its readers in findings_taken_report
 
 
@@ -129,18 +133,19 @@ def look_at(outside: Outside, file: dict[str, Any]) -> Look:
 
 
 def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, now: datetime) -> tuple[bool, SlightlyChangedDoc | None]:
-    """Whether the doc has changed a little, and the doc if it is due now. counted: the last read that was only counted."""
+    """Whether the doc's changed paragraphs need a read, and the doc if that is due now. counted: the last read that was only counted."""
     check = outside.nn_gdocs("check_cold_read", file["id"], "--with_text", "--with_activity")
     state = check["output_state"]
-    if state in ("current", "changed", "never", "exempt"):
+    has_changed_promises = has_unchecked_promises(file["name"], check)
+    if state in ("current", "changed", "never", "exempt") and not has_changed_promises:
         return False, None
-    if state != "changed_a_little":
+    if state != "changed_a_little" and not has_changed_promises:
         raise ChangedDocsColdReadError(f"check_cold_read says {state}: {'; '.join(check.get('reasons') or [])}")
     changed_at, by_user_at, commented_at = (
         datetime.fromisoformat(time) if (time := check["activity"][name]) else None for name in ("text_changed_at", "user_changed_at", "user_commented_at")
     )
     last_activity = max(filter(None, (changed_at, by_user_at, commented_at)), default=None)
-    if last_activity and now - last_activity < QUIET_TIME:
+    if last_activity and now - last_activity < (QUIET_TIME_OF_CONTRACT if file["name"].endswith(CONTRACT_ENDING) else QUIET_TIME):
         return True, None
     snapshot = outside.read_cold_read_snapshot(file["id"])
     old_text = snapshot.get("text_at_changed_paragraphs_cold_read", snapshot["text"])
@@ -172,11 +177,11 @@ def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, notes:
         for check in as_completed(checks):
             file, look = checks[check]
             try:
-                has_changed_a_little, doc = check.result()
+                needs_read, doc = check.result()
             except Exception as error:  # noqa: BLE001 - one doc that can't be checked doesn't stop the others
                 notes.problems[file["id"]] = f"{file['name']} couldn't be checked: {str(error).rstrip('.')}."
                 continue
-            if not has_changed_a_little:
+            if not needs_read:
                 looks[file["id"]] = look
             if doc is None:
                 notes.fine.add(file["id"])

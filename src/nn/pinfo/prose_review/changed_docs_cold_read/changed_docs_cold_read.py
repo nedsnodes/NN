@@ -98,6 +98,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import BAD_NAME, COMMENT_START, TERM_READERS, WRITING_GUIDE_READER, clean_anchor
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import PROMISES_UNCHECKED
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
@@ -217,8 +218,8 @@ def choose_findings(
     return chosen, numbered
 
 
-def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_checkers: bool) -> tuple[DocRead, list[str]]:
-    """The read, and the warnings of run_cold_read."""
+def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_checkers: bool) -> tuple[DocRead | None, list[str]]:
+    """The read, or None if the doc is a contract whose changed promises must be checked first, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id, "--pending_suggestions", "mark"))
     with tempfile.TemporaryDirectory() as folder:
@@ -238,6 +239,8 @@ def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_check
                 raise BothDefectHuntsFailedError(message)
             raise ChangedDocsColdReadError(message)
         output = json.loads(done.stdout)
+        if output["output_state"] == PROMISES_UNCHECKED:
+            return None, []
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
         found_by = json.loads(Path(output["found_by_file"]).read_text(encoding="utf-8"))
     findings, numbered = choose_findings(changes, output["unplaced"], found_by, output["header"] or "", doc)
@@ -387,20 +390,23 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
     if kept_texts != kept_before:
         outside.save_kept_texts(kept_texts)
         output["changed"] = True
-    for _ in range(reads_per_run):
-        doc = choose_next(outside.read_records())
-        if doc is None:
-            break
+    reads_left = reads_per_run
+    while reads_left and (doc := choose_next(outside.read_records())):
         with_term_checkers = outside.draw() < SHARE_WITH_TERM_CHECKERS
         try:
             read, warnings = read_doc(outside, doc, without_codex, with_term_checkers)
         except Exception as error:  # noqa: BLE001 - a failed read doesn't stop the rest of the run
+            reads_left -= 1
             text = f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due."
             problems.append((doc.doc_id, text))
             both_failed = isinstance(error, BothDefectHuntsFailedError)
             outside.change_records(lambda records, doc=doc, both_failed=both_failed: note_failed_read(records, doc, outside.now(), both_failed))
             output["changed"] = True
             continue
+        if read is None:  # that was no read, so the next doc gets its turn
+            plan.note_unchecked_promises(doc)
+            continue
+        reads_left -= 1
         plan.note_read(doc)
         outside.change_records(lambda records, doc=doc, read=read: note_read(records, doc, read))
         output["changed"] = True
@@ -610,7 +616,7 @@ def build_parser() -> ToolArgumentParser:
     run.add_argument("--dry_run", action="store_true", help="list the queue, and the docs that a run would read now; read, save and send nothing")
     changed_paragraphs_parser = commands.add_parser(
         "run_changed_paragraphs_cold_reads",
-        help="read what changed a little in docs that have been quiet for an hour, and send the findings",
+        help="read what changed a little in docs that have been quiet for an hour, and all changes in contracts after 20 quiet minutes, and send the findings",
         description="Exit 0 if no findings were sent, 1 if some were, 2 if something failed. With --count_only: exit 0 if nothing failed, else 2. "
         f"In both cases, a doc that can't be checked or read is at first only a warning. It gives exit 2 at its failure number {DOC_FAILURES_TO_REPORT} in a row, "
         "and while it goes on failing, again once every 24 hours. "
