@@ -548,6 +548,7 @@ ONE = ("Question one?", "Answer: Yes")
 TWO = ("Question two?", "Answer: Yes")
 TWO_OPEN = ("Question two?", "Answer:")
 THREE_OPEN = ("Question three?", "Answer:")
+YES_IS_ADVISED = "Recommendation: yes"
 
 
 def _asked(*items: tuple[str, ...], **answers: str) -> dict[str, Any]:
@@ -574,6 +575,13 @@ def _titles_and_answers(events: list[dict[str, Any]]) -> list[tuple[str, str]]:
         ([(*ONE, *TWO_OPEN)], None, [TWO], "Yes", "reported"),
         ([(*ONE, *TWO_OPEN)], [(*TWO, *THREE_OPEN)], [(*ONE, *TWO)], "Yes", "typed_just_before"),
         ([(*ONE, *TWO)], None, [(*TWO, "Question three?", "Answer: Yes")], "Yes", "reported"),
+        (
+            [("Question one?", YES_IS_ADVISED, "Answer:", "Question two?", YES_IS_ADVISED, "Answer: Yes")],
+            None,
+            [("Question one?", YES_IS_ADVISED, "Answer: Yes")],
+            "Yes",
+            "reported",
+        ),
     ],
     ids=[
         "question_added_above",
@@ -587,6 +595,7 @@ def _titles_and_answers(events: list[dict[str, Any]]) -> list[tuple[str, str]]:
         "answered_question_moves_up",
         "question_moves_up_before_the_report",
         "answer_to_a_new_question_below_one_that_moves_up",
+        "answered_question_with_the_same_line_above_its_answer_taken_out",
     ],
 )
 def test_an_unchanged_answer_is_reported_once_and_a_new_one_is_not_missed(
