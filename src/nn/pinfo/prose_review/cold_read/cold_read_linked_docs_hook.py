@@ -190,14 +190,22 @@ def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[st
     return {"output_state": "error", "reasons": [f"exit {proc.returncode}, no output_state; stdout: {proc.stdout[:200]!r}; stderr: {proc.stderr[-300:]!r}"]}
 
 
+def reads_without_their_fixes(snapshot: dict, session_id: str) -> tuple[bool, bool]:
+    """Whether this session made the cold_read_snapshot's last read of the whole doc, and whether its last read of the changed paragraphs,
+    in each case only if the fixes made from that read aren't included yet. plain_text_masters_export goes by this too.
+    """
+    read_whole = snapshot.get("session_id") == session_id and not snapshot.get("fixes_included")
+    read_changed_paragraphs = snapshot.get("changed_paragraphs_cold_read_session_id") == session_id and not snapshot.get(
+        "changed_paragraphs_cold_read_fixes_included"
+    )
+    return read_whole, read_changed_paragraphs
+
+
 def include_fixes_in_cold_read_snapshots(session_id: str, cold_read_snapshots_folder: Path, check: Callable[..., dict]) -> None:
     """Move each cold_read_snapshot of a read this session ran on to the doc's text after the session's fixes, once per read."""
     for cold_read_snapshot_file in sorted(cold_read_snapshots_folder.glob("*.json")):
         snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
-        read_whole = snapshot.get("session_id") == session_id and not snapshot.get("fixes_included")
-        read_changed_paragraphs = snapshot.get("changed_paragraphs_cold_read_session_id") == session_id and not snapshot.get(
-            "changed_paragraphs_cold_read_fixes_included"
-        )
+        read_whole, read_changed_paragraphs = reads_without_their_fixes(snapshot, session_id)
         if not (read_whole or read_changed_paragraphs):
             continue
         result = check(snapshot["doc_id"], ("--with_text",))

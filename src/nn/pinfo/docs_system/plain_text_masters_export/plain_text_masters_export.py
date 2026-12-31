@@ -13,6 +13,9 @@ A file whose master still has the text of an earlier version of the file in Git 
 would undo the change: the caller puts the file's text into the master instead. The other files are still written. A master can also be
 back at an earlier text because the user rejected a suggestion that was exported before. Then the caller passes --master_is_right FILE.
 
+A file whose master has text that no cold read has covered isn't rewritten either, because agents act on these texts at once
+(master_cold_read_check.py). Its reason gives the command for the read.
+
 Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export from the root of an NN worktree (or pass
 --repo-root). Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
@@ -36,6 +39,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.pinfo.docs_system.plain_text_masters_export.master_cold_read_check import ColdReadUnknownError, find_needed_cold_read
 
 _TOOL_NAME = "plain_text_masters_export"
 _COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export"
@@ -63,6 +67,10 @@ class MastersPaths:
     @property
     def nn_gdocs(self) -> Path:
         return self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+
+    @property
+    def cold_read_snapshots(self) -> Path:
+        return self.home / ".local/state/nn-agents/cold_reads"
 
 
 def run_masters_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
@@ -135,10 +143,28 @@ def export_plain_text_masters(
         expected = master_file_text(title, read)
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
-    changed_only_in_git = [
-        relative for relative, text in staged.items() if relative not in (master_is_right or []) and is_earlier_version(repo_root, relative, text)
-    ]
-    to_write = [relative for relative in staged if relative not in changed_only_in_git]
+    exported_before = [relative for relative, text in staged.items() if is_earlier_version(repo_root, relative, text)]
+    changed_only_in_git = [relative for relative in exported_before if relative not in (master_is_right or [])]
+    titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
+    needed_cold_reads: dict[str, str] = {}  # the command for the read, for each file that is held back
+    warnings: list[str] = []
+    for relative in [] if check else [relative for relative in staged if relative not in exported_before]:
+        try:
+            command = find_needed_cold_read(
+                ids[titles[relative]],
+                account=docs_account,
+                nn_gdocs=paths.nn_gdocs,
+                cold_read_snapshots_folder=paths.cold_read_snapshots,
+                run=run,
+            )
+        except ColdReadUnknownError as error:
+            warnings.append(
+                f"{relative} isn't held back, although check_cold_read couldn't tell whether its master {titles[relative]} needs a cold read: {error}"
+            )
+            continue
+        if command:
+            needed_cold_reads[relative] = command
+    to_write = [relative for relative in staged if relative not in changed_only_in_git and relative not in needed_cold_reads]
     if not (check or dry_run):  # every master was read and checked before any file is written
         for index, relative in enumerate(to_write):
             try:
@@ -151,23 +177,33 @@ def export_plain_text_masters(
                 ) from error
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
     reported = list(staged) if check else to_write
-    titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
+    this_command = f"{_COMMAND} --repo-root {shlex.quote(str(repo_root.resolve()))}"
+    left = "a real run would leave the file as it is" if dry_run else "the file was left as it is"
     reasons = [f"{relative} {verb} its master" for relative in reported]
     reasons += [
         f"{relative} seems to have been changed only in Git: its master {titles[relative]} has the text of an earlier version. "
-        + ("" if check else "So a real run would leave the file as it is. " if dry_run else "So the file was left as it is. ")
+        + ("" if check else f"So {left}. ")
         + "Look at the file's last change in Git. If the file is right, put its text into the master, below the horizontal line. If the master is right, "
-        f"for example because the user rejected a suggestion in it, write it from there: {_COMMAND} --repo-root {shlex.quote(str(repo_root.resolve()))} --master_is_right {relative}"
+        f"for example because the user rejected a suggestion in it, write it from there: {this_command} --master_is_right {relative}"
         for relative in changed_only_in_git
     ]
+    reasons += [
+        f"{relative}: no cold read has covered all the text of its master {titles[relative]}, and agents would act on it at once, so {left}. "
+        "If you neither own the master nor changed it, do nothing: the one who changed it has it read and exports it. "
+        f"Otherwise run {command}, and deal with the findings as the cold-read skill says. Then export again: {this_command}"
+        + (f" --master_is_right {relative}" if relative in (master_is_right or []) else "")
+        for relative, command in needed_cold_reads.items()
+    ]
     return {
-        "output_state": ("differs" if staged else "clean") if check else "partly_exported" if changed_only_in_git else "exported",
+        "output_state": ("differs" if staged else "clean") if check else "partly_exported" if changed_only_in_git or needed_cold_reads else "exported",
         "dry_run": check or dry_run,
         "changed": bool(to_write) and not check,
         "files": reported,
         "changed_only_in_git": changed_only_in_git,
+        "needs_cold_read": list(needed_cold_reads),
         # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
         "master_digests": {relative: hashlib.sha256(text.encode()).hexdigest()[:12] for relative, text in staged.items()},
+        "warnings": warnings,
         "reasons": reasons,
     }
 
@@ -179,7 +215,8 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
         description=(
             "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master, as if the master's pending suggestions were accepted. "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
-            "or without it if a file was left as it is because it was changed only in Git (changed_only_in_git), 2 if it could not run."
+            "or without it if a file was left as it is because it was changed only in Git (changed_only_in_git) "
+            "or its master has text that no cold read has covered (needs_cold_read), 2 if it could not run."
         ),
     )
     modes = parser.add_mutually_exclusive_group()
