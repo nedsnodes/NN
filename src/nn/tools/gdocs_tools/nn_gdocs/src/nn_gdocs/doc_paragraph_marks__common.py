@@ -125,10 +125,29 @@ def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -
     return marks
 
 
-def shown_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
-    """The same as ``shown_list_marks``, with the ``# `` marks of the headings too."""
-    styles = {el.get("startIndex"): ((el.get("paragraph") or {}).get("paragraphStyle") or {}).get("namedStyleType") for el in content}
-    return {start: SHOWN_HEADING_MARKS.get(styles[start], mark) for start, mark in shown_list_marks(content, lists_map).items()}
+def suggested_kind(paragraph: dict[str, Any]) -> dict[str, Any]:
+    """The style and the bullet that suggestions give a paragraph; each key only if one does."""
+    new: dict[str, Any] = {}
+    for change in (paragraph.get("suggestedParagraphStyleChanges") or {}).values():
+        if (change.get("paragraphStyleSuggestionState") or {}).get("namedStyleTypeSuggested"):
+            new["paragraphStyle"] = change.get("paragraphStyle") or {}
+    for change in (paragraph.get("suggestedBulletChanges") or {}).values():
+        if (change.get("bulletSuggestionState") or {}).get("listIdSuggested"):
+            new["bullet"] = change.get("bullet") or None
+    return new
+
+
+def shown_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, frozenset[str]]:
+    """The marks by which text to find can name each block: that of ``shown_list_marks``, or a heading's ``# `` marks.
+
+    A paragraph whose style a pending suggestion changes also has the mark of its new style, because ``read`` shows that one by default.
+    """
+    marks = {}
+    for el in content:
+        paragraph = el.get("paragraph") or {}
+        styles = [(kind.get("paragraphStyle") or {}).get("namedStyleType") for kind in (paragraph, suggested_kind(paragraph))]
+        marks[el.get("startIndex")] = {SHOWN_HEADING_MARKS[style] for style in styles if style in SHOWN_HEADING_MARKS}
+    return {start: frozenset({mark, *marks[start]}) for start, mark in shown_list_marks(content, lists_map).items()}
 
 
 _ORDERED_GLYPH_TYPES = frozenset({"DECIMAL", "ZERO_DECIMAL", "UPPER_ALPHA", "ALPHA", "UPPER_ROMAN", "ROMAN"})

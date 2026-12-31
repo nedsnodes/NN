@@ -112,7 +112,7 @@ def build_list_paragraph_requests(
         starts_list = n in list_lines and (is_rebulleted or (place.below_nested and not place.bulleted))
         leaves_list = not bulleted or is_rebulleted
         # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
-        has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or not place.bulleted)
+        has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or ends_pending_kind or not place.bulleted)
         bullets = _bullet_requests(rng, starts_list=starts_list) if has_new_bullet else []
         is_restyled = ends_pending_kind or (n in headings or place.in_heading) and (n < last or style != place.named_style)
         indents = {} if leaves_list else place.indents if bullets else None

@@ -9,7 +9,7 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _iter_paragraph_elements, select_tab, utf16_len
 from nn_gdocs.doc_header_lines__common import find_header_lines
-from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, fence_after
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, fence_after, suggested_kind
 from nn_gdocs.doc_text_index import _all_positions, build_char_index_map
 from nn_gdocs.doc_text_styles__common import _is_monospace_font, is_green_term_style
 
@@ -87,8 +87,7 @@ def paragraph_at(
             if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
                 below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
             runs = [run for pe in el["paragraph"].get("elements") or [] if (run := pe.get("textRun") or {}).get("content", "").strip()]
-            style_changes = (el["paragraph"].get("suggestedParagraphStyleChanges") or {}).values()
-            suggested = [(change.get("paragraphStyle") or {}).get("namedStyleType") for change in style_changes]
+            new_kind = suggested_kind(el["paragraph"])
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
@@ -101,9 +100,9 @@ def paragraph_at(
                 paragraph_start=start,
                 paragraph_end=end,
                 named_style=named_style,
-                has_pending_kind=bool(style_changes or el["paragraph"].get("suggestedBulletChanges")),
+                has_pending_kind=bool(new_kind),
                 is_only_suggested=bool(runs) and all(run.get("suggestedInsertionIds") for run in runs),
-                pending_named_style=next((new for new in suggested if new and new != named_style), named_style),
+                pending_named_style=str(new_kind.get("paragraphStyle", style).get("namedStyleType") or ""),
                 indents={name: style[name] for name in ("indentStart", "indentFirstLine") if name in style},
                 in_table=in_table,
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),

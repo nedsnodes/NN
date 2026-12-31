@@ -12,7 +12,7 @@ import bisect
 import itertools
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, TextRange, _iter_container_elements, _segment_end_of, select_tab, utf16_len
@@ -326,14 +326,14 @@ def short_links_as_words(text: str) -> str:
     return SHORT_LINK_RE.sub(r"\1", text)
 
 
-def find_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
+def find_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, Collection[str]]) -> list[tuple[int, int]]:
     """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
     hits = _find_typed_needle_positions(full_text, starts, needle, marks)
     words = short_links_as_words(needle)
     return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, marks)
 
 
-def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, Collection[str]]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
     ``read`` shows a real list item as ``- item`` or ``3. item``, and a heading as ``## words``, although the doc text holds only ``item`` or
@@ -352,10 +352,10 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
         return every_literal
     blocks = sorted(marks)
 
-    def mark_in_front(pos: int) -> str:
-        """The mark of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
+    def marks_in_front(pos: int) -> Collection[str]:
+        """The marks of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
         block = bisect.bisect_right(blocks, starts[pos]) - 1
-        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ""
+        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ()
 
     parts = [f"(?P<mark{n}>{re.escape(marked[n])})?{re.escape(line[len(marked[n]) :])}" if n in marked else re.escape(line) for n, line in enumerate(lines)]
     hits = []
@@ -364,7 +364,7 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
         for n, line in enumerate(lines):
             is_typed = n not in marked or match[f"mark{n}"] is not None
             if n in marked:
-                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else mark_in_front(off) == marked[n]
+                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else marked[n] in marks_in_front(off)
             off += len(line) + 1 - (0 if is_typed else len(marked[n]))
         if is_hit:
             hits.append((start, len(match["all"])))

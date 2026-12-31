@@ -77,7 +77,7 @@ def link_addresses(page_html: str) -> Iterator[str]:
 class _View:
     """One reading of a tab's text: with or without the text that pending suggestions insert or delete."""
 
-    def __init__(self, body: list[dict[str, Any]], marks: dict[int, str], *, skip_insertions: bool, skip_deletions: bool) -> None:
+    def __init__(self, body: list[dict[str, Any]], marks: dict[int, frozenset[str]], *, skip_insertions: bool, skip_deletions: bool) -> None:
         self.text, self.starts, self.ends, self.containers, *_, self.link_of_char = _build_char_index_map_with_links(
             body, skip_suggested_insertions=skip_insertions, skip_suggested_deletions=skip_deletions
         )
