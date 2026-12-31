@@ -634,7 +634,7 @@ def test_a_failed_question_to_google_is_tried_again(world: World, command: str) 
     assert world.run()[0] == 0 and world.is_up_to_date() and "a_manager" not in world.told()
 
 
-@pytest.mark.parametrize("command", ["doc_draft_save", "doc_change_list_apply"])
+@pytest.mark.parametrize("command", ["doc_draft_save", "doc_draft_apply", "doc_change_list_apply"])
 def test_docs_manager_hears_once_of_questions_that_fail_for_an_hour_until_they_work_again(world: World, command: str) -> None:
     body = BODY.replace("Middle.", "".join(f"Line {number}.\n\n" for number in range(4)))
     body = body.replace("| ugly | 2 |\n", "| ugly | 2 |\n" + "".join(f"| row {number} | 0 |\n" for number in range(4)))
