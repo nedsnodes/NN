@@ -98,6 +98,8 @@ class Ran:
     page_calls: list[str]  # what the page reader gets at each start, with its context
     conflict_calls: list[str]  # the brief of each start of the glossary conflict check
     logs: list[dict]  # those that this run wrote
+    review_run_id: str | None  # these two are for the log of reviews, and no longer in the result
+    finding_ids: list[str]
 
     def __getitem__(self, field):
         return self.result[field]
@@ -141,6 +143,7 @@ class Tool:
         self.home = folder / "home"
         self.home.mkdir()
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
+        self.review_log = self.log_folder.with_name("review_results")
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
         self.name_answer: Callable[[str, int], dict] = no_name_reader
         self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
@@ -236,6 +239,7 @@ class Tool:
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
+        for_the_log = result.pop("review_run_id", None), [found.pop("id") for found in result.get("findings", []) if "id" in found]
         failures = [self.glossary_failure, self.git_failure, *(one for one in self.more_glossaries.values() if isinstance(one, Exception))]
         assert ("warnings" in result) == (self.log_folder.is_file() or any(failure is not None for failure in failures) or self.conflict_check_fails), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
@@ -244,7 +248,7 @@ class Tool:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
         page_calls = [context + brief for context, brief in zip(self.page_contexts, self.page_calls, strict=True)]
-        return Ran(code, result, shown.err, self.calls, self.name_calls, page_calls, self.conflict_calls, logs)
+        return Ran(code, result, shown.err, self.calls, self.name_calls, page_calls, self.conflict_calls, logs, *for_the_log)
 
     def run_changes(self, paragraphs, changed, *options):
         """The paragraphs stand in NEW. In OLD, the changed ones, given by number, had other words."""

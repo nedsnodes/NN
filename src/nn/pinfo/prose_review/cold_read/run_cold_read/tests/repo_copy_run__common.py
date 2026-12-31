@@ -46,16 +46,16 @@ class CopyRun:
         return {row["reader"]: row for row in self.result["readers"]}
 
 
-def run_on_copy(root, home, *argv, read=None, answers=None, snapshot_meanwhile=None):
+def run_on_copy(root, home, *argv, read=None, answers=None, snapshot_meanwhile=None, env=None):
     """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding.
 
     In a full read, "second defect_hunt" is the answer of the later of the two defect_hunt calls, if it differs from the first one's.
-    snapshot_meanwhile is the text of a snapshot that another read of DOC9 saves while the readers run.
+    snapshot_meanwhile is the text of a snapshot that another read of DOC9 saves while the readers run. env has more variables of the process's environment.
     """
     calls_file = home / "calls.json"
     case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
     case["snapshot_meanwhile"] = snapshot_meanwhile
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = (env or {}) | {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     done = subprocess.run([sys.executable, "-m", MODULE], input=json.dumps(case), check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert done.stdout and "Traceback" not in done.stderr, f"no result: {done.stderr.splitlines()[-1:]}"
     result = json.loads(done.stdout)
@@ -108,6 +108,7 @@ def main():
         pack_dir=home / "packs",
         cold_read_snapshots_dir=home / "snapshots",
         rounds_log=home / "cold_read_rounds.jsonl",
+        home=home,
     )
     Path(case["calls_file"]).write_text(json.dumps([calls, nn_gdocs_calls]), encoding="utf-8")
     return code

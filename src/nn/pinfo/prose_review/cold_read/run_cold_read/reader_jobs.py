@@ -28,6 +28,7 @@ class ReaderJob:
     target: ColdReadTarget  # its text is what this reader sees: the whole doc, or one section
     brief: str
     section: MessageSection | None  # in a file of messages
+    prompt_files: tuple[Path, ...]  # those that its brief and its setup come from
 
     @property
     def file_label(self) -> str:

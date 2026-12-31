@@ -86,6 +86,8 @@ one, steps_after_the_read begins by naming the root-cause skill.
 If cases are kept for the text because it once misled an agent, steps_after_the_read ends with the commands that try the new text on them
 (kept_cases_reminder_build.py). They are found by the text's whole title.
 
+Once its readers have ended, the read adds a line to the log of review results (review_results_log__common.py): what each reader found, and what it cost.
+
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
 including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
@@ -116,9 +118,11 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.review_results_log__common import ReviewTarget
 from nn.pinfo.prose_review.cold_read.any_reader_run import run_any_reader
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_run_log import log_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_target_read import (
     RunColdReadError,
     Runner,
@@ -136,6 +140,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import (
     build_cold_read_zero_context_pack,
     choose_readers,
     describe_cold_read_target,
+    list_prompt_files,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import is_test_plan, read_contract_of_test_plan
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
@@ -172,6 +177,7 @@ from nn.pinfo.prose_review.glossary_read__common import (
     read_all_glossaries,
     warn_of_unknown_owner,
 )
+from nn.pinfo.prose_review.review_results.cold_read_run_line__common import log_without_fail
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -259,9 +265,12 @@ def _run(
     cold_read_snapshots_dir: Path,
     rounds_log: Path,
     warnings: list[str],
+    logged: dict[str, str | None],
 ) -> dict:
+    """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     glossaries = read_all_glossaries(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, home=home, runner=runner, warnings=warnings)
     setup, codex_setup = read_mini_agent_setup(COLD_READ_SETUP_FILE), read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
+    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE}
     if args.model:
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
@@ -310,20 +319,17 @@ def _run(
     def build_job(reader: str, section: MessageSection | None) -> ReaderJob:
         shown = replace(target, text=target.text[section.start : section.end]) if section else target
         shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
+        own_setup = codex_setup if reader in CODEX_READERS else setup
+        own_contract = contract if reader in CODEX_READERS else None
+        prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, has_contract=own_contract is not None)
         return ReaderJob(
             reader=reader,
-            setup=codex_setup if reader in CODEX_READERS else setup,
+            setup=own_setup,
             pack=no_context_pack if reader == WRITING_GUIDE_READER else pack,
             target=shown,
-            brief=build_cold_read_brief(
-                reader,
-                shown,
-                shown_about,
-                zero_context=args.zero_context,
-                is_one_message=section is not None,
-                contract=contract if reader in CODEX_READERS else None,
-            ),
+            brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None, contract=own_contract),
             section=section,
+            prompt_files=(*prompt_files, setup_files[own_setup.kind]),
         )
 
     jobs = [build_job(reader, section) for section in due for reader in readers]
@@ -347,10 +353,17 @@ def _run(
         tries: list[dict] = []
         while not tries or (why_reader_failed(tries[-1]) and job.section and len(tries) < TRIES_PER_MESSAGE_READER):
             tries.append(run_job_in_empty_folder(job_runner, job.setup, job.pack, job.brief, pack_dir=pack_dir, folder_prefix="nn_cold_read_"))
-        return {**tries[-1], "cost_usd": add_up([record.get("cost_usd") for record in tries]), "wall_s": add_up([record.get("wall_s") for record in tries])}
+        return {
+            **tries[-1],
+            "cost_usd": add_up([record.get("cost_usd") for record in tries]),
+            "wall_s": add_up([record.get("wall_s") for record in tries]),
+            "calls": tries,
+        }
 
     # The readers that failed, but without which the read counts, by why it does.
     excused: dict[str, list[ReaderJob]] = {}
+    if jobs:
+        logged["review_run_id"] = None
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
         records = dict(zip(jobs, pool.map(run_reader, jobs), strict=True))
         if has_stand_in:
@@ -359,6 +372,20 @@ def _run(
             records |= zip(started, pool.map(run_reader, started), strict=True)
             why_it_counts = f"{FAST_READER_STAND_IN} read {'the messages there' if has_messages else 'the doc'} in its place, and finds fewer problems."
             excused[why_it_counts] = [job for job, stand_in in zip(replaced, started, strict=True) if why_reader_failed(records[stand_in]) is None]
+    if jobs:
+        kind = "reader_choice" if args.reader or args.model or args.zero_context else "full" if args.full else "fast"
+        read = ReviewTarget(
+            type="google_doc" if target.doc else "file",
+            id=target.doc_id or target.doc or str(args.file.resolve()),
+            title=target.title,
+            tab_id=target.tab_id,
+            version=target.revision_id,
+            words=sum({job.section: len(job.target.text.split()) for job in jobs}.values()),
+        )
+        # Without a fingerprint or a revision_id, the cold_read_snapshot can be of a later revision than the one that the readers got.
+        has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"] and target.revision_id
+        text, header = (cold_read_snapshot["text"], None) if has_same_text else (target.text, about.header)
+        logged["review_run_id"] = log_without_fail(lambda: log_cold_read(records, kind, read, text=text, header=header, home=home))
     if args.full:
         failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
         failed_in = [job.section for job in failed_runs]
@@ -534,6 +561,7 @@ def run_cold_read_cli(
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     warnings: list[str] = []
+    logged: dict[str, str | None] = {}
     try:
         result = _run(
             args,
@@ -545,11 +573,13 @@ def run_cold_read_cli(
             cold_read_snapshots_dir=cold_read_snapshots_dir,
             rounds_log=rounds_log,
             warnings=warnings,
+            logged=logged,
         )
     except (RunColdReadError, GlossaryReadError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+    result |= logged
     if warnings:
         result["warnings"] = warnings
     return print_tool_output(RUN_COLD_READ_TOOL_NAME, result, RUN_COLD_READ_EXIT_CODES)
