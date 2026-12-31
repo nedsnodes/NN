@@ -186,7 +186,7 @@ class Tool:
         shown = self.capsys.readouterr()
         self.err = shown.err
         result = json.loads(shown.out)
-        assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
+        assert result["output_state"] in {0: ["clean"], 1: ["findings_listed", "changed_promises_unchecked"], 2: ["error"]}[code]
         assert ("warnings" in result) == bool(self.glossary_failure or self.expects_warnings)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
@@ -1517,6 +1517,55 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
     got, result = tool.doc(records=records)
     assert got == code and result.get("cold_read_snapshot_file") is None
     assert not tool.snapshots.exists() and not tool.logs.exists()
+
+
+# The changed promises of a contract
+
+
+ALLOW = "--allow_unchecked_promises"
+
+
+@pytest.mark.parametrize(
+    ("argv", "title", "state", "words_unread", "edited_meanwhile", "outcome"),
+    [
+        ([], "tusk__contract", "changed", 11, False, "refused"),
+        (["--full"], "tusk__contract", "changed", 11, False, "refused"),
+        ([], "tusk__contract", "changed_a_little", 11, False, "refused"),
+        (["--dry_run"], "tusk__contract", "changed", 11, False, "refused"),
+        ([], "tusk__contract", "changed_a_little", 11, True, "refused"),
+        ([], "tusk__contract", "changed", 10, False, "saved"),
+        ([], "tusk__contract", "never", None, False, "saved"),
+        ([ALLOW], "tusk__contract", "changed", 11, False, "saved"),
+        ([], "tusk__notes", "changed", 11, False, "saved"),
+        (["--reader", GENERAL], "tusk__contract", "changed", 11, False, "not saved"),
+    ],
+)
+def test_a_whole_read_that_would_count_changed_promises_as_read_is_refused(tool, monkeypatch, argv, title, state, words_unread, edited_meanwhile, outcome):
+    """contract_promise_checker would never see them. An earlier read has left all the files that a read writes."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+    tool.names_a_reader = False
+    tool.snapshots.mkdir()
+    tool.read["title"] = title
+    assert tool.doc()[0] == 0 and tool.snapshot.exists()
+    if state == "never":
+        tool.snapshot.unlink()
+    now = f"{TEXT}Nobody has read these words.\n"
+    tool.check |= {"output_state": state, "words_unread": words_unread, "text": now, "revision_id": "LATER"}
+    if not edited_meanwhile:  # between the two calls to nn-gdocs
+        tool.read |= {"text": now, "revision_id": "LATER"}
+
+    def files():
+        return {path: path.read_bytes() for path in tool.tmp_path.rglob("*") if path.is_file()}
+
+    before = files()
+    code, result = tool.doc(*argv)
+    if outcome == "refused":
+        assert (code, result["output_state"]) == (1, "changed_promises_unchecked") and set(result) == {"output_state", "reasons"}
+        assert "changed_paragraphs_cold_read --doc DOC9" in " ".join(result["reasons"])
+        assert tool.started == [] and files() == before
+    else:
+        assert (code, result["output_state"]) == (0, "clean") and tool.started
+        assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text"] == (now if outcome == "saved" else TEXT)
 
 
 # general_prompt_reader (section 10)

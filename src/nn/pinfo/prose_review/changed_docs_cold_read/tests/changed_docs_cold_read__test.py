@@ -114,6 +114,8 @@ class World:
         self.without_run_line: set[str] = set()  # the docs whose reads can't write their line in the log of reviews
         self.settled_by: dict[str, str | None] = {}  # by doc: NN_REVIEW_SETTLED_BY in the environment of its last read
         self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
+        self.before_reading: dict[str, Callable[[], object]] = {}  # what happens before run_cold_read checks a doc the next time
+        self.refused_reads: list[tuple[str, str]] = []  # the reads that run_cold_read refused, because the changed promises of a contract are unchecked
         self.send_problem: str | None = None
         self.activity: dict[str, dict[str, str | None]] = {}  # activity() for every other doc
         self.modified: dict[str, tuple[str, str]] = {}  # each doc's text when it was last listed, and its modifiedTime
@@ -268,6 +270,12 @@ class World:
     def _cold_read(self, command: list[str]) -> tuple[int, dict]:
         name = command[command.index("--doc") + 1].removeprefix("ID-")
         kind = "full" if "--full" in command else "fast"
+        assert "--allow_unchecked_promises" not in command
+        self.before_reading.pop(name, lambda: None)()
+        check = self._nn_gdocs(["check_cold_read", f"ID-{name}"])[1]
+        if name.endswith("__contract") and check["output_state"] in ("changed", "changed_a_little") and check["words_unread"] > 10:
+            self.refused_reads.append((name, kind))
+            return 1, {"output_state": "changed_promises_unchecked", "reasons": [f"run changed_paragraphs_cold_read --doc ID-{name}"]}
         self.reads.append((name, kind))
         spares_codex = "--without_codex" in command
         assert not (spares_codex and kind == "full"), "a bad argument"
@@ -1573,8 +1581,15 @@ def test_run_leaves_a_contract_in_the_queue_until_its_changed_paragraphs_are_rea
     assert world.run_changed_paragraphs_cold_reads(minutes_later=30)[0] == 0
     assert world.docs_read("changed_paragraphs") == ["long__contract", "short__contract"]
     world.edit("long__contract", "few", 8)  # too few for another changed_paragraphs_cold_read, so they don't hold it up
-    for name, hours_later in (("long__contract", 0.5), ("short__contract", 1)):
-        assert left_out_because(world.start(hours_later)) is None and world.reads == [(name, "full")]
+    assert left_out_because(world.start(0.5)) is None and world.reads == [("long__contract", "full")]
+    assert world.refused_reads == []
+
+    world.before_reading["short__contract"] = lambda: world.edit("short__contract", "meanwhile", 12)  # after run has chosen it
+    code, output = world.start(1)
+    assert world.refused_reads == [("short__contract", "full")] and world.reads == world.notices == []
+    assert (code, output["output_state"], output["docs_read"], output["queue_length"]) == (0, "nothing_sent", [], 1) and not output.get("reasons")
+    assert world.run_changed_paragraphs_cold_reads(minutes_later=30)[0] == 0 and world.reads == [("short__contract", "changed_paragraphs")]
+    assert left_out_because(world.start(0.5)) is None and world.reads == [("short__contract", "full")]  # a failed read would have to wait 4 hours
 
 
 def test_after_a_changed_paragraphs_cold_read_with_findings_every_read_waits_for_record_findings_taken(world):
