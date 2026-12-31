@@ -50,8 +50,8 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 
 def build_alert_command(sender: str, text: str, config: Path, *, about: str, detach: Path | None = None) -> list[str]:
-    command = [sys.executable, "-m", MODULE, "--from", sender, "--config", str(config), f"--about={about}"]
-    return [*command, *(["--detach", str(detach)] if detach else []), "--", text]
+    command = [sys.executable, "-m", MODULE, "--from", sender, "--config", str(config)]
+    return [*command, *([f"--about={about}"] if about else []), *(["--detach", str(detach)] if detach else []), "--", text]
 
 
 def start_named_agent_alert(

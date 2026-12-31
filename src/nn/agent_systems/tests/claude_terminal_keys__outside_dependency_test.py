@@ -64,6 +64,12 @@ class ClaudeInTmux:
         """The screen, without its colors."""
         return COLOR.sub("", "\n".join(self.lines()))
 
+    def line_above_the_prompt(self) -> str:
+        """Without its colors."""
+        plain = self.screen().splitlines()
+        starts = [number for number, line in enumerate(plain) if line.startswith("❯")]
+        return plain[starts[-1] - 1] if starts and starts[-1] else ""
+
     def prompt_rows(self) -> list[str]:
         """The rows of the prompt, with their colors: from the last line that starts with ❯ to the rule below it."""
         lines = self.lines()
@@ -149,10 +155,17 @@ def check(is_right: bool, session: ClaudeInTmux, expected: str) -> None:
     raise OutsideDependencyFailed(f"{expected}. Instead, the rows of the prompt are {session.prompt_rows()}")
 
 
+def check_line_above_the_prompt(session: ClaudeInTmux) -> None:
+    line = session.line_above_the_prompt()
+    if not line.startswith("─"):
+        raise OutsideDependencyFailed(f"the line right above the prompt should start with ─. Instead, it is {line!r}")
+
+
 def test_claude_code_shows_its_prompt_and_takes_keys_as_named_agents_reconnect_and_continue_expects() -> None:
     with claude_in_tmux() as session:
         wait_for_the_prompt(session)
         check(happens(lambda: session.shows(GREY_PROMPT), 15), session, "a new session should show grey text in the bytes of the contract")
+        check_line_above_the_prompt(session)
 
         session.press("-l", TEXT)
         stands_there = happens(lambda: session.prompt_text() == TEXT and len(session.prompt_rows()) > 1, 5)
@@ -168,3 +181,4 @@ def test_claude_code_shows_its_prompt_and_takes_keys_as_named_agents_reconnect_a
         if not happens(lambda: ANSWER.search(session.screen()) is not None, 90):
             raise OutsideDependencyStepMalfunctioned(f"the model didn't answer. The screen ends with: {session.screen().strip()[-400:]}")
         check(happens(lambda: session.shows(EMPTY_PROMPT), 15), session, "after an answer, the empty prompt should have the bytes of the contract")
+        check_line_above_the_prompt(session)

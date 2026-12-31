@@ -7,5 +7,5 @@ OnFailure=nn-job-failure-alert@%N.service
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.agent_systems.named_agents.named_agents_reconnect_and_continue
-TimeoutStartSec=10min
+TimeoutStartSec=30min
 Nice=10
