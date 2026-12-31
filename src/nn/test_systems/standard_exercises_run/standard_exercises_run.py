@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
@@ -39,7 +40,8 @@ AGENT_LIMIT_S = 10 * 60
 AGENT_LIMIT_USD = 3
 LIFECYCLE_LIMIT_S = 40 * 60
 NO_RESULT_IN_A_ROW = 3
-TRIAL_AGENT_TRANSCRIPTS = "-home-nedlern-NN-worktrees-nn-lifecycle-trial"
+# Below the home folder: where the lifecycle suite's sessions run, the trial agent's and those that send it the messages.
+LIFECYCLE_SESSION_FOLDERS = ("NN-worktrees/nn-lifecycle-trial", ".local/state/nn-tests/named_agent_lifecycle_messages")
 OWN_FOLDER = "src/nn/test_systems/standard_exercises_run"
 PRACTICE = Path(__file__).with_name("practice")
 PRACTICE_IN_CLONE = Path("experiments/practice")
@@ -270,8 +272,9 @@ def run_lifecycle_exercise(exercise: Exercise) -> None:
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         raise NoResultError(f"the lifecycle suite gave no result: {type(error).__name__}: {str(error)[:300]}") from error
     finally:
-        folder = exercise.home / ".claude/projects" / TRIAL_AGENT_TRANSCRIPTS
-        exercise.transcripts += sorted((path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= began), key=lambda path: path.stat().st_mtime)
+        for name in LIFECYCLE_SESSION_FOLDERS:
+            folder = find_claude_project_folder(exercise.home / ".claude/projects", exercise.home / name)
+            exercise.transcripts += (path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= began)
     (exercise.folder / "output.json").write_text(done.stdout, encoding="utf-8")
     reasons = output.get("reasons") or [f"the lifecycle suite answered {output.get('output_state')}"]
     if output.get("output_state") == "fail":
@@ -281,6 +284,13 @@ def run_lifecycle_exercise(exercise: Exercise) -> None:
 
 
 EXERCISES = {"doc": run_doc_exercise, "code": run_code_exercise, "lifecycle": run_lifecycle_exercise}
+
+
+def price_reading(reading: HarnessLogReading) -> float:
+    """The session's tokens at list price, by its own model."""
+    tokens = reading.tokens
+    usage = {"input_tokens": tokens.input_uncached, "cache_creation_input_tokens": tokens.cache_write}
+    return price_turn(reading.model, usage | {"cache_read_input_tokens": tokens.cache_read, "output_tokens": tokens.output})
 
 
 def read_numbers(exercise: Exercise, began: datetime) -> dict:
@@ -293,6 +303,7 @@ def read_numbers(exercise: Exercise, began: datetime) -> dict:
             continue
         if datetime.fromisoformat(reading.started_at) >= began:
             readings.append(reading)
+    readings.sort(key=lambda reading: datetime.fromisoformat(reading.started_at))
     names = ("model", "turns", "new_input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "start_context_tokens")
     if not readings:
         return dict.fromkeys(names) | {"cost_usd": exercise.cost_usd or None}
@@ -300,8 +311,7 @@ def read_numbers(exercise: Exercise, began: datetime) -> dict:
     totals = [sum(getattr(one, name) for one in tokens) for name in ("input_uncached", "cache_write", "cache_read", "output")]
     numbers = dict(zip(names, (readings[0].model, sum(reading.calls for reading in readings), *totals, readings[0].filled_start), strict=True))
     if exercise.name == "lifecycle":  # its sessions are no claude -p, which gives its cost itself
-        usage = dict(zip(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"), totals, strict=True))
-        return numbers | {"cost_usd": round(price_turn(readings[0].model, usage), 4)}
+        return numbers | {"cost_usd": round(sum(price_reading(reading) for reading in readings), 4)}
     return numbers | {"cost_usd": exercise.cost_usd}
 
 

@@ -35,7 +35,8 @@ TOOL_NAME = "program_run_summary"
 SENDER = "program-run-summary"
 RECIPIENTS = "maintenance_manager,efficiency_manager"
 END_TO_END_TEST_CHECKOUT = "NN-test"
-END_TO_END_TEST_STARTERS = ("nn-standard-exercises.service", "nn-lifecycle-trial")  # for what those tests run from the main checkout, such as nn-gdocs
+# For what those tests run from the main checkout, such as nn-gdocs. nn-end-to-end-tests.service, which is gone, still stands in older logs.
+END_TO_END_TEST_STARTERS = ("nn-standard-exercises.service", "nn-end-to-end-tests.service", "nn-lifecycle-trial")
 END_TO_END_TEST_PROGRAMS = (
     "nn.test_systems.standard_exercises_run",
     "nn.test_systems.named_agent_lifecycle_end_to_end_test",
