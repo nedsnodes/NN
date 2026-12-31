@@ -19,6 +19,7 @@ GIT = shutil.which("git")  # looked up before conftest.py empties PATH
 LOG = ".local/state/NN_logs/operations/cost_per_merged_lines/days.jsonl"
 MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 EXPORTED_DOC, NO_LONGER_EXPORTED = "src/nn/x/docs/x__AA.md", "src/nn/x/docs/old__AA.md"
+NEWLY_EXPORTED = "src/nn/x/docs/new__AA.md"  # only in the manifest on origin/main, not in the checkout's file
 # Midnight in Pacific time is 08:00 UTC in December.
 TODAY = date(2026, 12, 17)
 RENAMED_DOC = ("src/nn/x/docs/before__AA.md", "src/nn/x/docs/after__AA.md")
@@ -148,9 +149,15 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
 
     machine.merge("2026-12-14T20:00:00Z", {"uv.lock": lines(300)})
     machine.merge(LAST_SECOND_OF_15TH, {"a.py": lines(50)})
-    not_counted = {"uv.lock": lines(700), "web/package-lock.json": lines(600), EXPORTED_DOC: lines(500), "picture.png": b"\0\1\n" * 90}
+    not_counted = {
+        "uv.lock": lines(700),
+        "web/package-lock.json": lines(600),
+        EXPORTED_DOC: lines(500),
+        NEWLY_EXPORTED: lines(80),
+        "picture.png": b"\0\1\n" * 90,
+    }
     tests = {"src/nn/x/tests/b__test.py": lines(43), "src/nn/x/tests/cases.md": lines(7)}
-    no_longer_exported = {NO_LONGER_EXPORTED: None, MANIFEST: manifest(EXPORTED_DOC, *RENAMED_DOC)}
+    no_longer_exported = {NO_LONGER_EXPORTED: None, MANIFEST: manifest(EXPORTED_DOC, NEWLY_EXPORTED, *RENAMED_DOC)}
     # 20 lines deleted and 178 added.
     machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(98), "src/nn/x/y__AA.md": lines(30), **tests, **not_counted, **no_longer_exported})
     renamed = lines(40).replace("line 7\n", "another line\n")
@@ -159,33 +166,36 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.merge(FIRST_SECOND_OF_17TH, {"c.py": lines(9)})
 
     exit_code, shown = machine.run_program(TODAY, "--dry-run")
-    assert exit_code == 0
+    assert (exit_code, shown["dry_run"], shown["changed"]) == (0, True, True)
     assert not machine.log_file.exists()
     assert {day["pull_requests"] for day in shown["days"]} == {0}  # it doesn't fetch the merges
     exit_code, printed = machine.run_program(TODAY)
 
-    assert (exit_code, printed["output_state"], printed["changed"]) == (0, "logged", True)
+    assert (exit_code, printed["output_state"], printed["changed"], printed["dry_run"]) == (0, "logged", True, False)
     assert machine.logged() == printed["days"]
     for days in (shown["days"], printed["days"]):
         assert [day["day"] for day in days] == december(10, 16)
-    assert [day["sessions"] for day in shown["days"]] == [day["sessions"] for day in printed["days"]]
+    assert [day["dollars_of_sessions"] for day in shown["days"]] == [day["dollars_of_sessions"] for day in printed["days"]]
     *_, on_13th, on_14th, on_15th, on_16th = printed["days"]
     assert (on_13th["pull_requests"], on_13th["dollars_per_100_lines"], on_13th["dollars_per_pull_request"]) == (0, None, None)
     assert on_13th["median_lines_per_pull_request"] is None
     assert (on_14th["pull_requests"], on_14th["lines"], on_14th["dollars_per_100_lines"]) == (1, 0, None)
     assert (on_15th["pull_requests"], on_15th["lines"]) == (1, 50)
-    assert (on_15th["sessions"], on_15th["reviews"], on_15th["studies"]) == pytest.approx((1, 64, 0), abs=0.01)
+    assert (on_15th["dollars_of_sessions"], on_15th["dollars_of_reviews"], on_15th["dollars_of_studies"]) == pytest.approx((1, 64, 0), abs=0.01)
     sessions = 2 + price_turn(MODEL, with_advisor)
     reviews = 0.5 + 0.1 * 8 + 0.01 * 40
     assert (on_16th["pull_requests"], on_16th["lines"], on_16th["median_lines_per_pull_request"]) == (3, 210, 10)  # of 198, 2 and 10
     assert (on_16th["lines_of_programs"], on_16th["lines_of_tests"], on_16th["lines_of_texts"]) == (130, 50, 30)
-    assert (on_16th["sessions"], on_16th["reviews"], on_16th["studies"]) == pytest.approx((sessions, reviews, 8 + 16 + 32), abs=0.01)
+    assert (on_16th["dollars_of_sessions"], on_16th["dollars_of_reviews"], on_16th["dollars_of_studies"]) == pytest.approx(
+        (sessions, reviews, 8 + 16 + 32), abs=0.01
+    )
     figures = (on_16th["dollars_per_100_lines"], on_16th["dollars_per_pull_request"])
     assert figures == pytest.approx(((sessions + reviews) / 2.1, (sessions + reviews) / 3), abs=0.01)
 
     saved = machine.log_file.read_bytes()
     exit_code, printed = machine.run_program(TODAY)
     assert (exit_code, printed["output_state"], printed["changed"]) == (0, "nothing_due", False)
+    assert machine.run_program(TODAY, "--dry-run")[1]["changed"] is False
     assert machine.log_file.read_bytes() == saved
 
 
@@ -211,7 +221,7 @@ def test_a_request_copied_into_other_files_counts_once_where_it_was_made(machine
 
     assert exit_code == 0
     day = printed["days"][-1]
-    assert (day["sessions"], day["studies"]) == pytest.approx((1 + 2 + 4, 8 + 16 + 32), abs=0.01)
+    assert (day["dollars_of_sessions"], day["dollars_of_studies"]) == pytest.approx((1 + 2 + 4, 8 + 16 + 32), abs=0.01)
 
 
 def test_days_missed_through_an_error_are_logged_once_by_the_next_run_and_none_older_than_a_week(machine: CostMachine) -> None:
