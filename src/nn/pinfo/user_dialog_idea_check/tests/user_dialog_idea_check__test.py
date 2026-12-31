@@ -12,20 +12,16 @@ from typing import Any
 import pytest
 
 from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.tests.talk_records__common import PACIFIC, agent, minute, never_read, user
 from nn.pinfo.user_dialog_idea_check.tests.user_dialog_idea_check_fakes__common import (
     CONFIG,
-    PACIFIC,
     PAGE,
     STATE,
     ProgramStopped,
     World,
-    agent,
     contradiction,
     idea,
-    minute,
-    never_read,
     reader_answer,
-    user,
 )
 
 SECOND = 1 / 60
