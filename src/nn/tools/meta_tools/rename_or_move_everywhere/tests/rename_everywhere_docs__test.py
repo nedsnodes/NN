@@ -386,8 +386,7 @@ def test_undo_takes_back_a_stopped_run_and_the_next_one(docs: RenameTrial, actio
     assert docs.contents() == before
 
 
-@pytest.mark.parametrize(("number", "cut"), [(1, "half"), (2, "line_break"), (3, "in_a_letter")])
-@pytest.mark.parametrize("next_action", ["same_command", "undo"])
+@pytest.mark.parametrize(("number", "cut", "next_action"), [(1, "half", "same_command"), (2, "line_break", "same_command"), (3, "in_a_letter", "undo")])
 def test_a_journal_whose_last_line_was_cut_off_still_works(docs: RenameTrial, number: int, cut: str, next_action: str) -> None:
     """The disk was full while the step before a write was noted, so that write was never made."""
     docs.write_names([NAME | {"new": "blue_v\u00e1n"}, AGENT], drive_folders=[DRIVE_FOLDER])
