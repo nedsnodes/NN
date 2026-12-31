@@ -116,7 +116,9 @@ _VARIABLE = [
     (re.compile(r"\s+"), " "),
 ]
 _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "if", "elif", "then", "else", "while", "until", "do", "!"})
-_SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "read", "export", "set", "sleep", "exit", "return", "break", "continue"})
+_SHELL_SYNTAX = frozenset(
+    {"true", "false", "done", "fi", "for", "case", "esac", "read", "export", "set", "unset", "shift", "wait", "sleep", "exit", "return", "break", "continue"}
+)
 _PRINTERS = frozenset({"cd", "echo", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs", "json.tool"})
 _VALUE_FLAGS = frozenset({"--account", "-a", "--repo", "-R", "-C", "--project", "--directory"})
@@ -128,6 +130,8 @@ _HOOK_REFUSAL_START = re.compile(
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
 # NAME=PROGRAM, NAME="PROGRAM OPTIONS" or NAME='PROGRAM OPTIONS', as in G="$HOME/bin/nn-gdocs --account claude".
 _VARIABLE_SET = re.compile(r"(?:^|[;&|\s])(\w+)=(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s;&|\"']+))")
+# NAME=$(COMMAND) or NAME="$(COMMAND)", alone or in front of a program.
+_VARIABLE_FROM_COMMAND = re.compile(r"(?<!\S)\w+=(\"?)\$\(([^()]*)\)\1")
 _QUOTED_VARIABLE = re.compile(r"\"(\$\{?\w+\}?)\"")
 _VARIABLE_USED = re.compile(r"\$(?:(\w+)|\{(\w+)\})(?=\s|$)")
 
@@ -164,8 +168,11 @@ def name_command(tool: str, tool_input: str) -> str:
         return tool
     script = strip_heredocs(tool_input).replace("\\\n", " ")
     values = {name: double or single or bare for name, double, single, bare in _VARIABLE_SET.findall(script)}
+    # The command that sets a variable becomes a step of its own. This is done before quoted texts are blanked out, which would hide a quoted
+    # $(...), and again after it, because a bracket in a quoted text hides where $(...) ends.
+    script = _VARIABLE_FROM_COMMAND.sub(r"; \2 ;", script)
     script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", _QUOTED_VARIABLE.sub(r"\1", script)))
-    script = re.sub(r"(^|\s)\w+=\$\((?!\()", r"\1", script)  # NAME=$(PROGRAM ...) runs the program
+    script = _VARIABLE_FROM_COMMAND.sub(r"; \2 ;", script)
     script = re.sub(r"\S*python3?\s+-m\s+json\.tool", "json.tool", script)
     steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
     if not steps:
