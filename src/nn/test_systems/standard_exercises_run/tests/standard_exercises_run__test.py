@@ -480,7 +480,10 @@ def lifecycle_prints(text: str, exit_code: int = 1) -> Completed:
 def test_the_lifecycle_suite_doesnt_pass(world: World, ending: Failure, result: str) -> None:
     world.lifecycle = ending
     exit_code, output = world.start("--only", "lifecycle")
-    assert (exit_code, output["exercises"], world.messages) == (0, {"lifecycle": result}, [])
+    assert (exit_code, output["exercises"]) == (0, {"lifecycle": result})
+    folder = str(world.home / ".cache/nn-tests/standard_exercises/lifecycle")
+    told = [(recipient, folder in text) for recipient, text in world.messages]
+    assert told == ([("test_systems_manager", True)] if result == "failed" else [])
 
 
 def test_the_third_no_result_in_a_row_is_told_once(world: World) -> None:
