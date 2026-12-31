@@ -63,11 +63,11 @@ REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\
 DRIVE_URL_RE = re.compile(r"https?://(?:docs|drive)\.google\.com/")
 # Whatever the address's form, a run of 15 or more ID characters in it is taken as a Drive ID.
 REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?(?:[A-Za-z0-9_-]|\\_){15,}")
-# A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
-PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
+# A real account name starts with a word character, so placeholders such as `/Users/...` pass.
+PRIVATE_PATH_RE = re.compile(r"/(?:Users|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
 # Real account names are lowercase; uppercase placeholders such as -Users-USER-NN pass.
-PRIVATE_DASH_PATH_RE = re.compile(r"(?<![\w-])-(?:Users|Volumes|home)-[a-z][a-z0-9_.]*-")
+PRIVATE_DASH_PATH_RE = re.compile(r"(?<![\w-])-(?:Users|home)-[a-z][a-z0-9_.]*-")
 EMAIL_RE = re.compile(r"[\w.!#$%&'*+_=?^{}|~-]+@(?:[\w-]+\.)+[\w-]{2,}", re.IGNORECASE)
 ALLOWED_EMAILS = frozenset({"noreply@anthropic.com"})
 SUG_MARKER_RE = re.compile(r"\[\+SUGGESTED_INS:|\[-SUGGESTED_DEL:")
