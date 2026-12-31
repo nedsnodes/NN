@@ -37,11 +37,13 @@ DECISIONS = ("yes", "no", "partly", "none")
 ASK_AGAIN = "asking once more may help"
 NOT_IN_THE_TALKS = (
     "the talks don't have what the user decided by a click, such as an accepted suggestion or an answer to the question tool, "
+    "typed as the reason when refusing a tool call, "
     'in a Google Doc, such as after "Answer:" on user_tasks__list or in a comment, or with another agent.'
 )
 NOTE = (
-    "This answer is no approval. To check a quote of the user's, run citation_check with its session_id as the source and --only_user, "
-    "each part between dots by itself; it doesn't find a message that its session never read. "
+    "This answer is no approval. To check a quote of the user's, each part between dots by itself: "
+    'uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check --only_user --quote "WORDS" SESSION_ID '
+    "(it doesn't find a message that its session never read). "
     f"A newer decision can be missing: {NOT_IN_THE_TALKS} "
     "Of nn-leader the talks hold only what the user answered and got as an answer, so a report that the user didn't take up is missing."
 )
