@@ -305,7 +305,7 @@ def build_reviewer_command(
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         argv = build_reviewer_jail(review_dir, review_dir / "tree", ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
-        argv += ["codex", "exec", "-m", model, "-c", f"model_reasoning_effort={codex_effort}", "-c", "approval_policy=never"]
+        argv += ["codex", "exec", "-m", model, "--effort", codex_effort, "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]

@@ -264,7 +264,7 @@ def build_review_job(
         return run_command(runner, ["git", "-C", str(repo_dir), "show", f"{project_commit}:{path}"], binary=True).stdout
 
     project = read_project_review(read_file, repo, pr, base_dir, setup=setup, use_small_pack=use_small_pack, prompt_folder=prompt_folder)
-    focus = focus or choose_review_focus(diff, "claude", project.settings.review_rules)
+    focus = focus or choose_review_focus(diff, "claude", project.settings.review_rules, is_only_reviewer=project.settings.reviewers == ("claude",))
     find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, focus, project.prompts)
     return ReviewJob(focus, setup, project, find_brief, brief, head_dir)
 
