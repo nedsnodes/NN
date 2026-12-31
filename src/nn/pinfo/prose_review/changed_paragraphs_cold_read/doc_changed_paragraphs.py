@@ -19,6 +19,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
 from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
@@ -40,7 +41,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 @dataclass(frozen=True)
 class DocChange:
-    """A doc that has changed a little since a reader last saw it."""
+    """A doc whose changed paragraphs are due for a read."""
 
     title: str
     text: str  # as check_cold_read gives it, and as the cold_read_snapshot keeps it
@@ -48,6 +49,7 @@ class DocChange:
     headings: frozenset[str]
     message_headings: frozenset[str]  # those of them that start a message, if the doc is a file of messages
     page_text: str  # as nn-gdocs read gives it, with table rows, and with every pending suggestion accepted
+    header_before_rule: str | None  # what stands above its first horizontal rule, as nn-gdocs read gives it
     owner: str | None
     owner_problem: str | None  # why Drive didn't give the owner
     cold_read_snapshot_file: Path
@@ -73,14 +75,16 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
     state = check["output_state"]
     if state in ("current", "exempt"):
         return {"output_state": state, "title": check["title"]}
-    if state in ("never", "changed"):
+    # Such a contract gets this read also after more than 100 changed words. It stays due for a read of the whole page.
+    has_changed_promises = has_unchecked_promises(check["title"], check)
+    if state in ("never", "changed") and not has_changed_promises:
         why = "It has had no cold read yet" if state == "never" else "More than 100 of its words have changed since its last read as a whole"
         # run_cold_read reads only the tab that a URL names, or else the first.
         command = WHOLE_READ_COMMAND.format(doc=shlex.quote(doc) if "tab=" in doc else check["doc_id"], account=account)
         command += " --full" if check["title"].endswith(FULL_READ_BEFORE_USE_KINDS) else ""
         reason = f"{check['title']} needs a read of the whole page. {why}, so a read of its changed paragraphs isn't enough. Use the cold-read skill. If the doc has several tabs, run its command once for each tab that needs a read, with the tab's URL after --doc. The command for this doc: {command}"
         return {"output_state": "whole_read_due", "title": check["title"], "reasons": [reason]}
-    if state != "changed_a_little":
+    if state != "changed_a_little" and not has_changed_promises:
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
     cold_read_snapshot_file = home / COLD_READ_SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
     snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
@@ -92,6 +96,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         headings=find_headings(page),
         message_headings=find_headings(page, MESSAGE_HEADING),
         page_text=accept_suggestions(page["text"], None if page.get("suggestions") is None else [suggestion["text"] for suggestion in page["suggestions"]]),
+        header_before_rule=page.get("header_before_first_hr") or None,  # empty if the doc has a typed line in place of Google's own
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
         cold_read_snapshot_file=cold_read_snapshot_file,

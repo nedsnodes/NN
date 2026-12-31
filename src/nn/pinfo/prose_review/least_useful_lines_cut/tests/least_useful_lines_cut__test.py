@@ -406,7 +406,9 @@ def test_only_a_cut_that_passes_its_test_is_made(world):
     given = {kind: [text for one, text in world.given if one == kind] for kind in (JOB_WRITER, WORKER, JUDGE, SORTER)}
     units = [unit for old in trials for unit in (GATE if old == joined else [old])]
     tried = {old: trial for old, trial in trials.items() if trial and trial.job}
-    assert len(given[JOB_WRITER]) == 2 and all(unit in text for text in given[JOB_WRITER] for unit in [*units, lost])
+    assert len(given[JOB_WRITER]) == 2
+    for text in given[JOB_WRITER]:  # the page, and below it all cuts, also those of the other call: two cuts can say the same
+        assert text.count(lost) == 1 and [unit for unit in units if text.count(unit) < 2] == [] and SHORTER_GATE in text
     for text in given[WORKER]:
         assert not [unit for unit in units if unit in text] and lost in text and SHORTER_GATE in text and FILLER_WORDS in text
         assert not [trial for trial in tried.values() if trial.point in text] and sum(trial.job in text for trial in tried.values()) <= 5

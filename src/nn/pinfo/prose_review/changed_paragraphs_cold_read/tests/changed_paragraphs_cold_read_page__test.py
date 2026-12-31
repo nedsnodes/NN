@@ -8,7 +8,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import NO_ANSWER, answered, finding, join, paragraph
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import (
+    BASE,
+    BOTH,
+    FIRST,
+    NO_ANSWER,
+    answered,
+    changed_paragraphs_cold_read_fields,
+    finding,
+    join,
+    paragraph,
+    save_snapshot,
+)
 from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import UNUSED_MEANING
 
@@ -56,26 +67,6 @@ def test_when_no_page_reader_runs(tool, new, old):
 
 
 # --doc
-
-BASE = [paragraph(number) for number in range(12)]
-FIRST = [*BASE[:2], "The first change is here.", *BASE[3:]]
-BOTH = [*FIRST[:8], "The second change is here.", *FIRST[9:]]
-
-
-def save_snapshot(tool, **more):
-    """The doc's cold_read_snapshot, after a full read by another session and then a fast one."""
-    record = {"doc_id": "DOC9", "title": "Sea page", "read_at": "2026-12-24T19:00:00+00:00", "revision_id": "R1", "text": join(BASE), "session_id": "s0"}
-    record |= {"readers": ["defect_hunt"], "models": ["some-model"], "context": "minimal", "findings": [{"anchor": "p01w1", "problem": "Why?"}]}
-    record |= {"full_read_text": "An older text.", "full_read_at": "2026-12-20T19:00:00+00:00", "full_read_fingerprint": "v1:a", "full_read_session_id": "s0"}
-    record |= more
-    tool.snapshot.parent.mkdir(parents=True, exist_ok=True)
-    tool.snapshot.write_text(json.dumps(record), encoding="utf-8")
-    return record
-
-
-def changed_paragraphs_cold_read_fields(text, at="2026-12-25T19:00:00+00:00", session="s1"):
-    return {"text_at_changed_paragraphs_cold_read": join(text), "changed_paragraphs_cold_read_at": at, "changed_paragraphs_cold_read_session_id": session}
-
 
 FIXED = changed_paragraphs_cold_read_fields(FIRST) | {"changed_paragraphs_cold_read_fixes_included": True}
 CODE = "lamp --on\n# Zebra code\nlamp --off\n"  # one of Google's own code blocks, which has no ``` around it

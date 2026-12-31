@@ -11,10 +11,13 @@ Beside each of them, one more reader with a simpler prompt, general_prompt_reade
 found when all others have ended is left out, unless you give --no_hurry. found_by says which readers named a finding. A
 paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
 checks the new names against naming__AA. If there is an old text, one more reader, the page reader, gets the whole page, and looks only
-for contradictions between the change and the rest of it. The page's header is left out. If the page is one of NN's glossaries,
-glossary_conflict_check compares its changed entries with all entries of all glossaries.
+for contradictions between the change and the rest of it. If the page's title ends in __contract, contract_promise_checker also gets the whole
+page, and the subsystem's design, and looks for changed promises that would lead a coder or a tester wrong. That takes some minutes.
+The page's header is left out. If the page is one of NN's glossaries, glossary_conflict_check compares its changed entries with all
+entries of all glossaries.
 --doc reads what has changed in a Google Doc since a reader last saw it. If that is more than 100 words since the last read of the whole
-page, or if the doc has had none, it runs no reader and gives the command for a read of the whole page. After its read, it notes in the
+page, or if the doc has had none, it runs no reader and gives the command for a read of the whole page. But of a contract that has had a
+read, it reads the changed paragraphs also after more than 100 changed words. After its read, it notes in the
 doc's cold_read_snapshot which text was read. It works only on ned-box, which keeps these.
 With --file but without --old_file, every paragraph counts as changed.
 --sources names the files that the text goes by, such as a file of results: one more reader, the source checker, compares what the text claims
@@ -35,6 +38,7 @@ import sys
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -56,6 +60,9 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_entries_compare 
     list_glossary_files,
 )
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_log import log_review, write_log
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.contract_promise_checker import PROMPT_FILE as PROMISES_PROMPT_FILE
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.contract_promise_checker import SETUP_FILE as PROMISES_SETUP_FILE
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.contract_promise_checker import build_contract_promise_checker, read_design
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS, DocChange, note_changed_paragraphs_cold_read, read_doc_change
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.name_reader import (
     NAMES_PROMPT_FILE,
@@ -67,6 +74,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.name_reader import (
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.page_reader import PAGE_PROMPT_FILE, PAGE_SETUP_FILE, build_page_reader, needs_page_reader
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import (
     CONFLICT_CHECK,
+    CONTRACT_CHECKER,
     GENERAL_READER,
     NAME_READER,
     PAGE_READER,
@@ -102,6 +110,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.text_change_find import 
     split_into_messages,
     split_place,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING
 from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common import read_judge_prompt
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import ONE_MESSAGE_FILE, is_file_of_messages
@@ -150,6 +159,11 @@ def read_change(
 ) -> dict[str, Any]:
     """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     started = time.monotonic()
+
+    def warn(warning: str) -> None:
+        print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
+        warnings.append(warning)
+
     doc: DocChange | None = None
     if args.doc:
         found = read_doc_change(args.doc, args.account or "claude", home, runner)
@@ -177,7 +191,7 @@ def read_change(
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places=about_message + "\n\n".join(parts)) for parts in shown]
-    readers, general_readers, name_reader, page_reader, new_names = [], [], None, None, []
+    readers, general_readers, name_reader, page_reader, contract_checker, new_names = [], [], None, None, None, []
     glossaries: list[Glossary] = []
     to_compare: EntriesToCompare | None = None
     has_page_reader = old is not None and needs_page_reader(change) and not change.messages
@@ -190,6 +204,11 @@ def read_change(
         general_setup, general_prompt = read_mini_agent_setup(GENERAL_SETUP_FILE), GENERAL_PROMPT_FILE.read_text(encoding="utf-8").strip()
         general_readers = [Reader(general_setup, pack, f"{general_prompt}\n\nPAGE: {title}\n\n{about_message}" + "\n\n".join(parts) + "\n") for parts in shown]
         page_reader = build_page_reader(title, change, pack) if has_page_reader else None
+        if has_page_reader and title.endswith(CONTRACT_ENDING):
+            design, warning = read_design(title, text, doc, args.account or "claude", runner=runner, nn_gdocs_bin=home / NN_GDOCS)
+            if warning:
+                warn(warning)
+            contract_checker = build_contract_promise_checker(title, change, design, pack)
         to_compare = find_entries_to_compare(title, text, doc, change, glossaries)
         if shares and (new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings)):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change, REPO_ROOT)
@@ -203,6 +222,7 @@ def read_change(
         "readers": len(shares),
         "general_prompt_readers": {"started": len(shares), "answered": 0},
         "page_reader": page_reader is not None,
+        "contract_promise_checker": contract_checker is not None,
         "source_checker": source_checker is not None,
         "new_names": new_names,
         "glossary_conflict_check": to_compare is not None,
@@ -218,16 +238,19 @@ def read_change(
         logged["review_run_id"] = None
     with DroppableReaders(job_runner, pack_dir) as beside:
         with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-            # These four first, so that they don't wait for a thread.
+            # These five first, so that they don't wait for a thread.
             conflicts_job = pool.submit(compare_changed_entries, to_compare, home, run_job) if to_compare else None
-            name_job, page_job, source_job = (
-                pool.submit(ask_reader, reader, run_job, pack_dir) if reader else None for reader in (name_reader, page_reader, source_checker)
+            name_job, page_job, contract_job, source_job = (
+                pool.submit(ask_reader, reader, run_job, pack_dir) if reader else None
+                for reader in (name_reader, page_reader, contract_checker, source_checker)
             )
             place_jobs = [pool.submit(ask_reader, reader, run_job, pack_dir) for reader in readers]
             beside.start(general_readers)
         general_results = beside.collect(is_waiting=args.no_hurry)
     results = [job.result() for job in place_jobs]
-    name_result, page_result, source_result = (job.result() if job else ReaderResult([], "", ()) for job in (name_job, page_job, source_job))
+    name_result, page_result, contract_result, source_result = (
+        job.result() if job else ReaderResult([], "", ()) for job in (name_job, page_job, contract_job, source_job)
+    )
     failures = [
         (f"reader {number} of {len(results)}", result.why_failed, "Its places weren't read.")
         for number, result in enumerate(results, 1)
@@ -237,6 +260,8 @@ def read_change(
         failures.append(("the reader for new names", name_result.why_failed, "The new names weren't checked."))
     if page_result.findings is None:
         failures.append(("the page reader", page_result.why_failed, "The change wasn't checked against the rest of the page."))
+    if contract_result.findings is None:
+        failures.append((CONTRACT_CHECKER, contract_result.why_failed, "The changed promises weren't checked."))
     if source_result.findings is None:
         failures.append(("the source checker", source_result.why_failed, "The text wasn't compared with the sources."))
     reasons = [
@@ -261,6 +286,9 @@ def read_change(
     page_lines = [*(change.paragraphs[number] for number in change.changed), *range(len(change.lines))]
     first_heading = change.paragraph(change.changed[0]).heading if change.changed else None
     placed += label(PAGE_READER, place_findings(page_result.findings or [], page_lines, first_heading, change))
+    promises = contract_result.findings or []
+    placed_promises = label(CONTRACT_CHECKER, place_findings(promises, page_lines, first_heading, change))
+    placed += [replace(item, severity=promise["kind"]) for item, promise in zip(placed_promises, promises, strict=True)]
     placed += place_all(GENERAL_READER, general_results)
     placed += label(NAME_READER, place_name_findings(name_result.findings or [], new_names, change))
     if to_compare:
@@ -275,7 +303,7 @@ def read_change(
     else:
         joined = JudgedFindings(join_by_rule(placed, section_of), 0.0, [])
     warnings += joined.warnings
-    list_order = {name: number for number, name in enumerate((PLACE_READER, PAGE_READER, GENERAL_READER, NAME_READER, CONFLICT_CHECK))}
+    list_order = {name: number for number, name in enumerate((PLACE_READER, PAGE_READER, CONTRACT_CHECKER, GENERAL_READER, NAME_READER, CONFLICT_CHECK))}
     listed = sorted(joined.findings, key=lambda item: (item.where, list_order[item.reader]))
     findings = [{"id": f"f{number}", **item.finding, "found_by": item.found_by} for number, item in enumerate(listed, 1)]
     plain_text = show_plainly(checked_text)
@@ -283,6 +311,7 @@ def read_change(
     ran = {
         PLACE_READER: (setup, [PROMPT_FILE, *([ONE_MESSAGE_FILE] if change.messages else []), SETUP_FILE], results),
         PAGE_READER: (page_reader and page_reader.setup, [PAGE_PROMPT_FILE, PAGE_SETUP_FILE], [page_result]),
+        CONTRACT_CHECKER: (contract_checker and contract_checker.setup, [PROMISES_PROMPT_FILE, PROMISES_SETUP_FILE], [contract_result]),
         NAME_READER: (name_reader and name_reader.setup, [NAMES_PROMPT_FILE, NAMES_SETUP_FILE], [name_result]),
         GENERAL_READER: (
             general_readers and general_readers[0].setup,
@@ -334,8 +363,7 @@ def read_change(
     if doc and not reasons:
         problems.append(note_changed_paragraphs_cold_read(doc))
     for warning in filter(None, problems):
-        print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
-        warnings.append(warning)
+        warn(warning)
     return output
 
 

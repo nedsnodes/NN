@@ -18,13 +18,14 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common impor
 
 PLACE_READER = "place_reader"
 PAGE_READER = "page_reader"
+CONTRACT_CHECKER = "contract_promise_checker"
 GENERAL_READER = "general_prompt_reader"
 NAME_READER = "name_reader"
 CONFLICT_CHECK = "glossary_conflict_check"
 SOURCE_CHECKER = "source_checker"
 # The finding of the first of them stays when several are joined. The others look for something else.
-ORDER_OF_RULE = (PLACE_READER, PAGE_READER, GENERAL_READER)
-ORDER_OF_JUDGE = (GENERAL_READER, PLACE_READER, PAGE_READER)
+ORDER_OF_RULE = (PLACE_READER, PAGE_READER, CONTRACT_CHECKER, GENERAL_READER)
+ORDER_OF_JUDGE = (GENERAL_READER, PLACE_READER, PAGE_READER, CONTRACT_CHECKER)
 JUDGES_AT_ONCE = 10  # only a file of messages has more than one
 
 
@@ -36,6 +37,7 @@ class PlacedFinding:
     job: int = 1  # which of the several place_readers, or general_prompt_readers, gave it
     joined: tuple[PlacedFinding, ...] = ()
     is_judged: bool = False  # whether a judge has said which others are the same
+    severity: str | None = None  # for the log of review results
 
     @property
     def found_by(self) -> list[str]:
