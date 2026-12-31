@@ -81,9 +81,9 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 def named_agent_name_or_none(project_dir: Path, worktrees_folder: Path) -> str | None:
     """NAME when project_dir is worktrees_folder/NAME and NAME is a roster name, else None."""
-    if project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
-        return None
-    return project_dir.name
+    if project_dir.parent == worktrees_folder and NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
+        return project_dir.name
+    return None
 
 
 def is_coder(name: str) -> bool:
@@ -143,14 +143,14 @@ def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path
     name = named_agent_name_or_none(project_dir, worktrees_folder)
     session_id = hook_input.get("session_id")
     transcript_path = hook_input.get("transcript_path")
-    if name is None or not session_id or not transcript_path:
+    if not name or not session_id or not transcript_path:
         return None
     marker = state_folder / f"{session_id}.reminded"
     if marker.exists():
         return None
     tokens = context_tokens_or_none(Path(transcript_path))
     threshold = handoff_threshold(name)
-    if tokens is None or tokens / CONTEXT_WINDOW_TOKENS < threshold:
+    if not tokens or tokens / CONTEXT_WINDOW_TOKENS < threshold:
         return None
     # Read before the marker is written, so a broken prompt file doesn't use up the session's one reminder.
     note = find_session_handoff_note(state_folder.parent, name, session_id)
@@ -196,16 +196,17 @@ def build_park_waits_reminder(
     hook_input: Mapping[str, object], environment: Mapping[str, str], paths: ParkStatePaths, run: Runner = subprocess.run
 ) -> str | None:
     """What NAME must know at this prompt if its park or hand-off waits, or None."""
-    name, session_id = environment.get("NN_AGENT_NAME"), hook_input.get("session_id")
+    name = environment.get("NN_AGENT_NAME")
+    session_id = hook_input.get("session_id")
     if not name or not is_own_session(session_id, paths.session_record(name)):
         return None
     for suffix in PARK_HELPER_SESSION_SUFFIXES:
         helper = f"{name}{suffix}"
         try:
-            is_waiting = run(["tmux", "has-session", "-t", f"={helper}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S).returncode == 0
+            done = run(["tmux", "has-session", "-t", f"={helper}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired):
             return None
-        if is_waiting:
+        if done.returncode == 0:
             note = find_session_handoff_note(paths.state_folder, name, str(session_id))
             prompt_file = AUTOMATIC_PARK_WAITS_FILE if suffix == AUTOMATIC_PARK_SESSION_SUFFIX else PARK_WAITS_FILE
             return prompt_file.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note=note)
@@ -215,17 +216,17 @@ def build_park_waits_reminder(
 def note_newest_session(session_list: Path, session_id: str) -> bool:
     """Note the session at its first prompt; return whether it is the newest of those noted."""
     noted = session_list.read_text(encoding="utf-8").split() if session_list.exists() else []
-    if session_id not in noted:
-        session_list.parent.mkdir(parents=True, exist_ok=True)
-        with session_list.open("a", encoding="utf-8") as file:
-            file.write(f"{session_id}\n")
-        return True
-    return noted[-1] == session_id
+    if session_id in noted:
+        return noted[-1] == session_id
+    session_list.parent.mkdir(parents=True, exist_ok=True)
+    with session_list.open("a", encoding="utf-8") as file:
+        file.write(f"{session_id}\n")
+    return True
 
 
 def fetch_nn_leader_messages(home: Path, room: int, run: Runner) -> waiting_messages.PromptDelivery | None:
     """Take nn-leader's waiting messages on ned-box, and save here those that come as a path; None if the config doesn't name ned-box."""
-    config = json.loads((home / ".config" / "nn-agents" / "nn-agents.json").read_text(encoding="utf-8"))
+    config = json.loads((home / ".config/nn-agents/nn-agents.json").read_text(encoding="utf-8"))
     destination = config.get("ned_box_ssh_destination")
     if not destination:
         return None
@@ -234,7 +235,7 @@ def fetch_nn_leader_messages(home: Path, room: int, run: Runner) -> waiting_mess
     remote = f"python3 {waiting_messages.SCRIPT_ON_NED_BOX} {options}"
     command = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT_S}", destination, remote]
     done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
-    if done.returncode != 0:
+    if done.returncode:
         raise RuntimeError(f"ssh exited {done.returncode}: {done.stderr.strip()[-500:]}")
     answer = json.loads(done.stdout)
     delivery = waiting_messages.PromptDelivery(answer["text"], answer["files"], answer["warnings"])
@@ -261,18 +262,19 @@ def deliver_waiting_messages(
 ) -> str | None:
     """The messages that waited for this prompt, in at most room characters, or None. They then wait no longer."""
     session_id = hook_input.get("session_id")
-    paths = ParkStatePaths(home / NN_AGENTS_STATE_FOLDER)
+    state_folder = home / NN_AGENTS_STATE_FOLDER
     if platform == "darwin":
         nn_leader = waiting_messages.NN_LEADER
-        is_nn_leader = project_dir == home / "NN-worktrees" / nn_leader and environment.get("CLAUDE_CODE_ENTRYPOINT") != HEADLESS_ENTRYPOINT
-        if not is_nn_leader or not session_id or not note_newest_session(paths.state_folder / nn_leader / "prompted_sessions.txt", session_id):
+        if project_dir != home / "NN-worktrees" / nn_leader or environment.get("CLAUDE_CODE_ENTRYPOINT") == HEADLESS_ENTRYPOINT:
+            return None
+        if not session_id or not note_newest_session(state_folder / nn_leader / "prompted_sessions.txt", session_id):
             return None
         delivery = fetch_nn_leader_messages(home, room, run)
     else:
         name = environment.get("NN_AGENT_NAME")
-        if not name or not is_own_session(session_id, paths.session_record(name)):
+        if not name or not is_own_session(session_id, find_session_record(state_folder, name)):
             return None
-        delivery = waiting_messages.deliver_at_prompt(paths.state_folder, name, room)
+        delivery = waiting_messages.deliver_at_prompt(state_folder, name, room)
     if delivery is None:
         return None
     for problem in delivery.problems:
@@ -284,12 +286,12 @@ def build_added_texts(
     hook_input: Mapping[str, Any], environment: Mapping[str, str], project_dir: Path, home: Path, run: Runner, platform: str
 ) -> Iterator[str]:
     """Each text that this prompt gets. One that fails is logged, and the others still come."""
-    used = 0
-    builders: list[Callable[[], str | None]] = [
+    room = ADDED_TEXTS_MAX_CHARACTERS
+    builders = [
         lambda: build_park_waits_reminder(hook_input, environment, ParkStatePaths(home / NN_AGENTS_STATE_FOLDER), run),
         lambda: reminder_or_none(hook_input, project_dir, home / "NN-worktrees", home / HOOK_STATE_FOLDER),
         # Last, because it gets the room that the others leave.
-        lambda: deliver_waiting_messages(hook_input, environment, project_dir, home, ADDED_TEXTS_MAX_CHARACTERS - used, run, platform),
+        lambda: deliver_waiting_messages(hook_input, environment, project_dir, home, room, run, platform),
     ]
     for build in builders:
         try:
@@ -298,7 +300,7 @@ def build_added_texts(
             log_problem(home, traceback.format_exc())
             continue
         if text:
-            used += len(text) + len(waiting_messages.SEPARATOR)
+            room -= len(text + waiting_messages.SEPARATOR)
             yield text
 
 
@@ -314,9 +316,8 @@ def main(
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        texts = list(build_added_texts(hook_input, environ, project_dir, home, run, platform))
-        if texts:
-            context = waiting_messages.SEPARATOR.join(texts)
+        context = waiting_messages.SEPARATOR.join(build_added_texts(hook_input, environ, project_dir, home, run, platform))
+        if context:
             stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
     except Exception:  # noqa: BLE001 - fail open, as above
         log_problem(home, traceback.format_exc())
