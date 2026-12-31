@@ -3,6 +3,7 @@
 The run lines that the cold reads write are tested beside the other tests of those programs."""
 
 import json
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 
@@ -225,6 +226,14 @@ def test_each_number_of_the_table(tool):
     assert rows["p0", "fast", dh]["first_day"] == "2026-12-22" and rows["p1", "fast", dh]["runs"] == 2 and rows["p0", "fast", dh]["runs"] == 1
     rows, _ = tool.rows("--kind", "reader_choice")
     assert set(rows) == {(new, "reader_choice", dh)}
+
+    # In its usual form it prints the same numbers as a text table
+    code = main(["report"], home=tool.home, gate_folder=tool.gate_folder, now=lambda: tool.now, runner=tool.runner)
+    lines = [re.split(r" {2,}", line.strip()) for line in tool.capsys.readouterr().out.splitlines()]
+    [names] = [cells for cells in lines if "runs" in cells]
+    [row] = [dict(zip(names, cells, strict=True)) for cells in lines if {new, gpr} <= set(cells)]
+    assert (code, row["kind"], row["quote_gone_share"]) == (0, "fast", "-")
+    assert [float(row[name]) for name in ("runs", "findings_per_run", "alone_share", "taken_share", "cost_per_run")] == [1, 2, 0.5, 0.5, 1]
 
 
 def test_without_a_log_the_table_is_empty(tool):
