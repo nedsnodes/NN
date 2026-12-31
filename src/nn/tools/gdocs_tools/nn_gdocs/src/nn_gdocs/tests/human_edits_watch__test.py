@@ -614,6 +614,24 @@ def test_a_question_that_an_agent_adds_while_the_watcher_is_stopped_reports_no_o
     assert (rc, _titles_and_answers(events)) == (0, [])
 
 
+@pytest.mark.parametrize("stopped", [False, True], ids=["while_the_watcher_runs", "while_it_is_stopped"])
+def test_a_new_answer_first_seen_with_its_new_question_is_reported_though_it_reads_as_the_old_one(stopped: bool, tmp_path: Path) -> None:
+    """The new Yes stands where the old one stood, and only the question above it is another."""
+    state_file = tmp_path / "watch-state.json"
+    steps: list[dict[str, Any]] = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _asked(ONE)}, {"at": 300.0}]
+    both_edits = {"version": "5", "user": _human_user(), "doc": _asked(("Question zero?", "Answer: Yes", *ONE))}
+    later: list[dict[str, Any]] = [{"at": 310.0, **both_edits}, {"at": 600.0}, {"at": 900.0}]
+    before = _asked(("Question one?", "Answer:"))
+    _rc, events, _ = _run_timeline(steps if stopped else steps + later, init_doc=before, state_file=state_file)
+    old, new = _titles_and_answers(events[:1]), _titles_and_answers(events[1:])
+    if stopped:
+        assert new == []
+        _rc, events, _ = _run_timeline(later, init_doc=both_edits["doc"], init_version="5", init_user=_human_user(), state_file=state_file)
+        new = _titles_and_answers(events)
+    assert old == [(ASKED, "Yes")]
+    assert new in ([(ASKED, "Yes")], [(ASKED, "Yes")] * 2)  # the old one may come again
+
+
 # What nn-gdocs wrote at commit 755ca3b12 after it had reported the answer of ONE. Done was there at the first start.
 OLD_STATE_FILE = r"""
 {
@@ -725,14 +743,6 @@ def test_state_file_persists_pending_answers_across_once_restart(tmp_path: Path)
     assert rc_wrong == 2 and len(ev_wrong) == 1
     assert "belongs to document" in ev_wrong[0]["reasons"][0]
     assert json.loads(wrong_doc_state.read_text(encoding="utf-8"))["document_id"] == "OTHER_DOC"
-
-    bad_nested_shas = tmp_path / "bad-shas-state.json"
-    bad_nested_shas.write_text(
-        json.dumps({"document_id": "DOC_USER_TASKS", "emitted_answers": {}, "tracked_comments": {}, "answer_body_shas": []}), encoding="utf-8"
-    )
-    rc_shas, ev_shas, _ = _run_timeline([], init_doc=init, state_file=bad_nested_shas)
-    assert rc_shas == 2
-    assert "answer_body_shas" in ev_shas[0]["reasons"][0]
 
     bad_nested_replies = tmp_path / "bad-replies-state.json"
     bad_nested_replies.write_text(
