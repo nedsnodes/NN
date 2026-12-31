@@ -33,6 +33,7 @@ from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     put_back,
     read_pages_with_file_as_home,
 )
+from nn.pinfo.docs_system.pages_folder_update.page_text import is_home_file
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import find_page_path
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import run_git as run_real_git
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import send_to_named_agent
@@ -204,6 +205,8 @@ def main(
         def build_new_text() -> str | None:
             """None: the page has that text already."""
             old = git(["show", f"HEAD:{name}"], folder)
+            if not is_home_file(old):  # google_docs_from_files_update compares the file with the Google Doc first, and then writes its first line
+                raise ChangeRefused(f"{title} is just moving to its file. Try again in 5 minutes, and tell docs_manager if it is still so")
             new = apply_changes(old, changes) if changes else undo_commit(args.undo, name, folder, git)
             return new if new != old else None
 

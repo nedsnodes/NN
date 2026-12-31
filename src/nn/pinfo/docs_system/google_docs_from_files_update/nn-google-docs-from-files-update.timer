@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 2 minutes, bring the Google Docs of the pages whose home is a file up to date
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target
