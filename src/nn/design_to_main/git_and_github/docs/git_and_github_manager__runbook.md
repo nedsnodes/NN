@@ -16,11 +16,11 @@ This page is for git\_and\_github\_manager: the checks to run when a hook change
 
 On ned-box, run:
 
-`python3 ~/.local/state/nn-agents/git_and_github_manager_replay/replay.py FOLDER`
+`~/.local/state/nn-agents/test_systems_manager_work/agent_tool_call_check_replay/replay.sh origin/main BRANCH`
 
-FOLDER holds the changed `agent_tool_call_check.py`. The command replays about 10,000 recorded calls through it. It must report 0 CRASHED: when the check crashes, the hook lets the call through.
+BRANCH is the pull request's branch, with its newest commit; run \`git fetch origin\` first. In about a minute the command puts 20,000 recorded calls through both versions, without carrying any out, and prints each group of calls that they answer differently or that crash either version, with the group's shortest call. A run without a line such as "4 groups" has failed. Each group must be one that the change is meant to bring. The calls are private: keep them on ned-box, and put none into a pull request.
 
-Main's version refuses 5 of these calls, all of the form `rm $VAR/*` or `rm $VAR/$NAME` (counted on 2026-12-28). Any other refusal must be one that the change is meant to add.
+The group "both =\> crash ValueError" had 8 calls on 2026-12-30. The change must not add to it, or bring another crash: when the check crashes, the hook lets the call through. The command shows no fault for which no such call was ever made, so it replaces no test.
 
 ## 2. After a change to .codex/hooks.json merges: check that the hook is trusted
 

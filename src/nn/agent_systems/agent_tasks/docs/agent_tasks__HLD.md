@@ -26,13 +26,13 @@ Each reason names the section of [agent\_tasks\_\_runbook](./agent_tasks__runboo
 
 Small waiting jobs share the table because due\_agent\_messages\_send watches its `#blocked_by` column. They skip the gate because it would cost more than it saves. Such a row has $agent\_task\_proposed in $task\_progress, what it waits for in `#blocked_by`, its next step, and blank `NN_savings` and `NN_cost`. Its owner adds the row when the wait starts, does the job when the wait is over, and then deletes the row.
 
-## The Reader: agent\_tasks\_next\_unblocked\_find
+## The Reader: agent\_tasks\_table\_\_common
 
-- Where: src/nn/agent\_systems/agent\_tasks/. It reads the table in the agent\_tasks\_\_list (Drive only) doc.
-- What it returns: the open tasks that wait for nothing, of all owners. With --owner NAME, only NAME's; with --pickable-by NAME, NAME's own and the unclaimed ones that are priced and whose ratio passes.
-- Its order and errors: see Picking a Task in the runbook.
-- What it doesn't check: whether a task went through its stages.
-- Why it is plain code, not a prompt: sorting and filtering are mechanical.
+- Where: src/nn/agent\_systems/agent\_tasks/agent\_tasks\_table\_\_common.py. Other programs import it, such as named\_agent\_start and due\_agent\_messages\_send; it isn't a command. It reads the table in the agent\_tasks\_\_list (Drive only) doc.
+- What it returns: every task in the table, with its owner, stage, `#blocked_by` and next step, and which blockers are still open.
+- Its errors: agent\_systems\_\_contract (Drive only), section 6, says which rows it refuses.
+- What it doesn't check: whether a task went through its stages, and the numbers in `NN_savings` and `NN_cost`.
+- Why no command ranks the tasks: named\_agent\_start already gives each agent its own open rows, and an agent that picks another task reads the table itself.
 
 ## Claims and Stage Changes
 
@@ -53,4 +53,4 @@ agent\_waits\_\_HLD (Drive only) says how it works inside. When all pull request
 ## What Isn't Built (#aspirational)
 
 - The stages as a habit of every named agent with a larger task.
-- Every named agent picking its next task from the list: the reader and the claim work, but no standing instructions tell agents to pick.
+- Every named agent picking its next task from the list: the claim works, but no standing instructions tell agents to pick.

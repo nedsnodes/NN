@@ -22,7 +22,7 @@ First check that the task belongs on this list:
 
 - A job of a few minutes that waits for nobody: just do it, without a row.
 - Scratch work for one session: use the task list that your `agent_binary` keeps ([named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md), section 8).
-- Something that needs the `user`: use user\_tasks\_\_list (Drive only). If a task waits for the `user`'s answer, it has a row here too, with `user` in `#blocked_by`.
+- Something that needs the `user`: use user\_tasks\_\_list (Drive only).
 - Everything else: use agent\_tasks\_\_list (Drive only), one row per task.
 
 Each row has:
@@ -30,8 +30,8 @@ Each row has:
 1. **ID and Title.** The ID is short, in kebab-case and unique in the table, because other rows cite the task by it. It can't be `user` or `event`. The title says what the task does, verb first, specific enough to grep.
 2. **Owner.** The named agent doing the task ([agents\_roster](../../named_agents/agents_roster.md)), or `unclaimed`.
 3. **$task\_progress.** The task's stage (see The Stages).
-4. **`#blocked_by`.** NN-citations of the tasks that it waits on. The reader works out from this which tasks each one blocks. What else can stand here is below.
-5. **`NN_savings` and `NN_cost`.** Two cells, each with a number of minutes, with "about" in front if it is an estimate. Leave both blank only as the introduction of agent\_tasks\_\_list (Drive only) allows. See The Cost-Benefit Line.
+4. **`#blocked_by`.** NN-citations of the tasks that it waits on.
+5. **`NN_savings` and `NN_cost`.** Two cells, each with a number of minutes, with "about" in front if it is an estimate.
 6. **Next step.** The one action that moves the task on, or what it waits for. Also a link to the evidence, which is whatever moved the task to its current stage: a research note, a prototype branch or an A/B report.
 
 If you change an ID, change it in the other rows in the same write.
@@ -56,9 +56,9 @@ Trials run at the same time, with halves that are drawn independently, for examp
 
 ## The Cost-Benefit Line
 
-**When:** you propose or price a task, or have new evidence about one. A suggestion or an edit needs this line too. Each must clearly bring more benefit than it costs.
+**When:** you propose or price a task, or have new evidence about one. A suggestion or an edit needs this line too.
 
-In the table, the cells `NN_savings` and `NN_cost` replace the line, and the reader works out the ratio. For a suggestion, an edit or a design, write the line like this:
+In the table, the cells `NN_savings` and `NN_cost` replace the line, and whoever reads the row works out the ratio. For a suggestion, an edit or a design, write the line like this:
 
 `NN_savings: about S · NN_cost: about C (including maintenance of about N added lines) · Ratio: S/C`
 
@@ -67,14 +67,34 @@ Example: "`NN_savings`: about 600 (saves two re-reads of [NN\_glossary](../../..
 - [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) says what counts in `NN_savings` and in `NN_cost`.
 - Leave the one-time cost of building out of `NN_cost`: it counts below, under "When it passes". But count the upkeep of the lines of code, because they cost something every day they exist.
 - If you know only what the agents' work costs in dollars, count $5 as 10 million tokens, so $1 a day is 200 minutes. (Measured on 2026-12-26: about $4.55 per 10 million tokens in the managers' sessions on ned-box.)
-- Estimate again whenever a stage produces new evidence. The order of work follows the latest estimate.
+- Estimate again whenever a stage produces new evidence.
 
 **When it passes:** a task passes if its `NN_value` is clearly more than it costs to build, test and review once, counted in the same minutes ([NN\_\_AA](../../../../../NN__AA.md), section 10). The programs don't check that, so whoever prices the task does, and writes that one-time cost in Next step. The ratio of `NN_savings` to `NN_cost` must pass too. An estimate must still pass if the savings turn out to be half as large and the cost twice as high. So the ratio must be:
 
 - above 4 when either number is an estimate, marked "about";
 - 1.5 or more when both numbers were measured.
 
-If you can't tell whether it passes, see When You Aren't Sure.
+## Go Live in Growing Shares
+
+When: something new is ready, such as a tool, a check, a prompt or a page. It has been checked as its kind needs (code: review and tests; prose: the cold read that [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md) asks for), and it can be switched off again.
+
+The default: everybody uses the newest version at once, for a page with its pending suggestions in it. Don't hold it back for a trial on old data, or until the `user` has seen it.
+
+Start with a share only if at least one of these holds, and name it in the task's row. One gives 50%, two 25%, three 12% and four 6%:
+
+- You doubt that it brings more than it costs.
+- A mistake would be hard to notice.
+- A mistake would cost many agents much time.
+- Undoing it would take more than a few minutes.
+1. Code draws the share, by the session ID or another number that is as good as random, and the logs say which version each session had. Agents don't choose, and aren't told. To try a suggested change of a page, the program that hands out the text reads the page with nn-gdocs read --pending\_suggestions apply for the sessions in the share, and with exclude for the others. In Python, is\_session\_in\_trial (src/nn/common/trial\_share\_\_common.py) draws it. The percentage stands under trial\_percentages in \~/.config/nn-agents/nn-agents.json on ned-box; the Mac has a file of its own, so nn-leader takes part only if the trial is in that one too. When you change a percentage, write the new one, the machine and the time in the task's row, and leave the sessions that ran during the change out of the count.
+2. Before you start, write in the row what counts as going well, and after how many cases you look.
+3. At each look: if it goes well, double the share, up to everybody. If you can't tell yet, leave it as it is. If it brings too little for its cost, improve it and halve the share; if that happens at two looks in a row, take it out.
+4. If something does harm, don't wait for the next look: undo it at once, and fix the cause. If the cause is clear and the repair is tested, go on with the same share as before, otherwise with half of it.
+5. When everybody uses it, take out the code for the share.
+
+Test it on old data or on copies first, before anybody uses it, only if what it does wrong couldn't be put right afterwards (such as deleted data), would send something wrong out of `NN`, or would stop many agents at once.
+
+What needs the `user`'s yes still needs it: deleting files in Drive, spending over $200 a day on a new recurring job, secrets and access rights, publishing or sending something outside `NN`, and checking less before a merge.
 
 ## The Stages
 
@@ -85,7 +105,7 @@ If you can't tell whether it passes, see When You Aren't Sure.
 | $agent\_task\_proposed | Written down with a one-line why. | Whoever proposed it fills in `NN_savings` and `NN_cost`. |
 | $agent\_task\_priced | Has a cost-benefit estimate. | The ratio passes. |
 | $agent\_task\_researched | Existing tools, docs and past experiments are checked. A mini-test or prototype was run in a sandbox (see The Sandbox Rule). The estimate is redone with what was learned. | The new ratio still passes, and a realistic test is designed. |
-| $agent\_task\_tested | Tested in realistic conditions, by an A/B run or a live test. | The test ran to completion and its result is linked as evidence. |
+| $agent\_task\_tested | Tested in realistic conditions: by a share of real use (see Go Live in Growing Shares) or by an A/B run. | The test ran to completion and its result is linked as evidence. |
 | $agent\_task\_vetted | Judged on the test's evidence by an agent that did not run the test: did it work, and does the measured ratio still pass? | It lands through the normal PR or doc review. |
 | $agent\_task\_done | Landed on main or in the master Google Docs. | Final. |
 | $agent\_task\_dropped | Stopped at any stage because the ratio failed, the `user` said no or another task covers it. | Final. Reopen only with new evidence. |
@@ -98,7 +118,7 @@ If you can't tell whether it passes, see When You Aren't Sure.
 - The A/B benchmark program is `src/nn/operations/efficiency/ab_benchmark_run.py`.
 - [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) says how experiments are run and budgeted. [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) says where tests run.
 
-**If a test fails or settles nothing, or the vetter or a reviewer says no:** set the task back to $agent\_task\_researched with what was learned. Drop it if its ratio no longer passes.
+**If a test fails or settles nothing, or the vetter or a reviewer says no:** set the task back to $agent\_task\_researched with what was learned.
 
 **Skipping stages:**
 
@@ -125,18 +145,15 @@ If you can't tell whether it passes, see When You Aren't Sure.
 
 **When:** you are a named agent with nothing left to do, before you park, if your instructions say that you pick tasks. [agent\_systems\_\_AA](../../agent_systems__AA.md) has the command for picking and claiming.
 
-1. **Run the reader**, agent\_tasks\_next\_unblocked\_find, with `--pickable-by`. It applies these rules:
-   - It returns your own open rows, whatever their stage and ratio, and unclaimed rows at $agent\_task\_priced or later whose ratio passes.
-   - It never returns another agent's row, or an unclaimed row that is still $agent\_task\_proposed. Never take one of those.
-   - It never returns a task blocked by `user`, `event`, a date, a pull request or another open task.
-   - The highest ratio comes first. Equal ratios are ordered by how many open tasks each one blocks. Tasks without `NN_savings` and `NN_cost` come last.
+1. Read the table in agent\_tasks\_\_list (Drive only), and find the rows that you may take:
+   - You may take your own open rows, whatever their stage and ratio, and unclaimed rows at $agent\_task\_priced or later whose ratio passes.
+   - Never take another agent's row, or an unclaimed row that is still $agent\_task\_proposed.
+   - Leave out a task whose `#blocked_by` still holds `user`, event, a date, a pull request or another open task.
 2. **Take the task with the highest long-term benefit-to-cost ratio.** Among close ratios, and among tasks without one, prefer a task that helps `NN` improve itself ([NN\_\_AA](../../../../../NN__AA.md), section 10), then the task that blocks the most others.
 3. **Claim it if it is unclaimed.** Set its Owner cell to your own name with table\_cell\_set, and add `"expect": "unclaimed"`, so that the write is refused if another agent was faster.
 
 **What goes wrong:**
 
-- The claim is refused, because the cell has changed: usually another agent claimed the row first. Pick again.
-- The reader stops with an error that names the problem: a row breaks the table's format, two rows have the same ID, or an open task past $agent\_task\_proposed has no `NN_savings` and `NN_cost`.
 - A row's owner is stuck or retired: nn-leader gives the row to another agent or sets it back to `unclaimed`.
 
 If you assign a row to another agent, message that agent with SendMessage, which starts a parked agent.
@@ -146,8 +163,6 @@ If you assign a row to another agent, message that agent with SendMessage, which
 **When:** the estimate is too uncertain to tell whether a task passes. Don't guess.
 
 - **Ask nn-leader**, who also decides whether a new tool is worth its cost. While you wait, keep `event` in the task's `#blocked_by`, so that no agent picks it.
-- **If AGENTS says that the task needs the `user`'s approval, wait for the `user`**, with `user` in `#blocked_by`.
-- **Remove `event` or `user` once the answer is in.**
 
 For any question to the `user`:
 
@@ -159,7 +174,6 @@ For any question to the `user`:
 **When:** you test or prototype anything.
 
 - **You may test on your own copies:** forks of warm agents, branches and worktrees that you made, and copies of docs.
-- Don't test on live state: running programs and services, and messages to people or other agents.
+- Don't try out unreviewed work on live state: running programs and services, and messages to people or other agents.
 - **Never test on** another agent's worktree, branch or files, or on the `user`'s files.
 - The ground rules in [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) §2 still apply: never touch live state, pre-register, budget caps, report rather than act.
-- What needs the `user`'s approval still needs it.
