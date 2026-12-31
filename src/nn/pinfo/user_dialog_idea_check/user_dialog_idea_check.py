@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import write_state_file
 from nn.common.nn_gdocs_run__common import Runner
@@ -235,11 +235,7 @@ def main(
     now: Now = lambda: datetime.now(UTC),
 ) -> int:
     args = build_parser().parse_args(arguments)
-    try:
-        output = run_command(home or Path.home(), run, now, dry_run=args.dry_run)
-    except Exception as error:  # noqa: BLE001 - the caller must get JSON and exit 2
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    return run_and_print_tool_output(TOOL_NAME, lambda: run_command(home or Path.home(), run, now, dry_run=args.dry_run), EXIT_CODES)
 
 
 def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str, Any]:
