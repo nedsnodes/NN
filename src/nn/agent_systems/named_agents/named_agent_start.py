@@ -470,7 +470,7 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
     )
     if args.dry_run:
         actions = [f"write {paths.first_prompt(name)}"]
-        if previous and would_write_previous_dialog(previous, paths.session_handoff_note(name, previous.stem)):
+        if previous and would_write_previous_dialog(name, previous, paths):
             actions.append(f"write {paths.previous_dialog(name)}")
         if previous and would_write_last_agent_messages(name, previous, paths):
             actions.append(f"write {paths.last_agent_messages(name)}")

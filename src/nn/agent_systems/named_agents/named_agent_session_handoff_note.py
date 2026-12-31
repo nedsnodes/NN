@@ -1,7 +1,8 @@
 """The session handoff note: a file that a named agent writes when it parks or hands off, for its next new session.
 
 named_agent_park tells the agent the file's path, which holds the session's ID. If the session wrote none, as after a crash,
-its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's talk with the user,
+its last message stands in for the note. A coder's session that was opened again parks by itself, without a new note, so its note can be outdated:
+the next session then gets the whole dialog too, as if there were no note. The first prompt of the agent's next new session holds the note, the path of the old session's talk with the user,
 the path of the last messages with other agents (named_agent_last_agent_messages.py), and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
@@ -30,6 +31,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOM
 from nn.agent_systems.named_agents.named_agent_last_agent_messages import (
     build_last_agent_messages,
     read_messages_that_could_wait,
+    read_session_starts,
     write_last_agent_messages,
 )
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
@@ -109,9 +111,9 @@ def build_session_handoff_note_first_prompt(
             return f"Not read ({type(error).__name__}: {error}). Look it up yourself."
 
     token_file = paths.github_token(account) if open_session_environment is not None else None
-    note, note_remark = read_session_handoff_note(note_file)
-    last_message, dialog_prompt = write_dialog_and_read_last_message(name, session.previous_transcript, paths, has_note=bool(note))
-    agent_messages_step = write_last_agent_messages(name, session.previous_transcript, paths, has_note=bool(note))
+    note, note_remark, is_current = read_session_handoff_note(note_file, paths.session_list(name))
+    last_message, dialog_prompt = write_dialog_and_read_last_message(name, session.previous_transcript, paths, has_note=is_current)
+    agent_messages_step = write_last_agent_messages(name, session.previous_transcript, paths, has_note=is_current)
     crashed = session.crashed_transcript
     parts = [
         opening,
@@ -200,22 +202,29 @@ def cut_section(text: str) -> str:
     return f"{text}\n(Cut at {SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES} bytes.)" if was_cut else text
 
 
-def read_session_handoff_note(note_file: Path | None) -> tuple[str, str]:
-    """(the previous session's note, when it was written), or ("", why there is none); note_file is None if there was no such session."""
+def read_session_handoff_note(note_file: Path | None, session_list: Path) -> tuple[str, str, bool]:
+    """(the previous session's note, when it was written, whether it is current), or ("", why there is none, False).
+
+    note_file is None if there was no such session. A note is outdated if its session was opened again after it was last written."""
     if note_file is None:
-        return "", ""
+        return "", "", False
     try:
         note = note_file.read_text(encoding="utf-8", errors="replace").strip()
-        written = datetime.fromtimestamp(note_file.stat().st_mtime, PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
+        written = datetime.fromtimestamp(note_file.stat().st_mtime, PACIFIC)
     except FileNotFoundError:
-        return "", "Your previous session wrote no note."
+        return "", "Your previous session wrote no note.", False
     except OSError as error:
-        return "", f"Your previous session's note file could not be read ({type(error).__name__}: {error})."
-    return (note, f"written {written}") if note else ("", f"Your previous session's note file, {note_file}, is empty.")
+        return "", f"Your previous session's note file could not be read ({type(error).__name__}: {error}).", False
+    if not note:
+        return "", f"Your previous session's note file, {note_file}, is empty.", False
+    remark = f"written {written:%Y-%m-%d %H:%M %Z}"
+    if any(is_resumed and session_id == note_file.stem and at > written for session_id, at, is_resumed in read_session_starts(session_list)):
+        return note, f"{remark}, and outdated: your previous session was opened again afterwards, and only its dialog says what it did then", False
+    return note, remark, True
 
 
 def build_session_handoff_note_section(note: str, remark: str, last_message: str) -> str:
-    """The previous session's note with its time, or its last message if it wrote none. note and remark are what read_session_handoff_note returns."""
+    """The previous session's note with its time, or its last message if it wrote none. note and remark are the first two that read_session_handoff_note returns."""
     heading = "## Your session handoff note"
     if note:
         return f"{heading}, {remark}\n{cut_section(note)}"
@@ -223,11 +232,14 @@ def build_session_handoff_note_section(note: str, remark: str, last_message: str
     return f"{heading}\n{missing}{cut_section(last_message)}"
 
 
-def would_write_previous_dialog(transcript: Path, note_file: Path) -> bool:
+def has_current_note(name: str, transcript: Path, paths: NamedAgentStartPaths) -> bool:
+    return read_session_handoff_note(paths.session_handoff_note(name, transcript.stem), paths.session_list(name))[2]
+
+
+def would_write_previous_dialog(name: str, transcript: Path, paths: NamedAgentStartPaths) -> bool:
     """Whether a start that isn't a dry run writes the previous dialog's file."""
-    has_note = bool(read_session_handoff_note(note_file)[0])
     try:
-        return bool(format_previous_dialog(read_session_dialog(transcript), transcript, has_note=has_note))
+        return bool(format_previous_dialog(read_session_dialog(transcript), transcript, has_note=has_current_note(name, transcript, paths)))
     except OSError:
         return False
 
@@ -235,7 +247,7 @@ def would_write_previous_dialog(transcript: Path, note_file: Path) -> bool:
 def would_write_last_agent_messages(name: str, transcript: Path, paths: NamedAgentStartPaths) -> bool:
     """Whether a start that isn't a dry run writes the file of the last messages with other agents."""
     try:
-        return bool(read_session_handoff_note(paths.session_handoff_note(name, transcript.stem))[0] and build_last_agent_messages(name, transcript, paths))
+        return bool(has_current_note(name, transcript, paths) and build_last_agent_messages(name, transcript, paths))
     except (OSError, ValueError):
         return False
 

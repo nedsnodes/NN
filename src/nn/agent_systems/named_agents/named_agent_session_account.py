@@ -57,7 +57,11 @@ def belongs_to_another_account(transcript: Path, claude_json: Path) -> bool:
         account = find_signed_in_account(settings)
     except (OSError, ValueError, TypeError) as error:
         log_unusual_event(
-            "47706e75981772f51e55afb1c080ee0d", "file_unusable", "Whose Claude account a session belongs to can't be read", error, transcript=transcript
+            "47706e75981772f51e55afb1c080ee0d",
+            "file_unusable",
+            "Whose Claude account a session belongs to can't be read",
+            error,
+            texts={"transcript": transcript.name},
         )
         return False
     if not owner:
