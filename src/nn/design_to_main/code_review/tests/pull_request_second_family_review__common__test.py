@@ -36,6 +36,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     make_codex_environ,
     markdown_outside_code,
     read_fake_codex_version,
+    read_run_lines,
     run_command,
     write_nn_files,
 )
@@ -357,7 +358,7 @@ def test_a_dry_run_reviews_and_logs_and_posts_nothing(setting):
     github, reviewers = setting.github(), setting.reviewers()
     code, result = setting.run(github, reviewers, "--dry-run")
     assert (code, result["output_state"], result["changed"], result["dry_run"]) == (0, "planned", True, True)
-    assert len(reviewers.calls) == 1 and len(setting.log.read_text().splitlines()) == 1
+    assert len(reviewers.calls) == 1 and len(setting.log.read_text().splitlines()) == len(read_run_lines(setting.log)) == 1
     github.assert_only_read()
     setting.run(github)
     assert result["body"] == github.posts[0]["body"]

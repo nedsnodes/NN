@@ -19,6 +19,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     git,
     make_nn_checkout,
+    read_run_lines,
     run_command,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken
@@ -204,7 +205,7 @@ class World:
         return code, result
 
     def assert_nothing_ran_or_was_posted(self) -> None:
-        assert (self.reviews, self.github.posts, self.logged()) == ([], [], [])
+        assert (self.reviews, self.github.posts, self.logged(), read_run_lines(self.log)) == ([], [], [], [])
 
     def logged(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
