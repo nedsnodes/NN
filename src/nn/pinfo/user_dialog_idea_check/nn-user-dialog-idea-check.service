@@ -1,0 +1,14 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-user-dialog-idea-check.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-user-dialog-idea-check.timer
+[Unit]
+Description=NN pages: tell their owners what the user's talks with agents brought that no page holds
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# Does nothing unless user_dialog_idea_check_on is true in nn-agents.json.
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.user_dialog_idea_check
+# One stretch may take 20 minutes, and several can wait, as after an outage.
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle
