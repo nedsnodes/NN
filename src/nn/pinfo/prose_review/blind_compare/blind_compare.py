@@ -14,8 +14,8 @@ and it says nothing about whether code is correct, so tests, and jobs done with 
 Compare finished versions: the judges also mark down a placeholder or a broken sentence.
 
 A run takes about a minute. Each comparison is logged with the judges' numbers in ~/.local/state/NN_logs/pinfo/prose_review/blind_compare/runs.jsonl, so that it can be
-compared later with what came of the version. A text of an outside project may go to it only if external_projects__AA lets the models of all three
-companies read it. prose_review__contract, section 12, says the rest.
+compared later with what came of the version. A text of an outside project may go to it only if external_projects__AA lets the models of all
+the companies read it whose judges run; --without_codex leaves out OpenAI's. prose_review__contract, section 12, says the rest.
 """
 
 from __future__ import annotations

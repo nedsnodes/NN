@@ -19,9 +19,10 @@ from nn import log_output_state
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.review_results_log__common import KINDS, LOG_FOLDER, OUTCOMES_FILE, RUNS_FILE, ReviewOutcome, log_review_outcome
+from nn.pinfo.prose_review.changed_docs_cold_read.page_queue import QUEUE_LOG
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import compare_form, stands_in
-from nn.pinfo.prose_review.review_results.review_results_table import build_rows, show_table
+from nn.pinfo.prose_review.review_results.review_results_table import build_rows, show_table, show_value
 
 TOOL_NAME = "review_results"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -32,6 +33,15 @@ EXIT_CODES = {"settled": 0, "reported": 0}
 _FIELDS = {
     RUNS_FILE: ("run_id", "at", "kind", "target", "readers", "findings"),
     OUTCOMES_FILE: ("run_id", "at", "source", "results"),
+    QUEUE_LOG.name: (
+        "at",
+        "queue_length",
+        "docs_held_back_by_owner_limit",
+        "owners_with_two_unrecorded_docs",
+        "longest_waiting_doc",
+        "longest_waiting_since",
+        "reads_per_run",
+    ),
 }
 
 Json = dict[str, Any]
@@ -116,7 +126,12 @@ def report(home: Path, gate_folder: Path, now: datetime, *, by: str, kind: str |
         for run in read_log(RUNS_FILE, folders, warnings)
         if (run["kind"] == kind if kind else run["kind"] != "reader_choice") and now - datetime.fromisoformat(run["at"]) <= timedelta(days=days)
     ]
-    return {"output_state": "reported", "rows": build_rows(runs, read_log(OUTCOMES_FILE, folders, warnings), by), "warnings": warnings}
+    queue = [
+        {field: line[field] for field in _FIELDS[QUEUE_LOG.name]}
+        for line in read_log(QUEUE_LOG.name, [home / QUEUE_LOG.parent], warnings)
+        if now - datetime.fromisoformat(line["at"]) <= timedelta(days=days)
+    ]
+    return {"output_state": "reported", "rows": build_rows(runs, read_log(OUTCOMES_FILE, folders, warnings), by), "queue": queue, "warnings": warnings}
 
 
 def build_parser() -> ToolArgumentParser:
@@ -134,7 +149,7 @@ def build_parser() -> ToolArgumentParser:
     settle_parser.add_argument("--dry_run", action="store_true", help="read the docs and count, but write nothing")
     report_parser = commands.add_parser(
         "report",
-        help="the table",
+        help="the table, and how long the queue of changed_docs_cold_read is",
         description="One row for each group, kind of review and reader, the newest group first. Exit 0, also if there is no review, or 2 if the log can't be read. "
         "taken_share counts what the owner recorded as taken. quote_gone_share counts the findings whose quote no longer stands in the text some hours later, which is no exact count: "
         "it misses a third of the real fixes, and a quarter of what it counts is something else, but the share comes out about right (17.8% against 20.3% on 8,834 findings), "
@@ -173,6 +188,8 @@ def main(
         return 2
     print(show_table(output["rows"]) if output["rows"] else "No reviews in the log for these options.")
     print("\nOnly the reviews made on this machine are in this table.")
+    if output["queue"]:
+        print(f"\nThe queue of changed_docs_cold_read: {', '.join(f'{field} {show_value(value)}' for field, value in output['queue'][-1].items())}")
     for warning in output["warnings"]:
         print(f"{TOOL_NAME}: warning: {warning}", file=sys.stderr)
     log_output_state(output["output_state"])

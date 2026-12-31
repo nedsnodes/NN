@@ -118,16 +118,19 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
     }
 
 
+def show_value(value: Any) -> str:
+    """With - for null and for what is empty."""
+    if isinstance(value, dict):
+        return ", ".join(f"{word} {number}" for word, number in value.items()) or "-"
+    if isinstance(value, list):
+        return " and ".join(map(str, value)) or "-"
+    return "-" if value is None else f"{value:.2f}" if isinstance(value, float) else str(value)
+
+
 def show_table(rows: Sequence[Json]) -> str:
-    """The rows in columns, with - for null."""
-
-    def show(value: Any) -> str:
-        if isinstance(value, dict):
-            return ", ".join(f"{word} {number}" for word, number in value.items()) or "-"
-        return "-" if value is None else f"{value:.2f}" if isinstance(value, float) else str(value)
-
+    """The rows in columns."""
     names = ("group", "first_day", "kind", "reader", *COLUMNS)
-    lines = [names, *([show(row[name]) for name in names] for row in rows)]
+    lines = [names, *([show_value(row[name]) for name in names] for row in rows)]
     widths = [max(map(len, column)) for column in zip(*lines, strict=True)]
     return "\n".join("  ".join(cell.ljust(width) for cell, width in zip(line, widths, strict=True)).rstrip() for line in lines)
 
