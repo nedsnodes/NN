@@ -15,6 +15,7 @@ FIELDS = {"output_state", "dry_run", "changed", "opened", "timed_out", "reasons"
 WITHOUT_A_TAB = [
     "trial-quiet-park", "one-trial", "outside_dependency_trial", "fleet-1", "mini-code-review-160000-a1b2c3",
     "tools_test_manager", "tools_test_manager_2", "tools_test_coder", "tools_test_coder_2", "docs_expert", "docs_expert_2",
+    "nn-lifecycle-trial-wake-daemon", "outside_dependency_trial-wake-daemon",
 ]  # fmt: skip
 TAB_COMMANDS = {
     "mac": re.compile(r"/opt/homebrew/bin/tmux attach -t =([\w-]+)"),
