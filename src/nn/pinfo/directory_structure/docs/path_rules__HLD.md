@@ -10,11 +10,11 @@ To change how path\_rules itself works (its rules, code or tests), also read: [c
 
 # How NN checks the place and name of a new file: the design of path\_rules
 
-For whoever changes, reviews or tests path\_rules. All eight rules are built and run after agents' tool calls, before each commit and before each merge into main. An agent that got a note about its file doesn't need this page: the note says what to do. Where files go and how they are named, for everybody, is in [directory\_structure\_\_AA](../directory_structure__AA.md) and [naming\_\_AA](../../naming__AA.md).
+For whoever changes, reviews or tests path\_rules. All eight rules are built.
 
 ## 1. The job
 
-A new file in src/nn/ has a path that shows which part of NN it belongs to and what kind of file it is. path\_rules finds the mistakes that code can see in the path alone. It never opens the file. The code is in src/nn/pinfo/directory\_structure/path\_rules/, and its tests are in tests/ there.
+A new file in src/nn/ has a path that shows which part of NN it belongs to and what kind of file it is. path\_rules finds the mistakes that code can see in the path alone. The code is in src/nn/pinfo/directory\_structure/path\_rules/, and its tests are in tests/ there.
 
 **What makes it happen:** path\_rules is a rule set of changed\_files\_check, which runs it in a hook after an agent's tool call, and when somebody asks with the command check\_path. Git's pre-commit hook runs it before each commit, but not before a merge commit or while a merge, rebase, cherry-pick or revert is unfinished. GitHub's CI and the combined test before each merge into main ([merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md), section 2.5) run it on every pull request. [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md), sections 3 to 6, says which files each of them looks at, how a file is moved or set aside, and how its maker can keep it with a reason.
 
@@ -27,11 +27,11 @@ A new file in src/nn/ has a path that shows which part of NN it belongs to and w
 | [path\_rules\_\_messages](https://github.com/nedsnodes/NN/blob/main/src/nn/pinfo/directory_structure/path_rules/path_rules__messages.md) | The messages, one section for each rule, under the rule's name | directory\_structure\_manager |
 | changed\_files\_check | Runs judge, moves files, writes the note and the log | tools\_manager |
 
-judge reads [NN\_glossary](../../glossaries/docs/NN_glossary.md) and [agents\_roster](../../../agent_systems/named_agents/agents_roster.md) as they are in Git on origin/main, as last fetched. So a change to one of these Google Docs counts only when its export has been merged. If one of them is missing there, it raises FileNotFoundError. changed\_files\_check then reports that path\_rules failed, and the commit or merge goes on unchecked by it. It finds the subtypes and the agents' names by the form of the tables on those two pages. So if the form of [NN\_glossary](../../glossaries/docs/NN_glossary.md)'s table changes, known\_subtype could flag every file with a subtype. If the form of [agents\_roster](../../../agent_systems/named_agents/agents_roster.md)'s table changes, file\_name could rename a file for the hyphen in an agent's name. Nothing warns of either.
+judge reads [NN\_glossary](../../glossaries/docs/NN_glossary.md) and [agents\_roster](../../../agent_systems/named_agents/agents_roster.md) as they are in Git on origin/main, as last fetched. If one of them is missing there, it raises FileNotFoundError. changed\_files\_check then reports that path\_rules failed, and the commit or merge goes on unchecked by it. It finds the subtypes and the agents' names by the form of the tables on those two pages. So if the form of [NN\_glossary](../../glossaries/docs/NN_glossary.md)'s table changes, known\_subtype could flag every file with a subtype. If the form of [agents\_roster](../../../agent_systems/named_agents/agents_roster.md)'s table changes, file\_name could rename a file for the hyphen in an agent's name. Nothing warns of either.
 
 ## 3. What holds for several rules
 
-**Names that something else requires.** \_\_init\_\_.py, \_\_main\_\_.py, conftest.py, package-lock.json, README.md and names that start with a dot are judged only by files\_directly\_in\_src\_nn and directory\_name. So a README.md directly in src/nn/ is still wrong.
+**Names that something else requires.** \_\_init\_\_.py, \_\_main\_\_.py, conftest.py, package-lock.json, README.md and names that start with a dot are judged only by files\_directly\_in\_src\_nn and directory\_name.
 
 What happens to the file is decided once for all the rules that it breaks. The first of these that fits counts:
 
@@ -39,15 +39,15 @@ What happens to the file is decided once for all the rules that it breaks. The f
 - **Set aside:** the right path is open, but the file breaks files\_directly\_in\_src\_nn, tests\_folder, docs\_folder or kept\_out\_of\_docs. No outside tool can require what these four forbid, so the file is surely wrong.
 - **Tell:** the right path is open, and the file breaks only the other four rules. It may be right as it is, because an outside tool may require the name.
 
-The right path is open when code can't tell which one path is right. The table says when a rule leaves it open. It is also open if the name has two hyphens together, a hyphen beside an underscore, or three underscores, because such a name doesn't show where a subtype was meant.
+The right path is open when code can't tell which one path is right. It is also open if the name has two hyphens together, a hyphen beside an underscore, or three underscores, because such a name doesn't show where a subtype was meant.
 
 A file counts as being in tests/ or docs/ also if it is in a directory below one, at any depth. For the three rules about these directories, only the last part of the name counts, so guide\_\_HLD\_\_prompt.md is a prompt.
 
-These are the actions that path\_rules asks for. In the cases that [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md), section 4, lists, such as a file that Git tracks already, the hook only tells, and the commit check refuses the commit whatever the action is, unless the maker has kept the file with a reason.
+In the cases that [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md), section 4, lists, such as a file that Git tracks already, the hook only tells, and the commit check refuses the commit whatever the action is, unless the maker has kept the file with a reason.
 
 ## 4. The rules
 
-"Reviews" are the 584 pull requests made from 2026-12-20 to 2026-12-26, searched by words, so their counts are lower bounds. "Git's history" is every branch that ned-box had on 2026-12-27, judged by today's rules. An example is real unless it says made up. Paths in the examples leave out src/nn/, and also marketing/ before lerner1\_website/.
+"Reviews" are the 584 pull requests made from 2026-12-20 to 2026-12-26. "Git's history" is every branch that ned-box had on 2026-12-27. Paths in the examples leave out src/nn/, and also marketing/ before lerner1\_website/.
 
 | **Rule** | **What it says** | **Why, with the case** | **What the code does** | **Example** |
 | --- | --- | --- | --- | --- |
@@ -60,17 +60,17 @@ These are the actions that path\_rules asks for. In the cases that [changed\_fil
 | docs\_folder | An `__HLD`, `__contract`, `__runbook` or `__test_plan`, or a list whose name ends in \_risky\_cases\_\_list, is in a docs/ directory | As for tests\_folder. One file on a branch broke it, on 2026-12-22 (the example) | The right path is always open: sets it aside. Looks only at .md files. No code checks the other subtypes that may be in docs/, such as `__best_practices` | Wrong: operations/efficiency/efficiency\_\_contract.md. Right: operations/efficiency/docs/efficiency\_\_contract.md |
 | kept\_out\_of\_docs | An `__AA`, `__prompt`, `__messages`, `__instructions`, `__list` or `__skills` file isn't in docs/, except a list of risky cases | The directory itself holds what agents and programs load. Never broken in the repo. In Drive, the prompt of agent\_eval\_run was in test\_systems/docs/ until 2026-12-26, but path\_rules doesn't look at Drive | The right path is always open: sets it aside. Looks only at .md files | Wrong: tools/docs/sort\_lines\_\_prompt.md. Right: tools/sort\_lines\_\_prompt.md (made up) |
 
-**Rules that have hardly been broken.** files\_directly\_in\_src\_nn, job\_file\_name, docs\_folder and kept\_out\_of\_docs stay for now, because each is a few lines of code and has given no false alarm. The monthly look at the counts ([changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md), section 9) decides: a rule that is at least 60 days old and has found nothing in the last 60 goes, unless there is a good reason. job\_file\_name has one: a job without nn- doesn't get the settings that it needs.
+Rules that have hardly been broken. files\_directly\_in\_src\_nn, job\_file\_name, docs\_folder and kept\_out\_of\_docs stay for now, because each is a few lines of code and has given no false alarm. The monthly look at the counts ([changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md), section 9) decides: a rule that is at least 60 days old and has found nothing in the last 60 goes, unless there is a good reason, as job\_file\_name has (its row).
 
-**Trial:** on the 239 files that were new on main from 2026-12-24 21:20 PST to 2026-12-26, the rules found 12 mistakes, all of them known\_subtype, and none was a false alarm. The list of files is path\_rules/tests/new\_files\_of\_december\_2026.txt.
+Trial: on the 239 files that were new on main from 2026-12-24 to 2026-12-26 (path\_rules/tests/new\_files\_of\_december\_2026.txt), the rules found 12 mistakes, all known\_subtype, and no false alarm.
 
 ## 5. Decisions
 
 - **path\_rules names a right path only if no other path could be right.** The other way is to move the file to the best guess. But then the maker finds its file under a name that it didn't choose and that may be wrong too, and has to move it again.
 - **Only new and moved files.** The other way is to judge every changed file. But then whoever fixes one line would have to rename an old file, and change everything that names it. Old names are changed one subsystem at a time ([naming\_\_AA](../../naming__AA.md), section 7).
 - **Subtypes and agents' names come from** [**NN\_glossary**](../../glossaries/docs/NN_glossary.md) **and** [**agents\_roster**](../../../agent_systems/named_agents/agents_roster.md) **on main,** not from a list in the code, which would be a second copy to keep right. So a new subtype has to reach main before the first file that uses it. Until then, the maker uses one underscore, as the message says.
-- **Capitals aren't checked.** snake\_case has none, but [naming\_\_AA](../../naming__AA.md) wants abbreviations in capitals, as in parse\_JSON\_report. Code can't tell an abbreviation from another word, so SortLines.py passes. The reviews had no finding about capitals in a file's name.
-- **Job files keep their hyphens.** The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case. [naming\_\_AA](../../naming__AA.md), section 6, has this exception.
+- **Capitals aren't checked.** snake\_case has none, but [naming\_\_AA](../../naming__AA.md) wants abbreviations in capitals, as in parse\_JSON\_report. Code can't tell an abbreviation from another word, so SortLines.py passes.
+- Job files keep their hyphens. The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case.
 - **No rules about what a file imports.** They would find shared code that lacks `__common`, and tests that span several parts of NN; the reviews had 9 such findings. A trial on the same 239 files gave 11 alarms, and at most 2 were right.
 
 ## 6. Changing a rule, and what no rule checks
