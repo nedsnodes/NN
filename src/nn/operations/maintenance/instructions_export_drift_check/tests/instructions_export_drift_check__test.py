@@ -191,7 +191,7 @@ def test_missing_config_exits_2(tmp_path, capsys):
 
 def test_masters_the_page_does_not_link_by_their_title_are_findings(tmp_path, capsys):
     first, in_table, last, renamed, missing, elsewhere, broken = _files("a", "b", "c", "d", "e", "f", "g")
-    others = [{"id": "h", "name": "AGENTS"}, {"id": "p", "name": "failed_calls_digest__prompt"}, {"id": "m", "name": "agy__instructions"}]
+    others = [{"id": "h", "name": "AGENTS"}, {"id": "p", "name": "plain_tester__prompt"}, {"id": "m", "name": "agy__instructions"}]
     ignored = [{"id": "t", "name": "trial_x__instructions"}, {"id": "n", "name": "NN Goals"}]
     page = (
         f"Masters: {_link(first)}\n## 1. Agents\n| Doc | For |\n| --- | --- |\n| {_link(in_table)} | b |\n### 1.1 More\n"
@@ -286,7 +286,7 @@ OLD_TOOL_TITLES = {
 OLD_TITLES = {
     "a__instructions": "NN a__instructions",
     "merge_skill__instructions": "NN merge SKILL.md__instructions",
-    "failed_calls_digest__prompt": "NN failed_calls_digest__prompt",
+    "plain_tester__prompt": "NN plain_tester__prompt",
     **OLD_TOOL_TITLES,
 }
 
