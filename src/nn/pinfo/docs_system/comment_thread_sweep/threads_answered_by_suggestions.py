@@ -36,8 +36,9 @@ def may_close_after_acceptance(posts: list[dict[str, Any]], agent_user_ids: Cont
     written since. posts: all of the thread's, in the order they were written."""
     if posts[-1].get("deleted") is True:
         return False
-    by_agents = takewhile(lambda post: str((post.get("author") or {}).get("user") or "").strip() in agent_user_ids, reversed(posts))
-    return not any(post.get("deleted") is not True and _KEEPS_THREAD_OPEN_RE.match(str(post.get("content") or "").strip()) for post in by_agents)
+    written = [post for post in posts if post.get("deleted") is not True]  # Google shows a deleted post without its author
+    by_agents = takewhile(lambda post: str((post.get("author") or {}).get("user") or "").strip() in agent_user_ids, reversed(written))
+    return not any(_KEEPS_THREAD_OPEN_RE.match(str(post.get("content") or "").strip()) for post in by_agents)
 
 
 if __name__ == "__main__":
