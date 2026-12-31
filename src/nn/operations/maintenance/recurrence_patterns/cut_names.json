@@ -19,7 +19,7 @@
   {"kind": "module", "name": "nn.test_systems.end_to_end_test_timer_run", "program": "", "cut": "2026-12-31T05:40:00Z", "report": "NN PR 1502", "owner": "test_systems_manager"},
   {"kind": "option", "name": "--if_due", "program": "changed_docs_cold_read", "cut": "2026-12-31T07:15:00Z", "report": "NN PR 1527", "owner": "prose_review_system_manager"},
   {"kind": "module", "name": "nn.agent_systems.agent_memory", "program": "", "cut": "2026-12-31T12:31:10Z", "report": "NN PR 1564", "owner": "maintenance_manager"},
-  {"kind": "option", "name": "--judged", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "this", "owner": "maintenance_manager"},
-  {"kind": "option", "name": "--hours", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "this", "owner": "maintenance_manager"},
+  {"kind": "option", "name": "--judged", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "NN PR 1599", "owner": "maintenance_manager"},
+  {"kind": "option", "name": "--hours", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "NN PR 1599", "owner": "maintenance_manager"},
   {"kind": "module", "name": "nn.pinfo.docs_system.documentation_expert", "program": "", "cut": "2026-12-31T15:30:00Z", "report": "NN PR 1576", "owner": "docs_manager"}
 ]
