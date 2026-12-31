@@ -610,7 +610,7 @@ def build_parser() -> ToolArgumentParser:
     run.add_argument("--dry_run", action="store_true", help="list the queue, and the docs that a run would read now; read, save and send nothing")
     changed_paragraphs_parser = commands.add_parser(
         "run_changed_paragraphs_cold_reads",
-        help="read what changed a little in docs that have been quiet for an hour, and send the findings",
+        help="read what changed a little in docs that have been quiet for an hour, and all changes in contracts after 20 quiet minutes, and send the findings",
         description="Exit 0 if no findings were sent, 1 if some were, 2 if something failed. With --count_only: exit 0 if nothing failed, else 2. "
         f"In both cases, a doc that can't be checked or read is at first only a warning. It gives exit 2 at its failure number {DOC_FAILURES_TO_REPORT} in a row, "
         "and while it goes on failing, again once every 24 hours. "
