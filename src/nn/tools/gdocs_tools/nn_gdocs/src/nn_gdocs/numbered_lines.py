@@ -299,8 +299,8 @@ def _stay_typed(lines: Sequence[str]) -> str:
 def _become_items_with_typed_number(lines: Sequence[str]) -> str:
     return (
         f"{_shown(lines)} {'goes' if len(lines) == 1 else 'go'} on with the list there and also {'keeps' if len(lines) == 1 else 'keep'} the typed number: "
-        "in new text without - or # lines, every line put into a list becomes an item, an empty one too. For ordinary items, put the numbered lines right "
-        "above or below an item, without an empty line between. For normal text below the list, use insert_after with ends_list in doc_change_list_apply."
+        "in new text without - or # lines, every line put into a list becomes an item, an empty one too. For ordinary items, leave out the typed "
+        "numbers and the empty lines. For normal text below the list, use insert_after with ends_list in doc_change_list_apply."
     )
 
 
