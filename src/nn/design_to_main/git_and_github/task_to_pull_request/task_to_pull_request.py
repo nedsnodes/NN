@@ -38,6 +38,7 @@ from nn.design_to_main.git_and_github.git_doc_named__common import (
     says_what_happens_to_git_docs,
 )
 from nn.design_to_main.git_and_github.task_to_pull_request.code_writer_rules_trial import draw_and_log
+from nn.design_to_main.git_and_github.task_to_pull_request.simplify_new_code_trial import draw_and_log_simplify_new_code
 
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
@@ -247,8 +248,9 @@ def run_task_to_pull_request_cli(
         task = Task(cwd or Path.cwd(), home, environ, run)
         result = task.start(args.task, args.dry_run) if args.command == "start" else task.open(args.title, args.body_file, args.base, args.draft, args.dry_run)
         if not args.dry_run:
-            added = draw_and_log(args.command, task.agent, result["branch"], home, environ, platform)
-            result = {**result, **added, "warnings": result["warnings"] + added.get("warnings", [])}
+            for draw in (draw_and_log, draw_and_log_simplify_new_code):
+                added = draw(args.command, task.agent, result["branch"], home, environ, platform)
+                result = {**result, **added, "warnings": result["warnings"] + added.get("warnings", [])}
     except Blocked as error:
         result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)

@@ -3,8 +3,8 @@
 Implements the A/B runner defined in NN Token and Context Efficiency HLD, section 4:
   - Loads a declarative JSON A/B plan (tasks, variants, runs_per_cell).
   - Executes each (variant, run_index, task) cell in a fresh invocation.
-  - Reads tokens and context from the harness's own log reader (claude_transcript_usage_read,
-    codex_transcript_usage_read, or agy_transcript_usage_read) — never from the agent's self-report.
+  - Reads tokens and context from the harness's own log reader (claude_transcript_usage_read or
+    codex_transcript_usage_read) — never from the agent's self-report.
   - Validates every RunRecord through parse_run_record and appends it to the
     output JSONL immediately so partial runs survive crashes or timeouts.
 """
@@ -14,22 +14,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
-import queue
 import random
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Protocol
+from typing import Protocol
 
-from nn.operations.efficiency.agy_transcript_usage_read import read_agy_transcript_usage
 from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
 from nn.operations.efficiency.codex_transcript_usage_read import read_codex_transcript_usage
 from nn.operations.efficiency.run_record__common import (
@@ -53,7 +48,7 @@ TOOL_MODES = ("none", "read_only_mcp")
 # - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
 # - gpt-6.2-sol (475,000): verified from Codex rollout `model_context_window` (Codex normally emits this directly).
 # - claude-haiku-5-5 / haiku / claude-fable-5-2 / fable (1,000,000): Anthropic's model pages, 2026-12-22.
-# - claude-opus-5-6 / claude-opus-5-5 / claude-sonnet-5-6 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
+# - claude-opus-5-6 / claude-opus-5-5 / claude-sonnet-5-6 / opus / sonnet (1,000,000), gpt-6.2-astra (475,000):
 #   documented defaults (unverified from log output because those logs omit window size); override via
 #   window_overrides if a provider changes a window.
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
@@ -67,15 +62,9 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "fable": 1_000_000,
     "opus": 1_000_000,
     "sonnet": 1_000_000,
-    "gemini-4-neon": 1_000_000,
-    "gemini-4-carbon": 1_000_000,
-    "gemini-4-hydrogen": 1_000_000,
     "gpt-6.2-sol": 475_000,
     "gpt-6.2-astra": 475_000,
 }
-
-# agy silently drops what is past about 192,000 bytes (UTF-8) of one message (measured 2026-12-24).
-AGY_PROMPT_MAX_BYTES = 190_000
 
 
 class ABPlanError(ValueError):
@@ -132,14 +121,13 @@ class LogReader(Protocol):
     def __call__(self, path: Path) -> HarnessLogReading: ...
 
 
-VariantExecutor = Callable[[ABVariant, ABTask, int, Path, str | None], ExecutionOutcome]
+VariantExecutor = Callable[[ABVariant, ABTask, int, str | None], ExecutionOutcome]
 QualityScorer = Callable[[ABTask, str], RunQuality]
 
 
 DEFAULT_LOG_READERS: dict[str, LogReader] = {
     "claude-code": read_claude_transcript_usage,
     "codex": read_codex_transcript_usage,
-    "agy": read_agy_transcript_usage,
 }
 
 
@@ -330,7 +318,7 @@ def default_quality_scorer(task: ABTask, response_text: str) -> RunQuality:
 
 @dataclass
 class _SubprocessExecutor:
-    """Default live subprocess executor for claude-code, codex, and agy."""
+    """Default live subprocess executor for claude-code and codex."""
 
     base_dir: Path | None = None
 
@@ -339,17 +327,12 @@ class _SubprocessExecutor:
         variant: ABVariant,
         task: ABTask,
         run_index: int,
-        logs_dir: Path,
         prereq_sha: str | None,
     ) -> ExecutionOutcome:
         started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         combined_prefix = _combined_prefix(variant, self.base_dir)
         cwd = Path(variant.cwd) if variant.cwd else _ensure_empty_git_repo()
-        safe_tag = _safe_filename(f"{variant.name}__{task.task_id}__r{run_index}")
 
-        if variant.harness == "agy":
-            prompt = _agy_prompt(variant, task, combined_prefix)
-            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
             return _run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, started_at)
         if variant.harness == "codex":
@@ -468,185 +451,10 @@ def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
     return (prereq_prefix + ("\n" + variant.prefix_text if variant.prefix_text else "")).strip()
 
 
-def _agy_prompt(variant: ABVariant, task: ABTask, combined_prefix: str) -> str:
-    """The one message agy gets. Refuses one agy would cut; splitting it would add model calls and change what is measured."""
-    prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
-    size = len(prompt.encode("utf-8"))
-    if size > AGY_PROMPT_MAX_BYTES:
-        raise ABPlanError(
-            f"variant {variant.name!r}, task {task.task_id!r}: the prompt with its prefix is {size} bytes, "
-            f"and agy silently cuts a message that long; the limit is {AGY_PROMPT_MAX_BYTES}"
-        )
-    return prompt
-
-
-def _run_agy_subprocess(
-    variant: ABVariant,
-    prompt: str,
-    cwd: Path,
-    log_path: Path,
-    started_at: str,
-) -> ExecutionOutcome:
-    """Invoke headless agy stream-json, saving events and SIGKILLing its group on result."""
-    cmd = [
-        "agy",
-        "--add-dir",
-        str(cwd),
-        "--disable-slash-commands",
-        "--model",
-        variant.model,
-        "--settings",
-        json.dumps(_agy_permission_settings(variant)),
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--print",
-        "",
-    ]
-    t0 = time.monotonic()
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-            cwd=str(cwd),
-        )
-    except OSError as exc:
-        return ExecutionOutcome(
-            status="error",
-            started_at=started_at,
-            wall_s=round(time.monotonic() - t0, 3),
-            error=f"failed to launch agy: {exc}",
-        )
-
-    # Threads do the reading and writing: select() misses a line that is already in Python's read buffer, and a
-    # large prompt can block. A None line means the stream ended.
-    output: queue.Queue[tuple[IO[str], str | None]] = queue.Queue()
-
-    def read_lines(stream: IO[str]) -> None:
-        for line in stream:
-            output.put((stream, line))
-        output.put((stream, None))
-
-    def write_prompt(stream: IO[str]) -> None:
-        try:
-            stream.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
-            stream.close()
-        except BrokenPipeError:
-            pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
-
-    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    readers = [threading.Thread(target=read_lines, args=(stream,), daemon=True) for stream in (proc.stdout, proc.stderr)]
-    for thread in [*readers, threading.Thread(target=write_prompt, args=(proc.stdin,), daemon=True)]:
-        thread.start()
-
-    stdout_lines: list[str] = []
-    stderr_lines: list[str] = []
-    result_ev: dict | None = None
-    deadline = t0 + variant.timeout_s
-    timed_out = False
-    try:
-        while result_ev is None:
-            remaining = deadline - time.monotonic()
-            try:
-                if remaining <= 0:  # checked here too, because an agy that never stops printing never empties the queue
-                    raise queue.Empty
-                stream, line = output.get(timeout=remaining)
-            except queue.Empty:
-                timed_out = True
-                break
-            if stream is proc.stderr:
-                if line is not None:
-                    stderr_lines.append(line.rstrip())
-                continue
-            if line is None:
-                break
-            stdout_lines.append(line)
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(ev, dict) and ev.get("event") == "result":
-                result_ev = ev.get("result")
-                break
-    finally:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-    wall_s = round(time.monotonic() - t0, 3)
-    for thread in readers:
-        thread.join(timeout=3)
-    while not output.empty():  # what agy wrote to stderr just before it stopped, which may explain a failure
-        stream, line = output.get()
-        if stream is proc.stderr and line is not None:
-            stderr_lines.append(line.rstrip())
-
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text("".join(stdout_lines), encoding="utf-8")
-
-    if timed_out:
-        return ExecutionOutcome(
-            status="timed_out",
-            started_at=started_at,
-            wall_s=wall_s,
-            log_path=log_path if stdout_lines else None,
-            error=f"agy timed out after {variant.timeout_s}s",
-        )
-    if not isinstance(result_ev, dict) or result_ev.get("status") != "SUCCESS":
-        err = (result_ev or {}).get("error") if isinstance(result_ev, dict) else None
-        msg = str(err or "\n".join(stderr_lines[-5:]) or "agy exited without SUCCESS result")[:400]
-        return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, log_path=log_path, error=msg)
-    response_text = str(result_ev.get("response", ""))
-    denied = result_ev.get("denied_actions")
-    if isinstance(denied, list) and denied and not response_text.strip():
-        labels = [f"{d.get('action', '?')} ({d.get('display_name', '')})".strip() if isinstance(d, dict) else str(d) for d in denied]
-        return ExecutionOutcome(
-            status="error",
-            started_at=started_at,
-            wall_s=wall_s,
-            log_path=log_path,
-            error=f"agy blocked by denied_actions with empty response: {', '.join(labels)}",
-        )
-    return ExecutionOutcome(
-        status="ok",
-        started_at=started_at,
-        wall_s=wall_s,
-        log_path=log_path,
-        response_text=response_text,
-    )
-
-
-def _agy_permission_settings(variant: ABVariant) -> dict:
-    if variant.tool_mode == "read_only_mcp":
-        return {
-            "permissions": {
-                "allow": [f"mcp({spec})" for spec in variant.allowed_mcp_tools],
-                "deny": ["write_file(*)", "command(*)", "execute_url(*)", "download_url(*)"],
-            }
-        }
-    return {
-        "permissions": {
-            "deny": ["mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
-        }
-    }
-
-
 def run_ab_benchmark(
     plan: ABPlan,
     *,
     output_jsonl: Path,
-    logs_dir: Path,
     executor: VariantExecutor | None = None,
     log_readers: Mapping[str, LogReader] | None = None,
     scorer: QualityScorer = default_quality_scorer,
@@ -661,7 +469,6 @@ def run_ab_benchmark(
         readers.update(log_readers)
 
     output_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    logs_dir.mkdir(parents=True, exist_ok=True)
 
     prereq_hashes: dict[str, str | None] = {}
     for v in plan.variants:
@@ -670,12 +477,6 @@ def run_ab_benchmark(
             prereq_hashes[v.name] = digest
         else:
             prereq_hashes[v.name] = None
-    if executor is None:
-        for v in plan.variants:
-            if v.harness == "agy":
-                combined_prefix = _combined_prefix(v, base_dir)
-                for task in plan.tasks:
-                    _agy_prompt(v, task, combined_prefix)  # raises here, before any run, if a prompt is too long
 
     last_end_by_variant: dict[str, float] = {}
     records: list[RunRecord] = []
@@ -701,7 +502,7 @@ def run_ab_benchmark(
         prev_end = last_end_by_variant.get(variant.name)
         inter_call = round(max(0.0, call_start - prev_end), 3) if prev_end is not None else None
 
-        outcome = run_exec(variant, task, run_index, logs_dir, prereq_sha)
+        outcome = run_exec(variant, task, run_index, prereq_sha)
         last_end_by_variant[variant.name] = clock()
 
         record = _build_run_record(
@@ -805,10 +606,6 @@ def _req_str(data: dict, key: str, prefix: str = "") -> str:
     return val.strip()
 
 
-def _safe_filename(name: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in name)
-
-
 def _ensure_empty_git_repo() -> Path:
     repo = Path(tempfile.gettempdir()) / "nn-ab-empty-git-repo"
     repo.mkdir(parents=True, exist_ok=True)
@@ -829,17 +626,15 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--plan", type=Path, required=True, help="Path to JSON A/B benchmark plan")
     parser.add_argument("--output", type=Path, required=True, help="Path to output runs.jsonl")
-    parser.add_argument("--logs-dir", type=Path, help="Directory for raw per-run logs (default: <output dir>/logs)")
     args = parser.parse_args(argv)
 
-    logs_dir = args.logs_dir or (args.output.parent / "logs")
     try:
         plan = load_ab_plan(args.plan)
     except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
         print(f"ab_benchmark_run: {' '.join(str(exc).split())} (no run was started)", file=sys.stderr)
         return 2
     try:
-        records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+        records = run_ab_benchmark(plan, output_jsonl=args.output, base_dir=args.plan.parent)
     except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
         print(
             f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: any runs already recorded are in {args.output}, but the last one may be missing, so check that file, if it exists, before you run the plan again)",

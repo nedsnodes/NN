@@ -257,6 +257,14 @@ def test_edit_links_occurrence_skips_pending_insertions(google, run_command, hea
     assert doc.view() == f"{header}beta one beta, two [beta]({URL}).\n"
 
 
+def test_the_lines_of_a_table_of_contents_do_not_count(google, run_command) -> None:
+    contents = google.table_of_contents(google.text("Budget\n"))
+    doc = google.add(google.text(HEADER), contents, google.text("Budget\n", style="HEADING_1"), google.text("See Budget.\n"))
+    result = run_command("edit-replace", google.doc_id, "--find", "Budget", "--replace", "NEW", "--occurrence", "2")
+    assert result.state == "ok", result
+    assert doc.text() == HEADER + "Budget\nBudget\nSee NEW.\n"
+
+
 @pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
 def test_a_doc_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
     google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))

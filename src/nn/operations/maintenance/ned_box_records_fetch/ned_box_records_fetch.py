@@ -35,6 +35,9 @@ CHANGING_FOLDERS: dict[str, tuple[str, ...]] = {
     ".local/state/NN_logs": ("agent_systems/session_records",),
     # Temporary files, what the Mac sent, and sign-in files, which can be made again.
     ".local/state/nn-agents": ("claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
+    # NN's pages, each folder a Git repository. The Mac also fetches them every minute (mac_files_push), but only this copy goes on to the cloud.
+    "NN-pages": (),
+    "NN-closed-pages": (),
 }
 OLD_LOG_FOLDERS: dict[str, tuple[str, ...]] = {
     "nedsnodes-logs": (),

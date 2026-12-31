@@ -9,6 +9,6 @@ After=nn-codex-update.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run --if_due
 TimeoutStartSec=30min
 Nice=10

@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+from nn.agent_systems.agent_tasks.agent_tasks_table__common import (
     AGENT_TASK_CLOSED_STATES,
     find_open_blockers,
     read_agent_tasks_doc_id,

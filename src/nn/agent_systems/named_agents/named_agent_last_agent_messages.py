@@ -40,7 +40,7 @@ from nn.agent_systems.named_agents.named_agent_session_record import find_sessio
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.send_named_agent_message import RECIPIENT_PROMPT_FILE
 from nn.agent_systems.named_agents.waiting_messages__common import (
-    AFTER_A_DAY_INTRODUCTION,
+    AFTER_A_DAY_INTRODUCTIONS,
     WAITING_MESSAGES_FOLDER_NAME,
     WAITING_MESSAGES_LOG_NAME,
     read_shown_messages,
@@ -196,7 +196,7 @@ class _TranscriptReader:
             return
         sender, file = request
         text = read_message_file(file) or text
-        for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTION):  # due_agent_messages_send's, with other agents' messages in it
+        for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTIONS):  # due_agent_messages_send's, with other agents' messages in it
             self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, shown.text, file))
         self.add_unless_from_program(AgentMessage(at, False, sender, text, file))
 

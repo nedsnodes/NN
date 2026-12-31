@@ -44,22 +44,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the frozen always-on AGENTS vs Glossary+Naming A/B.")
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN, help="Path to always_on_ab__plan.json")
     parser.add_argument("--output", type=Path, required=True, help="Output runs.jsonl path")
-    parser.add_argument("--logs-dir", type=Path, default=None, help="Directory for harness logs")
     args = parser.parse_args(argv)
 
     scorer_sha = verify_scorer_hash(args.plan)
     plan = load_ab_plan(args.plan)
-    logs_dir = args.logs_dir or (args.output.parent / "logs")
 
     # Isolate every variant in an empty temp directory outside the NN repo so
-    # neither agy (--add-dir) nor claude auto-loads repo-root AGENTS.md/CLAUDE.md.
+    # claude does not auto-load repo-root AGENTS.md/CLAUDE.md.
     with tempfile.TemporaryDirectory(prefix="nn_always_on_ab_cwd_") as empty_cwd:
         isolated_variants = tuple(replace(v, cwd=empty_cwd) for v in plan.variants)
         isolated_plan = replace(plan, variants=isolated_variants)
         records = run_ab_benchmark(
             isolated_plan,
             output_jsonl=args.output,
-            logs_dir=logs_dir,
             scorer=score_always_on_ab_task,
             base_dir=args.plan.parent,
         )

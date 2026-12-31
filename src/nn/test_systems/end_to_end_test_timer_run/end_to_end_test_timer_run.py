@@ -4,11 +4,11 @@ Usage (the timer runs it every 15 minutes; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.end_to_end_test_timer_run [--dry-run]
 
 A suite is due when either holds (test_systems__HLD, sections 4 and 5):
-  - origin/main's newest SHA hasn't been attempted, and the commits since the last attempted SHA change a path
-    the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the end_to_end_test files in src/nn/test_systems/).
+  - the suite's last run started 24 or more hours ago, origin/main's newest SHA hasn't been attempted, and the commits
+    since the last attempted SHA change a path the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the end_to_end_test files in src/nn/test_systems/).
     Exported docs don't count: of the Markdown files there, only prompts change what an agent does;
   - the suite's last run started 7 or more days ago (catches outside changes, such as a claude update).
-A SHA is attempted once, whatever its outcome, so a broken merge can't repeat a paid run every 15 minutes; the
+A SHA is attempted once, whatever its outcome, so a broken merge can't repeat a paid run every day; the
 weekly run or a run by hand tries again. The suite itself records results and alerts maintenance_manager; this job only
 picks the SHA and keeps its own state in ~/.local/state/nn-tests/end_to_end_test_timer.json.
 
@@ -37,7 +37,8 @@ from nn.common.json_file__common import read_JSON_file
 
 END_TO_END_TEST_TIMER_TOOL_NAME = "end_to_end_test_timer_run"
 END_TO_END_TEST_TIMER_EXIT_CODES = {"not_due": 0, "due": 0, "passed": 0, "not_passed": 1}
-END_TO_END_TEST_TIMER_WEEK_S = 7 * 24 * 3600
+END_TO_END_TEST_TIMER_DAY_S = 24 * 3600
+END_TO_END_TEST_TIMER_WEEK_S = 7 * END_TO_END_TEST_TIMER_DAY_S
 END_TO_END_TEST_TIMER_SUITE_TIMEOUT_S = 40 * 60  # the suite stops itself at 30 minutes; this is only a backstop
 
 
@@ -105,7 +106,7 @@ def find_end_to_end_test_due_reason(suite: EndToEndTestSuite, record: dict, main
     if not isinstance(last_run_at, (int, float)) or now - last_run_at >= END_TO_END_TEST_TIMER_WEEK_S:
         return "weekly run" if isinstance(last_run_at, (int, float)) else "first run"
     attempted = record.get("last_attempted_sha")
-    if attempted == main_sha:
+    if attempted == main_sha or now - last_run_at < END_TO_END_TEST_TIMER_DAY_S:
         return ""
     changed = git(paths, run, "diff", "--name-only", "--no-renames", f"{attempted}..{main_sha}").splitlines()
     code = [path for path in changed if not path.endswith(".md") or path.endswith("__prompt.md")]
@@ -170,7 +171,7 @@ def build_end_to_end_test_timer_run_parser() -> argparse.ArgumentParser:
         prog=f"uv run --project ~/NN python -m nn.test_systems.{END_TO_END_TEST_TIMER_TOOL_NAME}",
         description=(
             "Exit 0 if no suite was due or every suite that ran passed, 1 if a suite ran and didn't pass, 2 if it "
-            "couldn't decide. Runs each end_to_end_test suite that is due (a new main SHA touching its paths, or weekly)."
+            "couldn't decide. Runs each end_to_end_test suite that is due (at most once a day after a merge that touches its paths, or weekly)."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="fetch and report which suites are due; run nothing, record nothing")

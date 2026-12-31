@@ -31,9 +31,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     REPO,
     RULES,
     RULES_PATH,
+    SETUP_PATH,
     USABLE_TEXTS,
     Raw,
     answer,
+    as_the_second_run_gets,
     assert_bad_argument,
     assert_kept_with_its_evidence,
     assert_posted_review_holds,
@@ -276,6 +278,63 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     world.claude = Raw(USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2)))
     code, result = world.run()
     assert (code, result["summary"]) == (0, "The real one.")
+
+
+# What the reviewer is told to look for
+
+LISTED = next(name for name in json.loads((Path(__file__).resolve().parents[6] / SETUP_PATH).read_text())["files"] if name.endswith("_rules.md"))
+DOC = {"docs/a.md": "B.\n"}
+EXPORT_LIST = {"src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": "{}\n"}
+FOCUSES = {
+    "a doc": ("private_data", DOC),
+    "a doc that quotes a diff": ("private_data", {"docs/a.md": "--- a/x.py\n+++ b/x.py\ndiff --git a/x.py b/x.py\n"}),
+    "a doc and the export list": ("private_data", DOC | EXPORT_LIST),
+    "a file that only another setup lists": ("private_data", {RULES_PATH: "A rule.\n"}),
+    "a doc and code": ("code", DOC | {"x.py": "x = 1\n"}),
+    "an agent text and code": ("code", {"AGENTS.md": "Do it.\n", "x.py": "x = 1\n"}),
+    "the export list without a doc": ("code", EXPORT_LIST),
+    "a doc and an export list in another folder": ("code", DOC | {"src/nn/docs_export_manifest.json": "{}\n"}),
+    "a doc and the export list of the plain-text masters": (
+        "code",
+        DOC | {"src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json": "{}\n"},
+    ),
+    "a doc and an empty new file": ("code", DOC | {"pkg/__init__.py": ""}),
+    "a doc and a binary file": ("code", DOC | {"image.png": b"\x89PNG\x00\xff"}),
+    "a doc and a deleted file": ("code", DOC | {"x.py": None}),
+    "code renamed to a doc": ("code", {"x.py": None, "docs/x.md": "x = 0\n"}),
+    "a name that Git puts in quotes": ("code", {'docs/a"b.md': "B.\n"}),
+    "a skill": ("agent_text", DOC | {"skills/some-skill/SKILL.md": "Do it.\n"}),
+    "AGENTS.md": ("agent_text", DOC | {"AGENTS.md": "Do it.\n"}),
+    "CLAUDE.md": ("agent_text", DOC | {"docs/CLAUDE.md": "Do it.\n"}),
+    "a prompt": ("agent_text", DOC | {"docs/a__prompt.md": "Do it.\n"}),
+    "messages": ("agent_text", DOC | {"docs/a__messages.md": "Do it.\n"}),
+    "instructions": ("agent_text", DOC | {"docs/a__instructions.md": "Do it.\n"}),
+    "skills": ("agent_text", DOC | {"docs/a__skills.md": "Do it.\n"}),
+    "path-scoped rules": ("agent_text", DOC | {"docs/a__path_scoped_rules.md": "Do it.\n"}),
+    "a file that the reviewers' own setup lists": ("agent_text", DOC | {LISTED: "A rule.\n"}),
+}
+
+
+@pytest.mark.parametrize("case", FOCUSES)
+def test_the_changed_files_decide_the_focus_and_docs_without_private_data_are_approved_after_one_run(world, case):
+    focus, files = FOCUSES[case]
+    world.replace_pr(files)
+    world.claude = answer("request_changes", summary="Found nothing.")
+    code, result = world.run()
+    assert (code, result["output_state"], result["summary"]) == (0, "approve", "Found nothing.")
+    assert [post["event"] for post in world.github.posts] == ["APPROVE"]
+    (line,) = world.logged()
+    assert (line["focus"], line["verdict"], line["suspected"]) == (focus, "approve", [])
+    assert len(world.reviews) == (1 if focus == "private_data" else 2)
+
+
+def test_private_data_found_in_a_doc_is_checked_by_the_second_run_and_posted(world):
+    world.replace_pr(DOC)
+    suspect = finding("blocking", "docs/a.md", 1, "A home address.", kind="committed_private_data")
+    world.claude = [answer("request_changes", suspect), answer("request_changes", suspect, summary="It is real.")]
+    code, result = world.run()
+    assert (code, result["output_state"], result["summary"], result["findings"]) == (1, "request_changes", "It is real.", [suspect])
+    assert "A home address." in world.reviews[1].request and world.github.posts[0]["event"] == "REQUEST_CHANGES"
 
 
 # Findings without evidence
@@ -568,11 +627,6 @@ def test_no_file_or_local_branch_of_either_checkout_changes(world, more):
     assert git(world.clone, "rev-parse", "origin/main") == newer
 
 
-def test_the_rules_are_saved_in_the_pack_folder(world):
-    world.run()
-    assert any(RULES.strip() in path.read_text() for path in world.pack_dir.rglob("*") if path.is_file())
-
-
 def test_github_gets_only_the_one_review(world):
     world.claude = SERIOUS
     world.run()
@@ -635,7 +689,11 @@ def test_a_review_adds_one_line_to_the_log(tmp_path, capsys):
     assert (line["model"], line["effort"], line["claude_version"], line["cost_usd"]) == ("some-model", "high", CLAUDE_VERSION, 0.36)
     assert line["findings"] == {"blocking": 0, "important": 1, "minor": 2} and line["wall_s"] >= 0
     assert (line["input_tokens"], line["output_tokens"], line["thinking_tokens"]) == (20, 100, 60)
-    assert line["time"].startswith("2026-12-20T00:00:00") and line["pack"] == "full"
+    assert line["time"].startswith("2026-12-20T00:00:00") and (line["pack"], line["focus"], line["suspected"]) == (
+        "full",
+        "code",
+        as_the_second_run_gets(*given),
+    )
     for kept, wanted in zip(line["kept"], given, strict=True):
         assert kept["summary"].startswith(wanted["summary"]) and kept | {"summary": wanted["summary"]} == wanted
     world.github.reviews = []

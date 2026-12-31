@@ -4,8 +4,8 @@ Usage:
     uv run python -m nn.pinfo.prose_review.page_growth_check CHANGES.json [--doc DOC | --file PATH] [--account ACCOUNT]
 
 CHANGES.json is a doc_change_list, as nn-gdocs doc_change_list_apply takes it. A replace adds the words of its new text minus those that
-it finds; insert_after, insert_before and append add the words of their text; the other changes aren't counted. A page may get 3% of the words
-that it has now, rounded down. The command calls no model and changes nothing. prose_review__contract, section 7, says the rest.
+it finds; insert_after, insert_before and append add the words of their text; the other changes aren't counted. On balance, the changes
+should add nothing to a page. The command calls no model and changes nothing. prose_review__contract, section 7, says the rest.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 TOOL_NAME = "page_growth_check"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
-LIMIT_PERCENT = 3
+WORDS_LIMIT = 0
 INSERT_OPS = ("insert_after", "insert_before")
 COUNTED_OPS = ("replace", *INSERT_OPS, "append")
 TABLE_OPS_WITH_WORDS = ("table_row_insert", "table_cell_set")
@@ -53,13 +53,12 @@ class Page:
 
     def show(self) -> dict[str, Any]:
         words_added = sum(change["words_added"] for change in self.changes)
-        words_limit = self.words_now * LIMIT_PERCENT // 100
         return {
             "page": self.name,
             "words_now": self.words_now,
             "words_added": words_added,
-            "words_limit": words_limit,
-            "over_limit": words_added > words_limit,
+            "words_limit": WORDS_LIMIT,
+            "over_limit": words_added > WORDS_LIMIT,
             "changes": sorted(self.changes, key=lambda change: (-change["words_added"], change["index"])),
         }
 
@@ -172,7 +171,7 @@ def build_parser() -> ToolArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=f"Exit 0 if no page gets more than {LIMIT_PERCENT}% more words, 1 if at least one does, 2 if it can't tell.\n\n" + (__doc__ or ""),
+        description="Exit 0 if no page gets longer, 1 if at least one does, 2 if it can't tell.\n\n" + (__doc__ or ""),
     )
     parser.add_argument("changes", metavar="CHANGES.json", help="a UTF-8 file with the doc_change_list")
     page = parser.add_mutually_exclusive_group()

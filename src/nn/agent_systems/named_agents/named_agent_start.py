@@ -29,7 +29,7 @@ and has Claude Code write summaries of the agent's thinking to the transcript.
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
-new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park.py),
+new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park_helper.py),
 unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote

@@ -146,26 +146,12 @@ def test_claude_command_is_isolated_and_preapproves_only_setup_tools(tmp_path: P
     assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(cmd)
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # Keys and credentials stay unreadable even if --restricted's cwd fence changes: a reviewer reads PR text.
+    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**")
+    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**")
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
-    assert {
-        "Read(~/.config/**)",
-        "Grep(~/.config/**)",
-        "Read(//root/**)",
-        "Grep(//etc/**)",
-        "Read(~/.ssh/**)",
-        "Read(//proc/**)",
-        "Grep(//proc/**)",
-        "Read(//mnt/**)",
-        "Grep(//mnt/**)",
-        "Read(//media/**)",
-        "Grep(//media/**)",
-        "Read(//var/tmp/**)",
-        "Grep(//var/tmp/**)",
-        "Read(~/.claude/**)",
-        "Read(~/.claude.json)",
-    } <= set(denied)
+    assert sorted(denied) == sorted(f"{tool}({path})" for tool in ("Read", "Grep") for path in in_home + elsewhere)
     no_tools = build_claude_command(read_mini_agent_setup(_setup(tmp_path, tools=[])), tmp_path / "p.txt")
-    assert no_tools[no_tools.index("--tools") + 1] == "" and "--allowedTools" not in no_tools
+    assert no_tools[no_tools.index("--tools") + 1] == "" and not {"--allowedTools", "--disallowedTools"} & set(no_tools)
     assert no_tools[no_tools.index("--permission-mode") + 1] == "dontAsk" and "--safe-mode" in no_tools
 
 
@@ -199,29 +185,40 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, kind="cold-read_2", files=files, cache_ttl=cache_ttl))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert (saved["state"], saved["output_state"]) == ("pass", "answered")
+    assert (saved["state"], saved["output_state"]) == ("pass", "answered") and "next" not in out and "next" not in saved
     assert saved["pack_sha256"] == out["pack_sha256"] and saved["cache_read_input_tokens"] == 900
     [(cmd, kwargs)] = runner.calls  # it runs nothing beside claude, so it posts nothing
-    assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.")
+    assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.") and kwargs["timeout"] == 60  # the setup's timeout_s
     assert kwargs["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == (cache_ttl or "5m")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
     pack = pack_file.read_text(encoding="utf-8")
     assert ("Always use worktrees." in pack) is bool(files)
 
 
-def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
-    reply = '## Question 1\n[s1]\n- says hello\n\n```json\n{"output_state": "answered", "findings": []}\n```'
+@pytest.mark.parametrize("mark", ["json", ""])
+def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys, mark: str) -> None:
+    reply = f'## Question 1\n[s1]\n- says hello\n\n```{mark}\n{{"output_state": "answered", "findings": []}}\n```'
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output(reply)), capsys)
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert code == 0 and out["answer"] == {"output_state": "answered", "findings": []}
+    assert code == 0 and out["answer"] == saved["answer"] == {"output_state": "answered", "findings": []}
     assert out["result"] == reply and saved["result"] == reply
+
+
+FAILED_WITHOUT_RESULT = {"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["Out of turns", "Out of money"]}
+
+
+ADVISES_ANOTHER_RUN = re.compile(r"\b(again|once more)\b", re.IGNORECASE)
 
 
 def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output("Looks fine to me.")), capsys)
     assert (code, out["state"], out["output_state"]) == (2, "step_malfunctioned", "unparsed_answer") and out["result"] == "Looks fine to me."
-    assert "tighten the brief" in out["reasons"][0]
-    assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ")
+    saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
+    assert saved["result"] == "Looks fine to me."
+    for output in (out, saved):  # only next advises another run, because reasons and stderr may reach a reader who can't see result
+        assert re.search(r"\bresult\b", output["next"]) and re.search(r"\bonce\b", output["next"])
+        assert any(reason.strip() for reason in output["reasons"]) and not ADVISES_ANOTHER_RUN.search(" ".join(output["reasons"]))
+    assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ") and not ADVISES_ANOTHER_RUN.search(out["_stderr"])
 
 
 @pytest.mark.parametrize(
@@ -229,21 +226,24 @@ def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> N
     [
         (FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)), "timed_out", "timed out after 60s"),
         (FakeRunner(raises=FileNotFoundError("claude")), "step_malfunctioned", "could not start claude"),
-        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "step_malfunctioned", "without JSON output: last line"),
-        (
-            FakeRunner(stdout=claude_output("API down", is_error=True, subtype="error_during_execution"), returncode=1),
-            "step_malfunctioned",
-            "claude reported an error",
-        ),
-        (FakeRunner(stdout="[1, 2]", stderr="odd"), "step_malfunctioned", "JSON that is not an object (list): odd"),
-        (FakeRunner(stdout='"just a string"'), "step_malfunctioned", "JSON that is not an object (str)"),
+        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "step_malfunctioned", "last line"),
+        (FakeRunner(stdout=claude_output("API down", is_error=True), returncode=1, stderr="A MERE NOTE"), "step_malfunctioned", "API down"),
+        (FakeRunner(stdout=claude_output('{"output_state": "approve"}', is_error=True)), "step_malfunctioned", "approve"),  # it exits 0
+        (FakeRunner(stdout=json.dumps(FAILED_WITHOUT_RESULT), returncode=1, stderr="A MERE NOTE"), "step_malfunctioned", "Out of turns; Out of money"),
+        (FakeRunner(stdout=json.dumps(FAILED_WITHOUT_RESULT | {"result": " \n"}), returncode=1), "step_malfunctioned", "Out of turns; Out of money"),
+        (FakeRunner(stdout="Segmentation fault", returncode=1), "step_malfunctioned", "Segmentation fault"),
+        (FakeRunner(returncode=1), "step_malfunctioned", ""),  # claude says nothing at all
+        (FakeRunner(stdout="[1, 2]", stderr="odd"), "step_malfunctioned", "odd"),
+        (FakeRunner(stdout='"just a string"'), "step_malfunctioned", "just a string"),
     ],
 )
 def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, capsys, runner: FakeRunner, state: str, needle: str) -> None:
     code, out = _run(tmp_path, runner, capsys)
-    assert (code, out["state"], out["output_state"]) == (2, state, "error") and needle in out["reasons"][0]
+    assert (code, out["state"], out["output_state"]) == (2, state, "error")
+    [reason] = out["reasons"]
+    assert needle in reason and reason.strip() and "A MERE NOTE" not in reason
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
-    assert (saved["state"], saved["output_state"]) == (state, "error")
+    assert (saved["state"], saved["output_state"]) == (state, "error") and "next" not in out and "next" not in saved
     assert out["_stderr"].startswith("mini_agent_start: ")
 
 
@@ -311,13 +311,21 @@ def test_dry_run_writes_nothing_and_lists_planned_actions(tmp_path: Path, capsys
 
 def test_detach_starts_tmux_with_argv_tokens_and_a_random_session_suffix(tmp_path: Path, capsys) -> None:
     runner = FakeRunner()
-    code, out = _run(tmp_path, runner, capsys, "--detach")
+    folder = tmp_path / "another folder"
+    folder.mkdir()
+    code, out = _run(tmp_path, runner, capsys, "--detach", cwd=folder)
     assert code == 0 and out["output_state"] == "started" and out["tmux_session"] == "mini-code-review-160000-a1b2c3"
     cmd, kwargs = runner.calls[0]
-    assert cmd[:7] == ["tmux", "new-session", "-d", "-s", "mini-code-review-160000-a1b2c3", "-c", str(tmp_path.resolve())]
+    assert cmd[:7] == ["tmux", "new-session", "-d", "-s", "mini-code-review-160000-a1b2c3", "-c", str(folder.resolve())]
     assert cmd[8:10] == ["-m", "nn.agent_systems.mini_agents.mini_agent_start"] and "timeout" in kwargs
     inner = cmd[10:]
     assert "--detach" not in inner and f"--answer-file={(tmp_path / 'answer.json').resolve()}" in inner
+
+    claude = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
+    assert run_mini_agent_start_cli(inner, runner=claude, pack_dir=tmp_path / "packs") == 0  # what tmux runs
+    [(cmd, kwargs)] = claude.calls
+    assert cmd[0] == "claude" and Path(kwargs["cwd"]) == folder.resolve()
+    assert json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))["output_state"] == "answered"
 
 
 def test_detach_dry_run_lists_the_tmux_start(tmp_path: Path, capsys) -> None:
@@ -388,13 +396,15 @@ def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> 
 
 
 def test_model_override_and_github_tokens_scrubbed(tmp_path: Path, capsys, monkeypatch) -> None:
-    monkeypatch.setenv("GH_TOKEN", "secret")
+    tokens = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+    for name in tokens:
+        monkeypatch.setenv(name, "secret")
     monkeypatch.setenv("KEEP_ME", "1")
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys, "--model", "claude-haiku-5-5")
     cmd, kwargs = runner.calls[0]
     assert code == 0 and cmd[cmd.index("--model") + 1] == "claude-haiku-5-5" and out["model"] == "claude-haiku-5-5"
-    assert "GH_TOKEN" not in kwargs["env"] and kwargs["env"]["KEEP_ME"] == "1"
+    assert not tokens & set(kwargs["env"]) and kwargs["env"]["KEEP_ME"] == "1"
 
 
 def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, monkeypatch) -> None:
@@ -580,6 +590,8 @@ def test_a_run_without_a_usable_answer_is_saved_too(tmp_path: Path, run_log_home
     unparsed = FakeClaude("Looks fine to me.\n")
     results = [_run_job(tmp_path, claude, brief=f"Task {number}") for number, claude in enumerate((fails, times_out, unparsed))]
     assert [result["output_state"] for result in results] == ["error", "error", "unparsed_answer"]
+    assert any(reason.strip() for reason in results[2]["reasons"])
+    assert "next" not in results[2] and not ADVISES_ANOTHER_RUN.search(json.dumps(results[2])), "it advises the calling program, which can't judge the reply"
     lines = _saved(run_log_home)
     for (line, folder), claude in zip(lines, (fails, times_out, unparsed), strict=True):
         assert [(_saved_text(folder, line["pack"]), _saved_text(folder, line["brief"]))] == claude.got

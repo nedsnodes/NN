@@ -24,9 +24,10 @@ change and returns each edited paragraph, so the caller needs no separate verify
 
 from __future__ import annotations
 
+import functools
 import sys
 from collections.abc import Collection
-from typing import Any
+from typing import Any, NamedTuple
 
 from nn_gdocs.build_thread_requests__common import what_reply_lacks
 from nn_gdocs.cold_read_check import cold_read_line
@@ -45,6 +46,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
+from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -140,6 +142,40 @@ def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> 
                 waits.add(result["document_id"])
     for doc_id in waits:
         results[last[doc_id]] = note_calling_agent(client, results[last[doc_id]])
+
+
+_WORDS = "words"  # in a result until apply_doc_changes makes page_words and page_growth of it
+
+
+class _WordsOfWrite(NamedTuple):
+    page: PageBeforeChange
+    change: WordChange
+    edits: list[TextEdit]
+
+
+def _word_change(change: dict[str, Any], *, row: list[str] | None = None, old_text: str = "") -> WordChange:
+    """The words that one change adds and removes: those of its texts as they were given, and of the row or cell that it takes them from."""
+    match change["op"]:
+        case "table_row_insert":
+            return WordChange(added=sum(map(count_words, change["cells"])))
+        case "table_row_delete":
+            return WordChange(removed=sum(map(count_words, row or [])))
+        case "table_cell_set":
+            return words_replaced(old_text, change["text"])
+        case "replace":
+            return words_replaced(change["find"], change["text"])
+        case "insert_after" | "insert_before" | "append":
+            return WordChange(added=count_words(change["text"]))
+    return WordChange()
+
+
+def _with_page_words(result: dict[str, Any], *others: dict[str, Any], given: WordChange | None) -> dict[str, Any]:
+    """The result with page_words and page_growth, if they apply, for the words of its write and of the ``others``. ``given`` counts in place of theirs."""
+    page, change, edits = result[_WORDS]
+    for other in others:
+        change, edits = change.plus(other[_WORDS].change), [*edits, *other[_WORDS].edits]
+    kept = {key: value for key, value in result.items() if key != _WORDS}
+    return {**kept, **page.fields(given or change, edits)} if result["changed"] else kept
 
 
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
@@ -258,6 +294,7 @@ def _apply_in_one_mode(
     has_asked = any(
         r["status"] == "would_apply" and r["op"] in ("comment", "reply") and asks_something(str(changes[r["index"]].get("text") or "")) for r in plan.results
     )
+    words = _WordsOfWrite(PageBeforeChange(raw, tab_id, tab_id_only), WordChange(), [])
     for res in plan.results:
         local = res["index"]
         res["index"] = index_map[local]
@@ -265,6 +302,10 @@ def _apply_in_one_mode(
             continue
         res["status"] = "would_apply" if dry_run else "applied"
         loc = edits_by_index.get(local)
+        if loc is not None and loc.text_pos is not None and loc.requests:
+            old_text = plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len]
+            word_change = _word_change(changes[local], row=loc.cells, old_text=old_text)
+            words = _WordsOfWrite(words.page, words.change.plus(word_change), [*words.edits, TextEdit(loc.start, loc.end, loc.new_text)])
         if loc is None or loc.text_pos is None:
             continue
         if reread_failed:
@@ -340,6 +381,7 @@ def _apply_in_one_mode(
         "reasons": reasons,
         "warnings": warnings,
         "cold_read": cold_read_line(latest),
+        _WORDS: words,
         WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
@@ -384,6 +426,7 @@ def apply_doc_changes(
     dry_run: bool = False,
     index_map: list[int] | None = None,
     expected_revision_id: str | None = None,
+    word_change: WordChange | None = None,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
@@ -391,7 +434,8 @@ def apply_doc_changes(
     suggestion can hide a match of a header edit's find text, so a change to a later match (occurrence 2 or more) becomes a
     suggestion too when others in the list change text, and so does one whose own words another suggestion removes. index_map[i] is change i's position in the caller's own list, so every result and
     message uses the caller's numbering. With expected_revision_id, nothing is
-    written unless the doc is still at that revision, and the second write only if it is at the one that the first gave.
+    written unless the doc is still at that revision, and the second write only if it is at the one that the first gave. word_change is what the
+    changes add and remove in all, if the caller knows it better than the single changes show.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -406,8 +450,9 @@ def apply_doc_changes(
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
-    def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
-        return {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
+    def finish(result: dict[str, Any], *others: dict[str, Any]) -> dict[str, Any]:
+        warned = {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
+        return _with_page_words(warned, *others, given=word_change)
 
     def run(picked: list[int], *, header_only: bool, first: bool, expected: str | None = expected_revision_id) -> dict[str, Any]:
         return _apply_in_one_mode(
@@ -430,7 +475,7 @@ def apply_doc_changes(
     everything = list(range(len(changes)))
     direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
     if not direct:
-        return with_name_warnings(run(everything, header_only=False, first=True))
+        return finish(run(everything, header_only=False, first=True))
     while True:
         rest = [i for i in everything if i not in direct]
         # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
@@ -444,9 +489,9 @@ def apply_doc_changes(
             break
         direct = still_direct  # a change that joins the suggestions may remove text too, so look again
     if all(changes[i]["op"] == "comment" for i in direct):
-        return with_name_warnings(run(everything, header_only=False, first=True))
+        return finish(run(everything, header_only=False, first=True))
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
-        return with_name_warnings(run(everything, header_only=True, first=True))
+        return finish(run(everything, header_only=True, first=True))
 
     suggested = run(rest, header_only=False, first=True)
     failure, conflict = "", False
@@ -459,7 +504,9 @@ def apply_doc_changes(
         conflict = isinstance(exc, RevisionConflictError)
         why = "the doc kept changing under the write" if conflict else f"{type(exc).__name__}: {' '.join(str(exc).split())}"
         failed = [{"index": index_map[i], "op": changes[i]["op"], "status": status, "reason": why} for i in direct]
-        edited = {"changed": False, "changes": failed, "warnings": []}
+        may_have_landed = [_word_change(changes[i]) for i in direct] if status == "unverified" else []
+        words = _WordsOfWrite(suggested[_WORDS].page, functools.reduce(WordChange.plus, may_have_landed, WordChange()), [])
+        edited = {"changed": False, "changes": failed, "warnings": [], _WORDS: words}
         failure = f"The header edits failed after the rest of the list was written ({why}). Never send the whole list again: send only the header edits"
         failure += ", after reading the doc to see whether they landed." if status == "unverified" else "."
         failure += " Read or search the doc again first, because their occurrence numbers may have changed." if expected_revision_id is not None else ""
@@ -485,7 +532,7 @@ def apply_doc_changes(
         "warnings": [*suggested["warnings"], *edited["warnings"]],
         WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
-    return with_name_warnings(mixed)
+    return finish(mixed, edited)
 
 
 def _find_docs_by_title(client: GoogleDocsClient, doc_refs: list[str]) -> dict[str, tuple[str, str] | ValueError]:
@@ -512,12 +559,13 @@ def apply_doc_change_list(
     tab_id: str | None = None,
     dry_run: bool = False,
     expected_revision_id: str | None = None,
+    word_change: WordChange | None = None,
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
     A doc is an ID, a URL or an exact title. One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
-    where a write may or may not have landed.
+    where a write may or may not have landed. For word_change, which goes only with one doc, see apply_doc_changes.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -552,7 +600,11 @@ def apply_doc_change_list(
             raise not_found[key]
         if key in titles:
             note_found_by_title(titles[key], key[0])
-        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
+        docs = [
+            apply_doc_changes(
+                client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id, word_change=word_change
+            )
+        ]
         _settle_waiting(client, docs)
         return docs[0]
 

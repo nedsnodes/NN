@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -969,3 +971,174 @@ def test_a_try_waits_ten_seconds_for_a_connection(google, run_command, doc, monk
     result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
     assert result.state == "ok" and google.writes_received == 1, result
     assert {timeout["connect"] for timeout in google.timeouts} == {10}, google.timeouts
+
+
+# The mark of a write (section 2).
+
+SECOND, THIRD, FOURTH = (f"{name}Doc_0123456789_abcdefghijklmnopqrstuvwxyz" for name in ("Second", "Third", "Fourth"))
+AN_HOUR = 3600
+LOST = {"edit-replace": httpx.ReadTimeout, "rename": 503, "trash": httpx.ReadError}  # the write landed, and its answer never came
+
+
+def _marks() -> Path:
+    return Path.home() / ".local/state/nn-gdocs/doc_writes"
+
+
+def _put_old_mark(doc_id: str) -> None:
+    _marks().mkdir(parents=True, exist_ok=True)
+    (_marks() / doc_id).touch()
+    os.utime(_marks() / doc_id, (time.time() - AN_HOUR,) * 2)
+
+
+def _fresh_marks(start: float) -> set[str]:
+    """The names of the marks that were set since then. A file's time can be some milliseconds behind the clock."""
+    marks = list(_marks().iterdir()) if _marks().is_dir() else []
+    assert all(mark.is_file() and mark.stat().st_size == 0 for mark in marks), marks
+    return {mark.name for mark in marks if start - 0.1 <= mark.stat().st_mtime <= time.time() + 0.1}
+
+
+# Every write but comment and reply -> how it runs, and how many docs it changes, if not one.
+MARKED = [command for command in WRITING_COMMANDS if command.name not in ("comment", "reply")]
+BY_NAME = {command.name: command for command in WRITING_COMMANDS}
+MARKING_WRITES: dict[str, dict[str, Any]] = {
+    **{command.name: {"command": command} for command in MARKED},
+    **{str(command.tool): {"command": command, "through_mcp": True} for command in MARKED if command.tool},
+    **{f"{name}_suggested": {"command": BY_NAME[name], "header": SUGGEST_HEADER} for name in ("edit-replace", "edit-append")},
+    **{f"{name}_lost": {"command": BY_NAME[name], "lost": failure} for name, failure in LOST.items()},
+    "no_folder_yet": {"command": BY_NAME["edit-replace"], "has_old_marks": False},
+    "by_link": {"command": BY_NAME["edit-replace"], "form": "https://docs.google.com/document/d/{}/edit?tab=t.0"},
+    "change_list_for_two_docs": {"among_others": "change_list", "docs": 2},
+    "rename_with_two_links": {"among_others": "rename", "docs": 3},
+    **{name: {"among_others": name} for name in ("doc_draft_apply", "link_doc_names", "create", "create_from_markdown")},
+}
+
+
+def _links(google, *, to: str, words: str) -> list[dict[str, Any]]:
+    return [*google.text(HEADER + "See "), *google.text(words, link=f"https://docs.google.com/document/d/{to}/edit"), *google.text(".\n")]
+
+
+def _write_among_others(google, run_command, folder: Path, name: str) -> list[str]:
+    """Add the doc some__page, two docs with a link to it, and one without. Gives the arguments of a write."""
+    google.add(google.text(HEADER + "A beta and fourth__page.\n"), title="some__page")
+    google.add(_links(google, to=google.doc_id, words="some__page"), doc_id=SECOND, title="second__page")
+    google.add(_links(google, to=google.doc_id, words="some__page"), doc_id=THIRD, title="third__page")
+    google.add(google.text(HEADER + "A beta.\n"), doc_id=FOURTH, title="fourth__page")
+    for doc in google.docs.values():
+        doc.drive = {"parents": [google.nn_folder_id]}
+    file = folder / "file"
+    if name == "change_list":
+        file.write_text(json.dumps([*CHANGES, {**CHANGES[0], "doc": FOURTH}]))
+        return ["doc_change_list_apply", google.doc_id, "--changes", str(file)]
+    if name == "doc_draft_apply":
+        draft = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(folder / "draft")).out["draft"])
+        draft.write_text(draft.read_text().replace("beta", "NEW"))
+        return [name, str(draft)]
+    file.write_text("# Page\n")
+    return {
+        "rename": ["rename", google.doc_id, "--title", "new__page"],
+        "link_doc_names": ["link_doc_names", google.doc_id],
+        "create": ["create", "--title", "Fresh"],
+        "create_from_markdown": ["create", "--title", "Fresh", "--from-md", str(file)],
+    }[name]
+
+
+@pytest.mark.parametrize("case", MARKING_WRITES.values(), ids=MARKING_WRITES)
+def test_a_write_marks_each_doc_that_it_changed_and_no_other(google, run_command, run_mcp_tool, doc, tmp_path, case) -> None:
+    """Without the mark, a program on this machine goes on with an old copy of the doc."""
+    command, named = case.get("command"), case.get("form", "{}").format(google.doc_id)
+    if "header" in case:
+        google.add(google.text(case["header"] + "A beta here.\nEnd.\n"))
+    if command:
+        google.add(google.text(HEADER + "A beta.\n"), doc_id=SECOND, title="NN Test — other")
+        argv = [command.name, named, *command.argv]
+    else:
+        argv = _write_among_others(google, run_command, tmp_path, case["among_others"])
+    if not case.get("has_old_marks", True):
+        shutil.rmtree(_marks().parent, ignore_errors=True)
+    else:
+        for doc_id in google.docs:
+            _put_old_mark(doc_id)
+    if "lost" in case:
+        google.write_failure, google.write_lands = case["lost"], True
+    before, start = {doc_id: found.snapshot() for doc_id, found in google.docs.items()}, time.time()
+    if case.get("through_mcp"):
+        out = run_mcp_tool(command.tool, doc_id_or_url=named, **command.tool_arguments)
+        assert out.get("changed") is True, out
+    else:
+        result = run_command(*argv)
+        assert result.exit_code == (2 if "lost" in case else 0), result
+    changed = {doc_id for doc_id, found in google.docs.items() if found.snapshot() != before.get(doc_id)}
+    assert len(changed) == case.get("docs", 1) and _fresh_marks(start) == changed
+
+
+@pytest.mark.parametrize("second_write", ["lands", "is_refused"])
+@pytest.mark.parametrize("name", ["doc_change_list_apply", "create"])
+def test_the_mark_is_there_before_the_next_request_to_google(google, run_command, tmp_path, name, second_write) -> None:
+    """Both take two writes: on a #suggest doc, a change of the text and one of the header, and for a new doc, making it and its layout."""
+    if name == "create":
+        argv = ["create", "--title", "Fresh"]
+    else:
+        google.add(google.text(SUGGEST_HEADER + "A beta here.\n"))
+        _put_old_mark(google.doc_id)
+        changes = tmp_path / "changes.json"
+        changes.write_text(json.dumps([{"op": "replace", "find": "Owner: x", "text": "Owner: y"}, *CHANGES]))
+        argv = [name, google.doc_id, "--changes", str(changes)]
+    answer, start = google.answer, time.time()
+    is_marked_after_a_write: list[bool] = []
+    has_just_written = False
+
+    def look_and_answer(request: httpx.Request) -> httpx.Response:
+        nonlocal has_just_written
+        if has_just_written:
+            (doc_id,) = google.docs
+            is_marked_after_a_write.append(_fresh_marks(start) == {doc_id})
+            _put_old_mark(doc_id)
+        if request.method == "POST" and is_marked_after_a_write and second_write == "is_refused":
+            google.write_failure = 403
+        response = answer(request)
+        has_just_written = request.method == "POST" and response.status_code == 200
+        return response
+
+    google.answer = look_and_answer
+    result = run_command(*argv)
+    assert google.writes_received == 2 and is_marked_after_a_write and all(is_marked_after_a_write), (result, is_marked_after_a_write)
+    if second_write == "is_refused":
+        assert result.state == "error", result
+    else:  # after the last write, there is a look if a request follows, and else the mark is still fresh
+        (doc_id,) = google.docs
+        assert result.exit_code == 0 and (len(is_marked_after_a_write) == 2 or _fresh_marks(start) == {doc_id}), (result, is_marked_after_a_write)
+
+
+@pytest.mark.parametrize("what", ["edit-replace", "create", "gdocs_edit_replace", "edit-replace_lost"])
+def test_a_mark_that_can_not_be_made_changes_no_result(google, run_command, run_mcp_tool, what) -> None:
+    seen = []
+    for is_blocked in (False, True):
+        google.docs.clear()
+        google.add(google.text(HEADER + "A beta here.\n"))
+        shutil.rmtree(_marks(), ignore_errors=True)
+        if is_blocked:
+            _marks().write_text("a file in the folder's place")
+        if what == "edit-replace_lost":
+            google.write_failure, google.write_lands = httpx.ReadTimeout, True
+        if what == "gdocs_edit_replace":
+            out, exit_code = run_mcp_tool(what, doc_id_or_url=google.doc_id, find="beta", replace="NEW"), None
+        elif what == "create":
+            result = run_command("create", "--title", "NEW")
+            out, exit_code = result.out, result.exit_code
+        else:
+            result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+            out, exit_code = result.out, result.exit_code
+        words = [f"{doc.title}: {doc.view()}" for doc in google.docs.values()]
+        assert "NEW" in "".join(words), out
+        seen.append(([out.get(name) for name in ("output_state", "reasons", "warnings", "changed")], exit_code, words))
+    assert seen[0] == seen[1]
+
+
+def test_reading_leaves_no_mark(google, run_command, doc) -> None:
+    """A program that reads a doc at each new mark would otherwise go round for ever."""
+    google.add(google.text(HEADER + "A beta.\n"), doc_id=SECOND, title="NN Test — other").drive = {"parents": [google.nn_folder_id]}
+    _put_old_mark(google.doc_id)
+    before = (_marks() / google.doc_id).stat().st_mtime
+    for argv in (["read", google.doc_id], ["read", SECOND], ["export", google.doc_id], ["export", SECOND], ["list-folder"]):
+        assert run_command(*argv).state == "ok"
+    assert [mark.name for mark in _marks().iterdir()] == [google.doc_id] and (_marks() / google.doc_id).stat().st_mtime == before

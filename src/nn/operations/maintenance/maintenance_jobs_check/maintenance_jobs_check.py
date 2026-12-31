@@ -24,6 +24,7 @@ from nn.common.command_frame__common import ToolArgumentParser, run_and_print_to
 from nn.common.command_run__common import Runner, run_command
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
+from nn.operations.maintenance.mac_files_push.pages_fetch import PAGES_FOLDERS
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
     read_last_btrbk_success,
@@ -174,6 +175,10 @@ class Check:
             ("the Mac's last good push of its files (mac-transcripts-push.log)", lambda: read_last_run_time(paths.mac_push_log, "pushed"), 24),
             ("the Mac's last good fetch of ned-box's records (ned-box-records-fetch.log)", lambda: read_last_run_time(paths.mac_fetch_log, "fetched"), 24),
             ("the Mac's last good cloud copy (records-cloud-copy.log)", lambda: read_last_run_time(paths.mac_cloud_copy_log, "uploaded"), 24),
+            *(
+                (f"the Mac's last good fetch of {name} (mac-status.txt)", lambda name=name: read_mac_status(paths.mac_status).pages_fetched.get(name), 24)
+                for name in PAGES_FOLDERS
+            ),
         ]
         for what, find_time, hours in records:
             try:

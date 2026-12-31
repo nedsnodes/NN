@@ -1,19 +1,13 @@
 """git_and_github__contract, section 4, "A trial of three rules". Delete this file together with the trial."""
 
 import hashlib
-import json
-import os
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import run_task_to_pull_request_cli
-from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
+from nn.design_to_main.git_and_github.task_to_pull_request.tests.trial_scratch_home__common import ME, URL, ScratchHome
 
-ME = "tools_manager"
-URL = "https://github.com/nedsnodes/NN/pull/7"
 SHOW, HIDE = '{"show_rules": true}', '{"show_rules": false}'
 
 
@@ -27,70 +21,20 @@ SEES_NOT = next(session for session in SESSIONS if half_of(session) == "no_rules
 BOTH = pytest.mark.parametrize("session", [SEES, SEES_NOT], ids=["one", "other"])
 
 
-class Box:
-    """A scratch home with GitHub's repo, the shared checkout, ME's worktree and the folder that holds the settings and the log."""
+class Box(ScratchHome):
+    """Its folder holds the settings and the log."""
+
+    session = SEES
+    hidden_words = ("trial", "no_rules")
 
     def __init__(self, home: Path, monkeypatch, capsys):
-        for key in [key for key in os.environ if key.startswith("GIT_") and key != "GIT_CONFIG_SYSTEM"]:
-            monkeypatch.delenv(key)
-        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "gitconfig"))
-        (home / "gitconfig").write_text("[user]\n\tname = nn-claude\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
-        self.home, self.capsys, self.nn, self.worktree = home, capsys, home / "NN", home / "NN-worktrees" / ME
+        super().__init__(home, monkeypatch, capsys)
         self.folder = home / ".local/state/nn-agents/code-review/code_writer_rules_trial"
         self.settings, self.log = self.folder / "trial.json", self.folder / "draws.jsonl"
-        self.body = home / "body.md"
-        self.body.write_text("why\n")
-        self.open_prs, self.failing, self.errors = [], None, ""
-
-    def build(self) -> None:
-        self.git(self.home, "init", "-q", "--template=", "--bare", "origin.git")
-        self.git(self.home, "clone", "-q", "--template=", str(self.home / "origin.git"), str(self.nn))
-        self.commit(self.nn, "f")
-        self.git(self.nn, "push", "-q", "-u", "origin", "main")
-        self.git(self.nn, "worktree", "add", "-q", "--detach", str(self.worktree))
-
-    def git(self, cwd: Path, *arguments: str) -> None:
-        subprocess.run(["git", *arguments], cwd=cwd, capture_output=True, check=True)
-
-    def commit(self, cwd: Path, name: str) -> None:
-        (cwd / name).write_text("x\n")
-        self.git(cwd, "add", name)
-        self.git(cwd, "commit", "-qm", name)
 
     def set_up(self, settings: str) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.settings.write_text(settings)
-
-    def run(self, command, **options):
-        if command[0] == "git":
-            return subprocess.run(command, **options)  # noqa: PLW1510 - the tool passes check
-        if self.failing and command[: len(self.failing)] == self.failing:
-            return subprocess.CompletedProcess(command, 1, "", "boom")
-        if command[:3] == ["gh", "pr", "list"]:
-            answer = json.dumps(self.open_prs if "--head" in command else [])
-        else:
-            answer = {"api": "nn-claude", "pr": URL}.get(command[1], "")
-        return subprocess.CompletedProcess(command, 0, answer, "")
-
-    def tool(self, *arguments: str, session: str | None = SEES, agent: str | None = ME, cwd: Path | None = None, platform: str = "linux"):
-        environment = {"NN_AGENT_NAME": agent, "CLAUDE_CODE_SESSION_ID": session}
-        environment = {name: value for name, value in environment.items() if value is not None}
-        self.capsys.readouterr()
-        code = run_task_to_pull_request_cli(list(arguments), cwd or self.worktree, self.home, environment, self.run, platform)
-        printed = self.capsys.readouterr()
-        self.errors = printed.err
-        for word in ("trial", "no_rules"):
-            assert word not in printed.out.lower() and word not in printed.err.lower()
-        return code, json.loads(printed.out)
-
-    def start(self, *more: str, **options):
-        return self.tool("start", "fix", *more, **options)
-
-    def open(self, *more: str, **options):
-        return self.tool("open", "--title", "T", "--body-file", str(self.body), *more, **options)
-
-    def lines(self) -> list[dict]:
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
 @pytest.fixture(scope="module")
@@ -100,11 +44,7 @@ def built(tmp_path_factory) -> Path:
 
 @pytest.fixture
 def box(tmp_path_factory, built, monkeypatch, capsys) -> Box:
-    if not any(built.iterdir()):
-        Box(built, monkeypatch, capsys).build()
-    home = tmp_path_factory.mktemp("home")  # tmp_path would hold the test's name, which the tool may print
-    copy_scratch_repos(built, home)
-    return Box(home, monkeypatch, capsys)
+    return Box.copy_of(built, tmp_path_factory.mktemp("home"), monkeypatch, capsys)  # tmp_path would hold the test's name, which the tool may print
 
 
 @pytest.mark.parametrize("session", SESSIONS[:8])
@@ -162,8 +102,7 @@ def test_nothing_happens_outside_it(box, settings, options):
     if settings:
         box.set_up(settings)
     if "agent" in options:
-        options = options | {"cwd": box.home / "NN-worktrees/tools_test_coder"}
-        box.git(box.nn, "worktree", "add", "-q", "--detach", str(options["cwd"]))
+        options = options | {"cwd": box.add_worktree("tools_test_coder")}
     code, result = box.start(**options)
     assert (code, result["warnings"]) == (0, []) and "before_review" not in result
     box.commit(options.get("cwd", box.worktree), "mine")
@@ -175,8 +114,7 @@ def test_nothing_happens_outside_it(box, settings, options):
 @pytest.mark.parametrize("agent", ["tools_coder", "test_coder_manager"])
 def test_other_names_with_coder_in_them_take_part(box, agent):
     box.set_up(SHOW)
-    worktree = box.home / "NN-worktrees" / agent
-    box.git(box.nn, "worktree", "add", "-q", "--detach", str(worktree))
+    worktree = box.add_worktree(agent)
     assert "before_review" in box.start(agent=agent, cwd=worktree)[1]
     assert [line["agent"] for line in box.lines()] == [agent]
 
@@ -242,4 +180,4 @@ def test_a_missing_folder_is_never_made(box, session):
     assert_one_warning(box, box.start(session=session), "started")
     box.commit(box.worktree, "mine")
     assert_one_warning(box, box.open(session=session), "opened")
-    assert not (box.home / ".local").exists()
+    assert not box.folder.exists()

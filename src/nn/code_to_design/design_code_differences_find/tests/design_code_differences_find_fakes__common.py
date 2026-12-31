@@ -68,7 +68,10 @@ def model_answer(*differences: Json) -> Json:
 
 
 class FakeRun:
-    """Takes the place of subprocess.run: passes git on, answers for nn-gdocs from docs, and for the model with record, which may be an exception."""
+    """Takes the place of subprocess.run: passes git on, answers for nn-gdocs from docs, and for the model with record, which may be an exception.
+
+    A key of docs is a title. TITLE#2 is a second doc with the same title.
+    """
 
     def __init__(self, docs: dict[str, str], record: Json | Exception, before_answer: Callable[[], object] | None = None):
         self.docs = docs
@@ -104,7 +107,7 @@ class FakeRun:
 
     def _gdocs(self, command: list[str]) -> tuple[int, Json]:
         if "list-folder" in command and "zoo_folder" in command:
-            return 0, {"files": [{"id": f"id_of_{name}", "name": name} for name in self.docs]}
+            return 0, {"files": [{"id": f"id_of_{name}", "name": name.partition("#")[0]} for name in self.docs]}
         if "read" in command:
             for name, text in self.docs.items():
                 if f"id_of_{name}" in command:

@@ -11,6 +11,7 @@ from nn.test_systems.end_to_end_test_timer_run.end_to_end_test_timer_run import 
 NOW = 1_000_000_000.0
 MAIN = "c" * 40
 SUITE = "named_agent_lifecycle"
+DAY = 24 * 60 * 60
 
 
 class FakeGitAndSuite:
@@ -52,8 +53,9 @@ def _run(paths, fake, capsys, *args, now=NOW):
 
 
 def _state(paths, **record):
+    """A last run that is just old enough for a merge to make the suite due."""
     paths.state.parent.mkdir(parents=True, exist_ok=True)
-    paths.state.write_text(json.dumps({SUITE: {"last_attempted_sha": "a" * 40, "last_run_at": NOW - 3600, **record}}), encoding="utf-8")
+    paths.state.write_text(json.dumps({SUITE: {"last_attempted_sha": "a" * 40, "last_run_at": NOW - DAY, **record}}), encoding="utf-8")
 
 
 def test_first_run_runs_the_suite_on_main_and_records_it(paths, capsys) -> None:
@@ -78,6 +80,15 @@ def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
     fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/test_systems/end_to_end_test_timer_run/a.py\n")
     code, out = _run(paths, fake, capsys)
     assert code == 0 and len(fake.suite_runs) == 1 and out["suites"][SUITE]["reason"]
+
+
+def test_a_watched_change_waits_until_24_hours_after_the_last_run_and_isnt_lost(paths, capsys) -> None:
+    _state(paths, last_run_at=NOW)
+    before, fake = paths.state.read_bytes(), FakeGitAndSuite()
+    code, out = _run(paths, fake, capsys, now=NOW + DAY - 1)
+    assert (code, out["output_state"]) == (0, "not_due") and not fake.suite_runs and paths.state.read_bytes() == before, out
+    code, out = _run(paths, fake, capsys, now=NOW + DAY)
+    assert (code, out["output_state"]) == (0, "passed") and len(fake.suite_runs) == 1, out
 
 
 def test_a_changed_prompt_in_a_watched_folder_runs(paths, capsys) -> None:
@@ -305,12 +316,12 @@ def test_a_state_file_that_cant_be_written_is_an_error(paths, capsys) -> None:
 def test_last_passed_sha_stays_through_a_later_failure_and_an_unwatched_commit(paths, capsys) -> None:
     shas = ["a" * 40, "b" * 40, "d" * 40]
     fakes = [FakeGitAndSuite(), FakeGitAndSuite(outcome="fail"), FakeGitAndSuite(changed="README.md\n")]
-    for sha, fake in zip(shas, fakes, strict=True):
+    for days, (sha, fake) in enumerate(zip(shas, fakes, strict=True)):
 
         def run(cmd, sha=sha, fake=fake, **kwargs):
             return subprocess.CompletedProcess(cmd, 0, sha + "\n", "") if "rev-parse" in cmd else fake(cmd, **kwargs)
 
-        _run(paths, run, capsys)
+        _run(paths, run, capsys, now=NOW + days * DAY)
     record = json.loads(paths.state.read_text(encoding="utf-8"))[SUITE]
     assert [len(fake.suite_runs) for fake in fakes] == [1, 1, 0]
     assert record["last_passed_sha"] == shas[0] and record["last_attempted_sha"] == shas[1] and record["last_outcome"] == "fail"

@@ -47,11 +47,8 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_record
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
-from nn.agent_systems.named_agents.named_agent_park import (
-    NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
-    NAMED_AGENT_PARK_HELPER_DELAY_S,
-    NAMED_AGENT_PARK_KILL_WAIT_S,
-)
+from nn.agent_systems.named_agents.named_agent_park_helper import NAMED_AGENT_PARK_HELPER_DELAY_S, NAMED_AGENT_PARK_KILL_WAIT_S
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.send_named_agent_message import SEND_COMMAND_TIMEOUT_S
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -585,7 +582,9 @@ def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str)
     started = live.clock.now()
     sent = live.command(
         ["uv", "run", "--project", str(live.paths.checkout), "python", "-c", END_TO_END_TEST_SEND_CODE]
-        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name, text],
+        # --never_keep: a kept message would go to a real agent, because only the test's config has NAME.
+        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--never_keep"]
+        + ["--from", END_TO_END_TEST_SENDER, "--to", name, text],
         timeout=SEND_COMMAND_TIMEOUT_S,
     )
     try:
@@ -595,7 +594,8 @@ def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str)
     if output.get("output_state") != "sent":
         unknown = output.get("unknown") or {}
         problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
-        kind = EndToEndTestStepMalfunctioned if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
+        is_outage = unknown or output.get("claude_failed")  # an error with neither is the tool's own crash
+        kind = EndToEndTestStepMalfunctioned if is_outage else EndToEndTestStepFailed
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
     live.timings[f"{live.step}_message_sent_s"] = round(live.clock.now() - started, 1)  # with the wait until NAME could receive it
     live.timings[f"{live.step}_first_turn_s"] = live.wait_until(

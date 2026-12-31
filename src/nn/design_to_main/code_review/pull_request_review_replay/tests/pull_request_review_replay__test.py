@@ -6,7 +6,7 @@ import io
 import json
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -43,6 +43,23 @@ FIND = "pull_request_mini_agent_review_find__prompt.md"
 CHECK = "pull_request_mini_agent_review_check__prompt.md"
 CHECK_ROLE = "pull_request_mini_agent_review_check_role__prompt.md"
 PROMPT_FILES = [MAIN_PROMPT, OPENING, FIND, CHECK, CHECK_ROLE]
+AGENT_TEXT_FIND = "pull_request_mini_agent_review_agent_text_find__prompt.md"
+AGENT_TEXT_CHECK = "pull_request_mini_agent_review_agent_text_check__prompt.md"
+AGENT_TEXT_CHECK_ROLE = "pull_request_mini_agent_review_agent_text_check_role__prompt.md"
+AGENT_TEXT_RULES = "pull_request_mini_agent_review_agent_text_rules__prompt.md"
+PRIVATE_DATA_RULES = "pull_request_mini_agent_review_private_data_rules__prompt.md"
+PRIVATE_DATA_CHECK_ROLE = "pull_request_mini_agent_review_private_data_check_role__prompt.md"
+# For each focus: the files of a PR that has it, and the prompts that only the first pass gets, only the second, and both. The main prompt isn't listed.
+FOCUSES = {
+    "code": ({"x.py": "x = 2\n"}, {OPENING, FIND}, {CHECK, CHECK_ROLE}, set()),
+    "agent_text": (
+        {"x.py": "x = 0\n", "AGENTS.md": "Do it.\n"},
+        {OPENING, AGENT_TEXT_FIND},
+        {AGENT_TEXT_CHECK, AGENT_TEXT_CHECK_ROLE, AGENT_TEXT_RULES},
+        set(),
+    ),
+    "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {AGENT_TEXT_CHECK, PRIVATE_DATA_CHECK_ROLE}, {PRIVATE_DATA_RULES}),
+}
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)
 NO_SUMMARY = {name: value for name, value in FOUND.items() if name != "summary"}
@@ -365,27 +382,43 @@ def test_the_rules_and_the_setup_come_from_the_review_rules_commit_and_never_fro
 # run: other prompts
 
 
-def copy_prompts(world: World) -> str:
-    """A folder with the five prompt files, with a mark at the end of each."""
+def copy_prompts(world: World, files: Collection[str] = PROMPT_FILES) -> str:
+    """A folder with these prompt files and no other, with a mark at the end of each."""
     folder = world.folder / "prompts"
     folder.mkdir()
-    for file in PROMPTS.glob("*__prompt.md"):
-        shutil.copy(file, folder)
-    assert len(list(folder.iterdir())) == 5
+    for file in files:
+        shutil.copy(PROMPTS / file, folder)
     for file in folder.iterdir():
         with file.open("a") as prompt:
             prompt.write(f"\nMARK OF {file.name}\n")
     return str(folder)
 
 
-def test_each_of_the_five_prompts_reaches_its_pass(world):
-    folder = copy_prompts(world)
+def change_pr(world: World, files: dict[str, str]) -> None:
+    world.push_to_pr(files)
+    git(world.clone, "fetch", "--quiet", "origin", world.head)
+
+
+@pytest.mark.parametrize("focus", FOCUSES)
+def test_each_prompt_of_a_focus_reaches_its_pass(world, focus):
+    files, only_first, only_second, both = FOCUSES[focus]
+    change_pr(world, files)
+    folder = copy_prompts(world, {MAIN_PROMPT} | only_first | only_second | both)
+    world.claude = [FOUND, CHECKED]
     code, result = world.replay_case(case_of(world), "--prompts", folder)
-    assert (code, result["prompts"]) == (0, folder)
+    assert (code, result["prompts"], result["focus"]) == (0, folder, focus), result["reasons"]
     given = [f"{call.request}\n{call.rules}\n{' '.join(call.argv)}" for call in world.reviews]
     marks = [{file.name for file in Path(folder).iterdir() if f"MARK OF {file.name}" in text} for text in given]
-    first, second = {OPENING, FIND}, {CHECK, CHECK_ROLE, MAIN_PROMPT}
-    assert first <= marks[0] <= first | {MAIN_PROMPT} and marks[1] == second
+    assert [found - {MAIN_PROMPT} for found in marks] == [only_first | both, only_second | both]
+    assert focus != "code" or MAIN_PROMPT in marks[1]  # only here does a pass get the main prompt whole
+
+
+def test_docs_without_private_data_get_no_second_pass_unless_candidates_are_given(world):
+    change_pr(world, FOCUSES["private_data"][0])
+    code, found = world.replay_case(case_of(world))
+    assert (code, found["output_state"], found["focus"], len(world.reviews)) == (0, "replayed", "private_data", 1) and not found.get("check")
+    code, result = world.replay_case(case_of(world), "--candidates", world.save(found, "run.json"))
+    assert (code, result["check"]["answer"], len(world.reviews)) == (0, answer(), 1)
 
 
 @pytest.mark.parametrize(

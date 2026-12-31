@@ -1,11 +1,9 @@
 [Unit]
-Description=Daily, run NN's outside_dependency_tests
+Description=Every hour, check whether NN's outside_dependency_tests are due
 
 [Timer]
-OnCalendar=*-*-* 07:00
+OnCalendar=hourly
 RandomizedDelaySec=300
-# A day missed while ned-box was off runs at the next boot.
-Persistent=true
 
 [Install]
 WantedBy=timers.target

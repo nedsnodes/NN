@@ -259,7 +259,7 @@ def review_pull_request_with_mini_agent(
             return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
 
         if past_commit:
-            record = run_two_pass_review(run_pass, pack, find_brief, brief)
+            record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
             result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
             result.replay.pop("suspected", None)  # pull_request_review_replay prints the first pass
             answered = record["output_state"] == "answered"
@@ -273,13 +273,14 @@ def review_pull_request_with_mini_agent(
         if dry_run:
             result.output_state = "planned"
             result.changed = True
+            only_if = " if there are any" if job.focus.ends_if_nothing_found else ""
             result.planned_actions = [
-                f"run the code_review mini-agent ({setup.model}) twice on {head_sha[:7]}, to find problems and then to check them with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
+                f"run the code_review mini-agent ({setup.model}) on {head_sha[:7]}, once to find problems and once more to check them{only_if}, with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"append a cost line to {log_path}",
             ]
             return result
-        record = run_two_pass_review(run_pass, pack, find_brief, brief)
+        record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
         result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
         log_entry = {
             "time": now().isoformat(timespec="seconds"),
@@ -292,12 +293,16 @@ def review_pull_request_with_mini_agent(
             "model": record.get("model"),
             "effort": setup.effort,
             "pack": "small" if small_pack else "full",
+            "focus": job.focus.name,
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
         }
         answer = record.get("answer")
-        problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])
+        if record["output_state"] == "answered":
+            problems = validate_pull_request_mini_agent_review_answer(answer)
+        else:
+            problems = record.get("reasons", [])
         if problems:
             log_entry["verdict"] = None
             what_failed = "; ".join(problems)[:500]
