@@ -335,6 +335,7 @@ TEXTS = {
     ),
     "a backslash before code": (r"echo \\`\|`, cat x \| wc in `a\_b`", r"echo \`\|`, cat x | wc in `a\_b`"),
     "an address": (r"[a\_b](https://example.com/s?q=/\.py$/) \> FILE", r"[a_b](https://example.com/s?q=/\.py$/) > FILE"),
+    "a link typed as plain text": (r"\[guide\](user\_guide.md) [a](https://example.com/b\_c) \>", r"[guide](user_guide.md) [a](https://example.com/b\_c) >"),
     "a code block": ("x\\_y\n\n```\na\\_b\n```\n\nz\\_z", "x_y\n\n```\na\\_b\n```\n\nz_z"),
 }
 
@@ -1483,6 +1484,17 @@ def test_a_message_to_an_owner_that_does_not_arrive_is_sent_after_an_hour_with_t
     assert "a_manager" in pages.errors.err and "not delivered" in pages.errors.err and "plain words" not in pages.errors.err
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "Test every rule." in message
+
+
+def test_a_passage_in_a_message_has_its_real_heading_and_keeps_its_blank_lines(pages: Pages) -> None:
+    text = "# A page\n\n## Make\n\n```\n# No heading\nls\nrun old\n```\n\n## Options\n\nBox:\n\n- yes\n"
+    pages.put("A", "a__AA", text, owner="a_manager")
+    pages.mark("A")
+    typed = text.replace("run old", "run new").replace("- yes", "- no\n\n- maybe")
+    pages.follow({30: lambda: pages.put("A", text=typed, by=USER)}, until=400)
+    ((_, message),) = pages.messages
+    assert all(words in message for words in ("Make", "run old", "run new", "Options", "- yes", "- no\n\n- maybe"))
+    assert "No heading" not in message and "Box:" not in message
 
 
 def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> None:

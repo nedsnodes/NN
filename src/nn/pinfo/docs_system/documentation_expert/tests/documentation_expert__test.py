@@ -268,6 +268,19 @@ def test_a_diff_gives_changed_passages_new_files_and_the_names_of_deleted_ones(e
     assert not [text for text in ("CUT OFF", "Stays", "# Merge skill", "first line") if text in prompt]
 
 
+def test_a_changed_passage_can_be_told_from_a_like_one_and_keeps_its_blank_lines(expert: World) -> None:
+    above = "Box: " + "b" * 95 + "CUT OFF"
+    page = f"# Page\n\n## Make\n\n```\n# No heading\nls\nrun old\n```\n\n## Options\n\nMac:\n\n- yes\n\n{above}\n\n- yes\n\n## Rest\n\n" + "Filler.\n" * 100
+    expert.commit({"options.md": page})
+    expert.refresh()
+    expert.commit({"options.md": page.replace("run old", "run new").replace(f"{above}\n\n- yes", f"{above}\n\n- no\n\n- maybe")})
+    assert expert.refresh()[1]["action"] == "diff"
+    prompt = expert.prompts[-1]
+    assert "(changed passages)" in prompt
+    assert all(text in prompt for text in ("Make", "run old", "run new", "Options", above.removesuffix("CUT OFF"), "- yes", "- no\n\n- maybe"))
+    assert not [text for text in ("No heading", "Mac:", "CUT OFF", "Filler") if text in prompt]
+
+
 def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
     expert.commit({"rules.md": RULES + "More.\n"})
     expert.refresh()
