@@ -34,6 +34,7 @@ NOT_WRITTEN = ("package-lock.json", "uv.lock", "docs_export_manifest.json")
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 EXIT_CODES = {"logged": 0, "nothing_due": 0}
 _AGENT_FOLDER = re.compile(r"-NN-worktrees-(.+)")
+_RENAMED_PART = re.compile(r"\{.* => (.*)\}")  # git writes a renamed file as src/{old => new}/name.py, or as old.py => new.py
 _RETIRED_DOC = re.compile(r'^-\s+"(.+\.md)": \{', re.MULTILINE)  # a line that a change took out of the manifest
 
 
@@ -88,9 +89,12 @@ def _find_agent(root: Path, path: Path) -> str | None:
 
 def list_exported_docs(checkout: Path, since: str, run: Runner) -> set[str]:
     """Those of now and those that left the manifest since then, because an export also deletes the files of retired pages."""
-    command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-p", "--format=", f"--since={since}", "--", EXPORT_MANIFEST]
-    changes = run(command, check=True, capture_output=True, text=True, timeout=120).stdout
-    return {*json.loads((checkout / EXPORT_MANIFEST).read_text(encoding="utf-8"))["files"], *_RETIRED_DOC.findall(changes)}
+    log = ["log", "origin/main", "--first-parent", "-p", "--format=", f"--since={since}", "--", EXPORT_MANIFEST]
+    manifest, changes = (
+        run(["git", "-C", str(checkout), *command], check=True, capture_output=True, text=True, timeout=120).stdout
+        for command in (["show", f"origin/main:{EXPORT_MANIFEST}"], log)
+    )
+    return {*json.loads(manifest)["files"], *_RETIRED_DOC.findall(changes)}
 
 
 def count_merges(checkout: Path, days: list[date], run: Runner, fetch: bool) -> dict[date, list[Counter[str]]]:
@@ -108,6 +112,7 @@ def count_merges(checkout: Path, days: list[date], run: Runner, fetch: bool) -> 
             merges[find_day(line.removeprefix("commit "))].append(lines)
         elif line:
             added, deleted, name = line.split("\t")
+            name = _RENAMED_PART.sub(r"\1", name).replace("//", "/").split(" => ")[-1]
             if added != "-" and name not in exported and not name.endswith(NOT_WRITTEN):  # "-" stands for a binary file
                 kind = "tests" if "/tests/" in name else "texts" if name.endswith(".md") else "programs"
                 lines[kind] += int(added) + int(deleted)
