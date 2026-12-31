@@ -94,7 +94,7 @@ Start with a share only if at least one of these holds, and name it in the task'
 
 Test it on old data or on copies first, before anybody uses it, only if what it does wrong couldn't be put right afterwards (such as deleted data), would send something wrong out of `NN`, or would stop many agents at once.
 
-What needs the `user`'s yes still needs it: deleting files in Drive, spending over $200 a day on a new recurring job, secrets and access rights, publishing or sending something outside `NN`, and checking less before a merge.
+What needs the `user`'s yes still needs it, such as deleting files in Drive, spending over $200 a day on a new recurring job, secrets and access rights, publishing or sending something outside `NN`, and checking less before a merge.
 
 ## The Stages
 
