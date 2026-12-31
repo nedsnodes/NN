@@ -1,3 +1,5 @@
+Owner: operations_manager
+
 Parent: [operations\_\_AA](../operations__AA.md)
 
 Read to use: [setup\_\_AA](../setup/setup__AA.md)
@@ -24,7 +26,7 @@ Never restart while a session holds unsaved work, unless it is the user's own an
 
 ## Before the Restart
 
-Run the commands on ned-box. First run `export XDG_RUNTIME_DIR=/run/user/$(id -u)` in the same shell call as any `systemctl --user` command, because the command fails without it. A SessionStart hook sets it for named agents, but other shells may not have it.
+First run `export XDG_RUNTIME_DIR=/run/user/$(id -u)` in the same shell call as any `systemctl --user` command, because the command fails without it.
 
 1. Look for work that isn't a named agent's.
    - The user's own sessions in the Claude desktop app or codex: `pgrep -af 'remote/ccd-cli|bin/codex'`. Leave out lines with `codex exec` or `codex-code-mode-host`: those are NN's jobs, which step 6 covers. For each process ID, `readlink /proc/PID/cwd` gives its folder, and `ps -o lstart= -p PID` its start. The user's shells over ssh: pgrep -af 'sshd-session: .\*@(pts\|notty)' names each one's terminals, and ps -t pts/N shows what runs in one. For @notty (no terminal), use ps --ppid PID. If such a command isn't the `user`'s, only wait for it, as in step 6. A tmux attach to an agent's session only shows it, so it can end. If you find a desktop or codex session of the user's, even an idle one, or a shell in which a program runs, ask nn-leader to ask the user to close it, or to say that the restart may end it. If the `user` has neither closed it nor answered by the time you agree on in step 2, agree on a later one.
@@ -36,7 +38,7 @@ Run the commands on ned-box. First run `export XDG_RUNTIME_DIR=/run/user/$(id -u
    - `systemctl --user list-units 'nn-*.service' --state=running,activating` lists nothing.
    - ps -u nn-merge-gate -o pid,lstart,args lists no review or merge, and pgrep -x 'timeshift\|btrbk' lists no snapshot.
    - `pgrep -af 'pytest|codex exec|claude -p'` lists no test run, review or other job. Ignore a line whose program is a shell, such as bash -c: a job that runs has a line of its own.
-   - tmux ls still shows only what step 5 allows, and the check in step 1 finds no new session of the `user`'s. If it finds one, ask as step 1 says.
+   - tmux ls still shows only what step 5 allows, and the check in step 1 finds no new session of the `user`'s.
 7. Push your own work. Copy operations-manager-start-after-restart.service from \~/.local/state/nn-agents/operations\_manager to \~/.config/systemd/user/ and enable it: it starts you after the boot, in case nn-leader doesn't. Don't park, so that your next start resumes this session.
 
 To call the restart off, undo only the steps you have done. First undo step 5: `systemctl --user start nn-named-agent-wake-daemon nn-doc-change-watcher $(systemctl --user list-unit-files 'nn-*.timer' --state=enabled --no-legend | cut -d' ' -f1)`. Tell the agents that set them which timers of step 4's list are still missing: they were made with systemd-run and are gone. Then tell nn-leader and the agents that have work to go on with, delete restart\_under\_way.md, and disable and delete the copied service.
@@ -49,7 +51,7 @@ To call the restart off, undo only the steps you have done. First undo step 5: `
 
 ## After the Restart
 
-1. nn-leader, on the Mac: start when operations\_manager messages you that it is restarting ned-box now. Wait 2 minutes from that message, then run ssh -o ConnectTimeout=10 ned-box uptime -s every minute until it prints a time later than that message, which shows that ned-box has restarted (the time is in ned-box's time zone, Pacific). Then start operations\_manager with `ssh ned-box '~/.local/bin/uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start operations_manager nn-claude'`. If it prints already\_running, operations\_manager has started by itself, which is fine. If it prints neither started nor already\_running, or operations\_manager sends you nothing within 10 minutes, message agent\_systems\_manager. If ned-box hasn't restarted within 10 minutes of operations\_manager's message, tell the user at once, and keep checking: only someone at the machine can switch it off and on, or press Esc as it starts and choose the previous kernel under Advanced options.
+1. nn-leader, on the Mac: start when operations\_manager messages you that it is restarting ned-box now. Wait 2 minutes from that message, then run ssh -o ConnectTimeout=10 ned-box uptime -s every minute until it prints a time later than that message, which shows that ned-box has restarted (the time is in ned-box's time zone, Pacific). Then start operations\_manager with `ssh ned-box '~/.local/bin/uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start operations_manager nn-claude'`. If it prints neither started nor already\_running, or operations\_manager sends you nothing within 10 minutes, message agent\_systems\_manager. If ned-box hasn't restarted within 10 minutes of operations\_manager's message, tell the user at once, and keep checking: only someone at the machine can switch it off and on, or press Esc as it starts and choose the previous kernel under Advanced options.
 2. operations\_manager does the rest. Tell nn-leader that you are running. Then check the machine, with XDG\_RUNTIME\_DIR set as in Before the Restart. If a check fails, find out why and fix it; if only the `user` can, tell nn-leader at once. Go on with step 3 meanwhile, unless the fault keeps agents from working.
    - `uname -r` prints the version that `readlink /boot/vmlinuz` names, and /var/run/reboot-required is gone, or is newer than the restart. If the `user` had to choose the previous kernel, stay on it until you know why the new one doesn't start.
    - `systemctl is-active ssh smbd docker cron fleet-tmux` prints active five times. fleet-tmux holds the tmux server that the agents run in, and smbd serves the Mac's mount.
@@ -65,15 +67,13 @@ To call the restart off, undo only the steps you have done. First undo step 5: `
 
 Whoever notices the restart messages operations\_manager. If the message is refused, or brings no answer within 10 minutes, tell nn-leader, which runs the start command in After the Restart, step 1. If ned-box hasn't answered ssh for 10 minutes, nn-leader tells the user at once. operations\_manager does this:
 
-1. If restart\_under\_way.md exists (Before the Restart, step 3), the restart came while you were preparing one: do After the Restart instead, from step 2, and then find out why ned-box restarted. Otherwise go on here.
+1. If restart\_under\_way.md exists (Before the Restart, step 3), the restart came while you were preparing one: do After the Restart instead, from step 2, and then find out why ned-box restarted.
 2. Do After the Restart, step 2. Look into every failed unit, because there is no earlier list to compare with.
 3. Do After the Restart, step 4, and leave out your own session file. Then message every other agent that tmux ls lists, except those that are parking (with a -park session beside them), because nn-named-agent-wake-daemon may have started some before you: say that ned-box restarted and that its one-time timers are gone, and ask it to go on with its work.
 4. Do After the Restart, steps 5 and 6, without the deletions. Find out why ned-box restarted, starting with the end of journalctl -b -1, and tell nn-leader, also if you can't find the cause.
 
 ## Gotchas
 
-An agent that is already parking stays open if a message reaches it: the message cancels the park. If `tmux ls` shows an agent that you asked to park with no session beside it whose name starts with AGENT-NAME and ends in -park, ask it to run its park command again. If there is one, but the agent is still open 30 minutes after it parked, ask agent\_systems\_manager to close it safely.
+A message cancels a park that is under way: if tmux ls shows an agent that you asked to park with no session beside it whose name starts with AGENT-NAME and ends in -park, ask it to run its park command again. If there is one, but the agent is still open 30 minutes after it parked, ask agent\_systems\_manager to close it safely.
 
-A timer with `Persistent=true` that missed a run starts its job as soon as ned-box starts, before the network is up. A job that needs the network can then fail with Could not resolve host, and it shows as a new failed unit in After the Restart, step 2. Once the network is up, start it again with systemctl --user start UNIT. If it fails again, the cause is another one: look into it as step 2 says. A job whose name starts with nn- first waits up to a minute until api.github.com resolves (src/nn/operations/maintenance/NN\_job.conf), and then runs either way, so it can still fail this way if the network takes longer. Timers without Persistent=true wait for their next scheduled time.
-
-Stopping nn-named-agent-wake-daemon in Before the Restart, step 5, leaves it marked failed (status 143). That is harmless. The restart clears the mark, so a mark after it is a real failure.
+A timer with Persistent=true that missed a run starts its job as soon as ned-box starts, before the network is up. The job can then fail with Could not resolve host and show as a new failed unit in After the Restart, step 2. Once the network is up, start it again with systemctl --user start UNIT. A job whose name starts with nn- first waits up to a minute until api.github.com resolves (src/nn/operations/maintenance/NN\_job.conf), and then runs either way.
