@@ -17,19 +17,17 @@ Two facts shape every choice below:
 
 How to choose a channel:
 
-- Almost everything inside NN can be undone, because agents work in worktrees, files reach main through a review, and Google Docs keeps a doc's earlier versions. So for most rules that code can check, `undo_and_fix` is possible.
 - What can't be undone gets a check beforehand only if it, or something similar, went wrong before, or if you can show the case that triggers it ([NN\_\_AA](../../../../../NN__AA.md), section 7). For example, screen for secrets and tokens before they reach GitHub. NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
 - A rule for named agents that only prose can carry, and that must hold over many turns, goes in an always-on file such as CLAUDE.md, not in a task prompt.
-- Send a rule at the moment when the agent needs it. As an agent's context grows, the agent finds it harder to tell which rule applies now, even when the rule is still in its context, as AGENTS.md is in a named agent's. A message that arrives just before the action (`block_and_retry`), or with the undo and before the fix (`undo_and_fix`), is the newest text in the context, so the agent follows it however tangled the rest is. This is what we see in daily work. A single AGENTS.md rule, asked about directly, didn't fade in the one test we ran (Opus 5.6, a session of 200,000 tokens): with the rule, agents acted in 12 of 12 tries, as in a fresh session; without it, in 7 of 12. Not tested: several rules that compete, and an agent that must notice by itself that a rule applies.
-- Name the exact command or skill in the text that the agent reads at the step where it needs it, such as a step of a skill or runbook, a tool's next\_step, or the start prompt. Don't count on an agent to think of it from a row in [tools\_\_list](../../../tools/tools__list.md) or from a skill's description. When run\_reviews went live and the merge skill named it at its step, agents stopped starting reviews by hand within three hours. Nothing named transcript\_search at the moment of a search, and in its first day agents still did about as many such searches by hand as with it.
+- Send a rule at the moment when the agent needs it: just before the action (`block_and_retry`), or with the undo and before the fix (`undo_and_fix`). It is then the newest text in the context, so the agent follows it however tangled the rest is.
+- Name the exact command or skill in the text that the agent reads at the step where it needs it, such as a step of a skill or runbook, a tool's next\_step, or the start prompt. Don't count on an agent to think of it from a row in [tools\_\_list](../../../tools/tools__list.md) or from a skill's description.
 - If a rule has no such moment and agents are shown to forget it, let a hook repeat it, for example every 20,000 tokens.
 - Give work that needs careful judgment to an agent that has little in its context besides that job: a `mini_agent` or a fresh session.
-- Instructions given at the start last a long time if the agent uses them early, because using them reminds it of them.
 - Each rule has one canonical home. No doc is a lump of everything.
 
 ## 2. The Channels
 
-Grades: L = live-checked by an `NN` agent that runs in that `agent_binary`, on 2026-12-10 unless the cell gives another date; S = read in source (Codex at openai/codex ffbac58b7); D = docs only. Before you rely on an S or D cell, check it live, and write the result and its date in that cell. Check an L cell again when that `agent_binary` has had a major update. Cost is extra prompt tokens and how often they're paid; for hooks and sweeps it is a process run, plus the tokens of any context they add. Gemini CLI is left out: no NN agent runs on it.
+Grades: L = live-checked by an `NN` agent that runs in that `agent_binary`, on 2026-12-10 unless the cell gives another date; S = read in source (Codex at openai/codex ffbac58b7); D = docs only. Before you rely on an S or D cell, check it live, and write the result and its date in that cell. Check an L cell again when that `agent_binary` has had a major update. Cost is extra prompt tokens and how often they're paid; for hooks and sweeps it is a process run, plus the tokens of any context they add.
 
 | **Channel** | **When it fires** | **Can it block?** | **Claude Code** | **Codex** | **Antigravity** | **Cost** |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -47,13 +45,10 @@ Grades: L = live-checked by an `NN` agent that runs in that `agent_binary`, on 2
 
 Notes:
 
-- After-the-fact detection means NN's sweeps and reviews. When it also reverts and corrects, it is `undo_and_fix` ([rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md)). Examples: transcript\_sweep, the instructions drift check, and the PR review panel.
-- MCP proxying (an NN server that runs a third-party server as its own child process, so the inner one is never registered) puts a server's tools behind our refusals and descriptions. It doesn't help the CLI route.
-- What a hook does differs per `agent_binary`, so [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) still holds: enforce in one layer that every `agent_binary` shares and that the action passes through (shared code, or CI for what goes through a pull request), and let a rule that must hold in all of them never depend on a hook alone. Codex and Antigravity now have hooks, but each needs hooks of its own.
+- Examples of after-the-fact detection: transcript\_sweep, the instructions drift check, and the PR review panel.
+- What a hook does differs per `agent_binary`, so [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) still holds: enforce in one layer that every `agent_binary` shares and that the action passes through (shared code, or CI for what goes through a pull request), and let a rule that must hold in all of them never depend on a hook alone.
 
 ## 3. Recommended Default per Kind of Rule
-
-This table is about how a rule reaches the agent. When code can see that the rule was broken and the mistake can be undone, build `undo_and_fix` first (section 1).
 
 | **Kind of rule** | **Default channel** | **Why** |
 | --- | --- | --- |
@@ -67,11 +62,11 @@ This table is about how a rule reaches the agent. When code can see that the rul
 
 ## 4. Mini-Agents Get Minimal Context
 
-mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. That is already minimal by structure: a mini-agent starts with only its job and the files its setup lists. AGENTS.md is in the code\_review setup and three setups of tool\_message\_cold\_read. In dollars it is small (under $0.003 a job on Sonnet 5.5 even uncached); the cost is attention spent on rules that are for agents that use Git, Drive and Python. [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md), section 2, says why these setups keep it, and that a new kind of mini-agent doesn't get it.
+mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. AGENTS.md is in the code\_review setup and three setups of tool\_message\_cold\_read. [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md), section 2, says why these setups keep it, and that a new kind of mini-agent doesn't get it.
 
 ## 5. Worked Example: Google Docs
 
-The nn-gdocs commands that edit a doc's text read its `#edit` or `#suggest` tag and follow it, through the CLI and through MCP. On a `#suggest` doc, only these still write directly: a change wholly inside the header (never to the `#edit` or `#suggest` tag) and an edit made with --mode edit, which is only for `PAC`, and so never for that tag either (the code can't check that). tools\_\_contract (Drive only), section 3, has the exact rules. The table shows which layer does what.
+The nn-gdocs commands that edit a doc's text read its `#edit` or `#suggest` tag and follow it, through the CLI and through MCP. On a `#suggest` doc, only these still write directly: a change wholly inside the header (never to the `#edit` or `#suggest` tag) and an edit made with --mode edit, which is only for `PAC`, and so never for that tag either (the code can't check that). tools\_\_contract (Drive only), section 3, has the exact rules.
 
 | **Layer** | **What it does** | **Owner** |
 | --- | --- | --- |
@@ -94,6 +89,4 @@ Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go
 
 ## 7. Worked Example: Server Instructions in Each agent\_binary
 
-nn\_gdocs\_MCP\_\_instructions (Drive only) (the master, in Drive; other docs link to it, not to the exported copy that the server reads) is sent by the nn-gdocs server to every client. Claude Code shows it at session start (L). Codex's source makes it the tool-namespace description (S), but a fresh codex exec on the Mac didn't have it before any tool call (L, nn-leader), likely because Codex defers MCP tools until it searches for them. So codex\_\_instructions (Drive only) (Drive-only) has one line pointing at the exported copy in \~/NN (src/nn/tools/gdocs\_tools/nn\_gdocs/src/nn\_gdocs/nn\_gdocs\_mcp\_\_instructions.md); a fresh codex exec, asked what to do before its first nn-gdocs call, read that file and quoted it (L, nn-leader). It was asked outright, so this doesn't show that an agent busy with another task reads the file. That costs about 40 tokens a turn, and it covers the CLI route too. No Codex agent runs on ned-box today; one that does gets the same line in its own instructions. Copying the essentials into every tool description would cost more, and Codex would see them only after finding a tool. Antigravity saves the server instructions to \~/.gemini/antigravity/mcp/nn-gdocs/instructions.md and doesn't show it (L), so agy\_\_instructions (Drive only) (Drive-only) points at that file. A first-call fallback (send the rules with the server's first result) was dropped: Antigravity Desktop shares one server process across all conversations, so only the first conversation would see it. The lesson for any per-session channel: check what a session is in that `agent_binary` before relying on it.
-
-How to build `undo_and_fix` and `block_and_retry`, with an example: [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md).
+nn\_gdocs\_MCP\_\_instructions (Drive only) (the master, in Drive; other docs link to it, not to the exported copy that the server reads) is sent by the nn-gdocs server to every client. Codex's source makes it the tool-namespace description (S), but a fresh codex exec on the Mac didn't have it before any tool call (L). So codex\_\_instructions (Drive only) (Drive-only) has one line pointing at the exported copy in \~/NN (src/nn/tools/gdocs\_tools/nn\_gdocs/src/nn\_gdocs/nn\_gdocs\_mcp\_\_instructions.md), which covers the CLI route too. No Codex agent runs on ned-box today; one that does gets the same line in its own instructions. Antigravity saves the server instructions to \~/.gemini/antigravity/mcp/nn-gdocs/instructions.md and doesn't show it (L), so agy\_\_instructions (Drive only) (Drive-only) points at that file. A first-call fallback (send the rules with the server's first result) was dropped: Antigravity Desktop shares one server process across all conversations, so only the first conversation would see it. The lesson for any per-session channel: check what a session is in that `agent_binary` before relying on it.
