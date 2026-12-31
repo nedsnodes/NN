@@ -30,6 +30,8 @@ MAX_WORDS_UNREAD = 10  # with more that no read has covered, the changed paragra
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
 _EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|writers_own_notes)(?![\w-])")
+# Jobs read changed contracts and send the owner the findings, so no agent is reminded to (prose_review__AA, step 2).
+_CONTRACT_TITLE_RE = re.compile(r"__contract\s*$")
 # The header line with which a doc says how often it is cold-read. So far, only "never" counts.
 _FREQUENCY_LINE_RE = re.compile(r"cold_read_frequency:(.*)", re.IGNORECASE | re.DOTALL)
 _WHEN = "When you've finished editing, and before you ask the user to read it,"
@@ -123,7 +125,8 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     output_state is "changed" (words_changed, since the last read of the whole doc, is over MAX_WORDS_CHANGED), "changed_a_little"
     (words_unread, since that read or the last one of the changed paragraphs, whichever is fewer, is over MAX_WORDS_UNREAD), "current", "never", "exempt" or "unknown". in_nn_folder is
     called only when the answer would be "changed", "changed_a_little" or "never"; None means it can't tell. Each count stops at 1 over
-    its limit. line is the sentence to show an agent, or None. reasons also names a cold_read_frequency that doesn't count.
+    its limit. line is the sentence to show an agent, or None, as for a changed contract. reasons also
+    names a cold_read_frequency that doesn't count.
     """
     records = records or RECORDS_FOLDER
     not_counted = [
@@ -169,8 +172,10 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     if words is None:
         return answer("never", line=f"No cold read on record. {_READ_WHOLE_DOC}")
     if words > MAX_WORDS_CHANGED:
-        return answer("changed", line=f"Changed since its last cold read. {_READ_WHOLE_DOC}")
-    return answer("changed_a_little", line=f"Changed a little since anyone read it. {_READ_CHANGES} {raw['documentId']}")
+        state, line = "changed", f"Changed since its last cold read. {_READ_WHOLE_DOC}"
+    else:
+        state, line = "changed_a_little", f"Changed a little since anyone read it. {_READ_CHANGES} {raw['documentId']}"
+    return answer(state, line=None if _CONTRACT_TITLE_RE.search(str(raw.get("title") or "")) else line)
 
 
 def cold_read_line(raw: dict[str, Any]) -> str | None:

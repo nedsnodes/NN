@@ -261,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
             "needs no cold read, one whose header has the line cold_read_frequency: never, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
             "decided first, before the record is read, and the NN folder is looked up only for changed, changed_a_little or never. Pending suggestions count as accepted, and the header doesn't count. "
             "fingerprint stands for the text that this compares; pass it to doc_full_review_record after a full review of that text. "
-            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}), words_unread (at {MAX_WORDS_UNREAD + 1}) and read_at, the time of the last read of the whole doc, are set when there is a record, and line is the reminder reads and edits show, or null. "
+            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}), words_unread (at {MAX_WORDS_UNREAD + 1}) and read_at, the time of the last read of the whole doc, are set when there is a record, and line is the reminder reads and edits show, or null. For changed and changed_a_little, line is null if the title ends in __contract, because jobs read changed contracts; but before you ask the user to read one, make the read that is due (prose_review__AA, step 2). "
             "Exit 0 if current or exempt, 1 if changed, changed_a_little or never (or the doc isn't found), 2 if unknown or on error."
         ),
     )

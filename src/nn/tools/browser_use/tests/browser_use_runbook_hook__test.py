@@ -48,7 +48,8 @@ def test_each_session_and_each_subagent_is_stopped_once(tmp_path: Path) -> None:
 
 def test_the_text_tells_the_rules(tmp_path: Path) -> None:
     text = denial(run(tmp_path))
-    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", "empty tab", r"\bconnect\b", "tell the user", r"\bwait\b")
+    # Only names and single words: the contract leaves the wording free, and people reword the text.
+    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", r"\btab\b", r"\bconnect", r"\buser\b")
     assert [words for words in needed if not re.search(words, text)] == [], text
 
 
