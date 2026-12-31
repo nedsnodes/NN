@@ -179,6 +179,7 @@ def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_re
     closed = state.write("one/closed folder/b", b"b").parent
     closed.chmod(0o300)
     listable = state.write("one/only listable/c", b"c").parent
+    state.write("one/only listable/subfolder/d", b"d")
     listable.chmod(0o600)
     left_by_an_overlay = state.top / "one/overlay/work"
     left_by_an_overlay.mkdir(parents=True)
@@ -189,7 +190,7 @@ def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_re
     for arguments in (["--dry-run"], []):
         code, output = state.run(*arguments)
         assert (code, output["output_state"]) == (2, "error")
-        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder", "only listable"))
+        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder", "only listable/c", "only listable/subfolder"))
         assert "overlay" not in " ".join(output["reasons"])
         counts.append(output["file_count"])
     saved = state.saved(state.all_files).keys()
@@ -200,10 +201,11 @@ def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_re
     listable.chmod(0o700)
     state.write("one/closed folder/b", b"changed")
     state.write("one/only listable/c", b"changed too")
+    state.write("one/only listable/subfolder/d", b"changed as well")
     state.clock += timedelta(hours=1)
     later = state.keep(state.changed_files)
     assert (later["one/a unreadable"][1], later["one/closed folder/b"][1]) == (b"kept back", b"changed")
-    assert later["one/only listable/c"][1] == b"changed too"
+    assert (later["one/only listable/c"][1], later["one/only listable/subfolder/d"][1]) == (b"changed too", b"changed as well")
 
 
 def test_second_run_at_the_same_time_leaves_the_tar_file_of_the_first_alone(state: State) -> None:
