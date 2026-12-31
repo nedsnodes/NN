@@ -47,6 +47,7 @@ CUT_OFF_NETWORK = ("--unshare-net", "--tmpfs", str(RESOLVER_FOLDER))  # through 
 JAIL_VARIABLES = {"UV_OFFLINE": "1", "UV_NO_SYNC": "1", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
 JAIL_PATH = "/tmp/bin:/usr/local/bin:/usr/bin:/bin"  # /tmp/bin holds uv
 BRIDGE_TO_PROXY = 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/proxy.sock & sleep 0.5; exec "$@"'
+READ_CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN=$(cat /tmp/model_home/token) exec "$@"'  # every process can read a command line, so it isn't in that
 
 
 def mount_read_only(path: Path) -> list[str]:
@@ -146,15 +147,30 @@ def run_claude(case: Path, handin: Path, brief: str, folder: Path) -> tuple[int 
     sign_in = json.loads((Path.home() / ".claude/.credentials.json").read_text(encoding="utf-8"))
     claude = (Path.home() / ".local/bin/claude").resolve()
     variables = {
-        "CLAUDE_CODE_OAUTH_TOKEN": sign_in["claudeAiOauth"]["accessToken"],
         "CLAUDE_CONFIG_DIR": "/tmp/model_home",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "IS_SANDBOX": "1",
     }
-    command = ["claude", "-p", "--model", CLAUDE_MODEL, "--effort", "high", "--setting-sources=", "--strict-mcp-config"]
+    socket, model_home, output, errors = (folder / name for name in ("proxy.sock", "model_home", "output.json", "errors.txt"))
+    token = model_home / "token"
+    token.touch(mode=0o600)
+    token.write_text(sign_in["claudeAiOauth"]["accessToken"], encoding="utf-8")
+    command = [
+        "bash",
+        "-c",
+        READ_CLAUDE_TOKEN,
+        "bash",
+        "claude",
+        "-p",
+        "--model",
+        CLAUDE_MODEL,
+        "--effort",
+        "high",
+        "--setting-sources=",
+        "--strict-mcp-config",
+    ]
     command += ["--tools", "Bash,Read,Write,Edit,Grep,Glob", "--permission-mode", "bypassPermissions", "--output-format", "json"]
-    socket, output, errors = (folder / name for name in ("proxy.sock", "output.json", "errors.txt"))
-    jail = build_tester_jail(case, handin, folder / "model_home", socket, variables, ["--ro-bind", str(claude), "/tmp/bin/claude"])
+    jail = build_tester_jail(case, handin, model_home, socket, variables, ["--ro-bind", str(claude), "/tmp/bin/claude"])
     exit_code = run_in_model_jail("claude", [*jail, *command], brief, socket, output, errors)
     answer = output.read_text(encoding="utf-8")
     try:
