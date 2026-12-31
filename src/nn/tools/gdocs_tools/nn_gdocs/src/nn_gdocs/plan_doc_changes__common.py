@@ -435,7 +435,7 @@ def _locate_insertion(
     at = target.end_index
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
     ends_list = ends_list or place.paragraph_start in without_items
-    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items, ends_list=ends_list)
     kinds: list[str] = []  # the one that the paragraph above the new lines gets by another change
 
     def find_names(index: int) -> NameFinder:

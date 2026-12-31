@@ -119,7 +119,10 @@ def _load_watch_state(state_file: Path | None, doc_id: str) -> dict[str, Any] | 
     emitted_answers = raw.get("emitted_answers", {})
     tracked_comments = raw.get("tracked_comments", {})
     _require(isinstance(emitted_answers, dict) and isinstance(tracked_comments, dict), "emitted_answers and tracked_comments must be JSON objects.")
-    _require(isinstance(raw.get("answer_body_shas", {}), dict), "answer_body_shas must be a JSON object.")
+    if "answers" in raw:  # an older nn-gdocs doesn't save them
+        answers = raw["answers"]
+        _require(isinstance(answers, list) and all(isinstance(answer, dict) for answer in answers), "answers must be a JSON list of objects.")
+        raw["answers"] = [AnswerEntry(**answer) for answer in answers]
     for cid, tc in tracked_comments.items():
         _require(isinstance(tc, dict), f"tracked_comments[{cid!r}] must be a JSON object.")
         replies = tc.get("replies", {})
@@ -153,7 +156,7 @@ def _save_watch_state(
         "version": 1,
         "document_id": doc_id,
         "emitted_answers": emitted_answers,
-        "answer_body_shas": {a.key: a.body_sha for a in answers},
+        "answers": [asdict(answer) for answer in answers],
         "comment_watermark": comment_watermark,
         "tracked_comments": {cid: asdict(comment) for cid, comment in tracked_comments.items()},
         "suggestion_replies": known_suggestion_replies,

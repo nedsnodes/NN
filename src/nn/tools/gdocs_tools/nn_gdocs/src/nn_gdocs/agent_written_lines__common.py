@@ -89,8 +89,7 @@ def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before:
         return
     tabs = None
     try:
-        after = read_doc()
-        if before and revision_after and after.get("revisionId") == revision_after:
+        if before and revision_after and (after := read_doc()).get("revisionId") == revision_after:
             lines_after = _lines_by_tab(after)
             tabs = {tab_id: _changes_between(old, new) for tab_id, old in _lines_by_tab(before).items() if old != (new := lines_after.get(tab_id, []))}
     except Exception as error:  # noqa: BLE001 - the edit has landed, and its result must reach the caller
@@ -124,7 +123,7 @@ def forget_agent_edits(paths: Iterable[Path]) -> None:
 
 
 def has_edit_with_unknown_lines(edits: dict[Path, dict[str, Any]]) -> bool:
-    return not all(edit.get("has_known_lines", True) for edit in edits.values())  # a file from before 2026-12-31 doesn't say it
+    return not all(edit.get("has_known_lines", True) for edit in edits.values())  # the file of an older nn-gdocs doesn't say it
 
 
 def take_over_agent_lines(lines: list[str], edits: dict[Path, dict[str, Any]], tab_id: str | None) -> tuple[list[str], list[str]]:
