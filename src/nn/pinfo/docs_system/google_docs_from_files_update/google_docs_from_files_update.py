@@ -72,6 +72,7 @@ class KnownPage:
     commit: str = ""  # the file's commit that the doc had at the last update
     doc_changed_at: str = ""  # Drive's time of the doc's newest change, when the doc was last found to be up to date
     our_texts: list[str] = field(default_factory=list)  # digests of the doc's texts that this program wrote, the last one and any that a stop can have left
+    unlike_file: str = ""  # digest of a text of the doc that still differed from the file right after a write; docs_manager looks at it
     told: str = ""  # digest of the last message, so that a problem is told once
 
 
@@ -89,6 +90,7 @@ class GoogleDocsFromFiles:
     ) -> None:
         self._pages_folder, self._closed_folder = pages_folder, closed_folder
         self._run_gdocs, self._run_git, self._find_recipient, self._now, self._lock_wait_s = run_gdocs, run_git, find_recipient, now, lock_wait_s
+        self.has_replaced_typed_text = False
 
     def update(self, title: str, doc_id: str, known: KnownPage, drive_page: dict[str, Any], keep: Callable[[], None], replaced_text: str) -> bool:
         """Returns whether the doc or the file was changed. Raises NotUpToDate. keep: write the state file.
@@ -114,16 +116,19 @@ class GoogleDocsFromFiles:
             is_same = list_plain_lines(draft) == list_plain_lines(page)
             if not is_same:
                 if build_digest(draft) not in [*known.our_texts, replaced_text]:
+                    if build_digest(draft) == known.unlike_file:
+                        raise self._describe_unlike(title, doc_id, known.unlike_file)
                     old_page = remove_copy_notice(self._run_git(["show", f"{known.commit}:{name}"], folder))
                     is_quiet = not doc_changed_at or self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME
                     raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, draft, is_quiet=is_quiet)
-                self._write_doc(doc_id, draft_path, draft, page, known, keep)
+                self._write_doc(title, doc_id, draft_path, draft, page, known, keep)
+                self.has_replaced_typed_text |= build_digest(draft) == replaced_text
                 _, after = self._save_draft(doc_id, Path(drafts) / "after")
                 if list_plain_lines(after) != list_plain_lines(page):
-                    # Somebody typed meanwhile, or nn-gdocs wrote a line otherwise than the file has it. The next run takes it for typed, which is right in the first case.
-                    known.our_texts = [build_digest(page)]
-                    raise NotUpToDate(f"{title}: after the update, the Google Doc {doc_id} still differs from the file, commit {commit}: compare the two")
-        known.commit, known.doc_changed_at, known.our_texts = commit, doc_changed_at, [build_digest(page)]
+                    # Somebody typed meanwhile, or nn-gdocs wrote a line otherwise than the file has it: only a look can tell, so nothing more is written.
+                    known.our_texts, known.unlike_file = [build_digest(page)], build_digest(after)
+                    raise self._describe_unlike(title, doc_id, known.unlike_file)
+        known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(page)], ""
         return has_new_header or not is_same
 
     def _read_committed(self, folder: Path, name: str) -> str:
@@ -134,9 +139,8 @@ class GoogleDocsFromFiles:
             _, draft = self._save_draft(doc_id, Path(drafts), may_have_suggestions=False)
         doc_lines, file_lines = list_plain_lines(draft), list_plain_lines(remove_copy_notice(page))
         if doc_lines != file_lines:
-            count = len(set(doc_lines) ^ set(file_lines))
             raise NotUpToDate(
-                f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ in {count} lines, bold, code marks and empty lines aside. "
+                f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside. "
                 "Make them the same in the doc, or take the page out of pages_with_file_as_home.json. Until then nobody can change it"
             )
 
@@ -161,23 +165,54 @@ class GoogleDocsFromFiles:
         path = Path(saved["draft"])
         return path, path.read_text(encoding="utf-8")
 
-    def _write_doc(self, doc_id: str, draft_path: Path, draft: str, page: str, known: KnownPage, keep: Callable[[], None]) -> None:
-        rows = list_deleted_rows(draft, page)
+    def _write_doc(self, title: str, doc_id: str, draft_path: Path, draft: str, page: str, known: KnownPage, keep: Callable[[], None]) -> None:
         known.our_texts = [*known.our_texts, build_digest(draft), build_digest(page)]
         keep()  # before each write, else after a stop the doc's new text would count as typed by somebody
         try:
-            if rows:
-                changes = draft_path.with_name("rows.json")
-                changes.write_text(json.dumps([{"op": "table_row_delete", "row_key": row} for row in rows]), encoding="utf-8")
-                self._run_gdocs(["doc_change_list_apply", doc_id, "--changes", str(changes), "--from_home_file"])
-                draft_path, draft = self._save_draft(doc_id, draft_path.parent / "without_rows")
-                known.our_texts.append(build_digest(draft))
-                keep()
-            draft_path.write_text(bring_changes_into_draft(draft, page), encoding="utf-8")
-            self._run_gdocs(["doc_draft_apply", str(draft_path), "--from_home_file"])
+            self._apply_draft(draft_path, draft, page)
         except NnGdocsError as error:
-            not_made = (error.output or {}).get("not_made")
-            raise NotUpToDate(f"the Google Doc {doc_id} couldn't be brought up to date from its file: {json.dumps(not_made) if not_made else error}") from error
+            rows = list_deleted_rows(draft, page)
+            if not (error.output or {}).get("not_made") or not rows:
+                raise self._describe_not_made(title, doc_id, error) from error
+            self._delete_rows(doc_id, draft_path.with_name("row.json"), draft, rows, known, keep)
+            try:
+                self._apply_draft(*self._save_draft(doc_id, draft_path.parent / "without_rows"), page)
+            except NnGdocsError as error_without_rows:
+                raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
+
+    def _apply_draft(self, draft_path: Path, draft: str, page: str) -> None:
+        draft_path.write_text(bring_changes_into_draft(draft, page), encoding="utf-8")
+        self._run_gdocs(["doc_draft_apply", str(draft_path), "--from_home_file"])
+
+    def _delete_rows(self, doc_id: str, changes: Path, draft: str, rows: list[tuple[int, list[str]]], known: KnownPage, keep: Callable[[], None]) -> None:
+        """A draft can't delete the row of a table. One by one, so that after a stop the doc has a text that the state file knows."""
+        lines: list[str] = draft.splitlines()
+        for place, cells in rows:
+            without_row = [*lines[:place], "", *lines[place + 1 :]]
+            known.our_texts.append(build_digest("\n".join(without_row)))
+            keep()
+            changes.write_text(json.dumps([{"op": "table_row_delete", "cells": cells}]), encoding="utf-8")
+            try:
+                self._run_gdocs(["doc_change_list_apply", doc_id, "--changes", str(changes), "--from_home_file"])
+            except NnGdocsError as error:
+                if error.exit_code != 1:
+                    raise
+                continue  # it is typed text, which the draft can delete, or it can't be deleted, and then the draft says so
+            lines = without_row
+
+    def _describe_not_made(self, title: str, doc_id: str, error: NnGdocsError) -> NotUpToDate:
+        not_made = (error.output or {}).get("not_made")
+        why = json.dumps(not_made, ensure_ascii=False) if not_made else str(error)
+        if find_closed_kind(title):  # nn-gdocs quotes the page, and docs_manager may not read this one
+            why = "nn-gdocs refused some lines, which this message may not show. Ask the test_manager who owns the page"
+        return NotUpToDate(f"the Google Doc {doc_id} of {title} couldn't be brought up to date from its file: {why}")
+
+    def _describe_unlike(self, title: str, doc_id: str, digest: str) -> NotUpToDate:
+        return NotUpToDate(
+            f"right after an update, the Google Doc {doc_id} of {title} differed from its file. Either somebody typed there in just that moment, or nn-gdocs shows a line otherwise "
+            "than the file has it. Compare the two, carry what somebody typed into the file, and then run this on ned-box: "
+            f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
+        )
 
     def _describe_typing(self, title: str, doc_id: str, owner: str, old_page: str, draft: str, *, is_quiet: bool) -> NotUpToDate:
         recipient = self._find_recipient(normalize_agent_name(owner))
@@ -284,6 +319,8 @@ def main(
                 except NnGdocsError as error:  # Google's quota, for example: the next run tries again
                     output["reasons"].append(f"{title}: {error}")
                 keep()
+            if args.replace_typed_text and not docs.has_replaced_typed_text:
+                output["reasons"].append(f"no Google Doc of these pages has the typed text {args.replace_typed_text} now, so nothing was written over")
         if output["reasons"]:
             output["output_state"] = "incomplete"
         output["changed"] = bool(output["updated"])
