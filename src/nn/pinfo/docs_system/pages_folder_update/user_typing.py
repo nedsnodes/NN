@@ -41,7 +41,7 @@ class WatchedPage:
     has_news: bool = True  # whether the user typed something that the owner hasn't heard of
     may_hold_agents_words: bool = False  # whether an agent can have written since known_text
     not_before: str = ""  # after a message that failed
-    words: int = 0  # how many the user changed that the owner hasn't heard of, for the review of a rewritten page
+    words: int = 0  # how many the user changed that the owner hasn't heard of, version by version: only needed if an agent wrote in between
 
     def note_users_change(self, now: str) -> None:
         self.changed_at = now
