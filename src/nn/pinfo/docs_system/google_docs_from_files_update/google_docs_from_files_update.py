@@ -177,6 +177,8 @@ class GoogleDocsFromFiles:
         try:
             self._apply_draft(draft_path, draft, page)
         except NnGdocsError as error:
+            if error.exit_code != 1:  # Google failed, and nn-gdocs refused nothing
+                raise
             rows = list_deleted_rows(draft, page)
             if not (error.output or {}).get("not_made") or not rows:
                 raise self._describe_not_made(title, doc_id, error) from error
@@ -188,6 +190,8 @@ class GoogleDocsFromFiles:
             try:
                 self._apply_draft(new_path, new_draft, page)
             except NnGdocsError as error_without_rows:
+                if error_without_rows.exit_code != 1:
+                    raise
                 raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
 
     def _apply_draft(self, draft_path: Path, draft: str, page: str) -> None:
