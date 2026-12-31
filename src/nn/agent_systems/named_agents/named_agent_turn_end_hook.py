@@ -1,8 +1,8 @@
 """Claude Code PostToolBatch hook: end the turn of a named agent that only waits, so that it sends no further request for a closing line.
 
-The agent asks for it with a marker, echo named_agent_turn_end, behind its last command or as a Bash call beside its last calls. The turn goes on
-if any call of that message failed, if one of them is a park, which has a hook of its own, or if the user wrote to the agent lately. The rules are
-in agent_systems__contract, section 24.
+The agent asks for it with a marker, the Bash call echo named_agent_turn_end beside its last calls. The turn goes on if any call of that message
+failed, if one of them is a park, which has a hook of its own, or if the user wrote to the agent lately. The rules are in
+agent_systems__contract, section 24.
 
 .claude/settings.json runs ~/NN's copy, and only if the hook's input holds the text named_agent_turn_end, because the hook comes after every
 message with tool calls of every session. It isn't a command for agents.
@@ -25,9 +25,7 @@ from nn.agent_systems.named_agents.named_agent_park_turn_end_hook import find_JS
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.common.transcript_read__common import EventKind, TranscriptEvent, list_record_events
 
-MARKER = "named_agent_turn_end"
-MARKER_COMMAND = f"echo {MARKER}"
-FOLDER_RESET_OPENING = "Shell cwd was reset to "  # Claude Code adds such a line after a command that leaves the allowed folders
+MARKER_COMMAND = "echo named_agent_turn_end"
 END_THE_TURN = json.dumps({"continue": False, "stopReason": "turn ended by the agent"})
 RESULTS_WAIT_S = 2  # Claude Code usually writes the results to the transcript about 0.2 seconds after it has started the hook
 RESULTS_LOOK_EVERY_S = 0.25
@@ -36,16 +34,6 @@ RESULTS_LOOK_EVERY_S = 0.25
 def read_command(call: Mapping[str, Any]) -> str:
     """The command of a Bash call; "" for any other call, and for a Bash call that came without one and so failed."""
     return call["tool_input"].get("command", "").strip() if call["tool_name"] == "Bash" else ""
-
-
-def has_marker_command(call: Mapping[str, Any]) -> bool:
-    command = read_command(call)
-    return command == MARKER_COMMAND or f"&& {MARKER_COMMAND}" in command
-
-
-def ends_with_marker(result: str) -> bool:
-    lines = [line for line in result.splitlines() if line.strip() and not line.startswith(FOLDER_RESET_OPENING)]
-    return bool(lines) and lines[-1] == MARKER
 
 
 def has_failed(result: TranscriptEvent) -> bool:
@@ -64,7 +52,8 @@ def read_results(call_ids: set[str], transcript: Path) -> dict[str, TranscriptEv
                 record = json.loads(line)
             except ValueError:  # Claude Code is still writing the line, or it is damaged
                 continue
-            results.update((event.call_id, event) for event in list_record_events(record) if event.call_id in call_ids and event.kind != EventKind.CALL)
+            events = [event for event in list_record_events(record) if event.kind in (EventKind.RESULT, EventKind.FAILED)]
+            results.update((event.call_id, event) for event in events if event.call_id in call_ids)
     return results
 
 
@@ -91,14 +80,12 @@ def run_turn_end_hook(
     if not name or hook_input.get("agent_id") or not is_own_session(hook_input["session_id"], paths.session_record(name)):
         return None
     transcript, calls = Path(hook_input["transcript_path"]), hook_input["tool_calls"]
-    marker_ids = {call["tool_use_id"] for call in calls if has_marker_command(call)}
-    if not marker_ids or any(NAMED_AGENT_PARK_TOOL_NAME in read_command(call) for call in calls):
+    commands = [read_command(call) for call in calls]
+    if MARKER_COMMAND not in commands or any(NAMED_AGENT_PARK_TOOL_NAME in command for command in commands):
         return None
     try:
         results = wait_for_results({call["tool_use_id"] for call in calls}, transcript, sleep)
         if results is None or any(has_failed(result) for result in results.values()):
-            return None
-        if not any(ends_with_marker(results[marker_id].text) for marker_id in marker_ids):
             return None
         if did_user_write_lately(transcript, time.time() if now is None else now):
             return None
