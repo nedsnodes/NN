@@ -61,7 +61,10 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
         "kept": str(target) if files and not dry_run else None,
     }
     if unreadable:
-        problem = "couldn't read these files, so this version of them wasn't kept. Make each one readable (chmod u+r FILE), and the next run keeps it: "
+        problem = (
+            "couldn't read these, so this version of them wasn't kept. Make each file readable (chmod u+r FILE), and the next run keeps it. "
+            "Make each folder readable too (chmod u+rx FOLDER); its files are kept once they change, or by the next weekly run for all files: "
+        )
         result["reasons"] = [problem + ", ".join(unreadable)]
     if dry_run:
         result["planned_actions"] = [f"keep {len(files)} files in {target}"] if files else []

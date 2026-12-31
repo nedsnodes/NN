@@ -323,10 +323,13 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
     saved, reasons = 0, []
     for number, (name, versions) in enumerate(sorted(by_name.items()), start=1):
         compressed_archive = target / name.removesuffix(".age")
-        if compressed_archive.exists():  # from an earlier run that was cut off
-            continue
-        terminal.show(f"{number} of {len(by_name)}: {name}")
-        cause = restore_compressed_archive(master, run, secret, versions, compressed_archive)
+        try:
+            if compressed_archive.exists() and compressed_archive.stat().st_size:  # from an earlier run that was cut off
+                continue
+            terminal.show(f"{number} of {len(by_name)}: {name}")
+            cause = restore_compressed_archive(master, run, secret, versions, compressed_archive)
+        except OSError as error:  # the others may go into folders that can be written
+            cause = f"{type(error).__name__}: {error}"
         if cause is None:
             saved += 1
         else:

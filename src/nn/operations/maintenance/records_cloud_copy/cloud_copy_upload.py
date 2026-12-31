@@ -40,12 +40,15 @@ class CloudCopyUpload:
         self.run = run
         self.now = now
         self.public_key_file = public_key_file
-        self.lines: list[dict[str, Any]] = read_JSON_lines(files.uploaded_list)
+        self.lines: list[dict[str, Any]] = []
         self.unknown: list[dict[str, Any]] = []  # versions in the bucket that the list doesn't have
         self.differences: list[str] = []
         self.reasons: list[str] = []
         self.uploaded_bytes = 0
         self.can_tell = True
+
+    def read_uploaded_list(self) -> None:
+        self.lines = read_JSON_lines(self.files.uploaded_list)
 
     def find_newest_uploads(self) -> dict[str, dict[str, Any]]:
         return {line["name"]: line for line in self.lines if not line.get("unknown")}
@@ -156,6 +159,7 @@ class CloudCopyUpload:
             )
 
     def upload_and_compare(self) -> None:
+        self.read_uploaded_list()
         self.check_keys()
         key = json.loads(self.files.storage_key.read_text(encoding="utf-8"))
         self.bucket = key["bucket"]
