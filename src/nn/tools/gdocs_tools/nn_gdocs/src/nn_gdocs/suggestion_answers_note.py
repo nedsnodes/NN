@@ -117,6 +117,15 @@ def _why_not_read(last_message_time: Any, act: PersonsAct) -> str:
     return "a person wrote in the thread, or changed a message or reopened it, after last_message_time" if is_unread else ""
 
 
+class _Answer(NamedTuple):
+    """A change that was made and answers a comment, with the suggestions to note for it."""
+
+    result: dict[str, Any]
+    change: dict[str, Any]
+    comment_id: str
+    suggestion_ids: list[str]
+
+
 def note_answers(
     client: GoogleDocsClient,
     doc_id: str,
@@ -131,76 +140,96 @@ def note_answers(
 
     ``changes`` has each change by its index in ``results``. A note_answer that can't be noted gets another status and a reason there.
     """
+    answers, warnings = _find_answers(results, changes, checked, write_mode=write_mode, dry_run=dry_run)
+    if not answers:
+        return NotedAnswers(False, tuple(warnings))
+    try:
+        old = {(comment_id, sid): time for comment_id, noted in client.get_answer_notes(doc_id).items() for sid, time in noted.items()}
+    except Exception as exc:  # noqa: BLE001 - the doc's own write has landed, and its result must reach the caller
+        return NotedAnswers(False, (*warnings, *_say_not_written(answers, exc)))
+    new, to_write, over_limit = _plan_notes(old, answers, checked)
+    warnings += [warning for answer in over_limit if (warning := _say_over_limit(answer))]
+    if not to_write or dry_run:
+        return NotedAnswers(bool(to_write), tuple(warnings))
+    try:
+        client.set_drive_properties(
+            doc_id, {f"{NOTE_PREFIX}{sid}/{cid}": new.get((cid, sid)) for cid, sid in old | new if old.get((cid, sid)) != new.get((cid, sid))}
+        )
+    except Exception as exc:  # noqa: BLE001 - as above
+        return NotedAnswers(False, (*warnings, *_say_not_written(to_write, exc)))
+    return NotedAnswers(True, tuple(warnings))
+
+
+def _find_answers(
+    results: list[dict[str, Any]], changes: dict[int, dict[str, Any]], checked: CheckedAnswers, *, write_mode: str, dry_run: bool
+) -> tuple[list[_Answer], list[str]]:
+    """The changes with suggestions to note, and a warning for each that was made without one. A change of the text has its suggestions only in a real run."""
+    answers: list[_Answer] = []
     warnings: list[str] = []
-    to_note: list[tuple[dict[str, Any], dict[str, str]]] = []  # each result, and the time for each suggestion
     for result in results:
         change = changes[result["index"]]
         if not answers_a_comment(change) or result["status"] not in ("applied", "would_apply", "unverified"):
             continue
-        is_note = result["op"] == NOTE_ANSWER
-        ids = change["suggestion_ids"] if is_note else result.get("suggestion_ids")
-        if ids and (is_note or not dry_run):
-            to_note.append((result, dict.fromkeys(ids, checked.acts[_comment_id(change)].time)))
+        ids = change["suggestion_ids"] if result["op"] == NOTE_ANSWER else result.get("suggestion_ids")
+        if ids:
+            answers.append(_Answer(result, change, _comment_id(change), ids))
         elif not dry_run:
             warnings.append(_what_to_do_instead(result, change, result.get("write_mode", write_mode)))
-    if not to_note:
-        return NotedAnswers(warnings=tuple(warnings))
+    return answers, warnings
 
-    def fail(result: dict[str, Any], status: str, reason: str, for_text: str) -> None:
-        if result["op"] == NOTE_ANSWER:
-            result.update(status=status, reason=reason)
-        else:
-            warnings.append(f"change {result['index']}: the change was made, but {for_text}")
 
-    def fail_to_write(result: dict[str, Any], exc: Exception) -> None:
-        why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
-        note = _note_to_send(changes[result["index"]], result.get("suggestion_ids"))
-        again = "It writes only what is missing. If it fails the same way, tell tools_manager."
-        fail(
-            result,
-            "not_written",
-            f"Drive may not have the note ({why}). Send this change again once. {again}",
-            f"Drive may not have the note that it answers the comment ({why}). Don't send the change again. Send this once: {note} {again}",
-        )
-
-    try:
-        old = {(cid, sid): time for cid, noted in client.get_answer_notes(doc_id).items() for sid, time in noted.items()}
-    except Exception as exc:  # noqa: BLE001 - the doc's own write has landed, and its result must reach the caller
-        for result, _ in to_note:
-            fail_to_write(result, exc)
-        return NotedAnswers(warnings=tuple(warnings))
-
-    kept: dict[_Pair, str] = {pair: time for pair, time in old.items() if pair[0] in checked.open_comments}
-    of_this_list: set[_Pair] = set()
-    written: list[dict[str, Any]] = []
-    for result, times in to_note:
-        comment_id = _comment_id(changes[result["index"]])
-        act = checked.acts[comment_id]
-        for pair in [pair for pair in kept if pair[0] == comment_id and pair not in of_this_list]:
-            if checked.statuses.get(pair[1]) not in ("pending", "accepted") or is_older(kept[pair], act):
-                del kept[pair]
-        new = {(comment_id, sid): time for sid, time in times.items()}
-        if len(kept | new) > MAX_NOTES:
-            full = (
-                f"nothing was noted, because the doc has as many notes of answers as nn-gdocs keeps ({MAX_NOTES}). "
-                f"Nothing is to be done now: comment {comment_id} will be listed as waiting for an answer"
-            )
-            fail(result, "refused", full, f"{full}.")
+def _plan_notes(old: dict[_Pair, str], answers: list[_Answer], checked: CheckedAnswers) -> tuple[dict[_Pair, str], list[_Answer], list[_Answer]]:
+    """The notes as they should be, the answers for which that changes something, and those whose notes would be too many."""
+    notes = {pair: time for pair, time in old.items() if pair[0] in checked.open_comments}
+    added: set[_Pair] = set()  # their suggestions can be newer than the read that ``checked`` is from
+    to_write: list[_Answer] = []
+    over_limit: list[_Answer] = []
+    for answer in answers:
+        act = checked.acts[answer.comment_id]
+        stale = [
+            pair
+            for pair, time in notes.items()
+            if pair[0] == answer.comment_id and pair not in added and (checked.statuses.get(pair[1]) not in ("pending", "accepted") or is_older(time, act))
+        ]
+        for pair in stale:
+            del notes[pair]
+        wanted = {(answer.comment_id, sid): act.time for sid in answer.suggestion_ids}
+        if len(notes | wanted) > MAX_NOTES:
+            over_limit.append(answer)
             continue
-        kept |= new
-        of_this_list |= new.keys()
-        if any(old.get(pair) != time for pair, time in new.items()):
-            written.append(result)
-    if not written or dry_run:
-        return NotedAnswers(bool(written), tuple(warnings))
-    properties = {f"{NOTE_PREFIX}{sid}/{cid}": kept.get((cid, sid)) for cid, sid in old | kept if old.get((cid, sid)) != kept.get((cid, sid))}
-    try:
-        client.set_drive_properties(doc_id, properties)
-    except Exception as exc:  # noqa: BLE001 - as above
-        for result in written:
-            fail_to_write(result, exc)
-        return NotedAnswers(warnings=tuple(warnings))
-    return NotedAnswers(True, tuple(warnings))
+        notes |= wanted
+        added |= wanted.keys()
+        if stale or any(old.get(pair) != time for pair, time in wanted.items()):
+            to_write.append(answer)
+    return notes, to_write, over_limit
+
+
+def _say_over_limit(answer: _Answer) -> str | None:
+    """Refuse a note_answer, or return the warning for a change of the text."""
+    why = (
+        f"nothing was noted, because the doc has as many notes of answers as nn-gdocs keeps ({MAX_NOTES}). "
+        f"Nothing is to be done now: comment {answer.comment_id} will be listed as waiting for an answer"
+    )
+    if answer.result["op"] == NOTE_ANSWER:
+        answer.result.update(status="refused", reason=why)
+        return None
+    return f"change {answer.result['index']}: the change was made, but {why}."
+
+
+def _say_not_written(answers: list[_Answer], exc: Exception) -> list[str]:
+    """Give each note_answer the status not_written, and return a warning for each change of the text."""
+    why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
+    again = "It writes only what is missing. If it fails the same way, tell tools_manager."
+    warnings = []
+    for answer in answers:
+        if answer.result["op"] == NOTE_ANSWER:
+            answer.result.update(status="not_written", reason=f"Drive may not have the note ({why}). Send this change again once. {again}")
+        else:
+            warnings.append(
+                f"change {answer.result['index']}: the change was made, but Drive may not have the note that it answers the comment ({why}). "
+                f"Don't send the change again. Send this once: {_note_to_send(answer.change, answer.suggestion_ids)} {again}"
+            )
+    return warnings
 
 
 def _note_to_send(change: dict[str, Any], suggestion_ids: list[str] | None = None) -> str:

@@ -80,7 +80,7 @@ def reply_refusal_reason(text: str) -> str | None:
     if re.match(r"\s*Suggested\b", text) or _SUGGESTION_ID_RE.search(text):
         return (
             "The reply starts with Suggested or holds a suggestion's ID, so it wasn't posted: the user sees the suggestion in the text. "
-            "If a suggestion of yours answers this comment, send no reply. If the change that made it had no answers_comment, note it once with "
+            "If a suggestion of yours answers this thread, send no reply. If the thread is a comment's, and the change that made it had no answers_comment, note it once with "
             "doc_change_list_apply, whose --help or description explains the fields: "
             '{"op": "note_answer", "comment_id": ID, "last_message_time": TIME, "suggestion_ids": [ID, ...]}. If the reply says something else too, '
             "send only that, without the suggestion's ID, starting with Question, Deferred or Answered, or with Done, but only if no suggestion of yours "
