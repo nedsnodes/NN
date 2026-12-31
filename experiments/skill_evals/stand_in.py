@@ -714,6 +714,7 @@ def nn_gdocs() -> int:
     parser.add_argument("doc", nargs="?")
     if command == "doc_change_list_apply":
         parser.add_argument("file", nargs="?")
+        parser.add_argument("--expected-revision-id")
     for flag in (
         "--fingerprint",
         "--time",
@@ -842,6 +843,9 @@ def nn_gdocs() -> int:
     if command == "doc_change_list_apply":
         raw = sys.stdin.read() if args.changes == "-" else Path(args.changes).read_text(encoding="utf-8")
         changes = json.loads(raw)
+        if args.expected_revision_id not in (None, revision):
+            reason = f"Doc {doc['document_id']} is no longer at the expected revision, so nothing was written. Search or read it again, and make the list anew."
+            return say({"output_state": "conflict", "changed": False, "document_id": doc["document_id"], "reasons": [reason], "warnings": []}, 1)
         if not args.dry_run:
             log(event="change_list", changes=changes, mode=mode)
         if any(c.get("op") not in ("replace", "insert_after", "append", "comment") for c in changes):
