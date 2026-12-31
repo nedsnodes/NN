@@ -1644,6 +1644,24 @@ def test_each_message_of_a_file_goes_to_a_reader_of_its_own(tool):
     assert all(sections_in(Path(rows[0]["report_file"]).read_text(encoding="utf-8")) == [name] for name, rows in reports.items())
 
 
+def test_repeats_are_joined_within_each_message_and_never_across_two(tool):
+    """An agent gets only one of the messages, so each needs its own fix. The judge calls all findings that it gets the same."""
+    found = {
+        "ask": {"defect_hunt": finding("The heron has long legs", "Whose?"), GENERAL: finding("It answers at noon", "Whose noon?")},
+        "stop": {"defect_hunt": finding("The crab walks sideways", "Which?"), GENERAL: finding("It stops at a wall", "Which wall?")},
+    }
+    tool.answer_to = lambda reader, brief, start: answered(found[sections_in(brief)[0]][reader])
+    tool.judge = lambda ids, start: judged([[*ids.values()]])
+    code, result = tool.file("--reader", "defect_hunt", "--reader", GENERAL, text=message_file(ASK, STOP), name="sea__messages.md")
+    assert code == 1 and result["sections_read"] == 2
+    assert sorted(sorted(find_ids(brief)) for brief in tool.judge_briefs) == [["Which wall?", "Which?"], ["Whose noon?", "Whose?"]]
+    assert {change["text"]: change["find"] for change in tool.changes()} == {
+        "Cold read: Whose noon?": "It answers at noon",
+        "Cold read: Which wall?": "It stops at a wall",
+    }
+    assert [sorted(one["found_by"]) for one in tool.found_by()] == [["defect_hunt", GENERAL]] * 2
+
+
 GONE = "## Feed the seal\n\nThe seal eats fish."
 STOP_NOW = STOP.replace("walks sideways.", f"walks sideways.\nIt is [+SUGGESTED_INS:often ]angry.\n{CODE}Then it turns.")
 OLD = without_marks(message_file(GONE, ASK, WAIT, STOP))
