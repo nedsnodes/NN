@@ -56,7 +56,8 @@ def find_needed_cuts(ask: Ask, page: Page, cuts: Sequence[Cut]) -> CutTest:
     jobs: dict[int, tuple[str, str]] = {}
 
     def ask_writer(part: Sequence[int]) -> Json:
-        return ask("jobs", shown_page=page.text, shown_cuts="\n\n".join(shown[number] for number in part))
+        others = [f"- {cut.old_words(page)} =>> {cut.now}" for number, cut in by_number.items() if number not in part]  # each call has a writer of its own
+        return ask("jobs", shown_page=page.text, shown_cuts="\n\n".join(shown[number] for number in part), other_cuts="\n".join(others) or "(none)")
 
     written = _ask_all(ask_writer, list(by_number), CUTS_PER_WRITER, "jobs", "cut")
     for number, cut in by_number.items():

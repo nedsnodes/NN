@@ -198,8 +198,8 @@ READERS_AT_ONCE = 10  # only a file of messages has so many
 TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
 FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id", "full_read_check_version")
-# Raise it when a full read's readers or prompts change so that they could find more: then changed_docs_cold_read makes all again. general_prompt_reader is no
-# reason to: each doc gets it at its next read anyway.
+# Raise it when a full read's readers or prompts change so that they could find more, unless only in one kind of doc, such as in a design that is read with its
+# contract: then changed_docs_cold_read makes all again. general_prompt_reader is no reason to: each doc gets it at its next read anyway.
 FULL_READ_CHECK_VERSION = 1
 
 
