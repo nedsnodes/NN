@@ -165,8 +165,8 @@ Then run this command again.
 Put one line in the description that starts with "Pages:", in one of these two forms:
 Pages: TITLE, TITLE
 Pages: none, because REASON
-The titles are those of every page that tells of what this change alters, and is wrong or incomplete once it is merged: any NN doc, prompt, skill or instruction, also of other subsystems. Look above all for behavior that is new or different while the names stayed the same, because a search for changed names misses that. ~/NN-pages has a copy of every page: search it for the programs, files and settings that you changed, and read what the pages say of them.
-Correct them as the merge skill says: a text that agents read from Git in this pull request itself, and any other page just before the merge, not earlier, because agents already go by it.
+The titles are those of every page that tells of what this change alters, and is wrong or incomplete once it is merged: any NN doc, prompt, skill or instruction, also of other subsystems. Look above all for behavior that is new or different while the names stayed the same, because a search for changed names misses that. ~/NN-pages has the copies of NN's pages: search it for the programs, files and settings that you changed, and read what the pages say of them.
+Correct them as the merge skill says: a text that agents read from Git in this pull request itself, by way of its Google Doc if it has one, and any other page just before the merge, not earlier, because agents already go by it.
 
 ## pull_request_from_wrong_branch
 
