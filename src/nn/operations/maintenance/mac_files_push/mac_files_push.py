@@ -45,6 +45,7 @@ NED_BOX_STATE = ".local/state/nn-agents"
 TRANSCRIPTS = "mac-transcripts"
 STATE = "mac-state"
 CODEX_SESSIONS = "mac-codex-sessions"
+COPIES = (TRANSCRIPTS, STATE, CODEX_SESSIONS)
 LOGS = {  # from the home folder, with the name of the copy
     ".claude/mac-window-opened-for-ned-box.log": "mac-window-opened-for-ned-box.log",
     ".local/state/nn-agents/instructions-drift-check.log": "instructions-drift-check.log",
@@ -82,6 +83,7 @@ URI_START = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)  # also a Windows d
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 COMMAND_TIMEOUT_S = 60
 RSYNC_TIMEOUT_S = 1800
+PushStep = tuple[str, list[str], str | None]  # what it does, its command and its stdin
 
 
 class FolderUnreadable(ValueError):
@@ -93,12 +95,8 @@ class MacFilesPushPaths:
     home: Path = field(default_factory=Path.home)
 
     @property
-    def state(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents"
-
-    @property
     def outbox(self) -> Path:
-        return self.state / "mac-files-push-outbox"
+        return self.home / ".local/state/nn-agents/mac-files-push-outbox"
 
 
 @dataclass
@@ -112,13 +110,17 @@ class Source:
     kept_on_mac: Counter = field(default_factory=Counter)
 
 
+def is_regular_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
 def list_files(root: Path, suffix: str) -> Iterator[Path]:
     """The regular files under root with this suffix, never through a link."""
     for folder, subfolders, names in os.walk(root):
         subfolders.sort()
         for name in sorted(names):
             path = Path(folder, name)
-            if name.endswith(suffix) and path.is_file() and not path.is_symlink():
+            if name.endswith(suffix) and is_regular_file(path):
                 yield path
 
 
@@ -164,7 +166,8 @@ def find_codex_folder_values(value: Any, in_tool_call: bool = False) -> Iterator
     if isinstance(value, JsonObject):
         for key, item in value:
             if simplify_name(key) in CODEX_FOLDER_KEYS:
-                yield from (found for found in (item if isinstance(item, list) else [item]) if found is not None)
+                folders = item if isinstance(item, list) else [item]
+                yield from (folder for folder in folders if folder is not None)
             else:
                 yield from find_codex_folder_values(item, in_tool_call or key in ("arguments", "input"))
     elif isinstance(value, list):
@@ -223,7 +226,7 @@ def read_codex_session_folder(content: bytes, home: Path) -> tuple[Path | None, 
 
 
 def select_codex_sessions(home: Path) -> Source:
-    root = home / ".codex" / "sessions"
+    root = home / ".codex/sessions"
     source = Source("codex")
     for path in list_files(root, ".jsonl"):
         copy = f"{CODEX_SESSIONS}/{path.relative_to(root)}"
@@ -239,14 +242,13 @@ def select_codex_sessions(home: Path) -> Source:
         else:
             source.files[copy] = content  # not the path: codex may add a folder outside NN before the file is sent
             source.folders[show_folder(folder, home)] += 1
-    compressed = sum(1 for _ in list_files(root, ".jsonl.zst"))
-    if compressed:
-        source.kept_on_mac["compressed"] = compressed
+    for _ in list_files(root, ".jsonl.zst"):
+        source.kept_on_mac["compressed"] += 1
     return source
 
 
 def select_claude_transcripts(home: Path) -> Source:
-    root = home / ".claude" / "projects"
+    root = home / ".claude/projects"
     source = Source("claude")
     nn = f"{str(home).replace('/', '-')}-NN"
     for project in sorted(root.glob(f"{nn}*")):
@@ -261,10 +263,9 @@ def select_claude_transcripts(home: Path) -> Source:
     return source
 
 
-def select_nn_tool_calls(log: Path, home: Path) -> tuple[bytes, int]:
-    """The log's lines whose recorded folder is NN's, and how many others there are."""
+def select_nn_tool_calls(log: Path, home: Path, kept_on_mac: Counter) -> bytes:
+    """The log's lines whose recorded folder is NN's. The others are counted in kept_on_mac."""
     kept: list[str] = []
-    left = 0
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             in_nn = is_nn_folder(read_folder(json.loads(line)["cwd"]), home)
@@ -273,44 +274,39 @@ def select_nn_tool_calls(log: Path, home: Path) -> tuple[bytes, int]:
         if in_nn:
             kept.append(line + "\n")
         else:
-            left += 1
-    return "".join(kept).encode(), left
+            kept_on_mac["tool_call_lines_not_in_nn"] += 1
+    return "".join(kept).encode()
 
 
 def select_logs(home: Path, warnings: list[str]) -> Source:
     source = Source("logs")
     for name, copy in LOGS.items():
-        path = home / name
-        if path.is_file() and not path.is_symlink():
-            source.files[f"{STATE}/logs/{copy}"] = path
+        if is_regular_file(home / name):
+            source.files[f"{STATE}/logs/{copy}"] = home / name
         else:
             warnings.append(f"the log ~/{name} is missing or is a link, so it wasn't copied")
     tool_calls = home / TOOL_CALL_LOG
-    if tool_calls.is_file() and not tool_calls.is_symlink():
-        content, left = select_nn_tool_calls(tool_calls, home)
-        source.files[f"{STATE}/logs/{tool_calls.name}"] = content
-        if left:
-            source.kept_on_mac["tool_call_lines_not_in_nn"] = left
+    if is_regular_file(tool_calls):
+        source.files[f"{STATE}/logs/{tool_calls.name}"] = select_nn_tool_calls(tool_calls, home, source.kept_on_mac)
     else:
         warnings.append(f"the log ~/{TOOL_CALL_LOG} is missing or is a link, so it wasn't copied")
     return source
 
 
-def select_program_run_fields(log: Path) -> tuple[bytes, int]:
-    """The log's lines with only the fields that may be copied, and how many lines had none."""
+def select_program_run_fields(log: Path, kept_on_mac: Counter) -> bytes:
+    """The log's lines with only the fields that may be copied. Lines with none are counted in kept_on_mac."""
     kept: list[str] = []
-    left = 0
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             record = json.loads(line)
         except (ValueError, RecursionError):
             record = None
-        fields = {name: record[name] for name in PROGRAM_RUN_FIELDS if name in record} if isinstance(record, dict) else {}
+        fields = {name: record[name] for name in PROGRAM_RUN_FIELDS if isinstance(record, dict) and name in record}
         if fields:
             kept.append(json.dumps(fields) + "\n")
         else:
-            left += 1
-    return "".join(kept).encode(), left
+            kept_on_mac["lines_unreadable"] += 1
+    return "".join(kept).encode()
 
 
 def select_program_runs(home: Path, warnings: list[str]) -> Source:
@@ -319,12 +315,9 @@ def select_program_runs(home: Path, warnings: list[str]) -> Source:
     if not folder.is_dir() or folder.is_symlink():
         warnings.append(f"the folder ~/{PROGRAM_RUNS} is missing or is a link, so it wasn't copied")
         return source
-    logs = sorted(path for path in folder.iterdir() if PROGRAM_RUN_FILE.fullmatch(path.name) and path.is_file() and not path.is_symlink())
+    logs = sorted(path for path in folder.iterdir() if PROGRAM_RUN_FILE.fullmatch(path.name) and is_regular_file(path))
     for path in logs[-PROGRAM_RUN_FILES_COPIED:]:
-        content, left = select_program_run_fields(path)
-        source.files[f"{STATE}/program_runs/{path.name}"] = content
-        if left:
-            source.kept_on_mac["lines_unreadable"] += left
+        source.files[f"{STATE}/program_runs/{path.name}"] = select_program_run_fields(path, source.kept_on_mac)
     return source
 
 
@@ -339,7 +332,7 @@ def build_status(home: Path, run: Runner, now: datetime) -> bytes:
         return done.stdout.strip() if done.returncode == 0 else f"unknown (exit {done.returncode})"
 
     jobs = read(["launchctl", "list"])
-    settings = home / ".claude" / "settings.json"
+    settings = home / ".claude/settings.json"
     lines = [
         f"time: {now:%F %T %Z}",
         f"nn_head: {read(['git', '-C', str(home / 'NN'), 'rev-parse', 'HEAD'])}",
@@ -353,12 +346,13 @@ def build_status(home: Path, run: Runner, now: datetime) -> bytes:
 
 def select_instructions_and_status(home: Path, run: Runner, now: datetime, warnings: list[str]) -> Source:
     source = Source("instructions_and_status")
-    for path in sorted((home / ".config" / "nn-agents").glob("*__instructions.md")):
-        if path.is_file() and not path.is_symlink():
+    for path in sorted((home / ".config/nn-agents").glob("*__instructions.md")):
+        if is_regular_file(path):
             source.files[f"{STATE}/instructions/{path.name}"] = path
     for name, copy_name in PROGRAM_INSTRUCTIONS.items():
-        if (home / name).is_file():
-            source.files[f"{STATE}/instructions/{copy_name}"] = (home / name).read_bytes()
+        path = home / name
+        if path.is_file():
+            source.files[f"{STATE}/instructions/{copy_name}"] = path.read_bytes()
         else:
             warnings.append(f"~/{name} is missing, so it wasn't copied")
     source.files[f"{STATE}/mac-status.txt"] = build_status(home, run, now)
@@ -375,7 +369,7 @@ def stage_files(sources: list[Source], outbox: Path) -> None:
     if outbox.exists():
         shutil.rmtree(outbox)
     outbox.mkdir(parents=True, mode=0o700)
-    for folder in (TRANSCRIPTS, STATE, CODEX_SESSIONS):
+    for folder in COPIES:
         (outbox / folder).mkdir(mode=0o700)  # some rsyncs give the copy this mode
     for source in sources:
         for name, content in source.files.items():
@@ -390,28 +384,28 @@ def stage_files(sources: list[Source], outbox: Path) -> None:
                     continue
 
 
-def build_push_steps(sources: list[Source], outbox: Path) -> list[tuple[str, list[str], str | None]]:
+def build_push_steps(sources: list[Source], outbox: Path) -> list[PushStep]:
     """What each step does, its command and its stdin."""
     # ned-box sets the modes itself, because rsync programs differ in the modes they give new files. The first step closes
     # the top folders, so a new copy is never open to others, even before the last step. The umask gives new copies the
     # right modes at once with most rsyncs, in case the connection is lost before that step.
-    copies = f"{TRANSCRIPTS} {STATE} {CODEX_SESSIONS}"
+    copies = " ".join(COPIES)
     make_private = f"chmod -R u=rwX,go= {copies}"
     prepare = f"umask 077 && mkdir -p {NED_BOX_STATE} && cd {NED_BOX_STATE} && mkdir -p {copies} && {make_private}"
-    folders = [str(outbox / folder) for folder in copies.split()]
+    folders = [str(outbox / folder) for folder in COPIES]
+    on_ned_box = [*SSH.split(), NED_BOX]
     steps = [
-        ("make the folders private", [*SSH.split(), NED_BOX, prepare], None),
+        ("make the folders private", [*on_ned_box, prepare], None),
         ("copy the files", ["rsync", "-rt", "--rsync-path", "umask 077 && rsync", "-e", SSH, *folders, f"{NED_BOX}:{NED_BOX_STATE}/"], None),
-        ("make the new copies private", [*SSH.split(), NED_BOX, f"cd {NED_BOX_STATE} && {make_private}"], None),
+        ("make the new copies private", [*on_ned_box, f"cd {NED_BOX_STATE} && {make_private}"], None),
     ]
     refused = [name for source in sources for name in source.refused]
     if refused:
-        delete = f"cd {NED_BOX_STATE} && xargs -0 rm -f --"
-        steps.append(("delete the copies of sessions that don't qualify", [*SSH.split(), NED_BOX, delete], "\0".join(refused)))
+        steps.append(("delete the copies of sessions that don't qualify", [*on_ned_box, f"cd {NED_BOX_STATE} && xargs -0 rm -f --"], "\0".join(refused)))
     return steps
 
 
-def push_files(steps: list[tuple[str, list[str], str | None]], run: Runner) -> list[str]:
+def push_files(steps: list[PushStep], run: Runner) -> list[str]:
     """Run the steps, and return what failed. If the folders can't be made private, nothing is copied."""
     reasons: list[str] = []
     for number, (what, command, stdin) in enumerate(steps):
@@ -468,8 +462,13 @@ def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry
     if not dry_run:
         stage_files(sources, paths.outbox)
         reasons = push_files(steps, run)
-    result: dict[str, Any] = {"output_state": "error" if reasons else "pushed", "dry_run": dry_run, "changed": True, "time": now.isoformat(timespec="seconds")}
-    result["sources"] = {source.name: {"files": len(source.files), "kept_on_mac": dict(source.kept_on_mac)} for source in sources}
+    result: dict[str, Any] = {
+        "output_state": "error" if reasons else "pushed",
+        "dry_run": dry_run,
+        "changed": True,
+        "time": now.isoformat(timespec="seconds"),
+        "sources": {source.name: {"files": len(source.files), "kept_on_mac": dict(source.kept_on_mac)} for source in sources},
+    }
     if dry_run:
         for source in sources:
             listed = {"folders": dict(source.folders)} if source.folders else {"copies": sorted(source.files)}
@@ -509,7 +508,7 @@ def run_mac_files_push_cli(
     )
     args = parser.parse_args(argv)
     paths = paths or MacFilesPushPaths()
-    nn_update, problem = None, None
+    nn_update = problem = None
     try:
         if platform() != "darwin":
             raise RuntimeError("this runs only on the Mac: anywhere else it would copy that machine's own files as the Mac's. Nothing was done")
