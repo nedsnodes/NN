@@ -1,27 +1,26 @@
-"""Bring documentation-expert's warm session up to the newest corpus on origin/main.
+"""Bring documentation-expert's warm session up to the newest pages in ~/NN-pages.
 
 Usage (on ned-box, from any folder):
     uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh [--rebuild | --keep_warm]
-        [--dry-run] [--no-fetch] [--model MODEL] [--home FOLDER]
+        [--dry-run] [--model MODEL] [--home FOLDER]
 
 documentation_expert_ask does the same refresh itself, before a question that needs it.
 
-Steps (design: NN Documentation Expert__hld, section 6):
+Steps (design: documentation_expert__HLD, section 6):
   1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
-  2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
-     (AGENTS.md, the merge skill and every doc in docs_export's manifest);
+  2. looks which of the expert's files changed in ~/NN-pages, a Git repository, since the commit that the expert has read;
   3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt, schema
      or reading list changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus),
-     the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS, or the corpus changed
+     the changes would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS, or the corpus changed
      after the provider's cache of the warm session expired (a diff then costs as much as a rebuild): it snapshots the
      corpus into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
-  4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed files' new
-     text, and the fork becomes the new warm session, unless Claude Code compacted the fork, which forces a rebuild;
+  4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed passages,
+     and the fork becomes the new warm session, unless Claude Code compacted the fork, which forces a rebuild;
   5. records the new warm session in FOLDER/state.json and deletes transcripts in the expert's project folder that
      are more than an hour old (finished asks' forks and replaced warm sessions).
 
 With --keep_warm, which the timer uses, it doesn't refresh. If someone asked in the last two hours and the cache is about to expire, it sends
-the warm session one short prompt, which renews the cache. Then it fetches origin main, so that asks see new docs.
+the warm session one short prompt, which renews the cache.
 
 Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current" (exit 0, nothing to refresh),
 "busy" (exit 1, another run or an ask is refreshing) or "error" (exit 2).
@@ -58,11 +57,13 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     build_refresh_prompt,
     build_warm_prompt,
     estimate_corpus_tokens,
-    find_latest_corpus_commit,
+    find_latest_commit,
     fingerprint_expert,
+    format_changed_file,
     has_compact_boundary,
     hold_refresh_lock,
     is_cache_warm,
+    is_commit_in_history,
     list_changed_corpus_files,
     list_corpus_files,
     price_new_model_calls,
@@ -70,7 +71,6 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     read_last_use,
     read_state,
     record_last_use,
-    run_git,
     run_warm_session_build,
     write_state,
 )
@@ -85,22 +85,27 @@ KEEP_WARM_CACHE_AGE_S = 40 * 60
 KEEP_WARM_PROMPT = 'This is no question. Give the answer "ready", with kind "answered" and no citations.'
 
 
-def choose_refresh_action(state: dict | None, target: str, fingerprint: str, rebuild: bool) -> tuple[str, str]:
-    """('rebuild' | 'diff' | 'current', why)."""
+def choose_refresh_action(
+    state: dict | None, fingerprint: str, rebuild: bool, has_commit: Callable[[str], bool], list_changes: Callable[[str], list[tuple[str, str]]]
+) -> tuple[str, str]:
+    """('rebuild' | 'diff' | 'current', why). has_commit: whether a commit is still in the history of ~/NN-pages; list_changes: the corpus files that changed since it."""
     if rebuild:
         return "rebuild", "--rebuild was given"
     if state is None:
         return "rebuild", "no warm session exists yet"
     if state["fingerprint"] != fingerprint:
         return "rebuild", "the model or the expert's prompt, schema or reading list changed since the warm session was built"
-    if state["corpus_commit"] == target:
-        return "current", f"the warm session already holds the corpus at {target[:12]}"
-    return "diff", f"the corpus changed from {state['corpus_commit'][:12]} to {target[:12]}"
+    if not has_commit(state["corpus_commit"]):
+        return "rebuild", "the commit that the warm session has read is no longer in the history of ~/NN-pages"
+    if not list_changes(state["corpus_commit"]):
+        return "current", "the warm session already holds the newest pages"
+    return "diff", f"the corpus changed since {state['corpus_commit'][:12]}"
 
 
 @dataclass(frozen=True)
 class DiffPlan:
-    changed: dict[str, str]
+    texts: dict[str, str]  # the new text of each changed file
+    shown: dict[str, str]  # what the session is given of it
     deleted: list[str]
     rebuild_why: str | None
 
@@ -149,14 +154,16 @@ def plan_diff_refresh(paths: DocumentationExpertPaths, config: SystemExpertConfi
     changes = list_changed_corpus_files(paths, config, state["corpus_commit"], target, run)
     output["changed_files"] = [f"{status} {path}" for status, path in changes]
     deleted = [path for status, path in changes if status == "D"]
-    changed = {path: read_file_at_commit(paths, target, path, run) for status, path in changes if status != "D"}
-    estimate = int(state.get("context_tokens") or 0) + estimate_corpus_tokens(changed)
+    texts = {path: read_file_at_commit(paths, target, path, run) for status, path in changes if status != "D"}
+    before = {path: read_file_at_commit(paths, state["corpus_commit"], path, run) for status, path in changes if status == "M"}
+    shown = {path: format_changed_file(path, before.get(path), text) for path, text in texts.items()}
+    estimate = int(state.get("context_tokens") or 0) + estimate_corpus_tokens(shown)
     too_big = (
-        f"the changed files would take the warm context to about {estimate} tokens, past {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}"
-        if changes and estimate > DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS
+        f"the changes would take the warm context to about {estimate} tokens, past {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}"
+        if estimate > DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS
         else None
     )
-    return DiffPlan(changed=changed, deleted=deleted, rebuild_why=too_big)
+    return DiffPlan(texts=texts, shown=shown, deleted=deleted, rebuild_why=too_big)
 
 
 def diff_refresh_expert(
@@ -170,10 +177,6 @@ def diff_refresh_expert(
     output: dict,
 ) -> dict | None:
     """The new state, or None when Claude Code compacted the fork and the expert must be rebuilt (output["why"] says so)."""
-    changed, deleted = plan.changed, plan.deleted
-    new_state = {**state, "corpus_commit": target, "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"), "cost_usd": 0.0}
-    if not changed and not deleted:  # the commit changed only the manifest
-        return new_state
     source = paths.transcript(state["warm_session_id"])
     if not source.is_file():
         raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
@@ -181,7 +184,7 @@ def diff_refresh_expert(
     try:
         fork_state = fork_agent_session(
             source,
-            build_refresh_prompt(target, changed, deleted),
+            build_refresh_prompt(target, plan.shown, plan.deleted),
             f"{config.name}-refresh",
             paths.fork_paths(),
             fork_output,
@@ -203,12 +206,14 @@ def diff_refresh_expert(
         output["why"] = "Claude Code compacted the diff refresh's fork, so it holds only a summary of the corpus"
         return None
     snapshot = {path: (paths.corpus / path).read_text(encoding="utf-8") for path in _list_snapshot(paths)}
-    for path in deleted:
+    for path in plan.deleted:
         snapshot.pop(path, None)
-    snapshot.update(changed)
+    snapshot.update(plan.texts)
     replace_corpus_snapshot(paths, snapshot)
     return {
-        **new_state,
+        **state,
+        "corpus_commit": target,
+        "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "warm_session_id": fork_output["fork_session_id"],
         "context_tokens": context_tokens_or_none(transcript) or state.get("context_tokens"),
         "corpus_files": len(snapshot),
@@ -237,7 +242,6 @@ def refresh_documentation_expert(
     output: dict,
     *,
     rebuild: bool,
-    fetch: bool,
     dry_run: bool,
     run: Runner,
     environment: Mapping[str, str],
@@ -247,24 +251,24 @@ def refresh_documentation_expert(
     """Fill output and return its output_state; the caller holds the refresh lock.
 
     for_ask: a question comes next, so rebuild a current session too if its cache has expired. That costs what the question
-    would otherwise pay, and the new session holds no old versions of docs. A failed fetch then gives only a warning, because two
-    fetches in ~/NN at the same time can fail, and the timer fetches every 10 minutes.
+    would otherwise pay, and the new session holds no old versions of docs.
     """
-    if fetch:
-        try:
-            run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
-        except DocumentationExpertError as error:
-            if not for_ask:
-                raise
-            output["warnings"].append(f"the fetch before the refresh failed, so the newest docs may be missing: {error}")
-    target = find_latest_corpus_commit(paths, config, run)
+    target = find_latest_commit(paths, run)
+    if not list_corpus_files(paths, config, target, run):  # as while pages_folder_update fills a new folder
+        raise DocumentationExpertError(f"{paths.pages} holds no pages yet. Try again in 10 minutes; if it still holds none, tell docs_manager.")
     try:
         state = read_state(paths, config)
     except DocumentationExpertError:
         if not rebuild:
             raise
         state = None
-    action, why = choose_refresh_action(state, target, fingerprint_expert(config, model), rebuild)
+    action, why = choose_refresh_action(
+        state,
+        fingerprint_expert(config, model),
+        rebuild,
+        lambda commit: is_commit_in_history(paths, commit, run),
+        lambda commit: list_changed_corpus_files(paths, config, commit, target, run),
+    )
     if action != "rebuild" and has_compact_boundary_if_present(paths.transcript(state["warm_session_id"])):
         if state.get("compacted_at_build") and action == "current":  # rebuilding the same corpus would compact again
             raise DocumentationExpertError(config.corpus_too_big)
@@ -272,10 +276,9 @@ def refresh_documentation_expert(
     plan = plan_diff_refresh(paths, config, state, target, run, output) if action == "diff" else None
     if plan is not None and plan.rebuild_why:
         action, why = "rebuild", plan.rebuild_why
-    calls_claude = for_ask or (plan is not None and bool(plan.changed or plan.deleted))  # a change of only the manifest calls no model
-    if action != "rebuild" and calls_claude and not is_cache_warm(paths, clock()):
+    if (action == "diff" or (action == "current" and for_ask)) and not is_cache_warm(paths, clock()):
         action, why = "rebuild", "the provider's cache of the warm session has expired, so any other call would cost as much as a rebuild"
-    output.update(action=action, why=why, corpus_commit=target, model=model)
+    output.update(action=action, why=why, corpus_commit=state["corpus_commit"] if action == "current" else target, model=model)
     if action == "current":
         return "current"
     if dry_run:
@@ -288,8 +291,7 @@ def refresh_documentation_expert(
         output["action"] = "rebuild"
         new_state = rebuild_expert(paths, config, model, target, run, environment)
     write_state(paths, new_state)
-    if state is None or new_state["warm_session_id"] != state["warm_session_id"]:  # a change of only the manifest calls no model
-        record_last_use(paths, cache_used_at=started)
+    record_last_use(paths, cache_used_at=started)
     write_file_atomically(
         paths.home / "README.txt", f"{config.name}'s home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n", 0o600
     )
@@ -312,33 +314,15 @@ def keep_expert_warm(
     config: SystemExpertConfig,
     output: dict,
     *,
-    fetch: bool,
     dry_run: bool,
     run: Runner,
     environment: Mapping[str, str],
     clock: Callable[[], float],
 ) -> str:
-    """Renew the provider's cache if it is about to expire while the expert is in use, then fetch; the caller holds the refresh lock.
-
-    The fetch comes last, and also after a failed renewal, so that neither failure keeps the other from being done.
-    """
+    """Renew the provider's cache if it is about to expire while the expert is in use; the caller holds the refresh lock."""
     if dry_run:
         output["planned_actions"] = []
-    problems = []
-    try:
-        renew_expert_cache(paths, config, output, dry_run=dry_run, run=run, environment=environment, clock=clock)
-    except DocumentationExpertError as error:
-        output["changed"] = False
-        problems.append(str(error))
-    if fetch and dry_run:
-        output["planned_actions"].append("fetch origin main")
-    elif fetch:
-        try:
-            run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
-        except DocumentationExpertError as error:
-            problems.append(str(error))
-    if problems:
-        raise DocumentationExpertError(" ".join(problems))
+    renew_expert_cache(paths, config, output, dry_run=dry_run, run=run, environment=environment, clock=clock)
     return "current"
 
 
@@ -355,15 +339,17 @@ def renew_expert_cache(
     """Send the warm session one short prompt if its cache is about to expire and someone asked lately; output says what was done and why."""
     state = read_state(paths, config)
     last, started = read_last_use(paths), clock()
-    if state is None or state["fingerprint"] != fingerprint_expert(config, state["model"]):
+    has_right_build = state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"])
+    if not has_right_build or not is_commit_in_history(paths, state["corpus_commit"], run):
         why = "the next ask builds a new session anyway"
     elif started - last.asked_at > KEEP_WARM_AFTER_ASK_S:
         why = "nobody asked in the last two hours"
     elif not KEEP_WARM_CACHE_AGE_S <= started - last.cache_used_at < CACHE_LIFETIME_S:
         why = "the cache isn't about to expire, or has expired already"
     else:
-        output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours", changed=True)
+        output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours")
         if dry_run:
+            output["changed"] = True
             output["planned_actions"].append("send the warm session one short prompt")
             return
         source = paths.transcript(state["warm_session_id"])
@@ -394,6 +380,7 @@ def renew_expert_cache(
                 f"the call that keeps the cache warm failed ({'; '.join(fork_output['reasons'])}). Nothing to do: the next run tries again, and asks still work. "
                 "If the cache expires first, the next ask rebuilds the expert, which takes longer and costs more."
             )
+        output["changed"] = True
         record_last_use(paths, cache_used_at=started)
         return
     output.update(action="none", why=why)
@@ -404,8 +391,8 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
         tool_name=DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME,
         prog=DOCUMENTATION_EXPERT_REFRESH_COMMAND,
         description=(
-            "Exit 0 if the expert now holds the newest corpus on origin/main, 1 if another refresh is running, "
-            "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs. "
+            "Exit 0 if the expert now holds the newest pages in ~/NN-pages, 1 if another refresh is running, "
+            "2 if it could not refresh. Rebuilds the warm session or feeds it the changed passages. "
             "With --keep_warm, exit 0 means only that the cache was renewed or needed no renewal, not that the corpus is the newest."
         ),
     )
@@ -414,10 +401,9 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--keep_warm",
         action="store_true",
-        help="only fetch, and renew the provider's cache of the session if it is about to expire and someone asked in the last two hours",
+        help="only renew the provider's cache of the session if it is about to expire and someone asked in the last two hours",
     )
     parser.add_argument("--dry-run", action="store_true", help="report what would run; no model call, no writes")
-    parser.add_argument("--no-fetch", action="store_true", help="use ~/NN's origin/main as it is, without git fetch")
     parser.add_argument(
         "--model",
         default=DOCUMENTATION_EXPERT_CONFIG.default_model,
@@ -452,7 +438,7 @@ def main(
                 )
                 return print_tool_output(DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME, output, DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES)
             try:
-                shared = {"fetch": not args.no_fetch, "dry_run": args.dry_run, "run": run, "environment": environment, "clock": clock}
+                shared = {"dry_run": args.dry_run, "run": run, "environment": environment, "clock": clock}
                 if args.keep_warm:
                     output["output_state"] = keep_expert_warm(paths, config, output, **shared)
                 else:

@@ -70,6 +70,28 @@ def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest
     assert exited.value.code == 2 and out == "" and "usage" in err.lower()
 
 
+def read_run_lines(log: Path) -> list[dict]:
+    """The run lines in the log of all kinds of reviews, which stands in a folder beside log."""
+    runs = log.parent / "review_results/runs.jsonl"
+    return [json.loads(line) for line in runs.read_text().splitlines()] if runs.exists() else []
+
+
+def assert_run_line(run: dict, head: str, reader: dict, passes: list[dict], quotes: list[str | None]) -> None:
+    """The run line of a review of PR NUMBER, which changes x = 0 to x = 1, with these fields of its reader and passes, and a finding for each quote."""
+    assert (run["kind"], run["settled_by"], run["other_cost_usd"]) == ("code_review", None, 0) and run["run_id"] and run["at"]
+    target = {"type": "pull_request", "id": f"{REPO}#{NUMBER}", "title": "Set x to 1", "version": head, "words": 6}
+    assert {name: run["target"][name] for name in target} == target
+    (logged,) = run["readers"]
+    assert {name: logged[name] for name in reader} == reader
+    assert [{name: logged_pass[name] for name in wanted} for logged_pass, wanted in zip(logged["passes"], passes, strict=True)] == passes
+    for part in (logged, *logged["passes"]):
+        assert re.fullmatch("[0-9a-f]{12}", part["prompt_version"]) and part["seconds"] >= 0
+    assert [(found["id"], found["quote"], found["quote_found"]) for found in run["findings"]] == [
+        (f"f{i}", quote, quote is not None) for i, quote in enumerate(quotes, 1)
+    ]
+    assert all((found["found_by"], found["repeats_judged"]) == ([reader["reader"]], True) for found in run["findings"])
+
+
 # Answers
 
 

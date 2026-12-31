@@ -29,6 +29,7 @@ FULL_LIMIT = 10  # full reads in 20 hours
 FAST_LIMIT = 10
 CHANGED_PARAGRAPHS_LIMIT = 100  # changed_paragraphs_cold_reads in 24 hours
 CHANGED_PARAGRAPHS_READ = "nn.pinfo.prose_review.changed_paragraphs_cold_read"
+COMMENT_START = re.compile(r"Cold read(?: \((writing_guide_checker)\))?: ")
 
 
 def fingerprint(text: str) -> str:
@@ -43,6 +44,11 @@ def lines(label: str, words: int) -> str:
 def words_changed(old: str, new: str) -> int:
     steps = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
     return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in steps if kind != "equal")
+
+
+def finding_ids(count: int) -> list[str]:
+    """The IDs of a read's findings in the order in which it gives them out. The numbers in the owner's file run the other way."""
+    return [f"f{number}" for number in range(count, 0, -1)]
 
 
 def full_read_fields(snapshot: dict) -> dict:
@@ -83,6 +89,7 @@ class World:
         self.unparsed: set[str] = set()  # those of them that give an unparsed_answer; the others give an error
         self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.joined: dict[str, list[dict]] = {}  # by the problem of a finding: those that were joined into it
         self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
         self.send_problem: str | None = None
         self.activity: dict[str, dict[str, str | None]] = {}  # activity() for every other doc
@@ -199,6 +206,7 @@ class World:
     def _changed_paragraphs_cold_read(self, command: list[str]) -> tuple[int, dict]:
         """What changed_paragraphs_cold_read --doc prints and saves (the contract, section 5)."""
         words = command[next(place for place, word in enumerate(command) if word.startswith(CHANGED_PARAGRAPHS_READ)) + 1 :]
+        words.remove("--no_hurry")
         options = dict(zip(words[::2], words[1::2], strict=True))
         name = options["--doc"].removeprefix("ID-")
         assert options == {"--doc": f"ID-{name}", "--account": "claude"}
@@ -232,9 +240,13 @@ class World:
         failed = no_read or self.failed_readers
         answered = [reader for reader in (FULL if kind == "full" else self.readers) if reader not in failed]
         changes, unplaced = self.findings.get(name, ([], []))
-        Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
+        out = Path(command[command.index("--doc_change_list_file") + 1])
+        out.write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
+        found_by_file = out.with_name(f"{out.stem}__found_by.json")
+        found_by_file.write_text(json.dumps(self._found_by(changes, unplaced)))
         output = {
             "unplaced": unplaced,
+            "found_by_file": str(found_by_file),
             "header": "Parent: tools__AA · Status: #not_user_approved",
             "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in answered]
             + [{"reader": reader, "output_state": "unparsed_answer" if reader in self.unparsed else "error", "cost_usd": None} for reader in failed],
@@ -244,6 +256,19 @@ class World:
         self._save_read(name, kind, answered)
         warnings = {"warnings": self.cold_read_warnings} if self.cold_read_warnings else {}
         return int(bool(changes)), {"output_state": "findings_listed" if changes else "clean", **output, **warnings}
+
+    def _found_by(self, changes: list[dict], unplaced: list[dict]) -> list[dict]:
+        """What stands in found_by.json (the contract, section 10): one object for each finding of the doc_change_list and of unplaced, in that order."""
+        found = []
+        for change in changes:
+            of_guide = COMMENT_START.match(change["text"])[1]
+            problems = COMMENT_START.sub("\0", change["text"]).removeprefix("\0").split("\n\n\0")
+            found += [(change["find"], problem, of_guide or "defect_hunt") for problem in problems]
+        found += [(one["anchor"], one["problem"], "writing_guide_checker" if one["from_writing_guide"] else "defect_hunt") for one in unplaced]
+        return [
+            {"id": found_id, "anchor": anchor, "problem": problem, "found_by": [reader], "joined": self.joined.get(problem, [])}
+            for (anchor, problem, reader), found_id in zip(found, finding_ids(len(found)), strict=True)
+        ]
 
     def _save_read(self, name: str, kind: str, readers: list[str]) -> None:
         """The snapshot that run_cold_read saves (the contract, section 1)."""
@@ -659,6 +684,14 @@ def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
     """The snapshot's text and full_read_text, and the fingerprint and time in Drive."""
     snapshot, review = world.read_snapshot(name), world.drive[name]
     return snapshot["text"], snapshot["full_read_text"], review["fingerprint"], datetime.fromisoformat(review["time"])
+
+
+def test_a_finding_on_unchanged_text_is_sent_if_one_on_changed_text_was_joined_into_it(world):
+    world.add_doc("a__notes", 120)
+    world.findings["a__notes"] = ([comment(OLD_LINE, "Which one is right?", "Which line?")], [])
+    world.joined["Which one is right?"] = [{"reader": "general_prompt_reader", "anchor": "New line a__notes 1.", "problem": "It says the opposite."}]
+    world.command("run")
+    assert world.run_next_day()[0] == 1 and world.sent_findings() == {"a__notes": ["Cold read: Which one is right?"]}
 
 
 def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_findings_taken(world):

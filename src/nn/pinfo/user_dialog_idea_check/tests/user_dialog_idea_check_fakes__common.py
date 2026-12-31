@@ -7,16 +7,14 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.tests.talk_records__common import NOON, Record, minute
 from nn.pinfo.user_dialog_idea_check.user_dialog_idea_check import main
 
-PACIFIC = ZoneInfo("America/Los_Angeles")
-NOON = datetime(2027, 1, 12, 12, 0, tzinfo=PACIFIC)  # minute 0 of every talk
 AGENTS = ["demo_manager", "demo_test_coder_2", "demo_test_manager", "other_manager", "pinfo_manager", "test_systems_manager"]
 CONFIG: dict[str, Any] = {
     "agents": {name: {} for name in AGENTS},
@@ -25,37 +23,10 @@ CONFIG: dict[str, Any] = {
 }
 PAGE = "demo__notes"
 STATE = ".local/state/NN_logs/pinfo/user_dialog_idea_check"
-Record = dict[str, Any]
 
 
 class ProgramStopped(BaseException):
     """Stands for whatever ends the program halfway. Not an Exception, so that it can't pass for a reader that failed."""
-
-
-def minute(at: float | datetime) -> datetime:
-    return at if isinstance(at, datetime) else NOON + timedelta(minutes=at)
-
-
-def _stamp(moment: datetime) -> str:
-    return f"{moment.astimezone(UTC):%Y-%m-%dT%H:%M:%S}.000Z"
-
-
-def user(text: str, at: float | datetime, **fields: Any) -> Record:
-    record = {"type": "user", "entrypoint": "cli", "origin": {"kind": "human"}, "timestamp": _stamp(minute(at))}
-    return record | {"message": {"role": "user", "content": text}} | fields
-
-
-def agent(text: str, at: float | datetime) -> Record:
-    return {
-        "type": "assistant",
-        "entrypoint": "cli",
-        "timestamp": _stamp(minute(at)),
-        "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
-    }
-
-
-def never_read(text: str, at: float | datetime) -> Record:
-    return {"type": "queue-operation", "operation": "enqueue", "timestamp": _stamp(minute(at)), "content": text}
 
 
 def idea(quote: str, **fields: Any) -> Record:

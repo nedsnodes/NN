@@ -27,6 +27,7 @@ Follow the {GUIDE_MARK}. Keep {{title}}, {{}}, $title and %s as they stand here.
 """
 OTHER_GUIDE = f"# How to write an __otherkind page\n\nAnother {GUIDE_MARK}, for the other kind.\n"
 ONLY = ("--reader", "writing_guide_checker")
+GENERAL = "general_prompt_reader"
 ALL = ("--reader", "sentence_restater", "--reader", "defect_hunt", *ONLY)
 PROMPT = "cold_read_writing_guide__prompt.md"
 EARLIER = json.dumps({"doc_id": "DOC9", "revision_id": "EARLIER", "readers": ["defect_hunt"], "findings": []})  # a snapshot
@@ -92,12 +93,12 @@ def tool(copy_with_guides, tmp_path):
 @pytest.mark.parametrize(
     ("source", "argv", "title", "readers"),
     [
-        ("file", [], GUIDED, ["defect_hunt", "writing_guide_checker"]),
-        ("doc", [], GUIDED, ["defect_hunt", "writing_guide_checker"]),
-        ("doc", [], UNGUIDED, ["defect_hunt"]),
-        ("doc", ["--full"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater", "writing_guide_checker"]),
-        ("file", ["--full", "--zero_context"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater"]),
-        ("file", ["--zero_context"], GUIDED, ["defect_hunt"]),
+        ("file", [], GUIDED, ["defect_hunt", GENERAL, "writing_guide_checker"]),
+        ("doc", [], GUIDED, ["defect_hunt", GENERAL, "writing_guide_checker"]),
+        ("doc", [], UNGUIDED, ["defect_hunt", GENERAL]),
+        ("doc", ["--full"], GUIDED, ["defect_hunt", "defect_hunt_2", GENERAL, "sentence_restater", "writing_guide_checker"]),
+        ("file", ["--full", "--zero_context"], GUIDED, ["defect_hunt", "defect_hunt_2", GENERAL, "sentence_restater"]),
+        ("file", ["--zero_context"], GUIDED, ["defect_hunt", GENERAL]),
         ("doc", ["--reader", "sentence_restater"], GUIDED, ["sentence_restater"]),
         ("file", ["--reader", "defect_hunt"], GUIDED, ["defect_hunt"]),
         ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing_guide_checker"]),
@@ -130,7 +131,7 @@ def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
 def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     """The title comes from --title, and not from the file's name, which has a guide."""
     run = tool.file("--title", title)
-    assert run.started == ["defect_hunt"] + ["writing_guide_checker"] * (guide is not None)
+    assert run.started == ["defect_hunt", GENERAL] + ["writing_guide_checker"] * (guide is not None)
     if guide:
         brief = tool.beside("writing_guide_checker", "brief")
         assert guide.strip() in brief and brief.count(GUIDE_MARK) == 1
@@ -211,9 +212,9 @@ def test_writing_guide_checker_gets_the_header_the_meanings_of_the_subtype_and_t
 
 
 def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
-    run = tool.file(*ALL)
-    assert len(run.calls) == 3
-    for reader in ("sentence_restater", "defect_hunt"):
+    run = tool.file(*ALL, "--reader", GENERAL)
+    assert len(run.calls) == 4
+    for reader in ("sentence_restater", "defect_hunt", GENERAL):
         brief = tool.beside(reader, "brief")
         assert GUIDE_MARK not in brief and all(meaning in brief for meaning in LIVE_MEANINGS.values())
     assert UNUSED_MEANING not in tool.beside("writing_guide_checker", "brief")
@@ -306,6 +307,14 @@ def test_alone_it_marks_what_is_in_the_snapshot_when_it_has_ended(tool):
     assert tool.snapshot.read_text(encoding="utf-8") == meanwhile
 
 
+def test_beside_general_prompt_reader_alone_no_snapshot_is_saved(tool):
+    """Neither of the two checks whether the doc can be understood, so it doesn't count as read."""
+    tool.snapshot.parent.mkdir()
+    run = tool.doc("--reader", GENERAL, *ONLY)
+    assert run.code == 0 and run.started == [GENERAL, "writing_guide_checker"]
+    assert run.result.get("cold_read_snapshot_file") is None and not tool.snapshot.exists()
+
+
 @pytest.mark.parametrize("beside", ["sentence_restater", "defect_hunt"])
 def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
@@ -335,8 +344,8 @@ def test_each_run_writes_one_line_to_the_log_of_reviews(tool):
     target = {"type": "google_doc", "id": "DOC9", "tab_id": "t.0", "title": GUIDED, "version": "REV", "words": 1200}
     assert line["target"] == target
     readers = {reader["reader"]: (reader["output_state"], reader["model"], reader["cost_usd"]) for reader in line["readers"]}
-    assert readers == {name: ("answered", run.rows[name]["model"], 0.1) for name in ("defect_hunt", "writing_guide_checker")}
-    found = {"id": "f1", "severity": "wrong_action", "found_by": ["defect_hunt"], "quote": "Kappa lambda", "quote_found": True, "repeats_judged": False}
+    assert readers == {name: ("answered", run.rows[name]["model"], 0.1) for name in ("defect_hunt", GENERAL, "writing_guide_checker")}
+    found = {"id": "f1", "severity": "wrong_action", "found_by": ["defect_hunt"], "quote": "Kappa lambda", "quote_found": True, "repeats_judged": True}
     assert line["findings"] == [found]
 
     tool.doc(env={"NN_REVIEW_SETTLED_BY": "owner"})
@@ -347,10 +356,25 @@ def test_each_run_writes_one_line_to_the_log_of_reviews(tool):
     failed = tool.doc(answers={"defect_hunt": [IN_LAST_LINE], "writing_guide_checker": None})
     line = tool.run_lines()[-1]
     assert failed.code == 2 and line["run_id"] == failed.result["review_run_id"]
-    assert {reader["reader"]: reader["output_state"] for reader in line["readers"]} == {"defect_hunt": "answered", "writing_guide_checker": "error"}
-    assert [found["repeats_judged"] for found in line["findings"]] == [False]
+    assert {reader["reader"]: reader["output_state"] for reader in line["readers"]} == {
+        "defect_hunt": "answered",
+        GENERAL: "answered",
+        "writing_guide_checker": "error",
+    }
+    assert [found["repeats_judged"] for found in line["findings"]] == [True]
     dry = tool.doc("--dry_run")
     assert "review_run_id" not in dry.result and len(tool.run_lines()) == 4
+
+
+@pytest.mark.parametrize(
+    ("others", "judged"),
+    [({"writing_guide_checker": [finding("Alpha beta", "A heading is missing.")]}, True), ({GENERAL: None}, False)],
+    ids=["writing_guide_checker has a finding too", "general_prompt_reader fails"],
+)
+def test_only_a_reader_whose_findings_can_be_joined_leaves_a_finding_unjudged(tool, others, judged):
+    tool.doc(answers={"defect_hunt": [IN_LAST_LINE], **others})
+    [found] = [found for found in tool.run_lines()[-1]["findings"] if found["found_by"] == ["defect_hunt"]]
+    assert found["repeats_judged"] is judged
 
 
 def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):

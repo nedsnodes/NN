@@ -317,6 +317,10 @@ class ClaudeTerminals:
     def sign_in(self, account: str) -> None:
         """The user signs the machine in to this account."""
         self.paths.claude_json.write_text(json.dumps({"numStartups": 7, "oauthAccount": {"accountUuid": account, "organizationUuid": ORGANIZATION}}))
+        self.claude_json = self.read_claude_json()
+
+    def read_claude_json(self) -> bytes | None:
+        return self.paths.claude_json.read_bytes() if self.paths.claude_json.exists() else None
 
     def milliseconds(self, seconds: float) -> int:
         """Unix time in milliseconds, this long after the test's clock said 0."""
@@ -431,11 +435,11 @@ class ClaudeTerminals:
         if minute is not None:
             assert minute * MINUTE >= self.clock
             self.sleep(minute * MINUTE - self.clock)
-        claude_json = self.paths.claude_json.read_bytes() if self.paths.claude_json.exists() else None
+        self.claude_json = self.read_claude_json()  # as it is unless the user signs in during the run
         typed_before = sum(len(terminal.typed) for terminal in self.terminals)
         result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
         assert self.violations == []
-        assert claude_json == (self.paths.claude_json.read_bytes() if self.paths.claude_json.exists() else None)
+        assert self.claude_json == self.read_claude_json()
         assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
         typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
         if not dry_run:

@@ -1,0 +1,7 @@
+{
+  "kind": "finding-repeats",
+  "model": "claude-sonnet-5-6",
+  "files": [],
+  "tools": [],
+  "timeout_s": 200
+}

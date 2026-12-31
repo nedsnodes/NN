@@ -61,6 +61,11 @@
             "type": "command",
             "command": "input=$(cat); case \"$input\" in *named_agent_park*) printf '%s' \"$input\" | ~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_park_turn_end_hook.py 2>/dev/null || true;; esac",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "grep -qs '\"page_correction_reminder\"' ~/.config/nn-agents/nn-agents.json || exit 0; case \"$NN_AGENT_NAME\" in *_coder|*_coder_[0-9]*) exit 0;; esac; ~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/page_correction_reminder_hook.py 2>/dev/null || true",
+            "timeout": 10
           }
         ]
       }
