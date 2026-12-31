@@ -422,8 +422,17 @@ class ReconnectAndContinueRun:
                 self.is_at_question(session)  # which the line, or a message that came meanwhile, can have brought up
             return is_same_text(prompt, lines[session])
 
+        def is_line_hidden(session: AgentSession) -> bool:
+            """Whether the line has pushed the start of the prompt off a small window, in which the empty prompt just fitted."""
+            screen = self.show_screen(session)
+            return read_prompt(screen) is None and len(screen.splitlines()) < SMALL_WINDOW_ROWS and session.name not in self.at_question
+
         def enter_line(session: AgentSession) -> bool:
-            return holds_line(session) and self.press(session, "Enter")
+            is_held = holds_line(session)
+            if not is_held and is_line_hidden(session) and self.enlarge_window(session):
+                self.sleep(REDRAW_WAIT_S)
+                is_held = holds_line(session)
+            return is_held and self.press(session, "Enter")
 
         def still_holds_line(session: AgentSession) -> bool:
             current = read_session(session.name, self.paths.sessions_folder)
