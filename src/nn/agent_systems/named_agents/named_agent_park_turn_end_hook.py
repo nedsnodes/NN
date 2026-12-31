@@ -18,6 +18,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_own_session
 from nn.agent_systems.named_agents.named_agent_park_helper import NAMED_AGENT_PARK_TOOL_NAME, did_user_write_lately
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
@@ -82,7 +83,10 @@ def run_park_turn_end_hook(hook_input: Mapping[str, Any], environment: Mapping[s
     try:
         if not is_only_tool_call(hook_input.get("tool_use_id"), transcript) or did_user_write_lately(transcript, time.time() if now is None else now):
             return None
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        log_unusual_event(
+            "93ce1679ae5b4ee50d29d72ca7094d15", "file_unusable", "The transcript of an agent that parked can't be read, so its turn goes on", error, agent=name
+        )
         return None
     return END_THE_TURN
 
@@ -91,7 +95,7 @@ def main() -> int:
     try:
         output = run_park_turn_end_hook(json.load(sys.stdin), os.environ, NamedAgentStartPaths())
     except Exception as error:  # noqa: BLE001 - then the turn goes on, as it would without this hook
-        print(f"named_agent_park_turn_end_hook: {type(error).__name__}: {error}", file=sys.stderr)
+        log_unusual_event("45f9b652c15dfe81f3dac59403aa3362", "unexpected", "The hook that ends the turn after a park failed, so the turn goes on", error)
         return 0
     if output:
         print(output)
