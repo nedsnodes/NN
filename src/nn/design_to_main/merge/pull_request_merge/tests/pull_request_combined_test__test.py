@@ -305,8 +305,8 @@ def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_mai
     machine = StandInMachine(origin, tmp_path)
     fakes = tmp_path / "fake-uv"
     (fakes / "pytest.py").write_text(FAKE_PYTEST)
-    # Called as uv run python ARGUMENTS.
-    (fakes / "uv").write_text(f'#!/bin/sh\nshift 2\nPYTHONPATH=src:{shlex.quote(str(fakes))} exec {shlex.quote(sys.executable)} "$@"\n')
+    # Called as uv run python ARGUMENTS. With PYTEST_CURRENT_TEST, affected_tests_run doesn't wait for a merge that is testing meanwhile.
+    (fakes / "uv").write_text(f'#!/bin/sh\nshift 2\nPYTEST_CURRENT_TEST=1 PYTHONPATH=src:{shlex.quote(str(fakes))} exec {shlex.quote(sys.executable)} "$@"\n')
     result = run(origin, machine)
     assert result.output_state == expected, result.reasons
     if expected == "failed":
