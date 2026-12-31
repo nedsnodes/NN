@@ -661,6 +661,7 @@ PROJECT_SETTINGS = {
     "checks": [],
     "tests": [["", "true"]],
     "required_test": "true",
+    "test_selection": "all",
 }
 
 
