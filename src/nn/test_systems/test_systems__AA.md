@@ -15,9 +15,10 @@ NN tests its code, a few prompts and skills, and the outside programs and logins
 ## What Runs by Itself
 
 - Unit tests: before a merge, those that the change can affect, on GitHub and in the merge gate. All of them run on the newest main every few hours, on ned-box. When a test fails there, the author of the merge that broke it gets a message.
-- The `end_to_end_test` of starting, parking and waking agents, with a real agent: after a merge that changes those tools or the test's own code, and weekly.
+- Three standard exercises with real agents, once a day at 05:33 on the newest main: one suggests a change in a Google Doc and another reads it, one makes a small code change up to its pull request, and a trial agent is started, parked and woken (the `end_to_end_test` of these tools). To see whether they worked, and what they took and cost each day, run on ned-box uv run --project \~/NN python -m nn.test\_systems.standard\_exercises\_run.standard\_exercises\_table.
 - The outside\_dependency\_tests of those programs and logins: once a week, within about an hour after an update of claude, codex, agy or gh, and each day while a run doesn't pass.
-- The plain tester, on trial: before a merge, codex tries out some of the pull requests that change code. If it finds something, the author gets a message that says what to do.
+- Not by itself: a pull request that changes nn-gdocs's code needs a run of nn\_gdocs\_end\_to\_end\_test, which its author starts together with the reviews, and again after each new commit: uv run python -m nn.test\_systems.nn\_gdocs\_end\_to\_end\_test NUMBER, on ned-box, 2 to 4 minutes. It posts the result on the pull request, and pull\_request\_merge asks for it. If it fails, its output has the steps; if you think that the run is wrong, send test\_systems\_manager the output.
+- The plain testers, on trial: before a merge, codex tries out some of the pull requests that change code, and Claude half of these too. If they find something, the author gets one message that says what to do.
 
 ## What You Do
 
@@ -25,14 +26,14 @@ NN tests its code, a few prompts and skills, and the outside programs and logins
 - You need tests written or changed: [test\_systems\_\_runbook](./docs/test_systems__runbook.md). Which tests are worth writing, and which a reviewer may ask for: [tests\_worth\_writing\_rules](./docs/tests_worth_writing_rules.md). Other agents than the code's writer write them. If the subsystem has no test agents, ask test\_systems\_manager. Unit tests go in the tests/ folder of their subsystem, and in src/nn/common/tests/ if they span several top-level ones.
 - A test fails on your pull request: fix the cause before you merge. If your change didn't cause it, tell the test\_manager of the subsystem that the test belongs to, who has it fixed, or test\_systems\_manager if that subsystem has none. Once they know, you may run it again.
 - A message says that main fails since your merge: do what it says, before other work.
-- You changed code in src/nn/agent\_systems/named\_agents/ that starts, parks or wakes agents: before you merge, push the branch, and in a worktree at that commit run uv run python -m nn.test\_systems.named\_agent\_lifecycle\_end\_to\_end\_test --config \~/.config/nn-agents/nn-agents\_\_test.json --sha COMMIT, on ned-box and without --project. It takes about 6 minutes. Don't merge until it passes.
-- You merged the fix for an `end_to_end_test` that failed on its timer: if the fix changed code or prompts in src/nn/agent\_systems/named\_agents/, or the test's own code, the timer tests it by itself. Otherwise run the command in the alert, which tests the newest main.
+- You changed code in src/nn/agent\_systems/named\_agents/ that starts, parks or wakes agents: you need no run with a real agent before you merge, because the `end_to_end_test` of these tools runs once a day and tells you through maintenance\_manager if it fails. To try your change with a real agent all the same, push the branch, and in a worktree at that commit run uv run python -m nn.test\_systems.named\_agent\_lifecycle\_end\_to\_end\_test --config \~/.config/nn-agents/nn-agents\_\_test.json --sha COMMIT, on ned-box and without --project. It takes about 6 minutes.
+- You merged the fix for an `end_to_end_test` that failed in its daily run: run the command in the alert, which tests the newest main, or wait for the next run at 05:33 if nobody is held up.
 - You doubt that an outside program or login still works: on ned-box, run uv run --project \~/NN python -m nn.test\_systems.outside\_dependency\_tests.outside\_dependency\_tests\_run --no\_record. A check shown as not\_due was skipped. If one fails, tell maintenance\_manager.
 - You changed a prompt that has a NAME\_\_agent\_eval.json beside it, or the code, setup file or model that it runs with: before you merge, run uv run python -m nn.test\_systems.agent\_eval\_run CASES\_FILE. To have a prompt tested that has no such file: [agent\_eval\_writing\_\_runbook](./docs/agent_eval_writing__runbook.md).
 - You changed one of the rules in the merge or cold-read skill that are listed in [prose\_review\_\_AA](../pinfo/prose_review/prose_review__AA.md): before you merge, run uv run python -m experiments.skill\_evals.skill\_evals\_run --pr NUMBER in a worktree on ned-box. Where its output says "check by hand", read record.txt in the folder that it names.
 - You want to test a `user` interface: user\_interface\_testing\_\_best\_practices (Drive only) says what finds which fault. Slow tests hold you up, or you want something tested that has no test: tell test\_systems\_manager. ([test\_systems\_manager\_\_runbook](./docs/test_systems_manager__runbook.md) says how it looks after the tests.)
 
-step\_malfunctioned is neither a pass nor a fault in NN's code. Usually something outside NN was unavailable: read the reasons, run the test again later, and tell test\_systems\_manager if that doesn't help. If an `agent_eval`'s judge calls the rule unclear, the case needs correcting: propose it to the owner of the cases, whom [agent\_eval\_writing\_\_runbook](./docs/agent_eval_writing__runbook.md) names. After a step\_malfunctioned from the `end_to_end_test`, wait with the merge. An `agent_eval` or skill case that fails or gives step\_malfunctioned doesn't block a merge: read the result, decide, and fix what your change broke.
+step\_malfunctioned is neither a pass nor a fault in NN's code. Usually something outside NN was unavailable: read the reasons, run the test again later, and tell test\_systems\_manager if that doesn't help. If an `agent_eval`'s judge calls the rule unclear, the case needs correcting: propose it to the owner of the cases, whom [agent\_eval\_writing\_\_runbook](./docs/agent_eval_writing__runbook.md) names. An `agent_eval` or skill case that fails or gives step\_malfunctioned doesn't block a merge: read the result, decide, and fix what your change broke.
 
 ## What a Test May Do
 
@@ -42,3 +43,13 @@ Run any test or trial that is worth its cost, without asking the user. For it, y
 
 - Nothing tests the instructions of named agents, skills other than merge and cold-read, or prompts whose model has tools or isn't Claude. If a text really misled an agent, [prose\_review\_\_AA](../pinfo/prose_review/prose_review__AA.md), "Try Out a Mended Text", shows whether the mended one does better.
 - On the Mac, only one check runs, daily: whether codex obeys our hook. If you change named\_agent\_park's notification or named\_agent\_start's Mac part, have it tried there by hand before you merge.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [test\_systems\_\_runbook](./docs/test_systems__runbook.md): how to write a subsystem's contract and test the subsystem from it
+- [tests\_worth\_writing\_rules](./docs/tests_worth_writing_rules.md): which tests are worth writing
+- [agent\_eval\_writing\_\_runbook](./docs/agent_eval_writing__runbook.md): how to test a prompt
+- user\_interface\_testing\_\_best\_practices (Drive only): what finds which fault in a `user` interface
+- [test\_systems\_manager\_\_runbook](./docs/test_systems_manager__runbook.md): for test\_systems\_manager: how to look after the tests

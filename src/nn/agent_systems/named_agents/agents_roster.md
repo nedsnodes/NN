@@ -12,7 +12,7 @@ Read to change: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__H
 
 ## Subsystems and their managers
 
-Each line names a subsystem's page and the manager who owns the subsystem. An indented subsystem is part of the nearest unindented one above it. The table on this page, "Named Agent Roster", says what each manager is responsible for, and names all other named agents. What belongs to no subsystem goes to misc\_manager.
+Each line names a subsystem's page and the manager who owns the subsystem. An indented subsystem is part of the nearest unindented one above it. The table on this page, "Named Agent Roster", says what each manager is responsible for, and names all other named agents. What belongs to no subsystem goes to maintenance\_manager.
 
 - [pinfo\_\_AA](../../pinfo/pinfo__AA.md) · pinfo\_manager
   - [docs\_system\_\_AA](../../pinfo/docs_system/docs_system__AA.md) · docs\_manager
@@ -49,7 +49,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
 - When a named agent parks or hands off, it writes a session handoff note, which its next session gets at the start.
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a \_N suffix. (e.g., code\_review\_system\_manager\_2).
-- As NN expands we will add more subsystems each with their own named agents.
+- As `NN` expands we will add more subsystems each with their own named agents. When in doubt, choose more agents with narrow areas over fewer with broad ones, because a narrow agent can keep its whole subsystem in its context. Combine two areas only if they are tightly coupled.
 - agent\_systems\_manager creates new named agents, once the `user` has approved their rows here.
 
 ---
@@ -67,8 +67,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `efficiency_manager` | What our agents cost in tokens, time and CPU, and how to lower it ([efficiency\_\_AA](../../operations/efficiency/efficiency__AA.md)). | yes |
 | `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` | not yet |
 | `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac | not yet |
-| `maintenance_manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. Instructions: maintenance\_manager\_\_instructions (Drive only). | yes |
-| `misc_manager` | What belongs to no subsystem: files and tasks outside every subsystem’s directory. | yes |
+| `maintenance_manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. Also src/nn/common/, and files that belong to no subsystem, such as pyproject.toml. A task that belongs to no subsystem it does itself or gives to the manager whom it fits best. Instructions: maintenance\_manager\_\_instructions (Drive only). | yes |
 | `nn-leader` | Overall manager of NN Instructions: nn-leader\_\_instructions (Drive only). | yes |
 | `prose_review_system_manager` | NN prose review subsystem including cold-read. Owns the prose-reviewer agents. Instructions: NN prose\_review\_system\_manager\_\_instructions (Drive only). | yes |
 | `identity_and_security_manager` | Which accounts, tokens and permissions people, agents and tools use, and how we keep them safe ([identity\_and\_security\_\_AA](../../identity_and_security/identity_and_security__AA.md)). | yes |
