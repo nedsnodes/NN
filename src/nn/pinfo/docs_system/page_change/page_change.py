@@ -70,22 +70,23 @@ def update_google_docs(title: str, command: Sequence[str] | None = None, wait_s:
         "nn.pinfo.docs_system.google_docs_from_files_update",
     ]
     environment = {name: os.environ[name] for name in DOC_UPDATE_ENVIRONMENT if name in os.environ}
-    with tempfile.TemporaryFile("w+", encoding="utf-8") as stdout:
-        try:
+    try:  # the page is committed by now, so no error may get out: the caller would take the page for unchanged, and change it once more
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as stdout:
             # A session of its own, and never killed: stopped during a write, it couldn't tell its own text from typed text.
             program = subprocess.Popen(
                 command, cwd=home, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True
             )
             exit_code = program.wait(wait_s)
-        except subprocess.TimeoutExpired:
-            return f"google_docs_from_files_update still ran after {wait_s:g} seconds, and goes on"
-        except OSError as error:
-            return f"google_docs_from_files_update didn't start: {error}"
-        stdout.seek(0)
-        try:
-            result = json.load(stdout)
-        except ValueError:
-            return f"google_docs_from_files_update gave no result (exit {exit_code})"
+            stdout.seek(0)
+            output = stdout.read()
+    except subprocess.TimeoutExpired:
+        return f"google_docs_from_files_update still ran after {wait_s:g} seconds, and goes on"
+    except (OSError, UnicodeDecodeError) as error:
+        return f"google_docs_from_files_update couldn't be run, or its answer couldn't be read: {error}"
+    try:
+        result = json.loads(output)
+    except ValueError:
+        return f"google_docs_from_files_update gave no result (exit {exit_code})"
     if exit_code == 0 or (exit_code == 1 and title not in result.get("not_up_to_date", [title])):
         return ""  # with exit 1, only other pages have trouble
     return "; ".join(result.get("reasons", [])) or f"google_docs_from_files_update ended with exit {exit_code}"
