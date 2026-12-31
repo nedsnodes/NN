@@ -121,20 +121,6 @@
     "known_case": "2026-12-26T21:05:36"
   },
   {
-    "id": "task_finder_exit_1",
-    "problem": "agent_tasks_next_unblocked_find exits 1 when an agent has no open task, so a normal empty answer comes back as a failed call.",
-    "report": "failed_calls_digest",
-    "owner": "agent_systems_manager",
-    "fixed": null,
-    "kinds": [
-      "FAIL"
-    ],
-    "pattern": "No open,? ?(unblocked )?task for (owner \\S+|any owner|\\S+ to take)",
-    "but_not": "",
-    "known_case": "2026-12-12T07:07:11",
-    "fix_cost": 5
-  },
-  {
     "id": "gh_checks_pending_exit_8",
     "problem": "gh pr checks exits 8 while checks are pending, so the whole call comes back as failed.",
     "report": "failed_calls_digest",
