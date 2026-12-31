@@ -104,7 +104,7 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
         if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S).unavailable:
             return output | {"output_state": "google_unavailable", "reasons": reasons}
         reasons.append("main's nn-gdocs reached Google right afterwards, so the cause is in this nn-gdocs")
-        return output | {"output_state": "failed", "reasons": reasons, "failures": first.failures}
+        return output | {"output_state": "failed", "reasons": reasons}
     if not first.failures:
         return output | {"output_state": "passed", "reasons": []}
     failed = {failure["episode"]: failure for failure in first.failures}
