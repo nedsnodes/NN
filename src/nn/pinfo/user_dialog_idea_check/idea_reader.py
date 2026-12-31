@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -65,7 +65,7 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     if record["output_state"] == "error":
         claude_failed = record["state"] != "timed_out"
         return ReaderAnswer(0 if claude_failed and cost is None else cost, seconds, problem="; ".join(record["reasons"]), claude_failed=claude_failed)
-    given = record.get("answer") or _read_object(record["result"])  # mini_agent_start finds only one with an output_state
+    given = record.get("answer") or read_last_object(record["result"], (*FIELDS, "problem"))  # mini_agent_start finds only one with an output_state
     answer = parse_answer(given)
     if answer is None:
         return ReaderAnswer(cost, seconds, problem=_describe_unusable_answer(given))
@@ -76,8 +76,8 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     return ReaderAnswer(cost, seconds, items, sum(len(answer[name]) - len(items[name]) for name in FIELDS))
 
 
-def _read_object(text: str) -> dict[str, Any] | None:
-    """The last JSON object in the text that is an answer or says why there is none: sentences, also with braces, can stand around it."""
+def read_last_object(text: str, names: Collection[str]) -> dict[str, Any] | None:
+    """The last JSON object in the text that has one of these fields: sentences, also with braces, can stand around it."""
     found, start = None, text.find("{")
     while start != -1:
         try:
@@ -85,7 +85,7 @@ def _read_object(text: str) -> dict[str, Any] | None:
         except ValueError:
             end = start + 1
         else:
-            if any(name in value for name in (*FIELDS, "problem")):
+            if any(name in value for name in names):
                 found = value
         start = text.find("{", end)
     return found
@@ -106,20 +106,21 @@ def parse_answer(answer: Any) -> dict[str, list[Any]] | None:
 
 
 def find_speaker(quote: str, stretch: Stretch) -> str | None:
-    """Who said it in the stretch, the user first, or None if nobody did. Dots stand for words left out: the parts must be in the same turn, in their order."""
-    parts = [part for text in LEFT_OUT_WORDS.split(quote) if (part := ENDS_OF_PART.sub("", text))]
-    said_by = {turn.is_user for turn in stretch.turns if parts and _holds_in_order(turn.text, parts)}
+    """Who said it in the stretch, the user first, or None if nobody did."""
+    said_by = {turn.is_user for turn in stretch.turns if holds_quote(turn.text, quote)}
     return "user" if True in said_by else "agent" if said_by else None
 
 
-def _holds_in_order(text: str, parts: list[str]) -> bool:
+def holds_quote(text: str, quote: str) -> bool:
+    """Dots stand for words left out: the parts between them must be in the text, in their order."""
+    parts = [part for piece in LEFT_OUT_WORDS.split(quote) if (part := ENDS_OF_PART.sub("", piece))]
     end = 0
     for part in parts:
         ends = [there[1] for there in find_quote(part, text, is_prose=True) if there[0] >= end]
         if not ends:
             return False
         end = min(ends)
-    return True
+    return bool(parts)
 
 
 def _complete_item(item: dict[str, Any], speaker: str) -> dict[str, Any]:

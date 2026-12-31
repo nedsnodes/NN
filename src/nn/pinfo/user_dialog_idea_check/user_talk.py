@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -47,7 +48,7 @@ def find_ready_stretches(home: Path, agent: str, cursor: datetime, now: datetime
     changed_since = [file for file in transcripts if changed_at[file] >= cursor.timestamp()]
     turns: set[TalkTurn] = set()
     for file in changed_since:
-        if turns_of_file := _read_turns(file):
+        if turns_of_file := _read_turns(file, MAX_TURN_CHARACTERS):
             turns.update(turns_of_file)
         else:
             without_talk[str(file)] = changed_at[file]
@@ -56,7 +57,7 @@ def find_ready_stretches(home: Path, agent: str, cursor: datetime, now: datetime
         return []
     older = iter(transcripts[len(changed_since) :])
     while sum(turn.time <= cursor for turn in turns) < TURNS_BEFORE and (file := next(older, None)):  # as after a new session's start
-        turns.update(_read_turns(file))
+        turns.update(_read_turns(file, MAX_TURN_CHARACTERS))
     talk = sorted(_drop_copies(turns), key=_by_time)
     return [Stretch(tuple([turn for turn in talk if _by_time(turn) < _by_time(stretch[0])][-TURNS_BEFORE:]), tuple(stretch)) for stretch in ready]
 
@@ -88,7 +89,12 @@ def _list_transcripts(home: Path, agent: str) -> list[Path]:
     return [file for folder in folders for file in folder.glob("*.jsonl")]
 
 
-def _read_turns(transcript: Path) -> list[TalkTurn]:
+def read_talk(transcripts: Iterable[Path]) -> list[TalkTurn]:
+    """All turns of the transcripts, each with its whole text, oldest first. Raises OSError if a transcript can't be read."""
+    return _drop_copies({turn for transcript in transcripts for turn in _read_turns(transcript)})
+
+
+def _read_turns(transcript: Path, max_characters: int | None = None) -> list[TalkTurn]:
     if was_started_by_program(transcript):
         return []
     dialog = keep_user_talk(read_session_dialog(transcript))
@@ -97,7 +103,7 @@ def _read_turns(transcript: Path) -> list[TalkTurn]:
     for sent, turn in list_turns_by_time(SessionDialog(dialog.turns, unread)):
         if sent and turn.speaker in ("USER", "AGENT"):
             is_user = turn.speaker == "USER"
-            text = hide_secrets(read_typed_text(turn.text) if is_user else turn.text)[:MAX_TURN_CHARACTERS]
+            text = hide_secrets(read_typed_text(turn.text) if is_user else turn.text)[:max_characters]
             time = datetime.fromisoformat(sent)
             turns.append(TalkTurn(time if time.tzinfo else time.replace(tzinfo=UTC), is_user, text, transcript.stem))
     return turns
