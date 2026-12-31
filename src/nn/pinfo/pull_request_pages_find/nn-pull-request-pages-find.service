@@ -1,0 +1,18 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-pull-request-pages-find.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-pull-request-pages-find.timer
+[Unit]
+Description=NN pages: tell authors and owners which sentences a pull request makes wrong
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.pull_request_pages_find --help >/dev/null || exit 2'
+# Does nothing unless pull_request_pages_find_on is true in nn-agents.json.
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.pull_request_pages_find
+# Exit 1 means that another run is at work: not a failed run.
+SuccessExitStatus=1
+# A search may take 15 minutes, and several groups can wait, as after an outage.
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle

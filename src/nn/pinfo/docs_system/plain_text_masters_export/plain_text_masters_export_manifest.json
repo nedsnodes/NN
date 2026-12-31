@@ -99,5 +99,8 @@
   "plain_tester__prompt": "src/nn/test_systems/plain_tester_timer_run/plain_tester__prompt.md",
   "user_dialog_idea_reader__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_reader__prompt.md",
   "user_dialog_idea_message__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_message__prompt.md",
-  "user_decision_ask__prompt": "src/nn/pinfo/user_decision_ask/user_decision_ask__prompt.md"
+  "user_decision_ask__prompt": "src/nn/pinfo/user_decision_ask/user_decision_ask__prompt.md",
+  "pull_request_pages_finder__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_finder__prompt.md",
+  "pull_request_pages_author_message__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_author_message__prompt.md",
+  "pull_request_pages_owner_message__prompt": "src/nn/pinfo/pull_request_pages_find/pull_request_pages_owner_message__prompt.md"
 }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Every 2 minutes, look for pull requests that make NN's pages wrong
+
+[Timer]
+OnCalendar=*:0/2
+
+[Install]
+WantedBy=timers.target

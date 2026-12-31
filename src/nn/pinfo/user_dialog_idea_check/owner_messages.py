@@ -2,52 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.common.nn_gdocs_run__common import NnGdocsError, Runner
+from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.session_end_page_corrections.corrections__common import DEFAULT_OWNER, TEST_SYSTEMS_MANAGER, find_owner, is_test_side, read_page
+from nn.pinfo.page_owners__common import SIDES_STAY_APART, RecipientFinder, find_last_morning
+from nn.pinfo.session_end_page_corrections.corrections__common import TEST_SYSTEMS_MANAGER, is_test_side
 from nn.pinfo.session_end_page_corrections.daily import quote
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import TOOL_NAME, refuse_direct_run
 
 MESSAGE_FILE = Path(__file__).with_name("user_dialog_idea_message__prompt.md")
-IDEAS_GO_OUT_AT_HOUR = 8  # Pacific time
-SIDES_STAY_APART = (
-    "Before you pass this on, take out what tells the code side about tests, or the test side about the code: you get it because it may hold such things."
-)
-
-
-@dataclass
-class RecipientFinder:
-    """Who gets what is for a page, with None if its owner can't be read now. It asks for each page's owner once in a run."""
-
-    home: Path
-    run: Runner
-    agents: frozenset[str]
-    warnings: list[str]
-    _owners: dict[str, str | None] = field(default_factory=dict)
-
-    def find(self, talking_agent: str, page: str) -> str | None:
-        if may_tell_of_tests(talking_agent, page):
-            return TEST_SYSTEMS_MANAGER
-        if page not in self._owners:
-            self._owners[page] = self._find_owner(page)
-        return self._owners[page]
-
-    def _find_owner(self, title: str) -> str | None:
-        try:
-            page = read_page(title, self.home, self.run)
-        except NnGdocsError as error:
-            self.warnings.append(f"the owner of {title} couldn't be read, so what is for it waits for the next run: {error}")
-            return None
-        if page is None or page.title != title:
-            return DEFAULT_OWNER
-        return TEST_SYSTEMS_MANAGER if is_test_side(page.owner) else find_owner(page, self.agents)
 
 
 def may_tell_of_tests(talking_agent: str, page: str) -> bool:
@@ -58,7 +26,7 @@ def may_tell_of_tests(talking_agent: str, page: str) -> bool:
 def list_due_reports(lines: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
     """The reports that no message had yet: each contradiction, and each idea logged before the last 08:00."""
     told = {report_id for line in lines if line["kind"] == "message" for report_id in line["report_ids"]}
-    last_time = _find_last_idea_time(now)
+    last_time = find_last_morning(now)
     return [
         {**report, "agent": line["agent"], "from": line["from"]}
         for line in lines
@@ -72,15 +40,10 @@ def group_by_recipient(reports: list[dict[str, Any]], recipients: RecipientFinde
     """Without those whose page's owner can't be read now."""
     grouped: dict[str, list[dict[str, Any]]] = {}
     for report in reports:
-        if recipient := recipients.find(report["agent"], report["page"]):
+        recipient = TEST_SYSTEMS_MANAGER if may_tell_of_tests(report["agent"], report["page"]) else recipients.find_owner(report["page"])
+        if recipient:
             grouped.setdefault(recipient, []).append(report)
     return grouped
-
-
-def _find_last_idea_time(now: datetime) -> datetime:
-    local = now.astimezone(PACIFIC)
-    today = local.replace(hour=IDEAS_GO_OUT_AT_HOUR, minute=0, second=0, microsecond=0)
-    return today if today <= local else today - timedelta(days=1)
 
 
 def send_reports(recipient: str, reports: list[dict[str, Any]], run: Runner) -> str | None:

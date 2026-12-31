@@ -6,7 +6,7 @@ import json
 import re
 import sys
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,14 +37,15 @@ def read_talk(transcripts: Iterable[Path]) -> list[TalkTurn]:
 def read_turns(transcript: Path, max_characters: int | None = None) -> list[TalkTurn]:
     if was_started_by_program(transcript):
         return []
-    dialog = keep_user_talk(read_session_dialog(transcript))
+    whole = read_session_dialog(transcript)
+    # Until 2026-12-10, a launch text didn't end as those of programs do now, so it counts as the user's.
+    turns_typed = [turn for turn in whole.turns if not (turn.speaker == "USER" and LAUNCH_OPENING.match(turn.text))]
+    dialog = keep_user_talk(replace(whole, turns=turns_typed))
     unread = [turn for turn in dialog.unread if turn.speaker == "USER" and read_typed_text(turn.text)]
     turns = []
     for sent, turn in list_turns_by_time(SessionDialog(dialog.turns, unread)):
         if sent and turn.speaker in ("USER", "AGENT"):
             is_user = turn.speaker == "USER"
-            if is_user and LAUNCH_OPENING.match(turn.text):  # until 2026-12-10, a launch text didn't end as those of programs do now
-                continue
             text = hide_secrets(read_typed_text(turn.text) if is_user else turn.text)[:max_characters]
             time = datetime.fromisoformat(sent)
             turns.append(TalkTurn(time if time.tzinfo else time.replace(tzinfo=UTC), is_user, text, transcript.stem))
