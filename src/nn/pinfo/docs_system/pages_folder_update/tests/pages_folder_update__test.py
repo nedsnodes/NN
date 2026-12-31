@@ -49,6 +49,7 @@ class Pages:
         self.state, self.log = tmp_path / "state/state.json", tmp_path / "logs/log.jsonl"
         self.docs: dict[str, dict[str, Any]] = {}
         self.changes: list[dict[str, Any]] = []
+        self.listed_late: set[str] = set()  # IDs of docs whose changes list-folder shows only once list-changes has named them
         self.failing: set[str] = set()  # commands, and IDs of docs whose export fails
         self.calls: list[list[str]] = []
         self.during_export: Step | None = None  # called once, after an export has taken its text
@@ -80,6 +81,7 @@ class Pages:
 
     def name_change(self, doc_id: str, **more: Any) -> None:
         doc = self.docs[doc_id]
+        doc["named"] = doc["modified"]
         change = {"doc_id": doc_id, "title": doc["title"], "mime_type": doc["mime"], "modified_time": stamp(doc["modified"]), "trashed": False}
         change["last_modifying_user"] = {"permission_id": doc["by"]}
         self.changes.append(change | more)
@@ -122,7 +124,13 @@ class Pages:
     def list_entry(self, doc_id: str) -> dict[str, Any]:
         doc = self.docs[doc_id]
         values = {"owner": doc["owner"], "owner_is_chosen": False, "last_full_review": None, "user_approval": None, "notified_agent_times": {}}
-        entry = {"id": doc_id, "name": doc["title"], "mimeType": doc["mime"], "folder": doc["folder"], "modifiedTime": stamp(doc["modified"])}
+        entry = {
+            "id": doc_id,
+            "name": doc["title"],
+            "mimeType": doc["mime"],
+            "folder": doc["folder"],
+            "modifiedTime": stamp(doc["named" if doc_id in self.listed_late else "modified"]),
+        }
         return entry | {"open_to_anyone": doc["open"], "drive_values": values}
 
     def export(self, arguments: list[str]) -> dict[str, Any]:
@@ -695,9 +703,16 @@ def test_the_message_has_the_error_of_a_page_that_its_round_did_not_try(pages: P
     assert len(outputs) == 6 and all("HTTP 429" in " ".join(output["reasons"]) for output in outputs[1:])
 
 
-@pytest.mark.parametrize("title, other, file, first_changes_last", [("Page", "page", "Page.md", False), ("a/b", "a_b", "a_b.md", True)])
-def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(pages: Pages, title: str, other: str, file: str, first_changes_last: bool) -> None:
+@pytest.mark.parametrize(
+    "title, other, file, first_changes_last, other_had_file",
+    [("Page", "page", "Page.md", False, False), ("a/b", "a_b", "a_b.md", True, False), ("Page", "page", "Page.md", False, True)],
+)
+def test_of_two_docs_with_one_file_name_the_first_keeps_its_file(
+    pages: Pages, title: str, other: str, file: str, first_changes_last: bool, other_had_file: bool
+) -> None:
     pages.put("Z", title, "The first.\n")
+    if other_had_file:
+        pages.put("OTHER_ID", "Old title", "The second.\n")
 
     def take_the_name() -> None:
         # In the case in which the first doc doesn't change, the newcomer now comes first in Drive's list.
@@ -841,6 +856,13 @@ def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(
     assert f"Owner: {in_drive or 'none'}" in message and ("pass it on" in message) == (in_drive not in (None, told))
 
 
+def test_an_owner_named_just_before_the_message_goes_out_gets_it(pages: Pages) -> None:
+    page(pages)
+    pages.follow({30: change(pages, "short words", "plain words"), 90: lambda: pages.put("A", named=False, owner="a_test_manager")}, until=400)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and "Write plain words." in message
+
+
 @pytest.mark.parametrize("old, new, marked", [("plain words", "plain, short words", True), ("Ask Ann", "Ask Bob", False)], ids=["the same line", "no mark"])
 def test_the_message_says_when_some_words_can_be_an_agents(pages: Pages, old: str, new: str, marked: bool) -> None:
     page(pages)
@@ -952,7 +974,7 @@ SILENT: dict[str, dict[int, Callable[[Pages], object]]] = {
     "a doc that is open to anyone": {10: lambda p: p.put("A", open=True), 340: lambda p: p.name_change("A"), 380: lambda p: change(p, "short", "plain")()},
     "a doc that is opened to anyone before the message goes out": {
         30: lambda p: change(p, "short", "plain")(),
-        90: lambda p: (p.put("A", named=False, open=True), p.put("B", "b__AA", "B.\n", named=False), p.mark("B")),
+        90: lambda p: p.put("A", named=False, open=True),
     },
     "the user gives the page a new title": {30: lambda p: p.put("A", "new__AA", by=USER)},
     "two pages take over each other's title": {
@@ -1047,11 +1069,20 @@ def test_a_version_with_words_of_both_says_that_some_can_be_an_agents(pages: Pag
     assert "plain words" in message and "can be an agent's" in message
 
 
-def test_the_users_first_words_are_told_when_only_an_agents_comment_left_a_mark_before_google_reports_them(pages: Pages) -> None:
+@pytest.mark.parametrize("first_export_fails", [False, True])
+def test_the_users_first_words_are_told_when_only_an_agents_comment_left_a_mark_before_google_reports_them(pages: Pages, first_export_fails: bool) -> None:
     page(pages)
 
     def type_unreported(old: str, new: str) -> None:
         pages.put("A", text=pages.docs["A"]["text"].replace(old, new), by=USER, named=False)
+
+    def comment() -> None:
+        pages.mark("A")
+        pages.failing = {"A"} if first_export_fails else set()
+
+    def recover() -> None:
+        assert ("plain words" in pages.read("a__AA.md")) != first_export_fails
+        pages.failing = set()
 
     def report_late() -> None:
         assert "plain words" in pages.read("a__AA.md")  # the program has read them because of the mark
@@ -1059,7 +1090,8 @@ def test_the_users_first_words_are_told_when_only_an_agents_comment_left_a_mark_
 
     events: dict[int, Step] = {
         30: lambda: type_unreported("short words", "plain words"),
-        60: lambda: pages.mark("A"),
+        60: comment,
+        67: recover,
         180: report_late,
         220: lambda: type_unreported("each rule", "every rule"),  # in the 30 minutes that the report starts
     }
@@ -1164,6 +1196,7 @@ def test_words_that_the_owner_was_told_of_are_not_told_again_when_google_reports
         pages.put("A", text=text, by=USER, named=False)
         pages.mark("A")
 
+    pages.listed_late = {"A"}  # or the look before the first message would find the later version too
     pages.follow({30: change(pages, "short words", "plain words"), 100: both, 280: lambda: pages.name_change("A")}, until=600)
     first, second = [message for _, message in pages.messages]
     assert "plain words" in first and "every rule" in second and "can be an agent's" in second
