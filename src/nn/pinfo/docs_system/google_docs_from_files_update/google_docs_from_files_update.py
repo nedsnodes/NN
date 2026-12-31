@@ -255,6 +255,14 @@ class GoogleDocsFromFiles:
         return NotUpToDate(reason, recipient=recipient, message=message, can_be_told=is_quiet)
 
 
+def describe_failure(title: str, error: NnGdocsError | subprocess.CalledProcessError) -> str:
+    if isinstance(error, subprocess.CalledProcessError):
+        return f"its file is missing, or Git failed: {error.stderr or error}"
+    if find_closed_kind(title) and error.output:  # its reasons can quote the page, and this goes into the system's journal, which every agent can read
+        return f"nn-gdocs failed with exit {error.exit_code}; its reasons can quote the page, so they aren't shown"
+    return str(error)
+
+
 def tell_once(problem: NotUpToDate, known: KnownPage, send_message: SendMessage) -> list[str]:
     """Why nobody could be told, if so: then the next run tries again."""
     told = build_digest(problem.message)  # not the text, which can be from a test plan
@@ -345,9 +353,7 @@ def main(
                     known.failing_since = ""
                     output["reasons"] += [str(problem), *tell_once(problem, known, send_message)]
                 except (NnGdocsError, subprocess.CalledProcessError) as error:  # the next run tries again
-                    output["reasons"].append(
-                        f"{title}: {error if isinstance(error, NnGdocsError) else f'its file is missing, or Git failed: {error.stderr or error}'}"
-                    )
+                    output["reasons"].append(f"{title}: {describe_failure(title, error)}")
                     known.failing_since = known.failing_since or now().isoformat()
                     if now() - datetime.fromisoformat(known.failing_since) >= FAILING_FOR:
                         long_failure = NotUpToDate(
