@@ -1,21 +1,14 @@
-"""Digest NN's failed tool calls: group them, find the repeats, and send new ones to maintenance_manager.
+"""Count NN's failed tool calls once a week, and tell maintenance_manager which mistakes are new or have clearly grown.
 
-An hourly timer starts it, and it searches when failed_calls_digest_pace__common says so. It then reads every tool call whose result came back with is_error
-in the last 24 hours, or since its last run if that is longer, of ned-box and Mac NN transcripts, through transcript_sweep's parser. Code gives each
-failure a kind and a signature (the tool or command, the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or
-more times or from 2 or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
-(transcript_sweep already flags those) and commands that Claude Code killed as it shut down. A cheap model (the failed-calls-digest mini-agent, NN
-Mini-Agent__hld) then merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the agent's
-instructions. A repeat that it finds to be no mistake, such as a search without a match, is only logged. Its answer is checked against the signatures
-it was given, and code recounts every repeat.
+An hourly timer starts it. Once in 7 days it reads every tool call whose result came back with is_error since the last count, in ned-box's and the Mac's
+NN transcripts, through transcript_sweep's parser. Code gives each failure a kind and a key (build_key: the program or tool, and what went wrong,
+without what varies), and compares how often each key comes per tool call with the count before. Lint and test failures (the normal edit loop), commands
+that Claude Code killed as it shut down, and calls that the user rejected are only counted by kind. No model is asked.
 
-A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. For a mistake it holds a key coarser than
-the signature (build_known_key), so that it stays quiet when its wording drifts; for a result that is no mistake, the signature. One message lists the
-new repeats, and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no
-search is due, it has what recurrence_patterns finds: signs of recurring problems, and calls of what was cut from NN's programs. maintenance_manager forwards each repeat to its
-owner, and records with --judged whether one was worth fixing, which sets the pace. The message waits for its next prompt. Each start also tells the
-owners of the code about new places in the log of unusual events (unusual_events_report). Each run that searched for failed calls or signs appends one line to
-failed-calls-digest.jsonl.
+Once a day it has what recurrence_patterns finds: signs of recurring problems, and calls of what was cut from NN's programs. Each start also tells the
+owners of the code about new places in the log of unusual events (unusual_events_report). What there is to say goes to maintenance_manager in one message,
+which waits for its next prompt. failed-calls-known.json remembers which transcripts with unreadable lines, and which failed searches, were reported in
+the last 14 days. Each run that counted, or searched for signs, appends one line to failed-calls-digest.jsonl.
 """
 
 from __future__ import annotations
@@ -25,27 +18,19 @@ import math
 import re
 import subprocess
 import sys
-import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
-    MiniAgentContextPack,
-    MiniAgentSetup,
-    build_mini_agent_context_pack,
-    read_mini_agent_setup,
-    run_mini_agent_job,
-)
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
-from nn.common.reviewed_items__common import RoundResult
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths, is_over
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import COUNT_WAIT, SIGNS_WAIT, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, search_and_count
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -62,19 +47,17 @@ from nn.tools.unusual_events.unusual_events_report import RECORD_FILE, report_un
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
 RECIPIENT = "maintenance_manager"
-PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{_TOOL_NAME}"
-REPO_ROOT = Path(__file__).resolve().parents[5]
-SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
-KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was judged is judged again
-SHORTEST_LOOK_BACK = timedelta(days=1)  # a mistake counts as a repeat if it was made twice in this time
-MAX_REPEATS_POSTED = 12
+KNOWN_KEEP = timedelta(days=14)
+# A mistake is reported when it comes at least this often, and at least this many times as often per tool call as in the count before.
+MIN_CALLS = 10
+MIN_GROWTH = 2
+MAX_MISTAKES_POSTED = 12
 MAX_SKIPPED_FILES_POSTED = 12
-MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
 
-# Kinds. ROUTINE_KINDS are counted, never sent to the model or posted.
-LINT, TEST, DENIAL, SHUTDOWN = "lint", "test", "denial", "shutdown"
-ROUTINE_KINDS = frozenset({LINT, TEST, DENIAL, SHUTDOWN})
-NO_MISTAKE = "none"  # the model's fix_place for a repeat that needs no fix: logged, never posted
+# Kinds. ROUTINE_KINDS are counted, never compared or posted.
+LINT, TEST, SHUTDOWN, USER_INTERRUPT = "lint", "test", "shutdown", "user_interrupt"
+ROUTINE_KINDS = frozenset({LINT, TEST, SHUTDOWN, USER_INTERRUPT})
+DENIAL = "denial"
 CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTHER = (
     "cli_usage",
     "tool_input",
@@ -143,13 +126,9 @@ class Failure:
     tool: str
     command: str  # the tool name, or for Bash the program and subcommand that failed
     kind: str
-    signature: str
+    key: str  # the program or tool, and what went wrong; coarse, so that it stays the same when the wording drifts
     tool_input: str
     error: str  # head and tail of the result, so a compound command's failing end and a traceback's last line survive
-    known_key: str = ""  # coarser than signature, so a repeat already posted stays known when its wording drifts
-
-    def brief_json(self) -> dict[str, str]:
-        return {"agent": self.agent, "time": self.time, "input": self.tool_input, "error": self.error}
 
 
 def remove_variable_parts(text: str) -> str:
@@ -204,7 +183,9 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
     if start := _HOOK_REFUSAL_START.match(error):  # before the kinds below, whose words its reason may hold
         return OTHER, normalize(error[start.end() :])
-    if is_denial(error) or is_user_interrupt(error):
+    if is_user_interrupt(error):
+        return USER_INTERRUPT, ""
+    if is_denial(error):
         return DENIAL, ""
     if _SHUTDOWN.search(error):
         return SHUTDOWN, ""
@@ -247,8 +228,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     return OTHER, normalize(error[:_ERROR_START_CHARS])
 
 
-def build_known_key(command: str, kind: str, stable: str) -> str:
-    """The key the known-repeats file holds: an exception class whatever ran it, a program and exit code, else the signature's start."""
+def build_key(command: str, kind: str, stable: str) -> str:
+    """An exception class whatever ran it, a program and exit code, or a program, the kind and the start of the error."""
     if kind == TRACEBACK:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
@@ -280,8 +261,7 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
                 tool=call.tool,
                 command=command,
                 kind=kind,
-                signature=f"{command} | {kind} | {stable}".rstrip(" |"),
-                known_key=build_known_key(command, kind, stable),
+                key=build_key(command, kind, stable),
                 tool_input=head_and_tail(call.tool_input.replace("\n", _NEWLINE), 200),
                 error=head_and_tail(call.error),
             )
@@ -290,107 +270,41 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
 
 
 @dataclass
-class SignatureGroup:
-    signature: str
-    kind: str
-    failures: list[Failure] = field(default_factory=list)
+class GrownMistake:
+    key: str
+    failures: list[Failure]
+    count_before: int
+    calls_per_1000: float
+    calls_per_1000_before: float
 
-    @property
-    def agents(self) -> list[str]:
-        return sorted({f.agent for f in self.failures})
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "count": len(self.failures),
+            "count_before": self.count_before,
+            "agents": sorted({failure.agent for failure in self.failures}),
+            "calls_per_1000": round(self.calls_per_1000, 2),
+            "calls_per_1000_before": round(self.calls_per_1000_before, 2),
+        }
 
-    @property
-    def is_repeat(self) -> bool:
-        return len(self.failures) >= 2 or len(self.agents) >= 2
 
-
-def group_failures(failures: list[Failure]) -> dict[str, SignatureGroup]:
-    groups: dict[str, SignatureGroup] = {}
+def group_by_key(failures: list[Failure]) -> dict[str, list[Failure]]:
+    groups: dict[str, list[Failure]] = {}
     for failure in failures:
-        groups.setdefault(failure.signature, SignatureGroup(failure.signature, failure.kind)).failures.append(failure)
+        if failure.kind not in ROUTINE_KINDS:
+            groups.setdefault(failure.key, []).append(failure)
     return groups
 
 
-def build_brief(groups: dict[str, SignatureGroup], since: datetime) -> str:
-    listed = [
-        {
-            "signature": g.signature,
-            "count": len(g.failures),
-            "agents": g.agents,
-            "examples": [f.brief_json() for f in g.failures[:MAX_CALLS_PER_SIGNATURE]],
-        }
-        for g in sorted(groups.values(), key=lambda g: (-len(g.failures), g.signature))
-    ]
-    return (
-        f"Failed tool calls by NN agents since {since:%Y-%m-%d %H:%MZ}, grouped by signature (routine lint, test and permission "
-        "failures, and repeats judged before, are left out). Follow your prompt file, and answer with the JSON object it describes.\n\n"
-        + json.dumps(listed, indent=1, ensure_ascii=False)
-    )
-
-
-@dataclass
-class Repeat:
-    name: str
-    signatures: list[str]
-    count: int
-    agents: list[str]
-    cause: str
-    fix_place: str
-    fix: str
-    owner: str
-    first_seen: str = ""
-    last_seen: str = ""
-    new: bool = True  # needs a fix, or may need one
-
-
-def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
-    """Repeats from the model's answer, recounted by code, then those it left out; and warnings for parts of the answer that were dropped."""
-    warnings: list[str] = []
-    raw = answer.get("repeats") if isinstance(answer, dict) else None
-    if not isinstance(raw, list):
-        warnings.append("the mini-agent's answer has no repeats list; repeats are listed by signature only")
-        raw = []
-    repeats: list[Repeat] = []
-    claimed: set[str] = set()
-    for item in raw:
-        if not isinstance(item, dict):
-            warnings.append(f"dropped a repeat that is not an object: {str(item)[:80]}")
-            continue
-        named = item.get("signatures")
-        if not isinstance(named, list) or not all(isinstance(s, str) for s in named):
-            warnings.append(f"dropped a repeat whose signatures aren't a list of strings: {str(item)[:80]}")
-            continue
-        signatures = [s for s in dict.fromkeys(named) if s in groups and s not in claimed]
-        unknown = [s for s in named if s not in groups]
-        if unknown:
-            warnings.append(f"dropped signatures the mini-agent invented or misspelled: {unknown[:3]}")
-        failures = [f for s in signatures for f in groups[s].failures]
-        agents = sorted({f.agent for f in failures})
-        if len(failures) < 2 and len(agents) < 2:
-            continue
-        claimed.update(signatures)
-        times = sorted(f.time for f in failures)
-        fix_place = item.get("fix_place") if item.get("fix_place") in ("tool", "instructions", NO_MISTAKE) else "unsure"
-        repeats.append(
-            Repeat(
-                name=str(item.get("name") or signatures[0])[:120],
-                signatures=signatures,
-                count=len(failures),
-                agents=agents,
-                cause=str(item.get("cause") or "")[:300],
-                fix_place=fix_place,
-                fix=str(item.get("fix") or "")[:400],
-                owner=str(item.get("owner") or "unsure"),
-                first_seen=times[0],
-                last_seen=times[-1],
-            )
-        )
-    for group in groups.values():  # a repeat the model missed still counts
-        if group.is_repeat and group.signature not in claimed:
-            times = sorted(f.time for f in group.failures)
-            repeats.append(Repeat(group.signature, [group.signature], len(group.failures), group.agents, "", "unsure", "", "unsure", times[0], times[-1]))
-    repeats.sort(key=lambda r: (-r.count, r.name))
-    return repeats, warnings
+def find_grown_mistakes(groups: dict[str, list[Failure]], tool_calls: int, before: dict[str, Any]) -> list[GrownMistake]:
+    """The mistakes that are new or have clearly grown since the count before (its line in the run log), most calls first."""
+    grown: list[GrownMistake] = []
+    for key, failures in groups.items():
+        count_before = before["mistakes"].get(key, 0)
+        rate, rate_before = 1000 * len(failures) / max(tool_calls, 1), 1000 * count_before / max(before["tool_calls"], 1)
+        if len(failures) >= MIN_CALLS and rate >= MIN_GROWTH * rate_before:
+            grown.append(GrownMistake(key, failures, count_before, rate, rate_before))
+    return sorted(grown, key=lambda mistake: (-len(mistake.failures), mistake.key))
 
 
 def summarize_counts(failures: list[Failure]) -> dict[str, Any]:
@@ -409,25 +323,23 @@ def _short_time(stamp: str) -> str:
     return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
 
 
-def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, since: datetime, runs_log: Path, logged_at: str) -> str:
-    new = [r for r in repeats if r.new]
+def build_entry(grown: list[GrownMistake], counts: dict[str, Any], total_calls: int, since: datetime, runs_log: Path, logged_at: str) -> str:
     by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
     lines = [
-        f"Failed-calls digest since {since:%m-%d %H:%MZ}: {counts['failed_calls']} failed calls of {total_calls}. By kind: {by_kind}. "
-        + f"{len(new)} new repeats (the same mistake 2+ times or by 2+ agents):"
+        f"Failed calls since {since:%m-%d %H:%MZ}: {counts['failed_calls']} of {total_calls}. By kind: {by_kind}.",
+        f"{len(grown)} mistakes are new or came at least {MIN_GROWTH} times as often per tool call as in the count before:",
     ]
-    for r in new[:MAX_REPEATS_POSTED]:
-        fix = f" Fix ({r.fix_place}, owner {r.owner}): {r.fix}" if r.fix else ""
-        cause = f" Cause: {r.cause}" if r.cause else ""
-        seen = f"{_short_time(r.first_seen)} to {_short_time(r.last_seen)}"
-        lines.append(f"- {r.name}: {r.count} calls by {', '.join(r.agents)}, {seen}.{cause}{fix} [{'; '.join(r.signatures)[:200]}]")
-    if len(new) > MAX_REPEATS_POSTED:
-        lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
-    lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
-    lines.append(f"Forward each to its owner. Full run: {runs_log} (the line with time {logged_at}).")
-    lines.append("Then record whether at least one was worth fixing (found) or none was (empty), because that sets how soon the next search comes:")
-    lines.append(f"    {PROGRAM} --judged {logged_at} found")
-    lines.append(f"    {PROGRAM} --judged {logged_at} empty")
+    for mistake in grown[:MAX_MISTAKES_POSTED]:
+        last = mistake.failures[-1]
+        agents = Counter(failure.agent for failure in mistake.failures).most_common(4)
+        lines.append(
+            f"- {mistake.key}: {len(mistake.failures)} calls ({mistake.count_before} before), most by {', '.join(f'{agent} {n}' for agent, n in agents)}. "
+            f"The last one, {_short_time(last.time)}: {last.tool_input[:200]} --> {last.error[:300]}"
+        )
+    if len(grown) > MAX_MISTAKES_POSTED:
+        lines.append(f"- … and {len(grown) - MAX_MISTAKES_POSTED} more")
+    lines.append("Fix the cause of each that costs agents something, or tell its owner. Many are no mistake, such as a search without a match.")
+    lines.append(f"All counts: {runs_log} (the line with time {logged_at}). To see more calls: nn.operations.maintenance.transcript_search.")
     return "\n".join(lines)
 
 
@@ -448,44 +360,11 @@ Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
 
 
-def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
-    setup = read_mini_agent_setup(SETUP_FILE)
-    return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
-
-
-def choose_groups_to_judge(failures: list[Failure], known: dict[str, str], last_round: datetime | None) -> dict[str, SignatureGroup]:
-    """The signatures that the model hasn't judged lately. One that failed once comes along, because it can be the same mistake as another, but
-    only in the first round after it."""
-    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS and f.known_key not in known and f.signature not in known])
-    return {
-        name: group for name, group in groups.items() if group.is_repeat or last_round is None or datetime.fromisoformat(group.failures[-1].time) > last_round
-    }
-
-
-def judge_groups(groups: dict[str, SignatureGroup], since: datetime, paths: DigestPaths, job_runner: JobRunner, result: dict[str, Any]) -> list[Repeat]:
-    """Ask the model, and put what it cost and what went wrong into result."""
-    setup, pack = load_setup()
-    with tempfile.TemporaryDirectory() as empty:
-        job = job_runner(setup, pack, build_brief(groups, since), cwd=Path(empty), pack_dir=paths.pack_dir)
-    result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
-    if job.get("output_state") == "answered":
-        repeats, warnings = check_answer(job.get("answer"), groups)
-        result["warnings"] += warnings
-    else:
-        repeats, _ = check_answer({"repeats": []}, groups)
-        result["warnings"].append(
-            f"the mini-agent didn't answer ({job.get('output_state')}: {'; '.join(job.get('reasons', []))[:300]}); repeats are listed by signature only"
-        )
-    for repeat in repeats:
-        repeat.new = repeat.fix_place != NO_MISTAKE
-    return repeats
-
-
 @dataclass
 class Message:
     """What this run has to say, and the keys under which it is remembered, so that it is said only once."""
 
-    known: dict[str, str]  # what was judged or said lately
+    known: dict[str, str]  # what was said lately
     parts: list[str] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)
     planned: list[str] = field(default_factory=list)  # for --dry-run
@@ -547,20 +426,19 @@ def report_events(paths: DigestPaths, now: datetime, run: Runner, dry_run: bool,
         )
 
 
-def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
-    """hours: search now and look that far back, whatever the pace says."""
+def run_failed_calls_digest(paths: DigestPaths, now: datetime, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
     pace = DigestPace(paths)
     known = read_reported_items(paths.known_file, now, KNOWN_KEEP)
     stamp = now.isoformat(timespec="seconds")
     message = Message(known)
     result: dict[str, Any] = {"output_state": "nothing_new", "dry_run": dry_run, "warnings": []}
-    round_result: RoundResult | None = None
-    is_search = hours is not None or is_over(pace.find_wait_end(), now)
-    if is_search:
-        round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
-    search_signs_if_due(paths, pace, now, job_runner, dry_run, message, result)  # whatever the pace says
+    last_count = pace.find_last_count()
+    is_count = last_count is None or is_over(last_count + COUNT_WAIT, now)
+    if is_count:
+        count_failed_calls(paths, pace, last_count or now - COUNT_WAIT, now, message, result)
+    search_signs_if_due(paths, pace, now, job_runner, dry_run, message, result)
     report_events(paths, now, run, dry_run, message, result)
-    is_logged = is_search or "sign_hits" in result
+    is_logged = is_count or "sign_hits" in result
     if is_logged:
         message.planned.append(f"append a run line to {paths.runs_log}")
     if paths.unsent_file.exists():
@@ -569,12 +447,13 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
             f"From an earlier run, whose message failed:\n{unsent}", f"send the message that an earlier run couldn't send, then delete {paths.unsent_file}"
         )
     if message.keys:
-        message.planned.append(f"record what was judged or reported in {paths.known_file}")
+        message.planned.append(f"record what was reported in {paths.known_file}")
     if message.parts:
         result["output_state"] = "posted"
     elif not is_logged:
         result["output_state"] = "not_due"
     result["changed"] = bool(message.planned)
+    mistakes = result.pop("mistakes", None)  # hundreds of counts, which only the run log needs
     if dry_run:
         result["planned"] = message.planned
         if message.parts:
@@ -585,72 +464,34 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     if message.keys:
         known.update(dict.fromkeys(message.keys, stamp))
         write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
-    if round_result:
-        pace.rounds.set_round_result(stamp, round_result, now)
     if is_logged:
-        logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
-        line = {"time": stamp, **{k: result.get(k) for k in logged}}
-        append_json_line(paths.runs_log, line)
-        pace.runs.append(line)
-    next_search = pace.find_wait_end()
-    result["next_search_at"] = next_search.isoformat(timespec="seconds") if next_search else None
+        logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "grown", "skipped_lines", "sign_hits")
+        append_json_line(paths.runs_log, {"time": stamp, **{k: result.get(k) for k in logged}, "mistakes": mistakes})
     return result
 
 
-def search_failed_calls(
-    paths: DigestPaths,
-    pace: DigestPace,
-    now: datetime,
-    hours: int | None,
-    job_runner: JobRunner,
-    dry_run: bool,
-    message: Message,
-    result: dict[str, Any],
-) -> RoundResult | None:
-    """Put what the search finds into message and result, and return the round's result, or None if there was nothing to judge."""
-    since = now - timedelta(hours=hours) if hours is not None else min(now - SHORTEST_LOOK_BACK, pace.find_last_search() or now)
+def count_failed_calls(paths: DigestPaths, pace: DigestPace, since: datetime, now: datetime, message: Message, result: dict[str, Any]) -> None:
+    """Put the counts, and what has grown, into message and result."""
     sweep = sweep_transcripts(default_roots(paths.home), math.ceil((now - since) / timedelta(minutes=1)), now, include_failed_calls=True)
     failures = build_failures(sweep["failed_calls"])
     counts = summarize_counts(failures)
     total_calls = sum(t["tool_calls"] for t in sweep["transcripts"])
+    groups = group_by_key(failures)
     result |= {"window": sweep["window"], "tool_calls": total_calls, **counts, "skipped_lines": sweep["skipped_lines"]}
+    result["mistakes"] = {key: len(group) for key, group in sorted(groups.items())}
     result["warnings"] += sweep["warnings"]
-    groups = choose_groups_to_judge(failures, message.known, pace.find_last_round())
-    has_repeat = any(group.is_repeat for group in groups.values())
-    repeats = judge_groups(groups, since, paths, job_runner, result) if has_repeat else []
-    result["repeats"] = [asdict(repeat) for repeat in repeats]
-    for repeat in repeats:
-        # A result that is no mistake is remembered by its exact signature: a real mistake can have the same coarse key, such as grep's exit 1.
-        message.keys += [f.known_key if repeat.new else f.signature for signature in repeat.signatures for f in groups[signature].failures]
-    new = [repeat for repeat in repeats if repeat.new]
-    if repeats:
-        message.planned.append(f"record this round, with {len(repeats)} repeats, in {paths.rounds_file}")
-    if new:
-        stamp = now.isoformat(timespec="seconds")
-        message.add(build_entry(repeats, counts, total_calls, since, paths.runs_log, stamp), f"send {len(new)} new repeats to {RECIPIENT}")
+    before = pace.find_last_mistakes()
+    grown = find_grown_mistakes(groups, total_calls, before) if before else []
+    result["grown"] = [mistake.to_json() for mistake in grown]
+    if grown:
+        entry = build_entry(grown, counts, total_calls, since, paths.runs_log, now.isoformat(timespec="seconds"))
+        message.add(entry, f"send {len(grown)} mistakes that are new or have grown to {RECIPIENT}")
     if skipped := [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in message.known]:
         planned = f"report {len(skipped)} transcripts with unreadable lines"
         message.add(build_skipped_lines_entry(skipped), planned, [skipped_lines_key(s) for s in skipped])
-    if not has_repeat:
-        return None
-    return "open" if new else "empty"
 
 
-def record_round_result(paths: DigestPaths, round_id: str, round_result: RoundResult, now: datetime) -> dict[str, Any]:
-    pace = DigestPace(paths)
-    rounds = pace.rounds.rounds
-    if round_id not in rounds:
-        still_open = [name for name, past in rounds.items() if past.result == "open"]
-        reason = f"no round {round_id} is in {paths.rounds_file}. Nothing was recorded. Rounds without a result yet: {', '.join(still_open) or 'none'}"
-        return {"output_state": "refused", "changed": False, "reasons": [reason]}
-    changed = rounds[round_id].result != round_result
-    if changed:
-        pace.rounds.set_round_result(round_id, round_result, now)
-    next_search = pace.find_wait_end()
-    return {"output_state": "recorded", "changed": changed, "next_search_at": next_search.isoformat(timespec="seconds") if next_search else None}
-
-
-_EXIT_CODES = {"nothing_new": 0, "not_due": 0, "recorded": 0, "posted": 1, "refused": 1}
+_EXIT_CODES = {"nothing_new": 0, "not_due": 0, "posted": 1}
 
 
 def run_failed_calls_digest_cli(
@@ -664,39 +505,24 @@ def run_failed_calls_digest_cli(
         tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
-            "Group the failed tool calls of the last 24 hours, or since the last run if that is longer, in ned-box and Mac NN transcripts, have a "
-            "cheap model name the repeats (the same mistake 2+ times or by 2+ agents) that it hasn't judged in the last 14 days, and send those that "
-            "need a fix to maintenance_manager. The message also has the number of transcript lines that couldn't be read in each file and, once a "
-            "day, what the search for signs of recurring problems finds (recurrence_patterns). Each run also tells the owners of the code about new places in the "
-            "log of unusual events (unusual_events_report). It searches the failed calls only when its wait is over: 1 hour at "
-            "first, twice as long after each round without a real find, half as long after each round with one. "
-            "Exit 0 if there was nothing to send to maintenance_manager, no search is due, or a round's result was recorded; 1 if something was sent "
-            "to maintenance_manager (or, with --dry-run, would be), or --judged named an unknown round; 2 if it could not search, send or record."
+            "Once in 7 days, count the failed tool calls in ned-box and Mac NN transcripts since the last count, and tell maintenance_manager which "
+            f"mistakes came at least {MIN_CALLS} times and at least {MIN_GROWTH} times as often per tool call as in the count before, or are new, and "
+            "which transcripts have lines that couldn't be read. Once a day, tell it what the search for signs of recurring problems finds "
+            "(recurrence_patterns). Each run also tells the owners of the code about new places in the log of unusual events (unusual_events_report). "
+            "Exit 0 if there was nothing to send to maintenance_manager, 1 if something was sent to it (or, with --dry-run, would be), "
+            "2 if it could not count, search, send or record."
         ),
     )
-    parser.add_argument("--hours", type=int, help="search now, whatever the wait says, and look this far back")
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="show the message, but record and send nothing (if a search is due, the model still runs, and its request and answer are saved)",
-    )
-    parser.add_argument(
-        "--judged", nargs=2, metavar=("ROUND", "RESULT"), help="record that a round, named by its time, was 'found' (a repeat worth fixing) or 'empty'"
+        help="show the message, but record and send nothing (if the search for signs is due, its model still runs, and its request and answer are saved)",
     )
     args = parser.parse_args(argv)
-    if args.hours is not None and args.hours <= 0:
-        parser.error(f"--hours must be positive, got {args.hours}")
-    if args.judged and args.judged[1] not in ("found", "empty"):
-        parser.error(f"RESULT must be found or empty, got {args.judged[1]}")
-    if args.judged and (args.hours is not None or args.dry_run):
-        parser.error("--judged goes with no other option")
     paths = paths or DigestPaths()
     now = (now or datetime.now(UTC)).replace(microsecond=0)  # as the log has it, so that the next search for signs starts exactly where this one ended
     try:
-        if args.judged:
-            result = record_round_result(paths, *args.judged, now)
-        else:
-            result = run_failed_calls_digest(paths, now, args.hours, run, job_runner, args.dry_run)
+        result = run_failed_calls_digest(paths, now, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)

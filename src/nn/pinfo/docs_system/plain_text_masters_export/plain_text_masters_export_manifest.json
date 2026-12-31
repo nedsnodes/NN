@@ -17,7 +17,6 @@
   "blind_compare__prompt": "src/nn/pinfo/prose_review/blind_compare/blind_compare__prompt.md",
   "changed_paragraphs_general_prompt__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_general_prompt__prompt.md",
   "cold_read_sentence_restater__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_sentence_restater__prompt.md",
-  "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
   "recurrence_judge__prompt": "src/nn/operations/maintenance/recurrence_patterns/recurrence_judge__prompt.md",
   "named_agent_start_opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start_opening__prompt.md",
   "named_agent_start_provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start_provenance__prompt.md",
