@@ -386,6 +386,33 @@ def test_undo_takes_back_a_stopped_run_and_the_next_one(docs: RenameTrial, actio
     assert docs.contents() == before
 
 
+@pytest.mark.parametrize(("number", "cut"), [(1, "half"), (2, "line_break"), (3, "in_a_letter")])
+@pytest.mark.parametrize("next_action", ["same_command", "undo"])
+def test_a_journal_whose_last_line_was_cut_off_still_works(docs: RenameTrial, number: int, cut: str, next_action: str) -> None:
+    """The disk was full while the step before a write was noted, so that write was never made."""
+    docs.write_names([NAME | {"new": "blue_v\u00e1n"}, AGENT], drive_folders=[DRIVE_FOLDER])
+    before = docs.contents()
+    docs.change_docs(fail_at=number)
+    docs.titles(exit_code=None)
+    if number == 3:
+        docs.texts("third", exit_code=None)
+    assert len(docs.docs["writes"]) == number
+    noted = docs.docs["writes"][number - 1]["journal"].encode()
+    start_of_last_line = noted.rstrip(b"\n").rfind(b"\n") + 1
+    last_line = noted[start_of_last_line:]
+    end = {"half": len(last_line) // 2, "in_a_letter": last_line.rfind(b"blue_v") + len(b"blue_v") + 1, "line_break": len(last_line) - 1}[cut]
+    assert 0 < end < len(last_line)
+    docs.journal.write_bytes(noted[: start_of_last_line + end])
+    if next_action == "same_command":
+        docs.titles()
+        docs.texts()
+        assert docs.title("design") == "blue_v\u00e1n__HLD"
+        assert docs.text("third") == "Only blue_v\u00e1n here."
+        assert docs.text("other") == "See blue_v\u00e1n__HLD for blue_v\u00e1n."
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.contents() == before
+
+
 # Links, headers and accounts
 
 
