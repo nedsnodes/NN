@@ -116,7 +116,8 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
 def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool) -> list[Path]:
     """The files that tell the reader what to do and how to answer."""
     prompt = (COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)]
-    return [prompt, *([ONE_MESSAGE_FILE] if is_one_message else []), COLD_READ_ANSWER_FORMAT_FILE]
+    no_context = [COLD_READ_ZERO_CONTEXT_READER_FILE] if zero_context or reader == WRITING_GUIDE_READER else []
+    return [*no_context, prompt, COLD_READ_ABOUT_DOCUMENT_FILE, *([ONE_MESSAGE_FILE] if is_one_message else []), COLD_READ_ANSWER_FORMAT_FILE]
 
 
 def _prompt_name(reader: str) -> str:

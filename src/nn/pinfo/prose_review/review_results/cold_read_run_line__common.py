@@ -38,15 +38,15 @@ def stands_in(quote: str, text_form: str) -> bool:
 
 def add_up_reader(name: str, setup: MiniAgentSetup, prompt_files: Sequence[Path], calls: Sequence[Mapping[str, Any]], *, answered: bool) -> ReviewReader:
     """calls: the answer records of every call of this reader in the run, failed ones too."""
-    costs, seconds = ([call[field] for call in calls if call.get(field) is not None] for field in ("cost_usd", "wall_s"))
+    costs = [call.get("cost_usd") for call in calls]
     return ReviewReader(
         reader=name,
         model=setup.model,
         effort=setup.effort,
         prompt_version=hash_prompt_files(prompt_files),
         output_state="answered" if answered else "error",
-        cost_usd=sum(costs) if costs else None,
-        seconds=max(seconds, default=None),
+        cost_usd=None if None in costs else sum(costs),  # a call that timed out has no known cost
+        seconds=max((call["wall_s"] for call in calls if call.get("wall_s") is not None), default=None),
     )
 
 
