@@ -112,7 +112,7 @@ class WatchedConfig:
 def alert_config_unusable(problem: str, agents: dict[str, str], state_file: Path, log: Callable[[str], None], run: CommandRunner) -> None:
     """The alert finds its recipients in a config, so it gets one with the agents that the daemon still knows.
 
-    It reaches only a manager that is running: while the real nn-agents.json is broken, named_agent_message_wake_hook can't ask for a start.
+    It reaches only a manager that is running if nn-agents.json isn't valid JSON, because named_agent_start needs that file.
     """
     alert_config = state_file.with_name(f"{state_file.stem}_alert_agents.json")
     try:

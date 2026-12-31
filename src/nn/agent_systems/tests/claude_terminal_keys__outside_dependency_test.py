@@ -1,13 +1,14 @@
 """outside_dependency_test: the real Claude Code still shows its prompt, takes keys from tmux and writes its session files as NN expects.
 
 agent_systems__contract, section 18, says what named_agents_reconnect_and_continue expects of the prompt, the keys and /rename, and section 1,
-"Running sessions", what the entrypoint in a session's file tells. One throwaway session and one headless claude each answer one question on the
-cheapest model.
+"Running sessions", what the entrypoint in a session's file tells. Section 7 says how a message arrives that send_named_agent_message writes to a
+session's messaging socket. Each test has a throwaway session on the cheapest model, which answers a few short questions.
 Run it with: uv run pytest --tb=line -o addopts="--import-mode=importlib" FILE
 """
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -16,9 +17,11 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.named_agents.send_named_agent_message import main as send_named_agent_message
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
     OutsideDependencyFailed,
@@ -36,6 +39,8 @@ TEXT = (  # about as long as the line to go on
     "screen stays in the prompt or is sent. Nothing else is needed, so please answer with only one word. Which city is the capital of France?"
 )
 QUESTION = "Answer with only one word. Which city is the capital of France?"
+LONG_TASK = "Write the numbers from 1 to 300 as English words, one on each line, and nothing else."
+SENDER = "outside_dependency_trial_sender"
 ANSWER = re.compile(r"^● Paris\b", re.MULTILINE)
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 EMPTY_PROMPT = re.compile(r"\x1b\[39m❯\N{NO-BREAK SPACE}")
@@ -134,13 +139,17 @@ def is_running(pid: int) -> bool:
     return True
 
 
+NO_SETTINGS = ("--setting-sources=",)
+REAL_SETTINGS = ("--setting-sources=user", '--settings={"remoteControlAtStartup": false}')  # ned-box's own, but the session doesn't show up in the Claude app
+
+
 @contextmanager
-def claude_in_tmux() -> Iterator[ClaudeInTmux]:
+def claude_in_tmux(settings: tuple[str, ...] = NO_SETTINGS) -> Iterator[ClaudeInTmux]:
     """Ends the session in any case, and deletes its transcript."""
     FOLDER.mkdir(parents=True, exist_ok=True)
     session_id = str(uuid.uuid4())
     claude = [
-        "claude", f"--model={OUTSIDE_DEPENDENCY_CLAUDE_MODEL}", f"--name={SESSION_NAME}", f"--session-id={session_id}", "--tools=", "--setting-sources=", "--strict-mcp-config",
+        "claude", f"--model={OUTSIDE_DEPENDENCY_CLAUDE_MODEL}", f"--name={SESSION_NAME}", f"--session-id={session_id}", "--tools=", *settings, "--strict-mcp-config",
     ]  # fmt: skip
     with tempfile.TemporaryDirectory() as folder:
         session = ClaudeInTmux(Path(folder) / "tmux", session_id)
@@ -265,3 +274,86 @@ def test_claude_code_shows_its_prompt_takes_keys_and_writes_its_session_files_as
     headless = read_file_of_a_headless_claude()
     if headless.get("entrypoint") != HEADLESS:
         raise OutsideDependencyFailed(f"the file of a headless claude should have the entrypoint {HEADLESS}. Instead, it holds {headless}")
+
+
+def read_transcript(session_id: str) -> list[dict]:
+    records = []
+    for transcript in TRANSCRIPTS.glob(f"*/{session_id}.jsonl"):
+        for line in transcript.read_text(encoding="utf-8").splitlines():
+            try:
+                records.append(json.loads(line))
+            except ValueError:  # it is being written
+                continue
+    return records
+
+
+def find_message(session_id: str, word: str) -> tuple[dict, str] | None:
+    """The origin and the text of the message with this word, as the session got it: at the start of a turn, or during one."""
+    for record in read_transcript(session_id):
+        attachment = record.get("attachment") or {}
+        if record.get("type") == "user" and "origin" in record:
+            origin, text = record["origin"], record["message"]["content"]
+        elif attachment.get("type") == "queued_command":
+            origin, text = attachment.get("origin"), attachment["prompt"]
+        else:
+            continue
+        text = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+        if word in text:
+            return origin or {}, text
+    return None
+
+
+def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_another_session() -> None:
+    """The tool runs in this process, never in a child of the session, whose messages Claude Code would take whatever the settings say."""
+
+    def has_status(status: str) -> bool:
+        record = read_session_file(session.session_id)
+        return record.get("status") == status and bool(record.get("messagingSocketPath"))
+
+    def send(text: str) -> None:
+        printed = io.StringIO()
+        arguments = ["--from", SENDER, "--to", SESSION_NAME, text]
+        with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+            code = send_named_agent_message(arguments, folder=folder / "messages", wake_paths=paths, platform="linux")
+        if code:
+            raise OutsideDependencyFailed(f"the message should be written to the session's socket. Instead, the tool says: {printed.getvalue()[-500:]}")
+
+    def check_arrival(text: str, first_word: str) -> None:
+        if not happens(lambda: find_message(session.session_id, first_word) is not None, 90):
+            raise OutsideDependencyFailed(f"the message {first_word} should stand in the transcript. The screen ends with: {session.screen().strip()[-300:]}")
+        origin, shown = find_message(session.session_id, first_word) or ({}, "")
+        if (origin.get("kind"), origin.get("name")) != ("peer", f"message_from_{SENDER}") or text not in shown:
+            raise OutsideDependencyFailed(
+                f"the message should be whole, with the origin peer and the name message_from_{SENDER}. It is {origin}: {shown[:500]}"
+            )
+
+    def write_text(question: str) -> tuple[str, str]:
+        first, last = (uuid.uuid4().hex[:12] for _ in range(2))
+        return f"{first} {question}\n\nThis is a check by a program. {last}", first
+
+    with tempfile.TemporaryDirectory() as name, claude_in_tmux(REAL_SETTINGS) as session:
+        folder = Path(name)
+        paths = WakePaths(config=folder / "nn-agents.json", requests=folder / "wake-requests", sessions=SESSION_FILES, worktrees=folder / "worktrees")
+        paths.config.write_text(json.dumps({"agents": {SESSION_NAME: {"github_account": "nn-claude"}}}))
+        wait_for_the_prompt(session)
+        if not happens(lambda: has_status("idle"), 30):
+            raise OutsideDependencyStepMalfunctioned(f"the session never got idle. Its file holds {read_session_file(session.session_id)}")
+
+        while_idle, word = write_text(QUESTION)
+        send(while_idle)
+        check_arrival(while_idle, word)
+        if not happens(lambda: any(record.get("type") == "assistant" for record in read_transcript(session.session_id)), 90):
+            raise OutsideDependencyFailed("a message to an idle session should start a turn")
+        if not happens(lambda: has_status("idle"), 60):
+            raise OutsideDependencyStepMalfunctioned("the turn that the first message started never ended")
+
+        session.press("-l", LONG_TASK)
+        time.sleep(0.5)
+        session.press("Enter")
+        if not happens(lambda: has_status("busy"), 20):
+            raise OutsideDependencyStepMalfunctioned("the turn for the second message didn't start")
+        during_a_turn, word = write_text("Which city is the capital of Italy?")
+        send(during_a_turn)
+        if not has_status("busy"):
+            raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
+        check_arrival(during_a_turn, word)

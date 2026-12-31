@@ -3560,17 +3560,36 @@ def write_session(box, session_id, records, note=NOTE):
     return box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
 
 
-def ask_to_read(box, sender, text, moment):
-    """The message in which send_named_agent_message asks the agent to read a file, and that file."""
-    output, prompt = send_with_the_command(box, sender, box.name, text, moment)
-    [request] = re.findall(r'and message "([^"]+)"', prompt)
-    return request, Path(output["message_file"])
+def origin_of(content):
+    """How Claude Code records where a message came from that send_named_agent_message wrote to the socket."""
+    sender, body = re.fullmatch(r'<cross-session-message from-name="([^"]+)">\n(.*)\n</cross-session-message>', content, re.DOTALL).groups()
+    return {"kind": "peer", "from": "unknown", "name": sender, "body": body}
 
 
-def ask_to_read_what_is_due(box, moment, *rows):
-    """The request and the file of the one message that due_agent_messages_send sends the agent, with these rows in the task table."""
+def starts_a_turn_with(content, moment):
+    """The record of a message that send_named_agent_message wrote to the socket of an idle session."""
+    text = f"Another Claude session sent a message:\n{content}\n\nThis came from another Claude session, not typed by your user."
+    message = {"type": "user", "isMeta": True, "message": {"role": "user", "content": text}, "origin": origin_of(content)}
+    return {**message, "promptSource": "system", "turnOrigin": "peer", "sentAtMs": int(moment.timestamp() * 1000)}
+
+
+def gets_at_work(content):
+    """The records of such a message that came during a turn."""
+    in_turn = {"type": "queued_command", "prompt": content, "commandMode": "prompt", "origin": origin_of(content), "isMeta": True}
+    queue = [{"type": "queue-operation", "operation": operation, "content": content} for operation in ("enqueue", "remove")]
+    return [*queue, {"type": "attachment", "attachment": in_turn}]
+
+
+def send_to_the_agent(box, sender, text, moment):
+    """What send_named_agent_message writes to the agent's socket, and the file with the text."""
+    content, file = send_with_the_command(box, sender, box.name, text, moment)
+    return content, Path(file)
+
+
+def send_what_is_due(box, moment, *rows):
+    """The same for the one message that due_agent_messages_send sends the agent, with these rows in the task table."""
     head = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
-    requests = []
+    sent = []
 
     def run(command, **options):
         answer = "{}"
@@ -3579,14 +3598,14 @@ def ask_to_read_what_is_due(box, moment, *rows):
             answer = json.dumps({"text": head + "".join(f"{row}\n" for row in rows)})
         elif "doc_change_list_apply" not in command:
             assert "nn.agent_systems.named_agents.send_named_agent_message" in command and command[command.index("--to") + 1] == box.name
-            requests.append(ask_to_read(box, "due_agent_messages_send", options["input"], moment))
+            sent.append(send_to_the_agent(box, "due_agent_messages_send", options["input"], moment))
         return subprocess.CompletedProcess(command, 0, answer, "")
 
     state_folder = box.start_paths.state_folder
     due_paths = DueAgentMessagesSendPaths(config=box.config, state_folder=box.folder / "due_agent_messages_send", agents_state_folder=state_folder)
     assert run_due_agent_messages_send(due_paths, moment, run=run)["output_state"] == "told"
-    [request] = requests
-    return request
+    [message] = sent
+    return message
 
 
 def hears_what_waited(box, **options):
@@ -3675,15 +3694,15 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     """Whatever begins with GONE may not be there."""
     at = lambda minutes: NOON + minutes * MINUTE
     box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager", "third_manager")})
-    request_of_program, file = ask_to_read_what_is_due(box, at(0), f"| a-row | GONE | {NAME} | $agent_task_proposed | 2026-12-28 | | | GONE |")
+    of_program, file = send_what_is_due(box, at(0), f"| a-row | GONE | {NAME} | $agent_task_proposed | 2026-12-28 | | | GONE |")
     about_rows = file.read_text()
     assert "a-row" in about_rows
     waited_a_day = "WAITED A DAY\n\nwith a second paragraph\n".ljust(900, "é")
     keep(box, "other_manager", NAME, waited_a_day, at(4 - 25 * 60))
     keep(box, "user_decision_check", NAME, "GONE", at(4 - 90))
     keep(box, "third_manager", NAME, "WAITED AN HOUR", at(4 - 60))
-    request_after_a_day, file = ask_to_read_what_is_due(box, at(4))
-    assert "user_decision_check" in file.read_text()
+    after_a_day, file = send_what_is_due(box, at(4))
+    assert "user_decision_check" in file.read_text() and waited_a_day.rstrip() in after_a_day
     keep(box, "other_manager", NAME, "WAITED ONE", at(2))
     keep(box, "third_manager", NAME, "WAITED TWO\n\nwith a second paragraph", at(3))
     keep(box, "due_agent_messages_send", NAME, about_rows, at(4))
@@ -3695,9 +3714,12 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     keep(box, NAME, "third_manager", "GONE, before the session", at(-1))
     keep(box, NAME, "third_manager", "GONE, after the session", at(31))
     keep(box, "other_manager", "third_manager", "GONE, between two others", at(16))
-    request, _ = ask_to_read(box, "other_manager", "THE TEXT OF THE FILE", at(10))
-    request_without_file, file = ask_to_read(box, "third_manager", "GONE", at(11))
+    whole, _ = send_to_the_agent(box, "other_manager", "A WHOLE TEXT\n\nwith a second paragraph", at(10))
+    long_text = "A LONG TEXT ".ljust(9_001, "ø")
+    long, file_of_long = send_to_the_agent(box, "third_manager", long_text, at(10))
+    without_file, file = send_to_the_agent(box, "third_manager", "GONE".ljust(9_001), at(11))
     file.unlink()
+    long_of_program, _ = send_to_the_agent(box, "user_dialog_idea_check", "GONE".ljust(9_001, "ø"), at(12))
 
     a_subagent = "a8b4186155596a805"
     transcript = write_session(
@@ -3705,7 +3727,7 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
         OLD_ID,
         [
             *of_time(at(0), types("GONE, the user typed it")),
-            *of_time(at(4), hears(request_after_a_day, "message_from_due_agent_messages_send")),
+            *of_time(at(4), starts_a_turn_with(after_a_day, at(4))),
             *of_time(at(5), *is_heard_at_work("CAME AT WORK", "third_manager")),
             *of_time(at(6), *sends("SENT", "other_manager")),
             *of_time(at(7), *sends("FAILED", "third_manager", is_sent=False)),
@@ -3714,9 +3736,9 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             *of_time(at(8), {**hears("STARTED A TURN", "other_manager"), "sentAtMs": int(at(1).timestamp() * 1000)}),
             *of_time(at(9), hears("FROM AN ADDRESS", None, "uds:/tmp/2.sock")),
             *of_time(at(9), hears("FROM A SESSION WITH A TITLE", "Compare the two drafts", "bridge:session_01AbCdEfGhJkLmNpQrStUvWx")),
-            *of_time(at(10), hears(request, "message_from_other_manager")),
-            *of_time(at(11), hears(request_without_file, "message_from_third_manager")),
-            *of_time(at(12), hears(request_of_program, "message_from_due_agent_messages_send")),
+            *of_time(at(10), starts_a_turn_with(whole, at(10)), *gets_at_work(long)),
+            *of_time(at(11), starts_a_turn_with(without_file, at(11))),
+            *of_time(at(12), starts_a_turn_with(of_program, at(12)), *gets_at_work(long_of_program)),
             *of_time(at(13), waited),
             *of_time(at(16), *starts_a_subagent(a_subagent)),
             *of_time(at(17), *sends("GONE", a_subagent, resumedAgentId=a_subagent, pin={"id": a_subagent, "name": a_subagent, "ref": "d8e8e3"})),
@@ -3732,7 +3754,11 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
     (*head, text), *others = listed
     assert head == [shows(at(4 - 25 * 60)), "FROM", "other_manager", False]
     assert text.startswith(waited_a_day[:800]) and text.count("é") == waited_a_day[:800].count("é")
-    assert waited_a_day in Path(re.search(r"CUT\b.*?(/\S+\.\w+)", text, re.DOTALL)[1]).read_text()
+    assert "CUT" in text
+    [long_one] = [message for message in others if "A LONG TEXT" in message[-1]]
+    others.remove(long_one)
+    assert long_one[:-1] == (shows(at(10)), "FROM", "third_manager", False)
+    assert long_one[-1].startswith(long_text[:800]) and long_one[-1].count("ø") == long_text[:800].count("ø") and str(file_of_long) in long_one[-1]
     assert sorted(others) == sorted(
         [
             (shows(at(4 - 60)), "FROM", "third_manager", False, "WAITED AN HOUR"),
@@ -3746,14 +3772,25 @@ def test_the_last_messages_with_other_agents_are_listed_with_time_name_and_text(
             (shows(at(7)), "TO", "uds:/tmp/3.sock", False, "TO AN ADDRESS"),
             (shows(at(9)), "FROM", "uds:/tmp/2.sock", False, "FROM AN ADDRESS"),
             (shows(at(9)), "FROM", "Compare the two drafts", False, "FROM A SESSION WITH A TITLE"),
-            (shows(at(10)), "FROM", "other_manager", False, "THE TEXT OF THE FILE"),
-            (shows(at(11)), "FROM", "third_manager", False, request_without_file),
+            (shows(at(10)), "FROM", "other_manager", False, "A WHOLE TEXT\n\nwith a second paragraph"),
+            (shows(at(11)), "FROM", "third_manager", False, origin_of(without_file)["body"]),
             (shows(at(14)), "TO", "other_manager", False, "KEPT AND DELIVERED"),
             (shows(at(15)), "TO", "other_manager", False, "STILL WAITS"),
             (shows(at(15)), "TO", "third_manager", False, "STILL WAITS"),
         ]
     )
     assert not re.search("GONE|a-row", (box.record.parent / LAST_MESSAGES).read_text())
+
+    box.tmux.clear()
+    box.record.unlink()
+    only_messages = [
+        starts_a_turn_with(of_program, at(12)),
+        *gets_at_work(whole),
+        *gets_at_work(without_file),
+        starts_a_turn_with(long, at(12)),
+        writes("Done."),
+    ]
+    assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, of_time(at(12), *only_messages))  # the user typed nothing, so there is no file
 
 
 @pytest.mark.parametrize("agent_name", ["agent_systems_manager"])
@@ -3765,10 +3802,10 @@ def test_messages_passed_on_for_an_agent_that_left_the_config_are_listed_with_th
     keep(box, "other_manager", "renamed_manager", "PLEASE REVIEW IT", a_day_ago)
     keep(box, "third_manager", "renamed_manager", "IT IS MERGED", a_day_ago + MINUTE)
     box.write_config(agents=agents)
-    request, _ = ask_to_read_what_is_due(box, NOON)
+    message, _ = send_what_is_due(box, NOON)
     keep(box, "other_manager", box.name, "FOR YOU", NOON + MINUTE)
     records = [
-        *of_time(NOON, hears(request, "message_from_due_agent_messages_send")),
+        *of_time(NOON, starts_a_turn_with(message, NOON)),
         *of_time(NOON + 2 * MINUTE, hears_what_waited(box), writes("Done.")),
     ]
     start_and_read_prompt("--previous_transcript", str(write_session(box, OLD_ID, records)))
@@ -3847,11 +3884,11 @@ def test_the_newest_40_messages_of_the_last_24_hours_are_listed_and_long_ones_ar
     assert [text for *_, text in read_last_messages(box)] == ["NEWEST"]
 
     box.write_config(agents={name: {"github_account": ACCOUNT} for name in (NAME, "other_manager")})
-    sent, in_a_file, in_transcript = (f"{start} ".ljust(900, "é") for start in "SFT")
+    sent, in_a_file, in_transcript = (f"{start} ".ljust(length, "é") for start, length in (("S", 900), ("F", 9_001), ("T", 900)))
     keep(box, NAME, "other_manager", sent, before(1.5))
     deliver_at_a_prompt(box, "other_manager")
-    request, _ = ask_to_read(box, "other_manager", in_a_file, before(1))
-    with_a_path = {before(1.7): hears_what_waited(box), before(1): hears(request, "message_from_other_manager")}
+    message, _ = send_to_the_agent(box, "other_manager", in_a_file, before(1))
+    with_a_path = {before(1.7): hears_what_waited(box), before(1): starts_a_turn_with(message, before(1))}
     *cut, last_text = list_after({C: {**with_a_path, NOON: in_transcript}})
     assert last_text.startswith(in_transcript[:800]) and "CUT" in last_text and "/" not in last_text
     assert all(text.startswith(whole[:800]) for text, whole in zip(cut[1:], (sent, in_a_file), strict=True))

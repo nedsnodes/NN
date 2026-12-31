@@ -2,7 +2,7 @@
 
 A thread counts when it is open, its last post is the user's, and that post is more than WAIT old. nn-gdocs read already lists the open
 threads whose last post isn't an agent's (threads_awaiting_agent). It posts nothing in the docs.
-Finding them takes no model. Each message does: send_named_agent_message runs a short headless claude, and starts the owner if it is parked.
+It takes no model. send_named_agent_message starts the owner if it is parked.
 
 Each owner gets one message per run. The state file keeps when each thread was last reported, so that a second run on the same day doesn't
 repeat it; the next day's run does, for as long as nobody has answered. An agent's question on text that is gone is reported once,
