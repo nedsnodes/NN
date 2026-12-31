@@ -1552,6 +1552,31 @@ def test_the_changed_paragraphs_of_a_contract_are_read_after_20_quiet_minutes_al
     assert world.run_next_day()[0] == 0 and world.reads == [("much__contract", "fast")]
 
 
+def test_run_leaves_a_contract_in_the_queue_until_its_changed_paragraphs_are_read(world):
+    """A whole read would count them as read, and contract_promise_checker would never see them. A contract that nobody has ever read isn't held up."""
+    world.now = datetime(2026, 12, 29, 1, tzinfo=UTC)
+    names = ["long__contract", "short__contract", "changed__notes"]
+    for name in names:
+        world.add_doc(name, 120, full_read_text=OLD_LINE)
+    world.save_snapshot("short__contract", FIRST_READ, f"{OLD_LINE}\n{lines('short__contract', 72)}", full_read_text=OLD_LINE)  # so 48 words are unread
+    add_never_read(world, "never__contract")
+    world.save_uses({name: 9 - number for number, name in enumerate([*names, "never__contract"])})
+    assert world.start()[0] == 0 and world.reads == []
+    assert left_out_because(world.start(21)) is None and world.reads == [("never__contract", "full")]
+    code, plan = world.command("run", "--dry_run")
+    assert code == 0 and [entry["doc"] for entry in plan["queue"]] == names and [entry["doc"] for entry in plan["to_read"]] == ["changed__notes"]
+    assert left_out_because(world.start(1)) is None and world.reads == [("changed__notes", "fast")]
+    answer = world.start(1)
+    assert left_out_because(answer) == "nothing_to_read" and world.reads == []
+    assert answer[1]["queue_length"] == 2 and not answer[1].get("reasons")
+
+    assert world.run_changed_paragraphs_cold_reads(minutes_later=30)[0] == 0
+    assert world.docs_read("changed_paragraphs") == ["long__contract", "short__contract"]
+    world.edit("long__contract", "few", 8)  # too few for another changed_paragraphs_cold_read, so they don't hold it up
+    for name, hours_later in (("long__contract", 0.5), ("short__contract", 1)):
+        assert left_out_because(world.start(hours_later)) is None and world.reads == [(name, "full")]
+
+
 def test_after_a_changed_paragraphs_cold_read_with_findings_every_read_waits_for_record_findings_taken(world):
     world.add_doc("a__notes", 48)
     world.changed_paragraphs_findings["a__notes"] = [changed_paragraphs_finding("New line a__notes 1.", "Who does this?")]
