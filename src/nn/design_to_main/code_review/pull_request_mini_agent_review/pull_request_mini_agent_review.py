@@ -27,7 +27,8 @@ except the review itself:
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
-     findings suspected by the first pass, kept and dropped, cost, time and tokens.
+     findings suspected by the first pass, kept and dropped, cost, time and tokens. A second line goes to the log of all
+     kinds of reviews, in the folder review_results beside it (review_run_line__common).
 
 --review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
@@ -76,6 +77,8 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PASS_TOTAL_KEYS,
+    PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
+    PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,
     Runner,
@@ -83,6 +86,11 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     read_pull_request_diff,
     run_command,
     run_two_pass_review,
+)
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_line__common import (
+    ReviewPass,
+    list_prompt_files,
+    log_code_review_run,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
@@ -258,8 +266,35 @@ def review_pull_request_with_mini_agent(
         if past_commit:
             setup = replace(setup, effort=replay_effort)
 
+        pass_records: list[dict] = []
+
         def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
-            return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
+            pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner))
+            return pass_records[-1]
+
+        def log_run_line(findings: list[dict] | None) -> None:
+            """findings: those that the review reports, or None if it gave no usable answer."""
+            found = [record.get("candidates"), None if findings is None else len(findings)]  # by the first pass, and by the second
+            log_code_review_run(
+                log_path.parent,
+                reader="claude",
+                effort=setup.effort,
+                prompt_files=list_prompt_files(
+                    job.focus, PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH, PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / job.focus.check_role_prompt
+                ),
+                passes=[
+                    ReviewPass(model=setup.model, seconds=one.get("wall_s"), cost_usd=one.get("cost_usd"), findings=count)
+                    for one, count in zip(pass_records, found, strict=False)
+                ],
+                answered=findings is not None,
+                findings=findings or [],
+                head_dir=head_dir,
+                repo=repo,
+                pr=pr,
+                head_sha=head_sha,
+                diff=diff,
+                now=now(),
+            )
 
         if dry_run and not past_commit:
             result.output_state = "planned"
@@ -307,6 +342,7 @@ def review_pull_request_with_mini_agent(
                 log_entry["usage_limit"] = limit[0]  # claude_limit_alert reads it
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
             result.warnings += [warning] if warning else []
+            log_run_line(None)
             if limit:
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
@@ -332,6 +368,7 @@ def review_pull_request_with_mini_agent(
         }
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
+        log_run_line(answer["findings"])
         body = build_pull_request_mini_agent_review_body(
             answer, head_sha, base_ref, description, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )

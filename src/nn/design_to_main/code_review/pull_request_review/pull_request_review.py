@@ -4,7 +4,8 @@ pull_request_second_family_review calls review_pull_request with one of the two 
 Neon High (gemini-4-neon-high). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
 setup's context pack), and both review in two passes. The first gets no context pack, and a prompt that asks for
 every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and
-trivial ones. Each run appends one JSON line per reviewer to ~/.local/state/nn-agents/code-review/pull_request_review.jsonl.
+trivial ones. Each run appends one JSON line per reviewer to ~/.local/state/nn-agents/code-review/pull_request_review.jsonl, and
+another to the log of all kinds of reviews, in the folder review_results beside it (review_run_line__common).
 
 Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local checkout), and the machine's keys
 and tokens are kept from it, except its own login. codex runs in bwrap with $HOME, temporary folders, /run, mounted
@@ -59,11 +60,17 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     build_check_brief,
     build_review_briefs,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_line__common import (
+    ReviewPass,
+    list_prompt_files,
+    log_code_review_run,
+)
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
 PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
+CODEX_EFFORT = "high"
 ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -141,6 +148,7 @@ class ReviewerOutcome:
     wall_s: float = 0.0
     usage: dict | None = None  # the CLI's own token counts of both passes, the quota a flat-rate plan spends
     find_usage: dict | None = None  # those of the first pass
+    find_wall_s: float | None = None  # the first pass's part of wall_s
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
     candidates: int | None = None  # how many findings the first pass handed to the second
@@ -272,7 +280,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         argv = build_reviewer_jail(review_dir, review_dir / "tree", ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
-        argv += ["codex", "exec", "-m", model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
+        argv += ["codex", "exec", "-m", model, "-c", f"model_reasoning_effort={CODEX_EFFORT}", "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]
@@ -426,6 +434,8 @@ def review_pull_request(
         # Before the reviews, because codex_update can switch codex to a new version while they run.
         versions = [read_codex_version() if reviewer.family == "gpt" else None for reviewer in reviewers]
         outcomes = run_reviewers_in_parallel(jobs, focuses, runner, timeout_s, clock, pr.get("body"))
+        for outcome, focus in zip(outcomes, focuses, strict=True):
+            log_run_line(log_path.parent, outcome, focus, repo=repo, pr=pr, head_sha=head, diff=diff, head_dir=workspace / outcome.family / "tree")
     for outcome, version in zip(outcomes, versions, strict=True):
         outcome.codex_version = version
     result.reviewers = outcomes
@@ -487,7 +497,7 @@ def run_reviewers_in_parallel(
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
         has_answer = run_pass(job, outcome, timeout_s)
-        outcome.find_usage = outcome.usage
+        outcome.find_usage, outcome.find_wall_s = outcome.usage, outcome.wall_s
         if not has_answer:
             return outcome
         if not outcome.findings:
@@ -514,6 +524,34 @@ def run_reviewers_in_parallel(
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:
         return list(pool.map(run_one, jobs, focuses))
+
+
+def log_run_line(log_folder: Path, outcome: ReviewerOutcome, focus: ReviewFocus, *, repo: str, pr: dict, head_sha: str, diff: str, head_dir: Path) -> None:
+    """Write the outcome in the log of all kinds of reviews."""
+    is_codex = outcome.family == "gpt"
+    answered = outcome.output_state in ("approve", "request_changes")
+    reported = len(outcome.findings) if answered else None
+    has_second_pass = outcome.candidates is not None
+    passes = [ReviewPass(model=outcome.find_model, seconds=outcome.find_wall_s, findings=outcome.candidates if has_second_pass else reported)]
+    if has_second_pass:
+        passes.append(ReviewPass(model=outcome.model, seconds=round(outcome.wall_s - (outcome.find_wall_s or 0), 1), findings=reported))
+    log_code_review_run(
+        log_folder,
+        reader="codex" if is_codex else "agy",
+        effort=CODEX_EFFORT if is_codex else None,
+        prompt_files=list_prompt_files(
+            focus, PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH if is_codex else AGY_BRIEF_PROMPT_FILE, CHECK_ROLE_PROMPT_FILE
+        ),
+        passes=passes,
+        answered=answered,
+        findings=outcome.findings,
+        head_dir=head_dir,
+        repo=repo,
+        pr=pr,
+        head_sha=head_sha,
+        diff=diff,
+        now=datetime.now(UTC),
+    )
 
 
 def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResult, started_at: str) -> None:
