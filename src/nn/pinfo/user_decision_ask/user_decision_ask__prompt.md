@@ -15,7 +15,7 @@ decision says what holds now, by the user's newest words:
 - yes: the user decided, and the answer to the question, as it is worded, is yes; or it asks what or how, and the user's choice holds. So a ban is a yes to "Did the user forbid X?" and a no to "May agents do X?".
 - no: the user decided, and the answer to the question is no, also because the user took back what would make it yes, such as a permission or, if it asks about a ban, the ban.
 - partly: the user's words cover only a part of it, allow one part and forbid another, or apply only under a condition that the question doesn't name.
-- none: there is no decision (if the question is only whether the user said something, having said it counts as one), or it asks what or how, and the user took the choice back without making another.
+- none: there is no decision (if the question is only whether the user said something, not whether it is allowed or still holds, having said it counts as one), or it asks what or how, and the user took the choice back without making another.
 
 Whatever decision says, the first sentence of answer says what the user allowed, forbade, chose or took back, if anything.
 
