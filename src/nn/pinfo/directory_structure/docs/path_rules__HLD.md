@@ -47,7 +47,7 @@ In the cases that [changed\_files\_check\_\_HLD](../../../tools/changed_files_ch
 
 ## 4. The rules
 
-"Reviews" are the 584 pull requests made from 2026-12-20 to 2026-12-26. "Git's history" is every branch that ned-box had on 2026-12-27. Paths in the examples leave out src/nn/, and also marketing/ before lerner1\_website/.
+"Reviews" are the 584 pull requests made from 2026-12-20 to 2026-12-26, searched by words, so their counts are lower bounds. "Git's history" is every branch that ned-box had on 2026-12-27, judged by today's rules. An example is real unless it says made up. Paths in the examples leave out src/nn/, and also marketing/ before lerner1\_website/.
 
 | **Rule** | **What it says** | **Why, with the case** | **What the code does** | **Example** |
 | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ Trial: on the 239 files that were new on main from 2026-12-24 to 2026-12-26 (pat
 - **Only new and moved files.** The other way is to judge every changed file. But then whoever fixes one line would have to rename an old file, and change everything that names it. Old names are changed one subsystem at a time ([naming\_\_AA](../../naming__AA.md), section 7).
 - **Subtypes and agents' names come from** [**NN\_glossary**](../../glossaries/docs/NN_glossary.md) **and** [**agents\_roster**](../../../agent_systems/named_agents/agents_roster.md) **on main,** not from a list in the code, which would be a second copy to keep right. So a new subtype has to reach main before the first file that uses it. Until then, the maker uses one underscore, as the message says.
 - **Capitals aren't checked.** snake\_case has none, but [naming\_\_AA](../../naming__AA.md) wants abbreviations in capitals, as in parse\_JSON\_report. Code can't tell an abbreviation from another word, so SortLines.py passes.
-- Job files keep their hyphens. The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case.
+- Job files keep their hyphens. The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case. [naming\_\_AA](../../naming__AA.md), section 6, has this exception.
 - **No rules about what a file imports.** They would find shared code that lacks `__common`, and tests that span several parts of NN; the reviews had 9 such findings. A trial on the same 239 files gave 11 alarms, and at most 2 were right.
 
 ## 6. Changing a rule, and what no rule checks

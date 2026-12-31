@@ -36,6 +36,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#edit` | Agents may edit this doc directly. This is the default, so a doc's header leaves it out. `one_of` `edit_permission`. |
 | `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
 | `frozen_head` | The commit that was a PR's latest when review started. Fixes go on top of it as new commits. |
+| `general_prompt` | A prompt that gives the agent a broad goal and trusts it to work out the rest, such as "What is wrong with this change?" or "What will a reader do wrong because of this text?". Neither the prompt nor any instructions sent with it name particular kinds of problem, steps or rules. It may say what form the answer must have. How often it is used doesn't matter. The opposite is a specific\_prompt. |
 | `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Read it to change the subsystem, or to review or test its code. You don't need it to use the subsystem. A small subsystem's design may be a section in the `__HLD` of the subsystem above it. |
 | `__instructions` | A file of instructions an agent loads when it starts. |
 | `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_\_AA](../../../../../NN__AA.md), section 2. |
@@ -59,20 +60,21 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#revisit_after`: 2027-01-15. |
 | `NN_user, user` | The person whom `NN`'s agents work for. An agent that uses a tool, page or system isn't a user: call it an agent. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
-| `#not_user_approved` | Written, but the `user` hasn't approved it. Agents follow it all the same, but it gives no permission that needs the `user`'s yes, and a tool or check that it describes may not be built yet, so look before you rely on one. A doc with neither a `doc_readiness` tag nor `#raw_notes` in its header counts as `#not_user_approved`. The tag itself is written only on a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
+| `#not_user_approved` | Written, but the `user` hasn't approved it. Agents follow it all the same, but it gives no permission that needs the `user`'s yes, and a tool or check that it describes may not be built yet, so look before you rely on one. A doc with neither a `doc_readiness` tag nor `#raw_notes` in its header counts as `#not_user_approved`, unless the first sentence below its title says that it is a `#placeholder`. The tag itself is written only on a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
 | `one_of` | Exactly one of these applies. Marks a group of terms and lists its members, with the default if there is one. In a member's own row, `one_of` GROUP names the group it belongs to. |
 | `ordered_one_of` | A `one_of` whose members are listed in order. Its row says what the order is, such as "most ready first". |
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
-| `prose_reviewer` | Something that looks for one kind of problem in prose: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
+| `prose_reviewer` | Something that looks for problems in prose, usually of one kind: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#not_user_approved` is different: agents follow such text, though the `user` hasn't approved it. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `reusable_prompt, __prompt` | A prompt kept in a file or in code and used many times. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
 | `__runbook` | Steps to follow for a job, and when to use them. Read it to use a subsystem. The manager's various jobs in running a subsystem, such as handling its alerts, go in a `__runbook` of their own, named SUBSYSTEM\_manager\_\_runbook. A `__runbook` for one job is named after the job, whoever does it. |
 | `smart_meta_tool, __smart_meta_tool` | A `meta_tool` in which at least one step asks an AI model for a judgment. A `mini_agent` alone isn't one, but is often a step in one. A `__smart_meta_tool` file is its main Python file. |
+| `specific_prompt` | A prompt that names, itself or in instructions sent with it, particular kinds of problem to look for, steps to take or rules to follow, such as "Find sentences that contradict each other." Naming one is enough, so it can be short, but rules on the form of the answer don't count. How often it is used doesn't matter. The opposite is a general\_prompt, which gives only a broad goal, such as "What will a reader do wrong because of this text?". |
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
 | `subsystem_consumer` | An agent that uses a subsystem without changing it or checking how it works inside. It needs the subsystem's `__AA` and its other pages for use, not its `__HLD`. Whether an agent is a consumer or a subsystem\_producer depends on the subsystem and the task: the same agent can be a consumer of one subsystem and a producer of another. |
 | `subsystem_producer` | An agent that changes a subsystem's code, prompts or rules, or reviews or tests how it works. It reads the subsystem's `__HLD` as well as its pages for use. The same agent is a subsystem\_consumer of every subsystem that it only uses. |
@@ -129,7 +131,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__glossary` | A list of terms and their meanings. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
 | `__list` | A list that agents or tools use exactly as written. Read it to use a subsystem. The one exception is a \_risky\_cases\_\_list, which is for whoever changes a subsystem or decides on its tests. |
-| pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
+| pinfo\_system, Pinfo system | `NN`'s system for its `Pinfo`: how it organizes, writes, reviews, tests and maintains it. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
 | `#revisit_after` | Look at this again after the date or event given. |
 

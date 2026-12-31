@@ -16,8 +16,9 @@ The manifesto is written for people: first for developers who work with AI agent
 
 NN’s image, the one to use wherever we show a picture for NN itself, such as on its website, is balloons.png (Drive only), in the marketing folder of the NN Drive folder. Don’t propose another image, and don’t trash the file.
 
-| **Doc** | **What it covers** |
-| --- | --- |
-| website\_publishing\_\_runbook (Drive only) | How we publish NedsNodes.com and Lerner1.com |
-| ned\_lerner\_biography (Drive only) | The master text of the biography on Lerner1.com |
-| ned\_lerner\_biography\_\_notes (Drive only) | What to know before you review the biography or a draft of it (Drive only) |
+## Child Pages
+
+Open only the page that your job needs.
+
+- website\_publishing\_\_runbook (Drive only): how we publish NedsNodes.com and Lerner1.com
+- ned\_lerner\_biography\_\_notes (Drive only): what to know before you review ned\_lerner\_biography (Drive only), the master text of the biography on Lerner1.com, or a draft of it

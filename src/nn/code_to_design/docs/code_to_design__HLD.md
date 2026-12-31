@@ -27,6 +27,7 @@ It has two uses: before a new feature is added to existing code, and before a re
 - What its parts are, and what each part promises the others.
 - Why it is built that way. The reasons come from the project's old design, its other records and, when they can be asked, its people.
 - Proposed changes, such as a fix for a bug or for a weak design. For each: what the code does now, what it should do instead, and why. All other behavior stays, so the design describes any behavior that someone outside the code could notice and depend on. Being complete about these counts more than being short.
+- The project's rules, in a table, as [HLD\_writing\_\_runbook](../../pinfo/docs_system/docs/HLD_writing__runbook.md), step 5, describes it.
 - A glossary for the project, so that each term in the design has one meaning.
 
 ### Where Each Statement Comes From
@@ -69,10 +70,10 @@ The agents who build from the design do what the code does, except where the des
 If agents will build from the design alone, code\_to\_design\_manager also runs three checks for missing rules, by hand: `NN` has no code for them yet. Someone who builds without the code has to guess whatever the design states only in part, so each check counts such a rule as missing too:
 
 - Three separate calls to a model each compare the code with the design, and list where they disagree.
-- Two separate calls go through the code function by function. For each thing that a `user` could notice, such as a limit, what happens exactly at the limit or with too few inputs, or the order of steps, they look up what the design says.
+- Two separate calls go through the code function by function. For each thing that a `user` could notice, such as a limit, what happens exactly at the limit, beyond it or with too few inputs, or the order of steps, they look up what the design says.
 - A small script, written for the project, lists the numbers and the exported names in the code that appear nowhere in the design. Most of them don't matter, so code\_to\_design\_manager reads the list.
 
-code\_to\_design\_manager fixes what the reviewers and checks find, or declines it with a reason, and then runs the three checks, if it used them, once more. It handles those findings too, and stops.
+code\_to\_design\_manager fixes what the reviewers and checks find, or declines it with a reason, and then runs the three checks, if it used them, once more. It handles those findings too, and stops. After each correction, it also compares every changed passage with the code and with the design's other rules on the same thing, asks which inputs now get another answer, and has any new fault corrected. In the second run of the closed loop (see "How We Test `code_to_design`"), one correction brought in two rules that contradict each other, and the second round of checks, which read the whole design, missed it.
 
 Steps 1 to 5 all read the code at one fixed commit, so that the reports agree and the line numbers stay right. If the project has no commits, we first commit a copy of it to a private repo of our own. The agents who build from the design don't get the reports.
 
@@ -80,7 +81,7 @@ Steps 1 to 5 all read the code at one fixed commit, so that the reports agree an
 
 An old design drifts from its code, but it may hold what the new one lost, such as a reason. So nobody throws it away before this step.
 
-An agent that wrote neither design gets both, and the code. Someone who wrote one of them would defend it. The agent lists the differences in meaning, and the places where one design is much easier to understand, but not other differences in wording or order. It gives each one a verdict:
+An agent that wrote neither design gets both, the code, the results of step 3 and any answers from the project's people. Someone who wrote one of them would defend it. The agent lists the differences in meaning, and the places where one design is much easier to understand, but not other differences in wording or order. It gives each one a verdict:
 
 - old\_better: the old design is better, such as a reason that the new one lost. Take it over.
 - new\_better: the old design is out of date, or harder to understand. Keep the new one.
@@ -88,7 +89,7 @@ An agent that wrote neither design gets both, and the code. Someone who wrote on
 - code\_wrong\_or\_unbuilt: the code has a bug, or the thing isn't built yet. The design says which. A fix for a bug becomes a proposed change, an unbuilt thing is listed as not built, and either is a task for the design's owner.
 - cannot\_tell: nobody can see what was meant. Ask the design's owner, who asks the user if needed. The owner is the one that the old design names, or else code\_to\_design\_manager.
 
-A verdict that rests on a guess must not correct the design. So when the two designs, or a design and the code, say different things about what the program does or why, the agent gives old\_better, new\_better or code\_wrong\_or\_unbuilt only if a record or a person shows which is right, or if one of them would give a result that nobody can want, such as lost data. It isn't enough that one side says something explicitly, or that a comment says the same as the code beside it, because both can be out of date. If nothing shows it, the verdict is cannot\_tell. A verdict about which design is easier to understand needs no such proof. In a test without this rule, a comparing agent found 94% of 50 planted mistakes over three runs together. But in 69 of its finds the texts didn't show which side was wrong, and it said so in only 11 of them. So trust its list of differences more than its verdicts.
+A verdict that rests on a guess must not correct the design. So when the two designs, or a design and the code, say different things about what the program does or why, the agent gives old\_better, new\_better or code\_wrong\_or\_unbuilt only if a record or a person shows which is right, or if one of them would give a result that nobody can want, such as lost data. It isn't enough that one side says something explicitly, or that a comment says the same as the code beside it, because both can be out of date. The code alone proves only one thing: that the new design describes it wrongly. If nothing shows it, the verdict is cannot\_tell. A verdict about which design is easier to understand needs no such proof. In a test without this rule, a comparing agent found 94% of 50 planted mistakes over three runs together. But in 69 of its finds the texts didn't show which side was wrong, and it said so in only 11 of them. So trust its list of differences more than its verdicts.
 
 There is one round: the writer of the new design corrects it by the verdicts. After that, the design's owner decides whatever is still open. More rounds would make the process too heavy.
 
@@ -106,7 +107,7 @@ The agent that then builds from the design first checks whether it is good enoug
 - Code checks that each quote stands in the texts, drops a finding whose quote doesn't, and adds the place.
 - The model is Opus 5.6. In our test, Sonnet 5.6 found as much for about a quarter less money, but gave seven times as many false or trivial reports on programs without planted mistakes.
 - One run doesn't find everything: a second round on 33 programs found 20 differences that the first round had missed.
-- How fast code and contracts drift apart, measured once: within 31 hours, 74 of 80 programs changed in their code or contract. We compared 62 of these again, for $16: 5 had a difference that arose within these 31 hours and that nobody was already working on. No timer runs the tool so far.
+- How fast code and contracts drift apart, measured once: within 31 hours, in which main got 164 commits, 74 of 80 programs changed in their code or contract. We compared 62 of these again, for $16. 5 had a difference that arose within these 31 hours and that nobody was already working on, and 3 more had one whose code change was already planned. Another 14 differences were older and had been missed before, so they don't count here. The 5 programs had 6 such differences. For 3 of these 6 differences, the case had really come up, with no known harm, and in all 3 the contract was corrected, not the code. The 12 that we left out include some that had changed most. No timer runs the tool so far.
 
 ## The Map
 
@@ -135,13 +136,21 @@ We test with the closed loop of [pinfo\_\_HLD](../../pinfo/docs/pinfo__HLD.md): 
 
 The first run, by hand, on 2026-12-27, was on bare\_citation\_rewrite, a small and easy program (in Git at commit a8f1f71f). Three rebuilds from the same design passed 345, 350 and 350 of its 352 tests.
 
+The second run, by hand, on 2026-12-30, was on a small outside program that reads cron schedules, gives the matching times and describes a schedule in English. We changed its names first, so that the models would be less likely to recognize it. The results are on ned-box, in closed\_loop\_run\_2/RESULT.md in code\_to\_design\_manager's state folder.
+
+- Three rebuilds from the corrected design passed 113 of the 114 tests each, and two from only the README and a list of names 96 and 98.
+- On 4,000 random schedules, the rebuilds from the design gave the same English description as the old code for 98%, and those without it for about 15%. The matching times show little about the design, because one rebuild without it got all of them right too: the models seem to know such programs.
+- One rebuild from the first draft, before any check, also passed 113 tests. So the checks found real gaps, but this score doesn't show that they helped.
+
+So even if the project's tests are good, also compare on random inputs and let one or two agents rebuild without the design (steps 1 and 4 of the next section). In the second run, only these showed the contradiction and how much of the score the models reach by themselves.
+
 Score a design only on tests that nobody used to write or correct it: in a trial with two programs, designs corrected from the failures of some tests did better on those tests, but worse on the tests held back. Designs corrected from the code itself passed every test held back, because the code passes these tests too. So such a score shows how completely a design describes the code, but not whether the comparison with the old design chose the right side. To test that, plant known mistakes in the code and in the old design, and count how many the comparison finds, how many it puts on the right side, and how often it says cannot\_tell where nothing shows the side.
 
 ### When the Project's Own Tests Are Too Weak
 
-A project's tests can pass although a whole step of the program is missing. To find out, switch off one step after another in a copy of the code and run the tests. If they still pass without a step whose effect a `user` could notice, a rebuild that passes them proves little. So compare outputs instead: run the old code and each rebuild on the same inputs, from the same starting state, and count the inputs on which both give the same output. Output means everything that a `user` or caller could notice, errors and changed files too, but not a part that changes from run to run, such as a time stamp: remove it before you compare.
+A project's tests can pass although a whole step of the program is missing. To find out, switch off one step at a time in a copy of the code and run the tests. If they still pass without a step whose effect a `user` could notice, a rebuild that passes them proves little. So compare outputs instead: run the old code and each rebuild on the same inputs, from the same starting state, and count the inputs on which both give the same output. Output means everything that a `user` or caller could notice, errors and changed files too, but not a part that changes from run to run, such as a time stamp: remove it before you compare.
 
-1. Make the inputs in two ways, because each finds faults that the other misses. First, write a list of a few hundred or more, so that each rule in the code applies to some of them and, unless it always applies, not to others. Include rare single values, such as a colour with a part missing, and real samples if there are any. Second, write a program that puts valid pieces of input together at random, and let it make thousands of inputs. Run the old code twice on every input, and leave out each input on which its two outputs still differ.
+1. Make the inputs in two ways, because each finds faults that the other misses. First, write a list of a few hundred or more, so that each rule in the code applies to some of them and, unless it always applies, not to others. Include rare single values, such as a colour with a part missing, and real samples if there are any. Second, write a program that puts valid pieces of input together at random, and let it make thousands of inputs. Run the old code twice on every input, and leave out each input on which its two outputs still differ. In a trial with two rebuilds of a CSS program, 4000 random combinations showed a fault in one rebuild that its own list of 5701 inputs had missed. The other rebuild had been tested mainly with random inputs, and that list showed 226 inputs on which only this other rebuild was wrong.
 2. Prove that the inputs are good enough before anyone rebuilds. In a copy of the old code, switch off one step or change one rule or number at a time. Each such change must alter the output of at least one input. If one doesn't, add inputs until it does, unless the code shows that no input can make a difference.
 3. Then freeze the inputs, and set the score that the design must reach.
 4. Let other agents, on the same model, rebuild the same part without the design: some from the project's old docs, if it has any, and some from only the names and types of its functions. Compare the average scores: what the design's rebuilds score above those from the names is what the design adds to a model's guesses, and above those from the old docs, what it adds to these.
@@ -171,4 +180,3 @@ Give some agents the code and the design, others the code and the old docs, and 
 - Which doc subtypes the design uses, how long it may be, and where it is kept.
 - How a design written for one new feature differs from one for a rewrite.
 - How the reviewers and the comparing agent share the work when a project is too big for one agent to read. Also from what size on a project is too big to read or to map by hand, and the code and the `mini_agent` that would then make the map.
-- Whether the design has a table of the project's rules. use\_and\_change\_pages\_\_HLD (Drive only) proposes that each rule has one name, used in the design, in the code and in the message that agents get, so that a test can compare the three. This waits for the user's decision on that page.

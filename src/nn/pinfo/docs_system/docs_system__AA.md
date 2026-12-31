@@ -14,11 +14,11 @@ NN's docs system: what it is for, how to use it, and its limits
 
 This page says how docs link into one graph, what is in their header, how they are reviewed, how they get into Git, and whether a text is prose, code or data. How to edit a page is in [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), and the rules for glossaries are in [glossaries\_\_AA](../glossaries/glossaries__AA.md).
 
-When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies. Section 10 has the one exception, AGENTS.md.
+When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies. There are two exceptions: AGENTS.md (section 10), and a page whose file in \~/NN-pages or \~/NN-closed-pages says in its first line that the file is its home: change that one with page\_change, as the line says.
 
 [pinfo\_\_runbook](../docs/pinfo__runbook.md), "Put Something in Its Place", says where info goes. If several docs could hold it, choose its one primary place with care. If no doc fits, ask pinfo\_manager, who chooses the place. Put it in the best section, and take out the old info that it replaces. Most kinds of doc have, or should have, clearly defined sections. Other docs link to the info and don't repeat it, because copies teach agents to look in the wrong place.
 
-When you process a comment, reply to it, and put any suggestion on the line that it is most relevant to. What you may do with comments and suggestions:
+When you process a comment, reply to it, unless a suggestion of yours is the whole answer, and put any suggestion on the line that it is most relevant to. What you may do with comments and suggestions:
 
 - The `user`'s: never resolve their comments, and never accept or reject their suggestions.
 - Another agent's: resolve a comment only if it asks for that, and reject a suggestion only if that agent agrees. If that agent no longer exists, the page's owner decides in its place.
@@ -47,7 +47,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
 - Every publishable page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
-- "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists the top-level subsystems, each with its agent and a link to its page. [NN\_\_AA](../../../../NN__AA.md) links to the foundational documents. Other docs are linked from their subsystem's page. The exceptions are a system's `__test_plan` and its \_risky\_cases\_\_list, which no page of the system links: the test\_manager's instructions name them, and their own header links to the parent. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists the top-level subsystems, each with its agent and a link to its page. [NN\_\_AA](../../../../NN__AA.md) links to the foundational documents and to the page of each top-level subsystem. Every page links its child pages, the pages whose Parent line names it, in its last section, always in the same form: the heading Child Pages; the sentence "Open only the page that your job needs."; and a bullet for each child, with its link, a colon and a few words on what it is about. [NN\_\_AA](../../../../NN__AA.md) shows it. This list takes the place of any other list or table of the same pages. It leaves out instructions, prompts, and designs and contracts, unless whoever uses the system needs one: the header links those for whoever changes the system. Two more exceptions are a system's `__test_plan` and its \_risky\_cases\_\_list, which no page of the system links: the test\_manager's instructions name them, and their own header links to the parent. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - In the header, the two lines of links lead only to the pages that a reader of this page needs next (section 5). In the text, a page on using a system, such as an `__AA` page or a `__runbook`, links only to other pages of that kind. A step may also link to a design, contract or test plan if it tells the reader to open or write that page.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
 
@@ -61,8 +61,8 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ### Find a page
 
-- To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The copies in Git don't have the IDs, so documentation-expert, the agent that the ask-docs skill asks, doesn't know them.
-- A page's path in Git is in src/nn/pinfo/docs\_system/docs\_export/docs\_export\_manifest.json, which lists every exported page. For a prompt or skill, it is in the list PLAIN\_TEXT\_MASTERS in plain\_text\_masters\_export.py.
+- To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The pages' text doesn't have the IDs, so documentation-expert, the agent that the ask-docs skill asks, doesn't know them.
+- A page's path in Git is in src/nn/pinfo/docs\_system/docs\_export/docs\_export\_manifest.json, which lists every exported page. For a prompt or skill, it is in plain\_text\_masters\_export\_manifest.json, beside plain\_text\_masters\_export.py.
 
 ### What is exported
 
@@ -72,7 +72,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ### Get a page into Git
 
-- docs\_manager runs the export. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. To have a page added, ask it. If main needs your doc soon, message it with the doc's name and the reason; it can export just that doc.
+- docs\_manager runs the export. Until agents read \~/NN-pages, it exports at least once a day, and sooner when someone needs a change on main. To have a page added, ask it. If main needs your doc soon, message it with the doc's name and the reason; it can export just that doc.
 - Don't open an export PR of your own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. AGENTS.md, prompts and skills go another way: section 10.
 - One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about two minutes, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit your own work before you run it. Afterwards, see with git diff whether it changed your page's entry in the manifest. If it did, undo all that the export changed with git restore, delete the new files that it made, leave the page out of your pull request and ask docs\_manager to export it. If not, undo its changes to the other files with git restore, read your page's diff for private content, and then commit the page. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If your page links to a page that isn't on main yet, the link is right, so keep it, but leave your page out of your pull request and ask docs\_manager to export it. To see that, delete the new files that the export made (git status shows them) after the git restore, and run the command again with --verify-gate in place of --export: it reports the link to that page as broken.
 
@@ -85,7 +85,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ## 5. Page Header
 
-Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). A doc created from Markdown gets the line automatically from a --- line. The Docs API cannot insert one into an existing doc, so there a human inserts it, or an agent leaves a plain --- line for a human to convert. The block starts with up to three short paragraphs:
+Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). A doc created from Markdown gets the line automatically from a --- line. The Docs API cannot insert one into an existing doc. There, an agent that drives a browser inserts it ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 5); don't ask the `user` for it. The block starts with up to three short paragraphs:
 
 1. Parent: \<parent page link\>, then `#live` or `#aspirational` if the user has approved the page, then `#suggest` if the user has set it. For example: Parent: [tools\_\_AA](../../tools/tools__AA.md) · `#live` · `#suggest`.
 2. Read to use: \<links to pages that help the reader use a system\>. On a design, this is the system's `__AA` page
@@ -102,12 +102,12 @@ Write nothing else on the Parent line. A page without `#live` or `#aspirational`
 The owner, the last full review and the `user`'s approval are in Drive, and nn-gdocs read shows them with the text. The export adds a line "Owner:" to the copy in Git, so don't write one in the doc.
 
 - The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md), and keeps the page correct. The owner of a named agent's own instructions doc is nn-leader. The overall information architecture is owned by pinfo\_manager.
-- If you find something wrong in another agent's page, don't message the owner: correct the page directly if it is `#edit`, or if the change is `PAC`. Otherwise suggest the change. If you have no wording, leave a comment.
+- If you find something wrong in another agent's page, don't message the owner: correct the page directly if it is `#edit`, or if the change is `PAC`. Otherwise suggest the change. If you have no wording, or may not change the page, such as the `__HLD` or `__contract` of a subsystem that you don't manage, leave a comment.
 - doc\_header\_sweep writes the owner to Drive every hour, from the page's folder. To give a page another owner on purpose, run nn-gdocs doc\_owner\_set DOC --owner AGENT; the hourly run then leaves that owner alone.
 
 ### The title line
 
-The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as `__AA`) means. Take the meaning from [NN\_glossary](../glossaries/docs/NN_glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
+The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Agents tend to ignore a doc's file name, and the text of an exported page doesn't show it. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as `__AA`) means. Take the meaning from [NN\_glossary](../glossaries/docs/NN_glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
 
 - An `__AA` page: "The Pinfo system: what it is for, how to use it, and its limits"
 - A `__runbook` page: "How to park a named agent: the steps"
@@ -129,6 +129,7 @@ Only the user's approval moves a page from `#not_user_approved` to `#aspirationa
 
 ## 7. Reviews and How They Are Tracked
 
+- When a page was last reviewed or approved isn't in its header. nn-gdocs read shows the last full review and the approval, and for each whether the text has changed since then.
 - When you have finished a full review, record it with nn-gdocs doc\_full\_review\_record, as step 5 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md) says. When the user approves a page, record that with nn-gdocs doc\_approval\_record, which also puts `#live` or `#aspirational` in the header. The version history in Google Docs shows when a page last changed. `#last_checked` holds a time in UTC, to the minute, such as 2026-12-24T15:36Z; `#revisit_after` holds a plain date or an event.
 - Give every doc the cold read that is due now for its kind, even at `#not_user_approved`, as soon as you finish writing it or have changed more than 10 of its words, while you still have the context to fix what the reader didn't understand. nn-gdocs check\_cold\_read DOC says whether one is due. Deal with the findings as the cold-read skill says. run\_cold\_read and changed\_paragraphs\_cold\_read --doc record what they read by themselves. A `__candidate`, a `__cold_read` and a doc with the line `cold_read_frequency`: never in its header need none. A full read is by models from at least two companies. An `__AA` page, for example, gets a fast read now and a full one once it has settled, and the `user` can review or approve it before the full one. Which kinds need which read, and when, is in step 2 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - To see what a Google Doc said before, use nn-gdocs doc\_version\_read ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)), not the old revisions that Drive shows, which mix in pending suggestions. Google joins edits made close together, so it doesn't keep every earlier text.
@@ -219,3 +220,13 @@ Runtime data is what programs leave behind or keep on one machine: logs, metrics
 - A quoted span keeps its own kind: a command quoted in prose is code, and an English message inside code is prose.
 - Don't commit what a build makes from the source, such as generated pages and zip bundles: commit the build script instead, and keep a released bundle outside Git.
 - Other images and binaries have no kind of their own: they go with the source that uses them. Commit them, except any that `NN` may not redistribute, because the repo is public: list those with their checksums in a manifest beside the source, and say in the README who has them.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [AA\_writing\_\_runbook](./docs/AA_writing__runbook.md): how to write an `__AA` page, or split one
+- [HLD\_writing\_\_runbook](./docs/HLD_writing__runbook.md): how to write a design
+- [runbook\_writing\_\_runbook](./docs/runbook_writing__runbook.md): how to write a runbook
+- [citations\_\_best\_practices](./docs/citations__best_practices.md): how to cite docs, files, pull requests and other evidence
+- [docs\_manager\_\_runbook](./docs/docs_manager__runbook.md): for docs\_manager: how to run the export of our docs to Git
