@@ -1297,8 +1297,9 @@ def test_after_a_full_read_without_any_defect_hunt_the_starts_make_no_full_read_
 
 
 def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_codex(world):
-    """The doc that is due only for a full read keeps its place, and the one that got its fast read instead is still due for the full one. The round of
-    fast reads is empty, so the wait after it is 40 hours, and it is over at each of the two last starts."""
+    """The doc that is due only for a full read keeps its place, and the one that got its fast read instead is still due for the full one. The two that
+    nobody has ever read wait too, also the one that changes meanwhile and hasn't settled. The round of fast reads is empty, so the wait after it is
+    40 hours, and it is over at each of the two last starts."""
     end = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
     options = ("--if_due", "--without_codex_until", "2027-01-06T01:48Z")
 
@@ -1306,22 +1307,26 @@ def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_code
         world.now, world.reads, world.without_codex = end - timedelta(hours=hours_before_the_end), [], []
         code, output = world.command("run", *more, *options)
         assert code == 0 and output["without_codex"] is (hours_before_the_end > 0)
-        assert "only_full__HLD" not in " ".join([*output.get("reasons", []), *output.get("warnings", [])])
+        said = " ".join([*output.get("reasons", []), *output.get("warnings", [])])
+        assert not [name for name in waiting if name in said]
         return output
 
     world.add_doc("a__notes", 120)
     world.add_doc("both__HLD", 160, full_read_text=OLD_LINE)
-    only_full = add_doc_due_for_full_only(world)
+    waiting = [add_doc_due_for_full_only(world), "never__HLD", "never_and_busy__HLD"]
+    for name in waiting[1:]:
+        world.texts[name] = PRESENT
     fast = ["a__notes", "both__HLD"]
     start(70)
     assert world.reads == []
+    world.texts["never_and_busy__HLD"] += f"\n{lines('more', 120)}"
     plan = start(48, "--dry_run")
     assert sorted((doc["doc"], doc["read"]) for doc in plan["to_read"]) == [(name, "fast") for name in fast]
     start(48)
     assert sorted(world.reads) == [(name, "fast") for name in fast] and sorted(world.without_codex) == fast
     assert start(4)["reads_left_out_because"] == "nothing_to_read" and world.reads == []
     start(0)
-    assert sorted(world.reads) == [("both__HLD", "full"), (only_full, "full")] and world.without_codex == []
+    assert sorted(world.reads) == sorted((name, "full") for name in ["both__HLD", *waiting]) and world.without_codex == []
 
     world.reads = []
     for wrong in ("2027-01-06", "2027-01-06T01:48"):

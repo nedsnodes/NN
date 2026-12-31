@@ -410,12 +410,15 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool, without_codex: bool
     except DocUseCountsError as error:
         output["warnings"].append(f"how often agents read each doc isn't known: {error}. So full reads go first to the docs with the most changed words.")
 
+    waiting_for_codex = [doc.doc_id for doc in due if doc.last_read_at is None and doc.name.endswith(FULL_READ_KINDS)]  # for their first read, a full one
+
     def choose(records: Records, kind: str, already_read: Collection[str] = ()) -> tuple[list[DueDoc], bool]:
         if must_wait or (kind == "full" and without_codex):
             return [], False
         failed_at = records.both_defect_hunts_failed_at
         is_paused = kind == "full" and if_due and failed_at is not None and now - datetime.fromisoformat(failed_at) < A_DAY
-        return choose_docs(records, due, kind, now, left_out={*open_docs, *already_read}, uses=uses if kind == "full" else {}, is_paused=is_paused)
+        left_out = {*open_docs, *already_read, *(waiting_for_codex if without_codex else [])}
+        return choose_docs(records, due, kind, now, left_out=left_out, uses=uses if kind == "full" else {}, is_paused=is_paused)
 
     def plan_reads(records: Records) -> list[DueDoc]:
         """The docs to read now, if no read fails."""
@@ -698,7 +701,7 @@ def build_parser() -> ToolArgumentParser:
         "--without_codex_until",
         type=read_minute,
         metavar="TIME",
-        help="until this time, in UTC, such as 2027-01-06T01:48Z, make the fast reads without codex and no full ones. After it, the option changes nothing",
+        help="until this time, in UTC, such as 2027-01-06T01:48Z, make the fast reads without codex and no full ones, and don't read a doc that needs a full read and was never read. After it, the option changes nothing",
     )
     run.add_argument("--dry_run", action="store_true", help="list the docs that a run would read now; read, save and send nothing")
     changed_paragraphs_parser = commands.add_parser(
