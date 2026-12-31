@@ -17,7 +17,10 @@ from typing import Any
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, read_mini_agent_setup
 from nn.pinfo.glossaries.glossary_conflict_check.glossary_conflict_check import SETUP_FILE, Conflict, find_conflicts
 from nn.pinfo.glossaries.glossary_conflict_check.glossary_entries import GlossaryEntry, read_entries
-from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import list_lines_with_rows
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import DocChange
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.text_change_find import Change, words_to_compare
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import list_lines_with_rows, show_link_words
+from nn.pinfo.prose_review.glossary_read__common import Glossary
 
 CONFLICT_CHECK_COMMAND = "uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_conflict_check"
 TIME_LIMIT_S = 60  # for both tries together. One takes 5 to 60 seconds, and nobody should wait longer for advice
@@ -127,6 +130,31 @@ def list_conflict_findings(found: ConflictsFound, to_compare: EntriesToCompare) 
         )
         findings.append((this.last_line, {"anchor": this.entry.names[0].replace("\\", ""), "problem": problem, "anchor_found": True}))
     return findings
+
+
+def find_entries_to_compare(title: str, text: str, doc: DocChange | None, change: Change, glossaries: Sequence[Glossary]) -> EntriesToCompare | None:
+    """None if the page is no glossary of NN's, or no entry of it has changed."""
+    if title not in [glossary.name for glossary in glossaries]:
+        return None
+    texts = [(glossary.name, glossary.text if glossary.name != title else doc.page_text if doc else text) for glossary in glossaries]
+
+    def words_of(line: str) -> str:
+        return words_to_compare(show_link_words(line), in_code=False)  # the rows are read without the links' addresses
+
+    to_compare = find_changed_entries(
+        title,
+        texts,
+        [words_of(line.text) for line in change.lines],
+        {words_of(change.paragraph(number).text) for number in change.changed},
+        words_of=words_of,
+        cells_are_lines=doc is not None,
+    )
+    return to_compare if to_compare.changed else None
+
+
+def list_glossary_files(title: str, file: str, glossaries: Sequence[Glossary], repo: Path) -> list[str]:
+    """The files that glossary_conflict_check needs to see a change that is only in this file."""
+    return [file if glossary.name == title else str(repo / glossary.listed.file) for glossary in glossaries]
 
 
 if __name__ == "__main__":
