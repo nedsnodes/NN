@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn import log_unusual_event
+from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 COMBINED_TEST_USER = "nn-merge-test"
 COMBINED_TEST_END_TIMEOUT_S = 7  # longer than the 5 seconds after which timeout kills the tests
@@ -141,13 +142,15 @@ def run_pull_request_group_combined_test(
 ) -> CombinedTestResult:
     """The same for several PRs, given as {number: head}: run the commands once, on the files that merging them all in this order would give."""
     deadline = time.monotonic() + limit_s
+    # On ned-box's disk, whoever makes many files waits for everybody else who does, and the tests' time runs out.
+    memory_folder = find_test_memory_folder()
     result = CombinedTestResult("not_run")
 
     def run_git(args: list[str], what: str, **options: int) -> bytes:
         return run_step(runner, ["git", *args], what, max(1.0, min(COMBINED_TEST_GIT_TIMEOUT_S, deadline - time.monotonic())), **options)
 
     try:
-        with tempfile.TemporaryDirectory(prefix="combined-test-") as folder:
+        with tempfile.TemporaryDirectory(prefix="combined-test-", dir=memory_folder) as folder:
             at = ["-C", f"{folder}/clone"]
             run_git(["clone", "--quiet", "--bare", f"https://github.com/{repo}.git", f"{folder}/clone"], f"clone {repo}")
             for number, head in heads.items():
@@ -178,7 +181,7 @@ def run_pull_request_group_combined_test(
             with tarfile.open(fileobj=packed, mode="w") as archive:
                 archive.add(f"{folder}/tree", arcname=".")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
-        spec = json.dumps({"limit_s": left_s, "sync": commands["sync"], "commands": commands["commands"]})
+        spec = json.dumps({"limit_s": left_s, "memory_folder": memory_folder, "sync": commands["sync"], "commands": commands["commands"]})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
         script = COMBINED_TEST_RUN_PATH.read_text(encoding="utf-8")
         report = json.loads(
