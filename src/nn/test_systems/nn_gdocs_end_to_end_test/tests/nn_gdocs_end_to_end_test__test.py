@@ -281,9 +281,10 @@ def test_the_report_of_the_real_edits(limit_s, opening_errors, errors, calls, fa
         assert reason in found[episode]["reason"] and (found[episode]["steps"], found[episode]["no_answer"]) == (steps, no_answer)
 
 
-def test_another_exception_in_the_real_edits_goes_to_the_caller() -> None:
+@pytest.mark.parametrize("error", [RuntimeError("a fault in the test itself"), KeyError("a field of the account's file")], ids=["any", "KeyError"])
+def test_another_exception_while_a_doc_is_opened_goes_to_the_caller(error) -> None:
     def open_doc(doc_id, account):
-        raise RuntimeError("a fault in the test itself")
+        raise error
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(type(error)):
         run_random_edits(["nn-gdocs"], [("a_doc", "claude")], "abc", [0], 60, open_doc=open_doc, make_episode=None)
