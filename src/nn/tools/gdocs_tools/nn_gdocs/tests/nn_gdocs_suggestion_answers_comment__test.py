@@ -190,6 +190,13 @@ def _noted_anew_after_the_user_wrote(w: World) -> dict[str, list[str]]:
     return {COMMENT: ids}
 
 
+def _noted_anew_after_the_other_was_rejected(w: World) -> dict[str, list[str]]:
+    kept, rejected = w.answer(*TWO)
+    w.reject(rejected)
+    assert COMMENT in w.read()[1] and w.send(w.note_answer(kept)) == "applied"
+    return {COMMENT: [kept]}
+
+
 def _a_direct_edit(w: World) -> dict[str, list[str]]:
     w.add_doc(EDIT_HEADER)
     result = w.apply(w.answering(ONE[0]))
@@ -214,6 +221,7 @@ NOTED: dict[str, Callable[[World], dict[str, list[str]]]] = {
     "note_for_an_accepted_one": _note_for_an_accepted_one,
     "one_for_two_comments": _one_for_two_comments,
     "noted_anew_after_the_user_wrote": _noted_anew_after_the_user_wrote,
+    "noted_anew_after_the_other_was_rejected": _noted_anew_after_the_other_was_rejected,
     "nothing_after_a_direct_edit": _a_direct_edit,
     "nothing_after_a_refused_change": _a_refused_change,
     "nothing_after_a_dry_run": _a_dry_run,
