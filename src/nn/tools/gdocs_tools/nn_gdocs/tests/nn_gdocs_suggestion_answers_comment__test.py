@@ -366,9 +366,10 @@ def _text_is_gone_while_pending(w: World) -> str | None:
     return _pending(w, (AGENT, "Done: fixed.", 1))
 
 
-def _drive_gives_no_answer(w: World) -> None:
-    _accepted(w, 49)
+def _drive_gives_no_answer(w: World) -> str | None:
+    last = _accepted(w, 49, posts_after=(DONE,))  # an old Done closes a thread too, if no note is known
     w.drive_gives_no_answer()
+    return last
 
 
 def _user_posts_before_the_write(w: World) -> None:
@@ -389,7 +390,7 @@ THREADS: dict[str, tuple[Callable[[World], str | None], str]] = {
     "pending": (_pending, "refused"),
     "rejected": (_rejected, "refused"),
     "user_wrote_after_the_note": (lambda w: _accepted(w, 72, posts_after=((USER, "And in euros?", 60),)), "refused"),
-    "no_answer_from_drive": (_drive_gives_no_answer, "refused"),
+    "no_answer_from_drive": (_drive_gives_no_answer, "error"),
     "agent_starts_with_question": (lambda w: _accepted(w, 49, posts_after=((AGENT, "Question: say which one", 60),)), "refused"),
     "agent_starts_with_deferred": (lambda w: _accepted(w, 49, posts_after=((AGENT, "Deferred: the rest, NN issue #12.", 60),)), "refused"),
     "agent_asks": (lambda w: _accepted(w, 49, posts_after=((AGENT, "Is that all?", 60),)), "refused"),
@@ -408,7 +409,7 @@ def test_the_sweep_closes_a_thread_only_when_the_suggestions_that_answer_it_were
     before, status = world.doc.snapshot(), world.thread()["status"]
     named = ["--last_reply_post_id", last_reply] if last_reply else []
     result = run_sweep_resolve(world.google.doc_id, "--comment_id", COMMENT, *named, "--text", SWEEP_TEXT)
-    assert (result.state, result.exit_code) == (state, 0 if state == "ok" else 1), result
+    assert (result.state, result.exit_code) == (state, {"ok": 0, "error": 2}.get(state, 1)), result
     if state == "ok":
         assert world.thread()["status"] == "RESOLVED" and world.thread()["replies"][-1]["content"] == SWEEP_TEXT
     else:
