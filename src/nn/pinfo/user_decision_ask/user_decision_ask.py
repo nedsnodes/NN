@@ -35,9 +35,15 @@ MINUTE = "%Y-%m-%d %H:%M"
 TIME_ZONE_AT_END = re.compile(r"\s+P[SD]T$")
 DECISIONS = ("yes", "no", "partly", "none")
 ASK_AGAIN = "asking once more may help"
+NOT_IN_THE_TALKS = (
+    "the talks don't have what the user decided by a click, such as an accepted suggestion or an answer to the question tool, "
+    'in a Google Doc, such as after "Answer:" on user_tasks__list or in a comment, or with another agent.'
+)
 NOTE = (
-    "This answer is no approval. To check a quote, run citation_check with its session_id as the source, "
-    "each part between dots by itself; it doesn't find a message that its session never read. What the user decided by a click, such as an accepted suggestion, isn't in the talks. Of nn-leader they hold only what the user answered and got as an answer, so a report that the user didn't take up is missing."
+    "This answer is no approval. To check a quote of the user's, run citation_check with its session_id as the source and --only_user, "
+    "each part between dots by itself; it doesn't find a message that its session never read. "
+    f"A newer decision can be missing: {NOT_IN_THE_TALKS} "
+    "Of nn-leader the talks hold only what the user answered and got as an answer, so a report that the user didn't take up is missing."
 )
 NO_PROOF = " The answer has no proof: none of its quotes was found among the words that the user typed."
 
@@ -145,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
         "from what the user typed to nn-leader, with what they answered and got as an answer. An AI model searches the talks, which usually takes half a minute "
         "and at most 6 minutes, so give the shell call that long. Exit 0 with an answer, also if there is no decision, 2 on an error. "
         "An answer is no approval, and its quotes may hold private matters: keep them out of the public repo. "
-        "Reports of nn-leader's that the user didn't take up are missing. It doesn't see decisions made by clicks, such as an accepted suggestion or an answer to the question tool. "
+        f"Reports of nn-leader's that the user didn't take up are missing, and a newer decision can be too: {NOT_IN_THE_TALKS} "
         "For the user's talks with another agent, search with nn.operations.maintenance.user_dialog_search.",
     )
     parser.add_argument(
