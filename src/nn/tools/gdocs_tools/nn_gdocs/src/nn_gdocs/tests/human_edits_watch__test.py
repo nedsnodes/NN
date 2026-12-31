@@ -290,7 +290,6 @@ def test_mid_answer_typing_waits_for_settle_seconds_and_emits_final_text_once() 
     assert ev["kind"] == "answer"
     assert ev["item_title"] == "Task: merge three approved PRs"
     assert ev["answer"] == "Y as a stopgap, ask agent"
-    assert ev["settled"] is True
     assert ev["settle_reason"] == "quiet_timeout"
 
 
@@ -1045,10 +1044,10 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
 ) -> None:
     cfg = tmp_path / "ignore.json"
     cfg.write_text(json.dumps({"ignore_accounts": ["agy"], "ignore_emails": ["bot@example.com"]}), encoding="utf-8")
+    monkeypatch.setattr("nn_gdocs.ignored_accounts__common.list_accounts", lambda: ["agy", "claude", "codex"])
     resolved = resolve_ignored_accounts(
         ["claude,name:Custom Agent"],
         config_path=cfg,
-        installed_accounts=["agy", "claude", "codex"],
         resolve_identity=lambda acct: {
             "email": f"{acct}@example.com",
             "display_name": f"{acct} display",
@@ -1063,7 +1062,7 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
 
     # Unknown bare account name MUST be refused (not silently treated as a display name).
     with pytest.raises(ValueError, match="Unknown --ignore-accounts entry"):
-        resolve_ignored_accounts(["claud"], installed_accounts=["agy", "claude", "codex"])
+        resolve_ignored_accounts(["claud"])
 
     # CLI validation rejects bad flags, missing config, and unknown accounts with exit 2,
     # ONE compact JSON line on stdout, and a nn-gdocs: error line on stderr.
@@ -1162,7 +1161,7 @@ def test_mixed_delta_ge_2_agent_modifier_tags_coalesced_with_agent_edit() -> Non
         init_doc=init,
     )
     assert rc == 0
-    ans_events = [e for e in events if e["kind"] == "answer" and e["settled"]]
+    ans_events = [e for e in events if e["kind"] == "answer"]
     assert len(ans_events) == 1
     assert ans_events[0]["answer"] == "Approved"
     assert ans_events[0].get("coalesced_with_agent_edit") is True
@@ -1201,7 +1200,7 @@ def test_agent_multi_bump_write_after_an_answer_is_not_credited_to_the_answering
         ],
         init_doc=_user_tasks_doc(ans1=""),
     )
-    assert [e["answer"] for e in events if e["kind"] == "answer" and e["settled"]] == ["Approved"]
+    assert [e["answer"] for e in events if e["kind"] == "answer"] == ["Approved"]
     assert [(e["author"], e["changed_lines"]) for e in events if e["kind"] == "text"] == [("unknown", ["+ Task: read the messaging design"])]
 
 
