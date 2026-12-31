@@ -28,7 +28,9 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     find_doc_owner,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
+from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD
 
 MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = (
@@ -78,6 +80,7 @@ class CheckedDoc:
     due: dict[str, DueDoc]  # by the kind of read
     last_reads: dict[str, str | None]  # what tells the last read that ended the wait for this kind of read from an earlier one
     is_never_read: bool
+    has_unchecked_promises: bool  # whether it is a contract whose changed paragraphs are still to be read, by run_changed_paragraphs_cold_reads
 
     @property
     def needs_first_full_read(self) -> bool:
@@ -143,6 +146,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         due=due,
         last_reads={"fast": f"{check['read_at']} {last_full_time}", "full": last_full_time},  # a full read ends both waits
         is_never_read=state == "never" and not in_drive,
+        has_unchecked_promises=file["name"].endswith(CONTRACT_ENDING) and (check.get("words_unread") or 0) > MAX_WORDS_UNREAD,
     )
 
 
@@ -218,6 +222,8 @@ class QueuePlan:
 
     def _choose_read(self, queued: QueuedDoc, records: Records, now: datetime) -> DueDoc | None:
         doc, both_failed_at = queued.checked, records.both_defect_hunts_failed_at
+        if doc.has_unchecked_promises:  # a read of the whole contract would count them as read, and contract_promise_checker would never see them
+            return None
         has_no_codex = self.without_codex or (both_failed_at is not None and now - datetime.fromisoformat(both_failed_at) < A_DAY)
         read = doc.due.get("fast") if has_no_codex else queued.read
         if read is None or (self.without_codex and doc.needs_first_full_read):
