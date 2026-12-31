@@ -666,17 +666,71 @@ def test_next_session_gets_the_full_90_minutes(box: NedBox) -> None:
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any folder")
 def test_folder_that_cannot_be_deleted_is_an_error_and_the_next_run_tries_again(box: NedBox) -> None:
     box.due("one", "two", "three")
-    (box.claude_tmp / "two/work").chmod(0o500)  # what is in it can't be deleted
+    work = box.claude_tmp / "two/work"
+    # Only now, because the run opens the folders that were closed when it started.
+    box.when_tmux_is_asked_after = (box.tar_file("two", 100), lambda: work.chmod(0o500))
     try:
         code, output = box.check(100)
     finally:
-        (box.claude_tmp / "two/work").chmod(0o700)
+        work.chmod(0o700)
     box.assert_error(code, output, "two")
     assert (sorted(output["deleted"]), box.left()) == (["one", "three"], ["two"])
     assert box.check(160)[0] == 0
     assert box.left() == []
     # What the first run kept stays, whatever the second one adds.
     assert "work/file" in box.unpack(box.tar_file("two", 100))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can enter any folder")
+def test_closed_folders_of_a_closed_session_are_opened_and_later_deleted(box: NedBox) -> None:
+    modes = {"listable/inner": 0, "listable": 0o600, "nothing": 0, "read-only": 0o500, "pytest-of-nedlern/read-only": 0o500}  # the inner one first
+    for name in ("one", "busy"):
+        for closed in modes:
+            (box.claude_tmp / name / closed).mkdir(parents=True, exist_ok=True)
+            (box.claude_tmp / name / closed / "file").write_text(closed)
+        (box.claude_tmp / name / "listable/auth.json").write_text("secret")
+    box.outside.mkdir()
+    (box.outside / "file").write_text("keep")
+    (box.claude_tmp / "one/link").symlink_to(box.outside)
+    for name in ("one", "busy"):
+        _set_changed(box.claude_tmp / name, box.at(-6000))
+        for closed, mode in modes.items():
+            (box.claude_tmp / name / closed).chmod(mode)
+    box.outside.chmod(0o500)
+    box.sessions = {"busy"}
+    box.closed("one", since=-3000)
+
+    def minute(seconds: float) -> float:
+        return (seconds - box.base.timestamp()) / 60
+
+    try:
+        # A snapshot after the last change, so only the opening, at the real time after it, keeps the folder from being due.
+        snapshot = int(time.time()) + 1
+        time.sleep(snapshot + 0.05 - time.time())
+        box.snapshot(minute(snapshot) + 0.001)
+        box.assert_error(*box.check(minute(snapshot) + 100, "--dry-run"), "one/listable")
+        assert [(box.claude_tmp / "one" / closed).stat().st_mode & 0o777 for closed in ("listable", "nothing", "read-only")] == [0o600, 0, 0o500]
+
+        code, output = box.check(minute(snapshot) + 100)
+        assert (code, output["output_state"], output["deleted"], list(output["waiting"])) == (0, "nothing_due", [], ["one"])
+        assert all((box.claude_tmp / "one" / closed).stat().st_mode & 0o700 == 0o700 for closed in reversed(modes))
+
+        folder = box.claude_tmp / "one"
+        opened = minute(max(path.lstat().st_ctime for path in [folder, *folder.rglob("*")]))
+        box.snapshot(opened + 30)
+        for minutes, deleted in ((opened + 89.99, []), (opened + 90.01, ["one"])):
+            code, output = box.check(minutes)
+            assert (code, output["deleted"]) == (0, deleted)
+        assert box.left() == ["busy"]
+        assert box.unpack(box.tar_file("one", opened + 90.01)).keys() == {"listable/inner/file", "listable/file", "nothing/file", "read-only/file"}
+        for closed in reversed(modes):  # the outer one first, opened to reach the inner one
+            assert (box.claude_tmp / "busy" / closed).stat().st_mode & 0o777 == modes[closed]
+            (box.claude_tmp / "busy" / closed).chmod(0o700)
+        assert (box.outside.stat().st_mode & 0o777, (box.outside / "file").read_text()) == (0o500, "keep")
+    finally:  # so that pytest can delete them
+        for top in (box.outside, *(box.claude_tmp / name / closed for name in ("one", "busy") for closed in reversed(modes))):
+            if top.exists():
+                top.chmod(0o700)
 
 
 # --dry-run and usage
