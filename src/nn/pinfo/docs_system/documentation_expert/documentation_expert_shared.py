@@ -1,5 +1,5 @@
 """What documentation_expert_ask and documentation_expert_refresh share: the expert's config, home folder, state,
-corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
+corpus snapshot, warm-session build, citation check and real-cost pricing. Design: documentation_expert__HLD.
 
 Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
 """
@@ -24,19 +24,22 @@ from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.file_lock__common import hold_lock
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_visible_text
-from nn.pinfo.docs_system.docs_export.docs_export import MANIFEST_REL_PATH
+from nn.pinfo.docs_system.pages_folder_update.page_text import remove_copy_notice
+from nn.pinfo.docs_system.pages_folder_update.user_typing import list_passages
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 DOCUMENTATION_EXPERT_ASK_COMMAND = "ask_docs"
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh"
 # Rebuild from scratch rather than add a diff that would take the warm context past this line. It has to stay well above the
-# size of the corpus (443,000 tokens on 2026-12-29), or every changed doc forces a rebuild. The best size isn't tested. It
+# size of the corpus (470,000 tokens on 2026-12-30), or every changed doc forces a rebuild. The best size isn't tested. It
 # holds only with EXPERT_ENVIRONMENT below: by default Claude Code compacts a headless session on a 1M-token model at about 367,000
-# tokens, and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
+# tokens, and a compacted session keeps only a summary of the corpus. documentation_expert__HLD, section 6.
 DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 600_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5
+# The expert has read the page as it was, so the beginning of a line is enough to find it.
+SHOWN_OF_KNOWN_LINE = 100
 # A compacted expert answers from a summary, so the expert's sessions turn Claude Code's auto-compaction off (tested 2026-12-24
 # on 2.1.358: past the window, a fork compacted without this switch and not with it); a session that compacts anyway is caught by
 # has_compact_boundary.
@@ -75,16 +78,16 @@ DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
 
 @dataclass(frozen=True)
 class SystemExpertConfig:
-    """The expert: its name, the files on origin/main it reads and its brief."""
+    """The expert: its name, the files in ~/NN-pages it reads and its brief."""
 
     name: str  # also its home folder's name
     manager: str  # the named agent that gets the questions it can't answer
     source: str  # what it answers from, in the plural, as messages to askers call it
     search_yourself: str  # how an asker carries on without it
     corpus_description: str  # completes "Below is ... at commit X" in the warm prompt
-    corpus_files: tuple[str, ...]  # read as well as the manifest's files
+    left_out: tuple[str, ...]  # how the names of the files that it doesn't read end
+    read_anyway: tuple[str, ...]  # files that left_out would leave out
     system_prompt_file: Path
-    corpus_manifest: str  # docs_export's manifest: the list of exported docs
     default_model: str
 
     @property
@@ -104,12 +107,23 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
     manager="docs_manager",
     source="the docs",
-    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
-    corpus_description="the whole NN documentation corpus: AGENTS.md, the merge skill and every doc exported from Google Docs to origin/main",
-    # Not README.md: it is a symbolic link to NN__AA.md, which is in the manifest, and git shows only the name that it leads to.
-    corpus_files=("AGENTS.md", ".agents/skills/merge/SKILL.md"),
+    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' -e WORD ~/NN-pages) and carry on; a failed ask never blocks your work.",
+    corpus_description="the whole NN documentation corpus: AGENTS.md, the merge skill and NN's other pages, without contracts, prompts, agents' instructions and task lists",
+    # The contracts alone are longer than all that it reads. The lists change all day and answer no question on a rule. The rest are texts for one agent or for the public.
+    left_out=(
+        "__contract.md",
+        "__prompt.md",
+        "__instructions.md",
+        "__candidate.md",
+        "__notes.md",
+        "agent_tasks__list.md",
+        "user_tasks__list.md",
+        "agent_jobs__list.md",
+        "What is NedsNodes (NN).md",
+        "ned_lerner_biography.md",
+    ),
+    read_anyway=("merge_skill__instructions.md",),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
-    corpus_manifest=MANIFEST_REL_PATH.as_posix(),
     # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
     # Opus 5.6, its successor at the same price, hasn't been tested on them.
     default_model="claude-opus-5-6",
@@ -122,6 +136,7 @@ class DocumentationExpertPaths:
 
     home: Path = field(default_factory=lambda: DOCUMENTATION_EXPERT_CONFIG.home)
     repo: Path = field(default_factory=lambda: Path.home() / "NN")
+    pages: Path = field(default_factory=lambda: Path.home() / "NN-pages")  # a Git repository, which pages_folder_update writes
     claude_projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
 
     @property
@@ -210,9 +225,8 @@ def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
 def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
     """Changes whenever the shared flags, the reading list or the default model change, so a warm session built with others is rebuilt, not forked."""
     # The reading list is written in the config, so an edit to it changes no commit that a refresh would see.
-    # A manifest that moved can't be read in the commit of an older session, so no refresh could compare the two.
     # The default model counts too, so that the next ask after a change of it rebuilds the expert on the new one.
-    parts = [*build_claude_arguments(config, model), *config.corpus_files, config.corpus_manifest, config.default_model]
+    parts = [*build_claude_arguments(config, model), *config.left_out, *config.read_anyway, config.default_model]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
@@ -264,7 +278,7 @@ def hold_refresh_lock(paths: DocumentationExpertPaths, wait_s: float = 0) -> Ite
 
 
 def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runner) -> str:
-    command = ["git", "-C", str(paths.repo), *arguments]
+    command = ["git", "-C", str(paths.pages), *arguments]
     try:
         done = run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -274,32 +288,36 @@ def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runn
     return done.stdout
 
 
-def find_latest_corpus_commit(paths: DocumentationExpertPaths, config: SystemExpertConfig, run: Runner) -> str:
-    """The newest commit on the local origin/main ref that touched the corpus (no fetch; refresh fetches)."""
-    # The manifest counts too: a commit that only deletes a doc changes none that is still listed.
-    files = [*list_corpus_files(paths, config, "origin/main", run), config.corpus_manifest]
-    return run_git(paths, ["log", "-1", "--format=%H", "origin/main", "--", *files], run).strip()
+def find_latest_commit(paths: DocumentationExpertPaths, run: Runner) -> str:
+    return run_git(paths, ["rev-parse", "HEAD"], run).strip()
+
+
+def is_commit_in_history(paths: DocumentationExpertPaths, commit: str, run: Runner) -> bool:
+    """False if the history was rewritten, such as to take a secret out, or restored from an older copy."""
+    return bool(run_git(paths, ["rev-list", "--ignore-missing", "-1", commit], run)) and not run_git(
+        paths, ["rev-list", "--ignore-missing", "-1", commit, "^HEAD"], run
+    )
 
 
 def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, commit: str, run: Runner) -> list[str]:
-    """The config's own files and every doc the manifest lists at commit."""
-    try:
-        listed = json.loads(read_file_at_commit(paths, commit, config.corpus_manifest, run))["files"]
-        return sorted({*config.corpus_files, *listed})
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise DocumentationExpertError(f"{config.corpus_manifest} at {commit[:12]} isn't a docs export manifest: {error!r}") from error
+    names = run_git(paths, ["ls-tree", "-z", "--name-only", commit], run).split("\0")
+    return sorted(name for name in names if name.endswith(".md") and (name in config.read_anyway or not name.endswith(config.left_out)))
 
 
 def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str, run: Runner) -> str:
-    return run_git(paths, ["show", f"{commit}:{path}"], run)
+    """The page's text, without the line that says that the file is a copy."""
+    return remove_copy_notice(run_git(paths, ["show", f"{commit}:{path}"], run))
 
 
 def list_changed_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, old: str, new: str, run: Runner) -> list[tuple[str, str]]:
-    """(status letter, path) for each corpus file that differs between two commits; a moved doc comes back as a delete and an add."""
+    """(status letter, path) for each corpus file that differs between two commits; a renamed page comes back as a delete and an add."""
+    if old == new:
+        return []
     before, after = set(list_corpus_files(paths, config, old, run)), set(list_corpus_files(paths, config, new, run))
-    kept = sorted(before & after)
-    edited = run_git(paths, ["diff", "--name-only", "--no-renames", old, new, "--", *kept], run).splitlines() if kept else []
-    statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(edited, "M")}
+    edited = set(run_git(paths, ["diff", "-z", "--name-only", "--no-renames", old, new], run).split("\0"))
+    # In some, only the line that read_file_at_commit takes out has changed.
+    rewritten = [path for path in before & after & edited if read_file_at_commit(paths, old, path, run) != read_file_at_commit(paths, new, path, run)]
+    statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(rewritten, "M")}
     return [(statuses[path], path) for path in sorted(statuses)]
 
 
@@ -312,10 +330,19 @@ def build_warm_prompt(config: SystemExpertConfig, commit: str, files: Mapping[st
     return header + "".join(format_corpus_file(path, text) for path, text in files.items())
 
 
+def format_changed_file(path: str, before: str | None, after: str) -> str:
+    """Only what changed, because whole pages would soon fill the session: some pages change every quarter of an hour."""
+    passages = "\n\n".join(list_passages(before, after, SHOWN_OF_KNOWN_LINE)) if before else ""
+    if passages and len(passages) < len(after):
+        return format_corpus_file(path, passages, " (changed passages)")
+    return format_corpus_file(path, after, " (whole)")
+
+
 def build_refresh_prompt(commit: str, changed: Mapping[str, str], deleted: Sequence[str]) -> str:
+    """changed: by path, what format_changed_file made of each file."""
     deleted_note = " " + read_documentation_expert_prompt(DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE, paths=", ".join(deleted)) if deleted else ""
     header = read_documentation_expert_prompt(DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE, commit=commit[:12], deleted=deleted_note)
-    return header + "".join(format_corpus_file(path, text, " (replaces any earlier version)") for path, text in changed.items())
+    return header + "".join(changed.values())
 
 
 def run_warm_session_build(
@@ -357,11 +384,10 @@ def normalize_for_match(text: str) -> str:
     return show_visible_text(text, is_prose=True).text
 
 
-def file_contains_quote(quote: str, path: str, text: str) -> bool:
+def file_contains_quote(quote: str, text: str) -> bool:
     """Whether the file holds the quote as whole words. The dots may stand for what the expert left out at either end."""
-    is_prose = path.endswith(".md")
-    left_out = r"[\s.…*`\\]+" if is_prose else r"[\s.…]+"
-    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=is_prose))
+    left_out = r"[\s.…*`\\]+"
+    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=True))
 
 
 def list_headings(text: str) -> list[str]:
@@ -372,7 +398,6 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     """Problems with one citation against the corpus snapshot; an empty list means it checks out.
 
     A quote found in the doc verifies the citation; without a quote, the section must match one of the doc's headings.
-    Code has no headings, so a citation of it needs a quote.
     (A quote from a page's header has no heading to match.)
     """
     doc = str(citation.get("doc", "")).strip().removeprefix("./")
@@ -381,12 +406,10 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
         return [f"cites {doc or 'no doc'}, which is not in the corpus"]
     text = path.read_text(encoding="utf-8")
     quote = str(citation.get("quote", ""))
-    if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
-        if file_contains_quote(quote, doc, text):
+    if normalize_for_match(quote).strip(".… \n"):
+        if file_contains_quote(quote, text):
             return []
         return [f"{doc} does not contain the quote {quote[:80]!r}. Look in that doc before you rely on what this citation supports"]
-    if path.suffix != ".md":
-        return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))
     headings = [heading for heading in (normalize_for_match(line) for line in list_headings(text)) if heading]
     if not any(section and (section in heading or heading in section) for heading in headings):

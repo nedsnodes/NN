@@ -29,7 +29,7 @@ _DAY = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
 # How a program ends the text that it types into a session, because Claude Code records such text as the user's.
 PROGRAM_TEXT_ENDING = re.compile(r"the user did not type it\.?\s*\Z")
 _TYPIST = re.compile(r"program (\w+) typed this line; the user did not type it")
-_LAUNCH_OPENING = re.compile(r"Start up as [\w-]+\.")
+LAUNCH_OPENING = re.compile(r"Start up as [\w-]+\.")
 _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
@@ -206,7 +206,7 @@ def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
     if source == "human":
         while reminder := _APP_REMINDER.match(text):  # the app puts these before the user's words
             text = text[reminder.end() :]
-        if _LAUNCH_OPENING.match(text) or PROGRAM_TEXT_ENDING.search(text):
+        if LAUNCH_OPENING.match(text) or PROGRAM_TEXT_ENDING.search(text):
             typist = _TYPIST.search(text)
             return TranscriptEvent(EventKind.PROGRAM, text, speaker=typist[1] if typist else "named_agent_start")
         return TranscriptEvent(EventKind.USER, text)
