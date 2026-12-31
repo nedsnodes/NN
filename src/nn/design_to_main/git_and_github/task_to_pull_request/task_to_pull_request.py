@@ -7,7 +7,8 @@ Usage, from your own worktree (~/NN-worktrees/AGENT):
 In another project, run it from that project's worktree with uv run --project ~/NN python -m ...task_to_pull_request. project_settings.json at
 the top of the worktree says what differs between projects: the main branch (main below), the folder of the worktrees, and the setup commands
 (uv sync below). There, AGENT is always the name of the worktree's folder, because a project's helpers share one agent's NN_AGENT_NAME.
-Without a remote named origin, start branches from the local main branch, and open is blocked.
+Without a remote named origin, start branches from the local main branch, and open is blocked. open pushes, so run it there only if the user has said
+that the project may be pushed.
 
 start fetches origin, makes AGENT/TASK from origin/main, runs uv sync, and lists the open pull requests, so that you see
 whether someone is already on it. On AGENT/TASK already, it only runs uv sync and lists them. Uncommitted changes come along from a detached HEAD, and block the start on a branch.
