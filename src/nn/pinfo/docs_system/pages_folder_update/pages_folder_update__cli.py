@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import LOCK_WAIT_S, PAGES_WITH_FILE_AS_HOME
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
@@ -32,12 +34,14 @@ GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@loc
 
 
 def run_git(arguments: list[str], folder: Path) -> str:
-    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, capture_output=True, text=True, timeout=120, check=True).stdout
+    # A named agent's session names its GitHub App in these, and they would win over -c user.name.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
-def send_to_named_agent(recipient: str, text: str, can_wait: bool) -> None:
+def send_to_named_agent(recipient: str, text: str, can_wait: bool, sender: str = TOOL_NAME) -> None:
     """Raises RuntimeError if the message isn't delivered."""
-    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, subprocess.run, can_wait=can_wait)
+    outcome = run_send_named_agent_message(sender, recipient, text, subprocess.run, can_wait=can_wait)
     if not outcome.reached:
         raise RuntimeError(outcome.problem)
 
@@ -122,6 +126,12 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         default=HOME / ".local/state/nn-gdocs/doc_writes",
         help="Where nn-gdocs marks each doc that it changed (default: %(default)s).",
     )
+    parser.add_argument(
+        "--pages_with_file_as_home",
+        type=Path,
+        default=PAGES_WITH_FILE_AS_HOME,
+        help="The JSON file that lists the pages whose home is their file (default: %(default)s). Only page_change changes those.",
+    )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     return parser
 
@@ -137,6 +147,7 @@ def run_pages_folder_update_cli(
     tell_alive: Callable[[], None] = tell_systemd_alive,
     loaded_code: LoadedCode | None = None,
     replace: Callable[[str], NoReturn] = replace_this_program,
+    lock_wait_s: float = LOCK_WAIT_S,
 ) -> int:
     parser = build_pages_folder_update_parser()
     args = parser.parse_args(argv)
@@ -164,6 +175,8 @@ def run_pages_folder_update_cli(
                 user_permission_ids=read_user_permission_ids(args.people_config),
                 find_recipient=find_owner_recipient,
                 pause=sleep,
+                pages_with_file_as_home=args.pages_with_file_as_home,
+                lock_wait_s=lock_wait_s,
             )
             seconds_to_question = 0.0
             while True:
