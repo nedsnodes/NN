@@ -190,7 +190,9 @@ def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_re
     for arguments in (["--dry-run"], []):
         code, output = state.run(*arguments)
         assert (code, output["output_state"]) == (2, "error")
-        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder", "only listable/c", "only listable/subfolder"))
+        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder", "one/only listable"))
+        assert sum("only listable" in reason for reason in output["reasons"]) == 1
+        assert "only listable/" not in " ".join(output["reasons"])
         assert "overlay" not in " ".join(output["reasons"])
         counts.append(output["file_count"])
     saved = state.saved(state.all_files).keys()
@@ -206,6 +208,7 @@ def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_re
     later = state.keep(state.changed_files)
     assert (later["one/a unreadable"][1], later["one/closed folder/b"][1]) == (b"kept back", b"changed")
     assert (later["one/only listable/c"][1], later["one/only listable/subfolder/d"][1]) == (b"changed too", b"changed as well")
+    left_by_an_overlay.chmod(0o700)  # so that pytest can delete it
 
 
 def test_second_run_at_the_same_time_leaves_the_tar_file_of_the_first_alone(state: State) -> None:
