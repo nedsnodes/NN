@@ -269,6 +269,7 @@ def _run(
     """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     glossaries = read_all_glossaries(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, home=home, runner=runner, warnings=warnings)
     setup, codex_setup = read_mini_agent_setup(COLD_READ_SETUP_FILE), read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
+    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE}
     if args.model:
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
@@ -383,11 +384,9 @@ def _run(
             version=target.revision_id,
             words=sum({job.section: len(job.target.text.split()) for job in jobs}.values()),
         )
-        setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE}
+        text, header = (cold_read_snapshot["text"], None) if cold_read_snapshot else (target.text, about.header)
         logged["review_run_id"] = log_without_fail(
-            lambda: log_cold_read(
-                records, kind, read, text=target.text, header=about.header, zero_context=args.zero_context, setup_files=setup_files, home=home
-            )
+            lambda: log_cold_read(records, kind, read, text=text, header=header, zero_context=args.zero_context, setup_files=setup_files, home=home)
         )
     if args.full:
         failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]

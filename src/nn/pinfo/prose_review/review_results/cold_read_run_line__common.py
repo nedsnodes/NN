@@ -22,9 +22,12 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import I
 SETTLED_BY_VARIABLE = "NN_REVIEW_SETTLED_BY"  # owner: whoever starts the read lets the page's owner record what became of its findings
 
 
+_LIST_NUMBER = re.compile(r"^[ \t]*\d+\\?[.)][ \t]+", re.MULTILINE)
+
+
 def compare_form(text: str) -> str:
-    """Only the letters and digits, in lower case, with links as their words."""
-    return re.sub(r"[\W_]+", "", INLINE_LINK.sub(r"\1", text)).lower()
+    """Only the letters and digits, in lower case, with links as their words, and without the numbers of list items, which check_cold_read's text doesn't have."""
+    return re.sub(r"[\W_]+", "", _LIST_NUMBER.sub("", INLINE_LINK.sub(r"\1", text))).lower()
 
 
 def stands_in(quote: str, text_form: str) -> bool:

@@ -636,7 +636,7 @@ def read_change(
     }
     if shares or page_reader:
         ran = {
-            "place_reader": (setup, [PROMPT_FILE, SETUP_FILE], results),
+            "place_reader": (setup, [PROMPT_FILE, *([ONE_MESSAGE_FILE] if change.messages else []), SETUP_FILE], results),
             "page_reader": (page_reader and page_reader.setup, [PAGE_PROMPT_FILE, PAGE_SETUP_FILE], [page_result]),
             "name_reader": (name_reader and name_reader.setup, [NAMES_PROMPT_FILE, NAMES_SETUP_FILE], [name_result]),
         }

@@ -113,9 +113,10 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
     return list(dict.fromkeys(asked))
 
 
-def list_prompt_files(reader: str, *, zero_context: bool) -> list[Path]:
+def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool) -> list[Path]:
     """The files that tell the reader what to do and how to answer."""
-    return [(COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)], COLD_READ_ANSWER_FORMAT_FILE]
+    prompt = (COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)]
+    return [prompt, *([ONE_MESSAGE_FILE] if is_one_message else []), COLD_READ_ANSWER_FORMAT_FILE]
 
 
 def _prompt_name(reader: str) -> str:
