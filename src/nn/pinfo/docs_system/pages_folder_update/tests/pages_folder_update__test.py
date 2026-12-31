@@ -328,6 +328,13 @@ TEXTS = {
     "escapes": (r"a\_b \~ \` \* `c\_d` e\_f", r"a_b ~ ` * `c\_d` e_f"),
     "a command": (r"read DOC_ID \> FILE \< \[x\] a \| b \\\* \\n `\>`", r"read DOC_ID > FILE < [x] a | b \* \n `\>`"),
     "a table": ("| a | b |\n| --- | --- |\n| `x\\_y` \\| z | \\> |", "| a | b |\n| --- | --- |\n| `x\\_y` \\| z | > |"),
+    "code that holds single backticks": (r"``find `pwd` -exec wc {} \;`` \> FILE", r"``find `pwd` -exec wc {} \;`` > FILE"),
+    "a fence as an example": (
+        "```` ```json ```` opens.\n\njq . \\> FILE\n\n```` ```sh\\_ ```` too \\>",
+        "```` ```json ```` opens.\n\njq . > FILE\n\n```` ```sh\\_ ```` too >",
+    ),
+    "a backslash before code": (r"echo \\`\|`, cat x \| wc in `a\_b`", r"echo \`\|`, cat x | wc in `a\_b`"),
+    "an address": (r"[a\_b](https://example.com/s?q=/\.py$/) \> FILE", r"[a_b](https://example.com/s?q=/\.py$/) > FILE"),
     "a code block": ("x\\_y\n\n```\na\\_b\n```\n\nz\\_z", "x_y\n\n```\na\\_b\n```\n\nz_z"),
 }
 
