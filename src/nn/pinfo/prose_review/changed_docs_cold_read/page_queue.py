@@ -25,6 +25,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     Outside,
     Records,
     count_words_changed,
+    find_doc_owner,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
@@ -137,7 +138,8 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
     return kept if gets_full_reads else None, CheckedDoc(
         doc_id=file["id"],
         name=file["name"],
-        owner=drive_values.get("owner") or "",
+        # Without an owner in Drive, the doc's header may name one, as the read of the doc finds out too.
+        owner=drive_values.get("owner") or find_doc_owner(outside.nn_gdocs("read", file["id"], "--pending_suggestions", "mark")),
         due=due,
         last_reads={"fast": f"{check['read_at']} {last_full_time}", "full": last_full_time},  # a full read ends both waits
         is_never_read=state == "never" and not in_drive,

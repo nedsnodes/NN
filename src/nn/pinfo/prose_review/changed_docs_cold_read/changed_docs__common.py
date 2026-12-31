@@ -22,6 +22,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.review_results_log__common import ReviewOutcome, log_review_outcome
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import SETTLED_BY_VARIABLE
 
 TOOL_NAME = "changed_docs_cold_read"
@@ -308,10 +309,13 @@ def build_record_command(read: DocRead) -> str:
     return f"{COMMAND} record_findings_taken {read.doc_id} {options}"
 
 
-def build_notice(reads: Sequence[DocRead]) -> str:
+def build_notice(reads: Sequence[DocRead], home: Path) -> str:
     docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.kind} read, {read.sent} finding(s) in {read.findings_file}" for read in reads)
     commands = "\n".join(f"- {read.name}: {build_record_command(read)}" for read in reads)
-    return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
+    reminders = [
+        f"{read.name}: {reminder}" for read in reads if (reminder := build_kept_cases_reminder(read.name, home=home, account=ACCOUNT, doc=read.doc_id))
+    ]
+    return "\n\n".join([read_prompt_file(NOTICE_FILE, docs=docs, commands=commands), *reminders])
 
 
 def send_notices(outside: Outside, output: dict[str, Any]) -> list[tuple[str, str]]:
@@ -326,7 +330,7 @@ def send_notices(outside: Outside, output: dict[str, Any]) -> list[tuple[str, st
         if read.is_open and not read.notice_sent:
             by_notice.setdefault((find_recipient(read.owner, agents), None if read.kind == "changed_paragraphs" else read.doc_id), []).append(read)
     for (owner, _), reads in by_notice.items():
-        if problem := outside.send(owner, build_notice(reads)):
+        if problem := outside.send(owner, build_notice(reads, outside.home)):
             names = ", ".join(read.name for read in reads)
             problems.append((owner, f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it."))
             continue
