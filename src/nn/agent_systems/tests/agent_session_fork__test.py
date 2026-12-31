@@ -81,8 +81,8 @@ def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_c
     worktree = paths.forks_folder / "fork-a"
     assert ["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "abc123"] in run.commands
     claude = next(c for c in run.commands if c[0] == "claude")
-    assert claude[:3] == ["claude", "-p", "--resume"] and SOURCE_ID in claude[3]
-    assert claude[4:] == ["--fork-session", "--output-format", "json", "--model", "sonnet"]
+    source = paths.project_dir(paths.worktrees_folder / "tools_manager") / f"{SOURCE_ID}.jsonl"  # with the ID alone, claude looks only in its own folder
+    assert claude == ["claude", "-p", "--resume", str(source), "--fork-session", "--output-format", "json", "--model", "sonnet"]
     assert run.claude_options["input"] == "Do X."
     assert run.claude_options["cwd"] == worktree
     environment = run.claude_options["env"]
@@ -150,7 +150,7 @@ def test_existing_label_is_refused_before_git(paths, capsys):
 def test_dry_run_writes_nothing(paths, capsys):
     run = FakeRun()
     code, output = run_main(capsys, paths, run, "--dry-run")
-    assert code == 0 and output["dry_run"] is True and len(output["planned_actions"]) == 4
+    assert code == 0 and output["dry_run"] is True and len(output["planned_actions"]) == 3
     assert [c for c in run.commands if "rev-parse" not in c] == []
     assert not paths.forks_folder.exists()
 
