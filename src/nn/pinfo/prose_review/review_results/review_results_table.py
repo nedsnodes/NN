@@ -89,6 +89,7 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
     ]
     decided = [(counts, reader.get("cost_usd")) for run, reader in row.runs if (counts := count_results(run, "owner", "model")) is not None]
     decisions = sum((counts for counts, _ in decided), Counter())
+    with_cost = [(counts, cost) for counts, cost in decided if cost is not None]
     settled = decisions["taken"] + decisions["declined"] + decisions["mistaken"]
     quotes = sum((counts for run, _ in row.runs if (counts := count_results(run, "text")) is not None), Counter())
     compared = quotes["quote_gone"] + quotes["quote_stands"]
@@ -109,7 +110,7 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
         "settled_findings": settled,
         "compared_findings": compared,
         "cost_per_run": _divide(sum(costs), len(costs)),
-        "cost_per_taken": _divide(sum(cost or 0 for _, cost in decided), decisions["taken"]),
+        "cost_per_taken": _divide(sum(cost for _, cost in with_cost), sum(counts["taken"] for counts, _ in with_cost)),
     }
 
 
