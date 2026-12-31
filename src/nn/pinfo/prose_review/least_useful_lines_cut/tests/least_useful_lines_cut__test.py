@@ -455,7 +455,8 @@ def test_on_a_page_that_says_why_a_cut_that_fails_its_test_is_never_made(world):
     ids=["it fails on both pages", "its answers are empty on both pages", "it fails on one page"],
 )
 def test_without_the_sorter_no_cut_is_made_that_failed_its_test(world, failure, of_user_too):
-    """The other cuts are made. The page is read again a day later, without new words if a cut of a page of the user was left for later."""
+    """The other cuts are made. A page is read again only a day later, and once it has new words. So is the page of the user, although a cut was left
+    for later there, because its pass made no suggestion."""
     ordinary = world.add_page(FIRST, *LINES)
     of_user = world.add_page("red_puffin__runbook", *LINES, *[f"Look up. {keeper} Look down." for keeper in KEEPERS[:11]], **OF_USER)
     design = world.add_page("red_walrus__HLD", *LINES)
@@ -482,8 +483,15 @@ def test_without_the_sorter_no_cut_is_made_that_failed_its_test(world, failure, 
 
     world.failures = {}
     world.trials = {title: {old: Trial() for old in trials} for title, trials in world.trials.items()}
+    world.add_share(ordinary.title, 12)
+    before[ordinary.title] = ordinary.text
     assert world.run_later(hours=4)[0] == 0 and world.starts == []
     code, result = world.run_later(hours=17)
+    assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {ordinary.title}
+    assert shape(ordinary.text) == shape(without(before[ordinary.title], HISTORY)) and of_user.shown() == before[of_user.title]
+    world.add_share(of_user.title, 12)
+    before[of_user.title] = of_user.text
+    code, result = world.run_later()
     assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {of_user.title}
     assert of_user.text == before[of_user.title] and shape(of_user.shown()) == shape(without(before[of_user.title], *chosen))
 
