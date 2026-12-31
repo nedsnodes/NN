@@ -205,10 +205,12 @@ def test_an_agent_is_read_from_its_first_run_on(world: World) -> None:
 def test_nn_leaders_talk_comes_first_and_its_end_may_arrive_late(world: World) -> None:
     world.talk(user("To the demo_manager.", 0))
     world.talk(user("From one folder.", 0), agent_name="nn-leader")
+    world.talk(user("To somebody else on the Mac.", 1), agent_name="nn-leader", session=3, folder="-Users-someone-NN-worktrees-demo-test-manager")
     world.talk(user("From the other folder.", 1), agent_name="nn-leader", session=2, folder="-Users-someone-else-NN-worktrees-nn-leader")
     world.start(11)
     assert "From one folder." in world.briefs[0] and "From the other folder." in world.briefs[0]
     assert "To the demo_manager." in world.briefs[1]
+    assert "To somebody else on the Mac." not in "".join(world.briefs)
 
     world.talk(agent("Said while the Mac slept.", 2), user("The end of the talk.", 4), agent_name="nn-leader")  # arrives an hour later
     world.start(70)
@@ -329,6 +331,22 @@ def test_a_run_that_is_stopped_loses_and_repeats_nothing(world: World) -> None:
     world.start(50)
     assert world.stretches() == [(0, 0), (30, 30)] and len(world.briefs) == 3
     assert "".join(text for _, text in world.messages).count("SETTLED a") == 1
+
+
+def test_a_run_that_is_stopped_between_two_messages_repeats_none(world: World) -> None:
+    world.owners[OTHER_PAGE] = "other_manager"
+    world.talk(user("a and b", 0))
+    answer = reader_answer(contradictions=[contradiction("a"), contradiction("b", page=OTHER_PAGE)])
+    owners = {"demo_manager", "other_manager"}
+    for stops_at in sorted(owners, reverse=True):  # whichever is written to second
+        world.stops_at = stops_at
+        with contextlib.suppress(ProgramStopped):
+            world.start(10, answers=[answer])
+        if world.messages:
+            break
+    world.stops_at = None
+    world.start(15)
+    assert sorted(name for name, _ in world.messages) == sorted(owners)
 
 
 def leave_a_due_report_and_a_ready_stretch(world: World) -> None:

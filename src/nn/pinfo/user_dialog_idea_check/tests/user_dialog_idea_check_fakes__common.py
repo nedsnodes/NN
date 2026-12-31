@@ -83,6 +83,7 @@ class World:
     owners: dict[str, str | None] = field(default_factory=lambda: {PAGE: "demo_manager"})  # the pages that exist
     unreadable_pages: set[str] = field(default_factory=set)
     refusing: set[str] = field(default_factory=set)  # the recipients whose message fails
+    stops_at: str | None = None  # the program is stopped when it wants to write to this recipient
     answers: list[Answer] = field(default_factory=list)  # what the reader gives in turn; after the last one, NOTHING
     price: float | None = 0.5
     programs: list[str] = field(default_factory=list)
@@ -172,6 +173,8 @@ class World:
             self.programs.append("send_named_agent_message")
             assert "--can_wait" in command
             recipient = command[command.index("--to") + 1]
+            if recipient == self.stops_at:
+                return ProgramStopped()
             if recipient in self.refusing:
                 return subprocess.CompletedProcess(command, 2, "", "The message can't be kept.")
             self.messages.append((recipient, options["input"]))
