@@ -23,7 +23,7 @@ from nn.pinfo.page_owners__common import RecipientFinder
 from nn.pinfo.program_settings__common import ProgramSettings, read_program_settings
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, CorrectionsLog, Now, SettingsError
 from nn.pinfo.session_end_page_corrections.propose import add_prices_of_day, count_price
-from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, TOOL_NAME, refuse_direct_run
+from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, MAX_USD_KEY, SWITCH_KEY, TOOL_NAME, refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.idea_reader import ReaderAnswer, ask_idea_reader
 from nn.pinfo.user_dialog_idea_check.owner_messages import group_by_recipient, list_due_reports, may_tell_of_tests, send_reports
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
@@ -240,7 +240,7 @@ def main(
 
 def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str, Any]:
     try:
-        settings = read_program_settings(home, TOOL_NAME)
+        settings = read_program_settings(home, SWITCH_KEY, MAX_USD_KEY)
     except SettingsError as error:
         return {"output_state": "error", "reasons": [str(error)]}
     if settings is None:

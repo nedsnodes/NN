@@ -7,6 +7,8 @@ from pathlib import Path
 
 TOOL_NAME = "user_dialog_idea_check"
 COMMAND = "uv run --project ~/NN python -m nn.pinfo.user_dialog_idea_check"
+SWITCH_KEY = "user_dialog_idea_check_on"
+MAX_USD_KEY = "user_dialog_idea_check_max_usd_a_day"
 LOG_FOLDER = Path(".local/state/NN_logs/pinfo/user_dialog_idea_check")  # in the home folder
 
 

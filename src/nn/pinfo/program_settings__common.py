@@ -16,18 +16,18 @@ class ProgramSettings:
     max_usd_a_day: float
 
 
-def read_program_settings(home: Path, program: str) -> ProgramSettings | None:
+def read_program_settings(home: Path, switch_key: str, max_usd_key: str) -> ProgramSettings | None:
     """None if the program is switched off. Raises SettingsError if the config or the limit can't be used."""
     path = nn_agents_config_path(home)
     try:
         config = read_nn_agents_config(path)
     except NnAgentsConfigError as error:
         raise SettingsError(str(error)) from error
-    if config.get(f"{program}_on") is not True:
+    if config.get(switch_key) is not True:
         return None
-    limit = config.get(f"{program}_max_usd_a_day")
+    limit = config.get(max_usd_key)
     if isinstance(limit, bool) or not isinstance(limit, int | float) or limit <= 0:
-        raise SettingsError(f"{program}_max_usd_a_day in {path} is missing or isn't a number above 0; set it there")
+        raise SettingsError(f"{max_usd_key} in {path} is missing or isn't a number above 0; set it there")
     return ProgramSettings(frozenset(config.get("agents") or ()), float(limit))
 
 

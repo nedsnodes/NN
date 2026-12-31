@@ -9,11 +9,11 @@ import tarfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.common.nn_gdocs_run__common import Runner
+from nn.common.command_run__common import Runner, run_command
 
 REPO = "nedsnodes/NN"
 LIST_FIELDS = "number,title,body,headRefName,headRefOid,isDraft,createdAt,mergedAt,mergeCommit"
@@ -21,6 +21,7 @@ LIMITS = {"open": 300, "merged": 100}  # more than ever are open, and more than 
 REFS = "refs/nn_pull_request_pages"
 LEFT_OUT = (":(exclude,glob)**/tests/**", ":(exclude,glob)**/*__test.py", ":(exclude,glob)**/uv.lock", ":(exclude,glob)**/docs_export_manifest.json")
 TIMEOUT_S = 120
+REOPENED_BY = timedelta(hours=1)  # an author closes and reopens a pull request to start CI again
 # git_and_github__contract, on task_to_pull_request open, defines the line.
 PAGES_LINE = re.compile(r"^\s*(?:[-*]\s+|#+\s+)?(?:\*\*)?pages(?::\*\*|\*\*\s*:|:)(?P<rest>.*)$", re.IGNORECASE | re.MULTILINE)
 
@@ -58,15 +59,13 @@ class Change:
     has_code: bool
 
 
-def run_outside_program(run: Runner, command: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    done = run(command, capture_output=True, text=True, errors="replace", timeout=TIMEOUT_S, check=False)
-    if done.returncode not in ok_codes:
-        raise OutsideProgramError(f"{' '.join(command[:4])} failed with exit {done.returncode}: {' '.join((done.stderr or '').split())[:300]}")
-    return done.stdout
+def _run_gh(run: Runner, *arguments: str) -> Any:
+    command = ["gh", "pr", *arguments]
+    return json.loads(run_command(command, run, timeout=TIMEOUT_S, error=OutsideProgramError).stdout)
 
 
 def list_pull_requests(run: Runner, state: str) -> list[PullRequest]:
-    command = ["gh", "pr", "list", "--repo", REPO, "--base", "main", "--state", state, "--limit", str(LIMITS[state]), "--json", LIST_FIELDS]
+    entries = _run_gh(run, "list", "--repo", REPO, "--base", "main", "--state", state, "--limit", str(LIMITS[state]), "--json", LIST_FIELDS)
     return [
         PullRequest(
             number=entry["number"],
@@ -78,17 +77,26 @@ def list_pull_requests(run: Runner, state: str) -> list[PullRequest]:
             merged_at=_read_time(entry["mergedAt"]),
             merge_commit=(entry["mergeCommit"] or {}).get("oid"),
         )
-        for entry in json.loads(run_outside_program(run, command))
+        for entry in entries
     ]
 
 
-def read_end(run: Runner, number: int) -> dict[str, Any] | None:
-    """How the pull request ended, for a line of the log, or None if it is still open."""
-    command = ["gh", "pr", "view", str(number), "--repo", REPO, "--json", "state,mergedAt,mergeCommit"]
-    answer = json.loads(run_outside_program(run, command))
+@dataclass(frozen=True)
+class End:
+    """How a pull request ended. One that was closed a moment ago can be opened again."""
+
+    state: str  # merged or closed
+    merged_at: str | None
+    is_final: bool = True
+
+
+def read_end(run: Runner, number: int, now: datetime) -> End | None:
+    """None if the pull request is open."""
+    answer = _run_gh(run, "view", str(number), "--repo", REPO, "--json", "state,mergedAt,closedAt")
     if answer["state"] == "OPEN":
         return None
-    return {"state": answer["state"].lower(), "merged_at": answer["mergedAt"]}
+    is_final = answer["state"] == "MERGED" or datetime.fromisoformat(answer["closedAt"]) + REOPENED_BY <= now.astimezone(UTC)
+    return End(answer["state"].lower(), answer["mergedAt"], is_final)
 
 
 def _read_time(text: str | None) -> datetime | None:
@@ -103,8 +111,9 @@ class Repository:
         self._run = run
         self._refs: list[str] = []
 
-    def _git(self, *arguments: str, ok_codes: tuple[int, ...] = (0,)) -> str:
-        return run_outside_program(self._run, ["git", "-C", str(self._folder), *arguments], ok_codes)
+    def _git(self, *arguments: str) -> str:
+        command = ["git", "-C", str(self._folder), *arguments]
+        return run_command(command, self._run, timeout=TIMEOUT_S, error=OutsideProgramError, errors="replace").stdout
 
     def fetch(self, source: str, name: str) -> str:
         ref = f"{REFS}/{name}"
@@ -117,22 +126,31 @@ class Repository:
             self._git("update-ref", "-d", ref)
         self._refs.clear()
 
-    def read_change(self, pull_request: PullRequest, main: str) -> Change:
+    def read_change(self, pull_request: PullRequest, main: str) -> Change | None:
+        """None if the pull request conflicts with main: its author has to settle that before the merge."""
         if pull_request.merge_commit:
             commit = tree = pull_request.merge_commit
             before = f"{commit}^"
         else:
             head = self.fetch(f"refs/pull/{pull_request.number}/head", str(pull_request.number))
             commit = self._git("rev-parse", head).strip()
-            before = self._git("merge-base", main, commit).strip()
-            trial = self._git("merge-tree", "--write-tree", main, commit, ok_codes=(0, 1))
-            tree = commit if "\n" in trial.strip() else trial.strip()  # with a conflict, more than the tree is printed
+            before, tree = main, self._merge_on_trial(main, commit)
+            if tree is None:
+                return None
         paths = ["--", ".", *LEFT_OUT]
-        files = self._git("diff", "--name-only", before, commit, *paths).splitlines()
-        return Change(commit, tree, self._git("diff", before, commit, *paths), any(not file.endswith(".md") for file in files))
+        files = self._git("diff", "--name-only", before, tree, *paths).splitlines()
+        return Change(commit, tree, self._git("diff", before, tree, *paths), any(not file.endswith(".md") for file in files))
+
+    def _merge_on_trial(self, main: str, commit: str) -> str | None:
+        """The tree that the merge would give, or None with a conflict, for which git exits 1: so run_command doesn't fit here."""
+        command = ["git", "-C", str(self._folder), "merge-tree", "--write-tree", main, commit]
+        done = self._run(command, capture_output=True, text=True, errors="replace", timeout=TIMEOUT_S)
+        if done.returncode not in (0, 1):
+            raise OutsideProgramError(f"{' '.join(command)} exited {done.returncode}: {(done.stderr or '').strip()[-1000:]}")
+        return done.stdout.strip() if done.returncode == 0 else None
 
     def write_code(self, tree: str, folder: Path) -> None:
-        """src and AGENTS.md without tests."""
+        """Without tests."""
         archive = folder.with_suffix(".tar")
         self._git("archive", "--format=tar", f"--output={archive}", tree)
         with tarfile.open(archive) as files:
@@ -150,7 +168,7 @@ def open_repository(folder: Path, run: Runner) -> Iterator[Repository]:
 
 
 def _is_shown(path: Path) -> bool:
-    return (path.parts[0] == "src" or path == Path("AGENTS.md")) and "tests" not in path.parts and not path.name.endswith("__test.py")
+    return "tests" not in path.parts and not path.name.endswith("__test.py")
 
 
 if __name__ == "__main__":

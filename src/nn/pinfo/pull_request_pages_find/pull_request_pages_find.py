@@ -26,12 +26,14 @@ from nn.pinfo.program_settings__common import ProgramSettings, read_program_sett
 from nn.pinfo.pull_request_pages_find.find_messages import send_to_author, send_to_owner
 from nn.pinfo.pull_request_pages_find.page_place import PagePlace, is_corrected
 from nn.pinfo.pull_request_pages_find.pages_finder import FinderAnswer, ask_pages_finder
-from nn.pinfo.pull_request_pages_find.pull_request_change import Change, PullRequest, Repository, list_pull_requests, open_repository, read_end
+from nn.pinfo.pull_request_pages_find.pull_request_change import Change, End, PullRequest, Repository, list_pull_requests, open_repository, read_end
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, CorrectionsLog, Now, SettingsError, is_test_side
 from nn.pinfo.session_end_page_corrections.propose import add_prices_of_day, count_price
 
 TOOL_NAME = "pull_request_pages_find"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.{TOOL_NAME}"
+SWITCH_KEY = "pull_request_pages_find_on"
+MAX_USD_KEY = "pull_request_pages_find_max_usd_a_day"
 LOG_FOLDER = Path(f".local/state/NN_logs/pinfo/{TOOL_NAME}")  # in the home folder
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1}
 SIDE_BY_SIDE = 6
@@ -60,8 +62,8 @@ class FindsLog(CorrectionsLog):
         """When a message to the author or an owner told of a find, by its id."""
         return {find_id: datetime.fromisoformat(line["at"]) for line in self.list_kind("message") if line["to"] == to for find_id in line["find_ids"]}
 
-    def read_ends(self) -> dict[int, dict[str, Any]]:
-        return {line["number"]: line for line in self.list_kind("ended")}
+    def read_ends(self) -> dict[int, End]:
+        return {line["number"]: End(line["state"], line["merged_at"]) for line in self.list_kind("ended")}
 
 
 @dataclass
@@ -82,6 +84,9 @@ class PagesFind:
     def __post_init__(self) -> None:
         self.pages = {file.stem: file.read_text(encoding="utf-8") for file in (self.home / "NN-pages").glob("*.md")}
 
+        if not self.pages:  # as while the folder is being restored: every page would count as gone
+            raise FileNotFoundError(f"there is no page in {self.home / 'NN-pages'}, so nothing was done")
+
     def go(self) -> None:
         if not self.log.list_kind("started"):
             self._add_line("started")
@@ -99,7 +104,9 @@ class PagesFind:
         """The output of a dry run."""
         to_search, to_send = [], []
         if self.log.list_kind("started"):
-            to_search = [pull_request.number for pull_request in self.list_waiting()]
+            to_search = [pull_request.number for pull_request in self.list_waiting() if not self._is_by_test_side(pull_request)]
+            if self._has_reached_limit():
+                to_search = []
             ends = self.read_ends(writes=False)
             finds = [(searched, find) for searched in self.list_untold_authors(ends) for find in searched["finds"]]
             with_outcome = {find[1]["id"] for find, _ in self.list_outcomes(ends)}
@@ -111,28 +118,28 @@ class PagesFind:
 
     # --- What became of earlier finds ---
 
-    def read_ends(self, *, writes: bool) -> dict[int, dict[str, Any]]:
+    def read_ends(self, *, writes: bool) -> dict[int, End]:
         """How the pull requests with open finds ended. Those that are still open aren't in it."""
         ends = self.log.read_ends()
         for number in sorted({searched["number"] for searched, _ in self.log.list_open_finds()} - set(ends)):
             try:
-                end = read_end(self.run, number)
+                end = read_end(self.run, number, self.log.now())
             except Exception as error:  # noqa: BLE001 - the finds of this one wait, and the others go on
                 self.reasons.append(f"how NN PR {number} ended couldn't be read: {error}")
                 continue
             if end:
                 ends[number] = end
-                if writes:
-                    self._add_line("ended", number=number, **end)
+                if writes and end.is_final:
+                    self._add_line("ended", number=number, state=end.state, merged_at=end.merged_at)
         return ends
 
-    def list_outcomes(self, ends: dict[int, dict[str, Any]]) -> Iterator[tuple[Find, str]]:
+    def list_outcomes(self, ends: dict[int, End]) -> Iterator[tuple[Find, str]]:
         told = self.log.read_told("owner")
         for searched, find in self.log.list_open_finds():
-            if not (end := ends.get(searched["number"])):
+            if not (end := ends.get(searched["number"])) or not end.is_final:
                 continue
             place = PagePlace(find["place"], find["before"], find["after"])
-            if end["state"] == "closed":
+            if end.state == "closed":
                 yield (searched, find), "closed"
             elif find["id"] not in told:
                 if self._find_ready_time(searched, end) <= self.log.now() and is_corrected(self.pages.get(find["page"]), place):
@@ -142,29 +149,29 @@ class PagesFind:
             elif told[find["id"]] + OWNER_HAS <= self.log.now():
                 yield (searched, find), "left"
 
-    def list_due_for_owners(self, ends: dict[int, dict[str, Any]]) -> list[Find]:
+    def list_due_for_owners(self, ends: dict[int, End]) -> list[Find]:
         """Those without an outcome in the log that no owner has been told of."""
         told = self.log.read_told("owner")
         due = []
         for searched, find in self.log.list_open_finds():
             end = ends.get(searched["number"])
-            if find["id"] in told or not end or end["state"] == "closed":
+            if find["id"] in told or not end or end.state == "closed":
                 continue
             if self._find_ready_time(searched, end) <= (self.log.now() if find["misleads"] else find_last_morning(self.log.now())):
                 due.append((searched, find))
         return due
 
-    def _find_ready_time(self, searched: dict[str, Any], end: dict[str, Any]) -> datetime:
-        return max(datetime.fromisoformat(searched["at"]), datetime.fromisoformat(end["merged_at"])) + AUTHOR_HAS
+    def _find_ready_time(self, searched: dict[str, Any], end: End) -> datetime:
+        return max(datetime.fromisoformat(searched["at"]), datetime.fromisoformat(end.merged_at)) + AUTHOR_HAS
 
     # --- Messages ---
 
-    def list_untold_authors(self, ends: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-        told = self.log.read_told("author")
+    def list_untold_authors(self, ends: dict[int, End]) -> list[dict[str, Any]]:
+        told, closed = self.log.read_told("author"), {number for number, end in ends.items() if end.state == "closed"}
         return [
             searched
             for searched in self.log.list_kind("searched")
-            if searched["finds"] and searched["author"] and searched["finds"][0]["id"] not in told and ends.get(searched["number"], {}).get("state") != "closed"
+            if searched["finds"] and searched["author"] and searched["finds"][0]["id"] not in told and searched["number"] not in closed
         ]
 
     def _tell_author(self, searched: dict[str, Any]) -> None:
@@ -219,8 +226,7 @@ class PagesFind:
     def _list_changes(self, waiting: list[PullRequest], repository: Repository, main: str) -> Iterator[tuple[PullRequest, Change]]:
         """Those to search. The others get their line in the log here."""
         for pull_request in waiting:
-            author = self._find_author(pull_request)
-            if author and is_test_side(author):
+            if self._is_by_test_side(pull_request):
                 self._add_line("left_out", number=pull_request.number, reason="test_side")
                 continue
             try:
@@ -228,9 +234,11 @@ class PagesFind:
             except Exception as error:  # noqa: BLE001 - the others go on
                 self._log_failure(pull_request.number, FinderAnswer(0, None, problem=f"git failed: {error}"))
                 continue
+            if change is None:
+                continue
             if not change.has_code:
                 self._add_line("left_out", number=pull_request.number, reason="no_code")
-            elif add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day:
+            elif self._has_reached_limit():
                 self._add_line("left_out", number=pull_request.number, reason="over_daily_limit")
             else:
                 yield pull_request, change
@@ -261,6 +269,13 @@ class PagesFind:
         (folder / "pages").mkdir()
         for title, text in self.pages.items():
             (folder / "pages" / f"{title}.md").write_text(text, encoding="utf-8")
+
+    def _has_reached_limit(self) -> bool:
+        return add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day
+
+    def _is_by_test_side(self, pull_request: PullRequest) -> bool:
+        author = self._find_author(pull_request)
+        return author is not None and is_test_side(author)
 
     def _find_author(self, pull_request: PullRequest) -> str | None:
         return find_branch_agent(pull_request.branch, self.settings.agents | {LEADER})
@@ -348,7 +363,7 @@ def main(
 
 def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str, Any]:
     try:
-        settings = read_program_settings(home, TOOL_NAME)
+        settings = read_program_settings(home, SWITCH_KEY, MAX_USD_KEY)
     except SettingsError as error:
         return {"output_state": "error", "reasons": [str(error)]}
     if settings is None:
@@ -359,7 +374,10 @@ def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str
     with hold_lock(home / LOG_FOLDER / "lock") as is_held:
         if not is_held:
             return {"output_state": "busy", "reasons": ["another run is at work, so this one did nothing"]}
-        pages_find = PagesFind(home, run, settings, log)
+        try:
+            pages_find = PagesFind(home, run, settings, log)
+        except FileNotFoundError as error:
+            return {"output_state": "error", "reasons": [str(error)]}
         try:
             pages_find.go()
         except Exception as error:  # noqa: BLE001 - the output must still say what was done
