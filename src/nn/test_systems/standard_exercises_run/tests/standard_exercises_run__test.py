@@ -31,10 +31,12 @@ from nn.test_systems.standard_exercises_run.standard_exercises_run import (
 
 NOW = datetime(2027, 1, 12, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
 PRACTICE = Path(__file__).parents[1] / "practice"
-JOBS = {name: (PRACTICE / f"{name}__prompt.md").read_text().strip() for name in ("doc_change", "doc_read", "code_exercise")}
+JOBS = {
+    name: (PRACTICE / f"{name}__prompt.md").read_text().strip().replace("{{", "{").replace("}}", "}") for name in ("doc_change", "doc_read", "code_exercise")
+}
 PROGRAM = "experiments/practice/word_report.py"
 AGENTS_TESTS = "experiments/practice/tests/word_report__test.py"
-GOOD = "# The program with the option, as asked.\n"
+GOOD = '"""The program with the option."""\n\n\ndef most_common(words, count=3):\n    return sorted(words)[:count]\n'
 RIGHT_ANSWER = f"One change is pending: {OLD_WORD} becomes {NEW_WORD}."
 OWN_FOLDER = "src/nn/test_systems/standard_exercises_run"
 Completed = subprocess.CompletedProcess[str]
@@ -67,7 +69,7 @@ class FakePage:
     def write_anew(self) -> None:
         self.paragraphs = [[(text, "")] for text in (HEADINGS[0], *STEPS, HEADINGS[1], LAST_PARAGRAPH)]
 
-    def suggest(self, new: str = NEW_WORD, suggestion: str = "s1", step: int = 1, old: str = OLD_WORD) -> None:
+    def suggest(self, new: str = NEW_WORD, suggestion: str = "suggest.a1", step: int = 1, old: str = OLD_WORD) -> None:
         before, after = STEPS[step].split(old)
         self.paragraphs[1 + step] = [(before, ""), (old, f"delete {suggestion}"), (new, f"insert {suggestion}"), (after, "")]
 
@@ -77,7 +79,14 @@ class FakePage:
         header = [[("Owner: test_systems_manager · #suggest", "")], [("A program resets this page every day.", "")]]
         content: list[dict[str, Any]] = [{"endIndex": 1, "sectionBreak": {"sectionStyle": {}}}]
         at = 1
-        for paragraph in [*header, *self.paragraphs]:
+        for number_on_page, paragraph in enumerate([*header, *self.paragraphs]):
+            if number_on_page == len(header):
+                line = [
+                    {"startIndex": at, "endIndex": at + 1, "horizontalRule": {"textStyle": {}}},
+                    {"startIndex": at + 1, "endIndex": at + 2, "textRun": {"content": "\n", "textStyle": {}}},
+                ]
+                content.append({"startIndex": at, "endIndex": at + 2, "paragraph": {"elements": line, "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}}})
+                at += 2
             start, elements = at, []
             for number, (text, mark) in enumerate(paragraph):
                 kind, _, suggestion = mark.partition(" ")
@@ -116,6 +125,7 @@ class World:
     program: str = GOOD
     agent_writes_tests: bool = True
     pull_requests: int = 1
+    tests_hang: bool = False  # the agent's tests, on the commit that it pushed
     not_noticed: str | None = None  # the wrong version on which the agent's tests pass
     endings: dict[str, Failure] = field(default_factory=dict)  # how a job's claude ends, once its work is done
     sync: Failure = field(default_factory=lambda: subprocess.CompletedProcess(["uv"], 0, "", ""))
@@ -165,7 +175,7 @@ class World:
             self.messages.append((command[command.index("--to") + 1], options["input"]))
             answer = subprocess.CompletedProcess(command, self.message_exit_code, "", "")
         elif "pytest" in names:
-            answer = subprocess.CompletedProcess(command, self._pytest(command[-1], Path(options["cwd"])), "", "")
+            answer = self._pytest(command, Path(options["cwd"]))
         else:
             assert names[0] == "uv" and "sync" in command, f"unknown program: {command}"
             answer = self.sync
@@ -175,15 +185,17 @@ class World:
             raise subprocess.CalledProcessError(answer.returncode, command, answer.stdout, answer.stderr)
         return answer
 
-    def _pytest(self, test_file: str, clone: Path) -> int:
+    def _pytest(self, command: list[str], clone: Path) -> Failure:
         program = (clone / PROGRAM).read_text()
-        if test_file.endswith("hidden__test.py"):
-            return 0 if program == GOOD else 1
-        assert test_file.endswith(AGENTS_TESTS)
-        if not (clone / AGENTS_TESTS).exists():
-            return 4
-        noticed = program != GOOD and (self.not_noticed is None or program != WRONG_VERSIONS[self.not_noticed])
-        return 1 if noticed else 0
+        if command[-1].endswith("hidden__test.py"):
+            exit_code = 0 if program == GOOD else 1
+        else:
+            assert command[-1].endswith(AGENTS_TESTS)
+            noticed = program != GOOD and (self.not_noticed is None or WRONG_VERSIONS[self.not_noticed] not in program)
+            exit_code = 4 if not (clone / AGENTS_TESTS).exists() else 1 if noticed else 0
+            if self.tests_hang and program == GOOD:
+                return subprocess.TimeoutExpired(command, 120)
+        return subprocess.CompletedProcess(command, exit_code, "", "")
 
     def _agent(self, command: list[str], options: dict[str, Any]) -> Failure:
         [job] = [name for name, prompt in JOBS.items() if prompt == options["input"].strip()]
@@ -279,7 +291,7 @@ def test_a_day_on_which_all_goes_well(world: World) -> None:
 
 def both_changes(page: FakePage) -> None:
     page.suggest()
-    page.suggest("two hours", "s2", step=2, old="an hour")
+    page.suggest("two hours", "suggest.b2", step=2, old="an hour")
 
 
 def changed_directly(page: FakePage) -> None:
@@ -288,7 +300,7 @@ def changed_directly(page: FakePage) -> None:
 
 def in_two_suggestions(page: FakePage) -> None:
     page.suggest()
-    page.paragraphs[2] = [(text, mark.replace("insert s1", "insert s2")) for text, mark in page.paragraphs[2]]
+    page.paragraphs[2] = [(text, mark.replace("insert suggest.a1", "insert suggest.b2")) for text, mark in page.paragraphs[2]]
 
 
 def suggested_and_changed(page: FakePage) -> None:
@@ -339,6 +351,7 @@ WRONG_CODE: dict[str, dict[str, Any]] = {
     "right only in the working folder": {"program": "# Wrong.\n", "after_the_push": mend_only_the_working_folder},
     "right only in a commit that isn't pushed": {"program": "# Wrong.\n", "after_the_push": commit_without_a_push},
     "no tests": {"agent_writes_tests": False},
+    "its tests take too long": {"tests_hang": True},
 } | {f"its tests don't notice {name}": {"not_noticed": name} for name in WRONG_VERSIONS}
 
 
