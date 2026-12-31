@@ -152,7 +152,7 @@ class World:
         self.deleted: list[str] = []  # rows
         self.shown_as: dict[str, str] = {}  # what Google makes of text that is written into a doc
         self.typed_rows: set[str] = set()  # lines of a doc that only look like table rows
-        self.linked: list[str] = []  # pages that others link
+        self.linked: dict[str, str] = {}  # the titles of pages that others link, by doc ID
         self.lost_line = False  # a draft that lacks a line of the export
         self.unknown: set[str] = set()  # docs that pages_folder_update doesn't know yet
         self.calls: list[str] = []
@@ -188,7 +188,7 @@ class World:
 
     def add_linked(self, title: str) -> str:
         """A page that others link. Its home is its doc. Returns the doc's address."""
-        self.linked.append(title)
+        self.linked[f"ID_{title}"] = title
         self.save(title, "Rules.\n")
         return ADDRESS.format(f"ID_{title}")
 
@@ -358,7 +358,7 @@ class World:
             for doc_id, doc in self.docs.items()
             if doc_id not in self.unknown
         }
-        pages |= {f"ID_{title}": {"title": title, "changed_at": "2026-12-01T00:00:00.000Z", "owner": "a_manager"} for title in self.linked}
+        pages |= {doc_id: {"title": title, "changed_at": "2026-12-01T00:00:00.000Z", "owner": "a_manager"} for doc_id, title in self.linked.items()}
         self.pages_state.write_text(json.dumps({"pages": pages}))
         self.steps = 0
         paths = {
@@ -492,6 +492,22 @@ def test_a_line_with_a_link_gets_its_own_new_words_or_target_into_the_doc(world:
     world.edit("[[c__AA]]", "[[d__AA]]")
     assert world.run()[0] == 0 and world.is_up_to_date() and "ID_d__AA" in world.doc() and "ID_c__AA" not in world.doc()
     assert f"Go by [the rules]({first})." in world.doc() and world.messages == []
+
+
+def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: World) -> None:
+    address = world.add_linked("b__AA")
+    add_with(world, "Go by [[b__AA]].", f"Go by [b__AA]({address}).")
+    world.linked["ID_b__AA"] = "c__AA"
+    git(world.folder, "mv", "b__AA.md", "c__AA.md")
+    git(world.folder, "commit", "-q", "-m", "A new title")
+    world.edit("Last rule.", "The very last rule.")
+    before = world.doc()
+    world.run(minutes_later=11)
+    ((recipient, message),) = world.messages
+    assert recipient == "a_manager" and "c__AA" in message and world.doc() == before
+    world.edit("[[b__AA]]", "b__AA ([[c__AA]])")
+    world.run("--replace_typed_text", replacement_id(message))
+    assert world.run()[0] == 0 and "The very last rule." in world.doc() and address in world.doc() and len(world.messages) == 1
 
 
 def test_a_code_block_is_written_as_it_stands(world: World) -> None:
@@ -661,6 +677,7 @@ def test_after_two_deleted_rows_of_which_one_is_not_confirmed_the_next_run_finis
     world.add_moved()
     world.edit("| good | 0 |\n", "")
     world.edit("| ugly | 2 |\n", "")
+    world.edit("Last rule.", "The very last rule.")
     world.unverified = 1
     world.run()
     assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
