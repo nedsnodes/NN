@@ -24,7 +24,7 @@ earlier commit that came too late for codex to read the author's answer doesn't 
 the author answer it before the merge.
 
 Until codex's weekly limit starts anew (CODEX_SPARED_UNTIL), codex doesn't review a PR that changes only plain pages of docs: agy reviews it
-in codex's place, as if codex had written the PR.
+in codex's place, as if codex had written the PR, and codex only if agy fails twice.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
@@ -625,7 +625,7 @@ def run_needed_reviews(
     result.round = state.round
     if without_codex and "agy" in state.seconds:
         result.reasons.append(
-            f"codex doesn't review this PR: it changes only pages of docs, and codex is spared until {CODEX_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. agy reviews it in its place"
+            f"codex doesn't review this PR: it changes only pages of docs, and codex is spared until {CODEX_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. agy reviews it in its place, and codex only if agy can't"
         )
     if mergeable is False:
         result.output_state = "incomplete"
@@ -671,6 +671,8 @@ def run_needed_reviews(
             for n in state.seconds
             if n not in answers and (n not in state.on_head or (n == "agy" and "codex" in state.second_looks and n not in state.up_to_date))
         ]
+        if without_codex and find_author(pr) != "codex" and "codex" not in state.seconds:
+            second_batch.append("codex")  # so that pages don't wait while agy can't review
     if state.is_claude_waiting:
         pr, reviews = read_pull_request(gh, repo, number)
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
