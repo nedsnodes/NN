@@ -189,6 +189,10 @@ SPECIAL = [
     "Take --water=hot in the winter.",
     "Watch the clock. Allow 4 long runs a day. Bring them back.",
     "Keep it short. Send at most 3 messages a day. Sign them all.",
+    "Open the box. The rules of the herd are in .config/rules.json here. Close it.",
+    "Lift the lid. The rules of the pool are in config/rules.json here. Drop it.",
+    "Roll the barrel. The songs are in herd/songs.md for now. Stop it.",
+    "Tune the harp. Look for herd/songs.md first. Hum along.",
 ]
 
 
@@ -232,6 +236,8 @@ def elsewhere(*old, quote=SAID):
         pytest.param([elsewhere(f"{SAID}.", quote=SAID_TWICE), elsewhere(SAID_TWICE)], {}, False, id="two that quote each other"),
         pytest.param([cut(PATH_TOO), cut(PATH)], {}, False, id="two with the same path"),
         pytest.param([cut(*PAIR, new="Read /srv/herd/fish.txt."), cut(FISH_LIST)], {}, False, id="anyway, with a path that another cut joins in"),
+        pytest.param(cut("The rules of the herd are in .config/rules.json here."), {}, False, id="anyway, with a path that has another folder elsewhere"),
+        pytest.param(cut("The songs are in herd/songs.md for now."), {}, True, id="anyway, with a relative path that stands elsewhere too"),
         pytest.param(cut(ELSEWHERE_FACT), {}, True, id="anyway, with a name that stands elsewhere too"),
         pytest.param(cut(AMOUNT, reason="history"), {}, True, id="history, with an amount"),
         pytest.param(cut(FIRST_OF_ITEM), {}, True, id="the first of the two sentences of a numbered item"),
