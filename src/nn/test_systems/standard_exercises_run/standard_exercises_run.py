@@ -361,7 +361,7 @@ def run_standard_exercises(names: Sequence[str], home: Path, run: Runner, now: C
         claude_version = run_command(["claude", "--version"], run, timeout=60, error=NoResultError).stdout.strip()
     except NoResultError:
         claude_version = None
-    folder = home / ".local/state/nn-tests/standard_exercises"
+    folder = home / ".cache/nn-tests/standard_exercises"  # it holds clones, which no backup needs
     log_file = home / ".local/state/NN_logs/test_systems/standard_exercises.jsonl"
     exercises = [Exercise(name, folder / name, home, sha, run, open_doc) for name in names]
     with hold_lock(folder.with_suffix(".lock")) as is_mine:
