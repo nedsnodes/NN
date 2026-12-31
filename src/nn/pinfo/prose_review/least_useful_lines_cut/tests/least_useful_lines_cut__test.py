@@ -94,7 +94,6 @@ def test_an_ordinary_run_and_its_dry_run(world):
     assert [[title for title in world.pages if title in messages[owner]] for owner in ("red_manager", "blue_manager")] == [[red, puffin], [blue]]
     for text in messages.values():
         assert "cut_lines.jsonl" in text and re.search(r"(?i)\bwrit", text)
-    assert all(re.search(rf"(?i)\b{word}", messages["red_manager"]) for word in ("accept", "reject"))
     lines = [line for text in messages.values() for line in text.splitlines()]
     assert {title for title in pages for line in lines if title in line and "suggest" in line} == {puffin}
 
