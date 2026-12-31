@@ -235,6 +235,8 @@ def _sorted_posts(comment: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str | None:
     """Why a thread whose text is gone must stay open, or None if it is finished."""
+    if (comment.get("answered_by") or {}).get("state") == "pending":
+        return "answering_suggestion_still_pending"
     posts = _sorted_posts(comment)
     last = posts[-1]
     if last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
