@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot, SuggestionSnapshot, list_comment_replies, read_comment_quote
+from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot, SavedAnswers, SuggestionSnapshot, list_comment_replies, read_comment_quote
 
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "nn-gdocs" / "human-edits-watch"
 
@@ -122,7 +122,7 @@ def _load_watch_state(state_file: Path | None, doc_id: str) -> dict[str, Any] | 
     if "answers" in raw:  # an older nn-gdocs doesn't save them
         answers = raw["answers"]
         _require(isinstance(answers, list) and all(isinstance(answer, dict) for answer in answers), "answers must be a JSON list of objects.")
-        raw["answers"] = [AnswerEntry(**answer) for answer in answers]
+        raw["answers"] = SavedAnswers([AnswerEntry(**answer) for answer in answers], raw["item_titles"])
     for cid, tc in tracked_comments.items():
         _require(isinstance(tc, dict), f"tracked_comments[{cid!r}] must be a JSON object.")
         replies = tc.get("replies", {})
@@ -142,7 +142,7 @@ def _save_watch_state(
     *,
     doc_id: str,
     emitted_answers: dict[str, str],
-    answers: list[AnswerEntry],
+    last_read: DocSnapshot,
     tracked_comments: dict[str, _TrackedComment],
     comment_watermark: str,
     known_lines: list[str],
@@ -156,7 +156,8 @@ def _save_watch_state(
         "version": 1,
         "document_id": doc_id,
         "emitted_answers": emitted_answers,
-        "answers": [asdict(answer) for answer in answers],
+        "answers": [asdict(answer) for answer in last_read.answers],
+        "item_titles": last_read.item_titles,
         "comment_watermark": comment_watermark,
         "tracked_comments": {cid: asdict(comment) for cid, comment in tracked_comments.items()},
         "suggestion_replies": known_suggestion_replies,

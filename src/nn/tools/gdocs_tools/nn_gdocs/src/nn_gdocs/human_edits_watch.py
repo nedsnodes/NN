@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO, TypeVar
@@ -100,11 +101,11 @@ def _list_persons_suggestions(current: DocSnapshot, known: dict[str, SuggestionS
     return [sug for sid, sug in current.suggestions_by_id.items() if not ignored_accounts.matches(sug.author) and sug != known.get(sid)]
 
 
-def _has_new_answer(before: list[AnswerEntry], current: list[AnswerEntry]) -> bool:
+def _has_new_answer(before: DocSnapshot, current: DocSnapshot) -> bool:
     """Whether a filled answer is new or has other words than before."""
     old_keys = match_answers(before, current)
-    old_texts = {a.key: a.text for a in before}
-    return any(a.text and a.text != old_texts.get(old_keys.get(a.key, "")) for a in current)
+    old_texts = {a.key: a.text for a in before.answers}
+    return any(a.text and a.text != old_texts.get(old_keys.get(a.key, "")) for a in current.answers)
 
 
 def _has_persons_text(
@@ -112,17 +113,22 @@ def _has_persons_text(
 ) -> bool:
     """Whether text changed from ``before`` to ``current`` that the kept edits don't account for.
 
-    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out, nor one that is gone and
+    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out, nor one that is gone with its item and
     that no event is due for: ``reported_before`` has the words of those reported by then or there at the first start.
     """
     if take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) != (current.non_answer_lines, []):
         return True
-    new_keys = {old: new for new, old in match_answers(before.answers, current.answers).items()}
+    new_keys = {old: new for new, old in match_answers(before, current).items()}
     filled = {a.key for a in current.answers if a.text}
+    gone_items = Counter(before.item_titles) - Counter(current.item_titles)
+
+    def is_gone_with_item(a: AnswerEntry) -> bool:
+        return a.key not in new_keys and a.item_title in gone_items
+
     is_cleared_or_dropped = any(
-        a.text and new_keys.get(a.key) not in filled and (a.key in new_keys or a.text != reported_before.get(a.key)) for a in before.answers
+        a.text and new_keys.get(a.key) not in filled and not (is_gone_with_item(a) and a.text == reported_before.get(a.key)) for a in before.answers
     )
-    return is_cleared_or_dropped or _has_new_answer(before.answers, current.answers)
+    return is_cleared_or_dropped or _has_new_answer(before, current)
 
 
 def _under_new_keys(by_old_key: dict[str, T], old_keys: dict[str, str]) -> dict[str, T]:
@@ -328,7 +334,7 @@ def watch_human_edits(
             state_file,
             doc_id=doc_id,
             emitted_answers=emitted_answers,
-            answers=last_read.answers,
+            last_read=last_read,
             tracked_comments=tracked_comments,
             comment_watermark=comment_watermark,
             known_lines=known_lines,
@@ -352,7 +358,7 @@ def watch_human_edits(
         startup_now = now()
         emitted_answers = {key: str(text) for key, text in saved.get("emitted_answers", {}).items()}
         if "answers" in saved:
-            old_keys = match_answers(saved["answers"], init_snapshot.answers)
+            old_keys = match_answers(saved["answers"], init_snapshot)
         else:  # the state file of an older nn-gdocs, which has only the keys
             old_keys = {a.key: a.key for a in init_snapshot.answers}
         tracked_comments = {cid: _restore_tracked_comment(tracked) for cid, tracked in saved.get("tracked_comments", {}).items()}
@@ -458,7 +464,7 @@ def watch_human_edits(
                 continue
 
             _process_suggestion_replies(current)
-            old_keys = match_answers(last_read.answers, current.answers)
+            old_keys = match_answers(last_read, current)
             new_suggestions = _list_persons_suggestions(current, last_read.suggestions_by_id, ignored_accounts)
             known_lines, overwritten = take_over_agent_lines(known_lines, agent_edits, watched_tab_id)
             overwritten_lines += overwritten
@@ -467,7 +473,7 @@ def watch_human_edits(
                 is_clean_agent = (
                     list(agent_edits.values())[-1]["revision_after"] == current.revision_id
                     and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
-                    and not _has_new_answer(last_read.answers, current.answers)
+                    and not _has_new_answer(last_read, current)
                     and not new_suggestions
                 )
             # An agent's version can hold a person's suggestion, which names its own author.
