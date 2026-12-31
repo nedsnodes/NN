@@ -3,6 +3,9 @@
 Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.blind_compare --old OLD --new NEW [--new NEW ...] --readers LINE [--without_codex] [--dry_run]
 
+To compare a file with its version on main:
+    git show origin/main:PATH | uv run --project ~/NN python -m nn.pinfo.prose_review.blind_compare --old - --new PATH --readers LINE
+
 For an A/B test of two versions of a page, a prompt or a piece of code. LINE says in one or two sentences who goes by the text and what for, such as
 "The start page of the documentation system; AI agents who work in the project read it to learn where a rule belongs." The judges get it as it is, so it
 mustn't hint which version is which. Each judge (Claude Opus, GPT Sol, Gemini Neon) compares each NEW with OLD twice, once with either of them first, and gives both
@@ -26,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     JobRunner,
@@ -35,7 +38,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_job_in_empty_folder,
 )
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.review_results_log__common import hash_prompt_files
@@ -47,7 +50,11 @@ FOLDER = Path(__file__).parent
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PROMPT_FILE = FOLDER / "blind_compare__prompt.md"
 CODEX = "codex"
-SETUP_FILES = {company: FOLDER / f"blind_compare_{company}__mini_agent_setup.json" for company in ("claude", CODEX, "agy")}
+SETUP_FILES = {
+    "claude": FOLDER / "blind_compare_claude__mini_agent_setup.json",
+    CODEX: FOLDER / "blind_compare_codex__mini_agent_setup.json",
+    "agy": FOLDER / "blind_compare_agy__mini_agent_setup.json",
+}
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder, like the next one
 LOG_FILE = Path(".local/state/NN_logs/pinfo/prose_review/blind_compare/runs.jsonl")
 MAX_NEW = 4
@@ -87,12 +94,12 @@ class Answer:
         return {"model": self.model, "order": self.order, "old": answer[old], "new": answer[new], "better": better, "worst_in_both": worst}
 
 
-def read_versions(paths: Sequence[str]) -> tuple[list[Version], list[str]]:
+def read_versions(paths: Sequence[str], stdin: TextIO) -> tuple[list[Version], list[str]]:
     """The versions that can be read, the old one first, and what is wrong with the others."""
     versions, reasons = [], []
     for path in paths:
         try:
-            content = Path(path).read_bytes()
+            content = stdin.read().encode("utf-8") if path == "-" else Path(path).read_bytes()
             text = content.decode("utf-8")
         except (OSError, UnicodeDecodeError) as error:
             reasons.append(f"can't read {path}: {error}. Give a text file in UTF-8.")
@@ -169,8 +176,12 @@ def log_comparisons(lines: Sequence[Mapping[str, Any]], home: Path) -> str | Non
     return None
 
 
-def compare(args: argparse.Namespace, *, home: Path, now: Callable[[], datetime], job_runner: JobRunner) -> dict[str, Any]:
-    versions, reasons = read_versions([args.old, *args.new])
+def find_full_path(path: str) -> str:
+    return path if path == "-" else os.path.abspath(path)
+
+
+def compare(args: argparse.Namespace, *, stdin: TextIO, home: Path, now: Callable[[], datetime], job_runner: JobRunner) -> dict[str, Any]:
+    versions, reasons = read_versions([args.old, *args.new], stdin)
     if reasons:
         return {"output_state": "error", "reasons": reasons, "comparisons": []}
     old, *new_versions = versions
@@ -205,8 +216,8 @@ def compare(args: argparse.Namespace, *, home: Path, now: Callable[[], datetime]
                 "at": at,
                 "started_by": os.environ.get("NN_AGENT_NAME") or None,
                 "readers": args.readers,
-                "old_path": os.path.abspath(old.path),
-                "new_path": os.path.abspath(new.path),
+                "old_path": find_full_path(old.path),
+                "new_path": find_full_path(new.path),
                 "old_sha256": old.sha256,
                 "new_sha256": new.sha256,
                 "old_words": len(old.text.split()),
@@ -237,13 +248,13 @@ def build_parser() -> ToolArgumentParser:
         description="Exit 0 if every comparison has two judges that count, or with --dry_run, 2 if one has fewer, a file can't be read or two hold the same text.\n\n"
         + (__doc__ or ""),
     )
-    parser.add_argument("--old", required=True, metavar="OLD", help="the old version, a file in UTF-8")
+    parser.add_argument("--old", required=True, metavar="OLD", help="the old version, a file in UTF-8, or - for stdin")
     parser.add_argument(
         "--new",
         required=True,
         action="append",
         metavar="NEW",
-        help=f"a new version, a file in UTF-8. Repeat it for up to {MAX_NEW}; each is compared with OLD alone",
+        help=f"a new version, a file in UTF-8, or - for stdin. Repeat it for up to {MAX_NEW}; each is compared with OLD alone",
     )
     parser.add_argument(
         "--readers", required=True, metavar="LINE", help="who goes by the text and what for, in one or two sentences, without a hint which version is which"
@@ -256,6 +267,7 @@ def build_parser() -> ToolArgumentParser:
 def main(
     argv: Sequence[str] | None = None,
     *,
+    stdin: TextIO | None = None,
     home: Path | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     job_runner: JobRunner = run_any_reader,
@@ -264,13 +276,16 @@ def main(
     args = parser.parse_args(argv)
     if len(args.new) > MAX_NEW:
         parser.error(f"give at most {MAX_NEW} times --new")
+    if [args.old, *args.new].count("-") > 1:
+        parser.error("only one of --old and --new can be -, because there is only one stdin")
     if not args.readers.strip():
         parser.error("--readers is blank: say who goes by the text and what for")
-    try:
-        output = compare(args, home=home or Path.home(), now=now, job_runner=job_runner)
-    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        output = {"output_state": "error", "reasons": [f"unexpected {type(error).__name__}: {error}"], "comparisons": []}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    return run_and_print_tool_output(
+        TOOL_NAME,
+        lambda: compare(args, stdin=stdin or sys.stdin, home=home or Path.home(), now=now, job_runner=job_runner),
+        EXIT_CODES,
+        error_fields={"comparisons": []},
+    )
 
 
 if __name__ == "__main__":
