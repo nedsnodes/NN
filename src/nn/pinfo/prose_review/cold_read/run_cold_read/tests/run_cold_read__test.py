@@ -1496,12 +1496,16 @@ def test_a_read_counts_without_general_prompt_reader(tool, record, hunt):
     assert any(names(GENERAL, warning) for warning in result["warnings"]) and not names(GENERAL, tool.err)
 
 
-@pytest.mark.parametrize(("record", "expected"), [(answered(finding("Kappa lambda")), 1), (FAILED, 2)], ids=["a finding", "it fails"])
+@pytest.mark.parametrize(
+    ("record", "expected"), [(answered(), 0), (answered(finding("Kappa lambda")), 1), (FAILED, 2)], ids=["no finding", "a finding", "it fails"]
+)
 def test_general_prompt_reader_alone_is_no_cold_read_of_the_doc(tool, record, expected):
+    """So steps_after_the_read still names the skill that says which reads the doc needs."""
     tool.snapshots.mkdir()
     code, result = tool.doc("--reader", GENERAL, records={GENERAL: record})
     assert code == expected and tool.started == [GENERAL]
     assert not tool.snapshot.exists() and result.get("cold_read_snapshot_file") is None
+    assert expected == 2 or "cold-read" in result["steps_after_the_read"]
 
 
 # One list without repeats (section 10)
@@ -1567,6 +1571,8 @@ def test_a_group_with_two_findings_of_one_reader_is_ignored(tool):
 SAME = ["Nobody can tell which letters these are.", "Which letters these are, nobody can tell."]  # the same by the rule of section 1
 SAME_READER = ["Readers would delete their files here.", "Here readers would delete their files."]
 OTHER = "This sentence has no verb."
+SHORT_WORDS = "Is it 12 am or 12 pm? It may be 12 h off."  # none of its words counts in the rule of section 1, so it is the same as no other
+ON_THE_SAME_QUOTE = "European readers take April for March."
 
 
 @pytest.mark.parametrize(
@@ -1585,12 +1591,15 @@ def test_a_judge_that_fails_is_started_again_and_then_the_rule_for_repeated_find
     group = [SAME_READER[0], OTHER]
     tool.judge = lambda ids, start: failure(ids) if start <= {"once": 1, "twice": 2}[fails] else judged([[ids[problem] for problem in group]])
     records = {
-        "defect_hunt": answered(finding("Alpha beta", SAME[0]), *(finding("Kappa lambda", problem) for problem in SAME_READER)),
-        GENERAL: answered(finding("Alpha beta", SAME[1]), finding("Eta theta", OTHER)),
+        "defect_hunt": answered(
+            finding("Alpha beta", SAME[0]), *(finding("Kappa lambda", problem) for problem in SAME_READER), finding("Delta epsilon", ON_THE_SAME_QUOTE)
+        ),
+        GENERAL: answered(finding("Alpha beta", SAME[1]), finding("Eta theta", OTHER), finding("Delta epsilon", SHORT_WORDS)),
     }
     code, result = tool.file(records=records)
     assert code == 1 and len(tool.judge_briefs) == 2
-    assert shown_problems(tool) == sorted([*SAME, SAME_READER[1], OTHER] if fails == "once" else [SAME[1], *SAME_READER, OTHER])
+    kept = [*SAME, SAME_READER[1]] if fails == "once" else [SAME[1], *SAME_READER]
+    assert shown_problems(tool) == sorted([*kept, OTHER, SHORT_WORDS, ON_THE_SAME_QUOTE])
     assert ("warnings" in result) == (fails == "twice") and {found["repeats_judged"] for found in tool.run_line()["findings"]} == {fails == "once"}
 
 
@@ -2173,7 +2182,7 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     assert code == 0 and "glossary" in err.lower() and "glossary" in " ".join(result["warnings"]).lower()
 
 
-@pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_sentence_restater__prompt.md"])
+@pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_sentence_restater__prompt.md", "finding_repeats__prompt.md"])
 def test_a_missing_setup_glossary_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
     (target,) = (repo_copy / "src/nn/pinfo").rglob(name)
     content = target.read_bytes()
