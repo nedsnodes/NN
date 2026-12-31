@@ -21,6 +21,7 @@ import pytest
 
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.page_change import page_change
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import run_pages_folder_update_cli
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
@@ -1819,8 +1820,21 @@ def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: 
     assert str(pages.people) in pages.errors.err or "people" in pages.errors.err
 
 
+def move_first_line(folder: Path) -> None:
+    """What google_docs_from_files_update does: a commit in which the page a__AA says that its home is this file."""
+    page, first_line = folder / "a__AA.md", build_home_notice("a__AA")
+    in_head = git(folder, "show", "HEAD:a__AA.md")
+    if in_head.startswith(first_line):
+        return
+    page.unlink()
+    page.write_text("\n".join([first_line, *in_head.split("\n")[1:]]), encoding="utf-8")
+    page.chmod(0o444)
+    git(folder, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a__AA moves", "--only", "--", "a__AA.md")
+
+
 def change_page(pages: Pages, words: str) -> int:
-    """Runs page_change, which adds the words to the page a__AA. Returns its exit code."""
+    """Runs page_change, which adds the words to the page a__AA. Returns its exit code. The page has moved to its file by then."""
+    move_first_line(pages.folder)
     changes = pages.home_files.with_name("changes.json")
     changes.write_text(json.dumps([{"op": "append", "text": f"{words}\n"}]))
     return page_change.main(

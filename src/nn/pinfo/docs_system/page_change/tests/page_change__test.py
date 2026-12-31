@@ -17,9 +17,12 @@ from typing import Any
 import pytest
 
 from nn.pinfo.docs_system.page_change import page_change
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
 
-TEXT = "# Rules\n\nFirst rule.\nSecond rule.\n\nMiddle.\n\nFourth rule.\nLast rule.\n"
+BODY = "# Rules\n\nFirst rule.\nSecond rule.\n\nMiddle.\n\nFourth rule.\nLast rule.\n"
 PLAN = "tools__test_plan"
+NOTICE = build_home_notice("a__contract") + "\n\n"
+TEXT = NOTICE + BODY
 Change = dict[str, Any]
 
 
@@ -53,7 +56,7 @@ class Home:
             git(folder, "init", "-q", "-b", "master")
             git(folder, "commit", "-q", "--allow-empty", "-m", "Empty")
             for path in files:
-                self.put(path, TEXT)
+                self.put(path, f"{build_home_notice(path.stem)}\n\n{BODY}")
             self.commit(folder)
         self.messages: list[tuple[str, str]] = []
         self.delivered = True
@@ -147,7 +150,7 @@ def test_a_list_of_changes_is_one_commit_of_the_agent_with_only_this_page(home: 
         {"op": "append", "text": "The end."},
     ]
     code, output = home.call(["a__contract", "--changes", "-"], stdin=lambda: json.dumps(changes))
-    expected = "# Rules\n\nRule \\1: C:\\new, für 5 €.\n- \\g<0>\n\nBefore the Middle.\n\nFourth rule.\nLast rule.\nThe end."
+    expected = NOTICE + "# Rules\n\nRule \\1: C:\\new, für 5 €.\n- \\g<0>\n\nBefore the Middle.\n\nFourth rule.\nLast rule.\nThe end."
     assert code == 0 and home.page.read_text(encoding="utf-8").removesuffix("\n") == expected
     assert (output["title"], output["path"], output["warnings"]) == ("a__contract", str(home.page), [])
     assert stat.S_IMODE(home.page.stat().st_mode) == 0o444
@@ -164,10 +167,10 @@ def test_a_test_plan_is_changed_in_the_closed_folder(home: Home) -> None:
 
 
 def test_append_begins_on_a_new_line(home: Home) -> None:
-    home.put(home.page, "No line break at the end")
+    home.put(home.page, NOTICE + "No line break at the end")
     home.commit(home.folder)
     home.changed([{"op": "append", "text": "New line.\n"}])
-    assert home.page.read_text() == "No line break at the end\nNew line.\n"
+    assert home.page.read_text() == NOTICE + "No line break at the end\nNew line.\n"
 
 
 GOOD = replace("Middle.", "Center.")
@@ -202,6 +205,16 @@ def test_what_would_leave_the_page_as_it_is_succeeds_without_a_commit(home: Home
     ]
     assert [(code, output["changed"]) for code, output in results] == [(0, False)] * 3
     assert home.snapshot() == before
+
+
+@pytest.mark.parametrize("options", [[], ["--dry_run"]], ids=["real run", "dry run"])
+def test_a_page_that_has_not_moved_to_its_file_yet_is_refused(home: Home, options: list[str]) -> None:
+    copy = "(A copy of the Google Doc a__contract. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply a__contract --changes FILE.)"
+    home.put(home.page, f"{copy}\n\n{BODY}")
+    home.commit(home.folder)
+    before = home.snapshot()
+    assert home.change([GOOD], "a__contract", *options)[0] == 1
+    assert home.snapshot() == before and home.messages == []
 
 
 def test_another_page_is_refused_and_the_reason_names_nn_gdocs(home: Home) -> None:
