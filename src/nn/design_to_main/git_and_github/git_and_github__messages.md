@@ -26,6 +26,12 @@ Write {rewrite}, or write the folder's full path.
 
 "${{name}:?}"/"${{second_name}:?}" instead of ${name}/${second_name}, with any wildcard outside the quotes
 
+## rm_of_tmpdir
+
+this rm would delete your session's own scratch folder, $TMPDIR. It also holds the socket through which messages reach you, which only a restart makes again, and the output of your background commands.
+A variable that an earlier call set is gone in the next call, so $TMPDIR is your scratch folder again. To delete a folder that an earlier call made, write its full path.
+To tidy your scratch folder, name the files and folders in it that you made, such as "${TMPDIR:?}"/my_test.
+
 ## rm_corrected
 
 NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. The corrected command is the one that ran, although your call still shows your own text.
