@@ -4,7 +4,7 @@ Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
 To use or change docs\_system, read: [docs\_system\_\_AA](../docs_system__AA.md)
 
-To change how docs\_system itself works (its rules, code or tests), also read: docs\_system\_\_contract (Drive only) · [documentation\_expert\_\_HLD](../documentation_expert/docs/documentation_expert__HLD.md)
+To change how docs\_system itself works (its rules, code or tests), also read: docs\_system\_\_contract (Drive only)
 
 ---
 

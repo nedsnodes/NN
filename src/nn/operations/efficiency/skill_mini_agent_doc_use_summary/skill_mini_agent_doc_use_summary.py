@@ -160,7 +160,7 @@ def build_message(output: dict[str, Any]) -> str:
     titles = {
         "skill": "Skills:",
         "loaded_skill": f"Skill texts loaded without a call, {SKILL_LIST} at each start:",
-        "mini_agent": "Mini-agents, and documentation_expert, which answers from copies of one saved session:",
+        "mini_agent": "Mini-agents:",
         "subagent": "Subagents:",
         "loaded_doc": "Docs loaded at a start:",
         "doc": "Docs that agents read:",

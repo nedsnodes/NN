@@ -14,7 +14,6 @@ from nn.agent_systems.named_agents import (
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import review_focus__common, review_job__common
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
-from nn.pinfo.docs_system.documentation_expert import documentation_expert_shared as expert
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.pinfo.prose_review.cold_read.run_cold_read import cold_readers
 from nn.tools.browser_use import browser_use_runbook_hook
@@ -53,10 +52,6 @@ REAL_PROMPT_FILES = {
         "later_turn": " A later turn does not cancel the park.",
     },
     named_agent_park.NEXT_PROMPT_FILE.with_name("named_agent_park_next_hand_off__prompt.md"): {"name": "trial-manager"},
-    expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
-    expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
-    expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
-    expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
     cold_readers.COLD_READ_ZERO_CONTEXT_READER_FILE: {},
     cold_readers.COLD_READ_ABOUT_DOCUMENT_FILE: {"title": "x__AA", "kind": "__AA: top page", "header": "Owner: x", "tags": "- it has no tags"},

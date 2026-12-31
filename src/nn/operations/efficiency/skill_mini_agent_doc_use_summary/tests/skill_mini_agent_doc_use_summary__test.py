@@ -12,7 +12,6 @@ from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_
     run_use_summary_cli,
 )
 from nn.operations.efficiency.tests.use_summary_fakes__common import (
-    ASKS_LOG,
     IN_WEEK,
     MODEL,
     FakeRun,
@@ -332,7 +331,7 @@ def test_without_the_list_of_docs_or_the_transcripts_it_exits_2_and_sends_nothin
     assert run.sent == []
 
 
-def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens_prices_and_states(
+def test_the_logs_of_reviews_count_with_their_tokens_prices_and_states(
     machine: UseSummaryMachine,
 ) -> None:
     machine.add_transcript("tools_manager", "s1", requests("other", 1))
@@ -396,17 +395,6 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
         {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage, "find_model": "gpt-6.2-sol", "find_usage": gpt_usage},
         {**other_review, "family": "claude", "model": MODEL, "usage": {}},
     )
-    machine.write_log(
-        machine.home / ASKS_LOG,
-        {
-            "time": "2026-12-16T01:00:00+00:00",
-            "asker": "docs_manager",
-            "output_state": "answered",
-            "cost_usd": 0.5,
-            "seconds": 11.0,
-            "context_tokens": 4000,
-        },
-    )
 
     assert machine.summarize(FakeRun([])) == 0
 
@@ -416,7 +404,6 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
         ("code-review by claude", 3, 3924, 3.5, {"request_changes": 1, "error": 1, "unusable answer": 1}),
         ("code-review by gpt", 3, 1_010_000, 3.16, {"request_changes": 3}),
         ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
-        ("documentation_expert", 1, 4000, 0.5, {"answered": 1}),
     ]
 
 
