@@ -152,6 +152,7 @@ def test_the_finder_sees_the_code_and_no_tests(world: World) -> None:
         "src/nn/demo/demo__prompt.md": "PROMPT OF THE CHANGE\n",
         "src/nn/demo/tests/tool__test.py": "TEST WORDS CHANGED\n",
         "src/nn/demo/old__test.py": "TEST WORDS CHANGED\n",
+        "src/nn/demo/conftest.py": "TEST WORDS CHANGED\n",
         "uv.lock": "LOCK WORDS\n",
         "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": '{"MANIFEST": "WORDS"}\n',
     }
@@ -262,10 +263,17 @@ def test_the_shared_repository_stays_as_it_is(world: World) -> None:
 
     def look() -> tuple[str, ...]:
         refs = git(checkout, "for-each-ref", "--format=%(refname) %(objectname)")
-        own_refs = "\n".join(ref for ref in refs.splitlines() if not ref.startswith("refs/remotes/origin/"))
-        return own_refs, git(checkout, "symbolic-ref", "HEAD"), git(checkout, "status", "--porcelain"), (checkout / CODE).read_text()
+        return (
+            refs,
+            (checkout / ".git/FETCH_HEAD").read_text(),
+            git(checkout, "symbolic-ref", "HEAD"),
+            git(checkout, "status", "--porcelain"),
+            (checkout / CODE).read_text(),
+        )
 
+    (checkout / ".git/FETCH_HEAD").write_text("what somebody fetched\n")
     before = look()
+    world.main_gets({"src/nn/demo/other.py": "LATER\n"})
     answers: list[Any] = [finder_answer(find()), CLAUDE_FAILURES["exits 1"], ProgramStopped()]
     for number, answer in enumerate(answers, start=1):
         world.open(number)
@@ -619,6 +627,7 @@ def test_nothing_is_done_while_the_folder_of_pages_is_empty(world: World) -> Non
 LAST_SENTENCE = "Omega leaves the house."
 CORRECTIONS = {
     "reworded": (SENTENCE, "reads [[demo__list]]", "writes [[demo__list]]", True),
+    "reworded beside the quoted words": ("reads [[demo__list]]", "In tool.py", "In the tool", True),
     "only a sign": (SENTENCE, "--dry-run", "--dry_run", True),
     "deleted": (SENTENCE, f"{SENTENCE} ", "", True),
     "a sentence put in after it": (SENTENCE, "Delta paints", "It also sings. Delta paints", True),
