@@ -181,7 +181,8 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
     assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
     [log] = ran.logs
-    assert {field: log[field] for field in FIELDS} == ran.result and set(log) == FIELDS | {"time_utc", "place_texts"}
+    log["findings"] = [{field: value for field, value in found.items() if field != "id"} for found in log["findings"]]
+    assert {field: log[field] for field in FIELDS} == ran.result and set(log) - {"review_run_id"} == FIELDS | {"time_utc", "place_texts"}
     assert (tool.folder / "new.md").read_text(encoding="utf-8") == new
     tool.glossary_failure = OSError(2, "No such file or directory")
     without_live = tool.run(new, old, on_stdin=True)
