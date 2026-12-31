@@ -29,10 +29,11 @@ except the review itself:
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
-     findings suspected by the first pass, kept and dropped, cost, time and tokens. A second line goes to the log of all
-     kinds of reviews, in the folder review_results beside it (review_run_line__common).
+     findings suspected by the first pass, kept and dropped, cost, time and tokens. A second line, or one for each
+     of the two reviews, goes to the log of all kinds of reviews, in the folder review_results beside it (review_run_line__common).
 
---review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
+--review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4
+without the second review of texts for agents (pull_request_review_replay run --text_beside_code replays that one), with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
 if there is no usable answer).
@@ -383,6 +384,7 @@ def review_pull_request_with_mini_agent(
             log_entry["text_beside_code"] = {"verdict": None, **{k: text_record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")}}
         if text_problems and not problems:
             state, problems = text_record["output_state"], text_problems
+            log_entry["mini_agent_output_state"] = state
         if problems:
             log_entry["verdict"] = None
             what_failed = "; ".join(problems)[:500]

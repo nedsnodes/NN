@@ -118,7 +118,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 effort=str(review.get("effort") or ""),
                 tokens=sum(value for part in parts for key, value in part.items() if key in _USAGE_FIELDS and isinstance(value, int)),
                 price=price_review(review) if family else sum(part.get("cost_usd") or 0.0 for part in parts),
-                seconds=review.get("wall_s"),
+                seconds=max((seconds for part in (review, parts[1]) if (seconds := part.get("wall_s")) is not None), default=None),
                 state=str(review.get("verdict") or review.get("output_state") or _name_failed_review(review)),
             )
     for number, ask in enumerate(read_log(home / EXPERT_LOG)):
