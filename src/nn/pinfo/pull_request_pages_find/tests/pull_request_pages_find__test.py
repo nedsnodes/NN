@@ -197,6 +197,17 @@ def test_a_pull_request_in_conflict_with_main_waits(world: World) -> None:
     assert world.searched() == [7] and len(world.messages) == 1
 
 
+def test_a_merge_that_gh_doesnt_show_yet_hides_no_pull_request(world: World) -> None:
+    pull_request = world.open(7, find())
+    before = world.log_path.read_text()
+    merge_commit = world.main_gets(pull_request.files)
+    assert state(world.start(0)) == (0, "nothing_to_check")
+    assert world.searches == [] and world.log_path.read_text() == before
+    pull_request.merged, pull_request.merge_commit = minute(0), merge_commit
+    world.start(2)
+    assert world.searched() == [7] and len(world.messages) == 1
+
+
 @pytest.mark.parametrize(
     ("branch", "files", "costs", "reason"),
     [
