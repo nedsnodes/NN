@@ -75,15 +75,14 @@ class _Reading(NamedTuple):
     chips: frozenset[str]  # what a mark <chip: WORDS> gives as words; a file's chip is a link
 
     def is_of(self, cell: _Reading, is_short_link: IsShortLink) -> bool:
-        """Whether this is a way to write the cell. Links must agree: [[TITLE]] stands only for a link to the doc of that title,
-        and brackets or a chip's mark that are typed in the cell must be given too. A chip has no address."""
+        """Whether this is a way to write the cell. Links must agree: [[TITLE]] stands for a link to the doc of that title,
+        or for the same brackets typed in the cell. Those, or a typed chip's mark, must be given too. A chip has no address."""
         addresses = {url for _, url in self.links}
         named = {(words, url) for words, url in cell.links if words in self.names and is_short_link(words, url)}
         return (
             self.words == cell.words
             and addresses <= {url for _, url in cell.links}
-            and self.names <= {words for words, _ in named}
-            and cell.names <= self.names
+            and cell.names <= self.names <= cell.names | {words for words, _ in named}
             and cell.chips <= self.chips
             and all(url in addresses or (words, url) in named or words in self.chips for words, url in cell.links)
         )
