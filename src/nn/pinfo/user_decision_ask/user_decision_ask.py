@@ -17,7 +17,7 @@ from typing import Any
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE
@@ -161,16 +161,15 @@ def main(
     stdin: Callable[[], str] = sys.stdin.read,
 ) -> int:
     parser = build_parser()
-    question = parser.parse_args(arguments).question
-    if question == "-":
-        question = stdin()
-    if not question.strip():
-        parser.error("QUESTION is blank")
-    try:
-        output = ask_user_decision(question, home or Path.home(), run)
-    except Exception as error:  # noqa: BLE001 - the caller must get JSON and exit 2
-        output = {"output_state": "error", "changed": False, "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, {"answered": 0})
+    args = parser.parse_args(arguments)
+
+    def answer() -> dict[str, Any]:
+        question = stdin() if args.question == "-" else args.question
+        if not question.strip():
+            parser.error("QUESTION is blank")
+        return ask_user_decision(question, home or Path.home(), run)
+
+    return run_and_print_tool_output(TOOL_NAME, answer, {"answered": 0}, error_fields={"changed": False})
 
 
 if __name__ == "__main__":
