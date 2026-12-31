@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tarfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,7 @@ class NedBox:
         self.sessions: set[str] = set()
         self.tmux_failures: dict[str, tuple[int, str] | Exception] = {}
         self.no_session = NO_SESSION[0]
+        self.when_tmux_is_asked_after: tuple[Path, Callable[[], object]] | None = None  # once this file exists, do this once
         self.other_commands: list[list[str]] = []  # that the contract doesn't name
         self.stderr = ""
 
@@ -95,6 +96,9 @@ class NedBox:
     def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         if command[:3] == ["tmux", "has-session", "-t"] and len(command) == 4 and command[3].startswith("="):
             name = command[3][1:]
+            if self.when_tmux_is_asked_after and self.when_tmux_is_asked_after[0].exists():
+                (_, change), self.when_tmux_is_asked_after = self.when_tmux_is_asked_after, None
+                change()
             failure = self.tmux_failures.get(name, (0, "") if name in self.sessions else (1, self.no_session))
             if isinstance(failure, Exception):
                 raise failure
@@ -404,25 +408,30 @@ def test_folder_is_left_alone_if_its_agent_comes_back_while_its_files_are_saved(
         assert box.deleted(due_again) == ["one"]
 
 
-def test_folder_whose_files_another_run_is_saving_is_left_alone(box: NedBox) -> None:
-    box.due("one")
+@pytest.mark.parametrize("moment", ["while a file is saved", "between the finished tar file and the deletion"])
+def test_second_run_changes_nothing_while_the_first_is_at_work(box: NedBox, moment: str) -> None:
+    box.due("one", "two")
     folder = box.claude_tmp / "one"
     (folder / "work/being saved").write_text("y")
     _set_changed(folder, box.at(0))
-    before = _fingerprint(folder)
-    second: list[tuple[int, dict[str, Any], bool]] = []
+    second: list[bool] = []
 
     def run_again() -> None:
+        before = _fingerprint(box.home)
+        assert (folder / "work/being saved").exists()  # so the first run has not deleted the folder yet
         code, output = box.check(101)
-        second.append((code, output, folder.exists() and _fingerprint(folder) == before))
+        box.assert_error(code, output)
+        second.append(_fingerprint(box.home) == before)
 
-    with when_file_opened("being saved", run_again):
+    if moment == "while a file is saved":
+        with when_file_opened("being saved", run_again):
+            code, output = box.check(100)
+    else:
+        box.when_tmux_is_asked_after = (box.tar_file("one", 100), run_again)
         code, output = box.check(100)
-    ((second_code, second_output, is_whole),) = second
-    assert (second_code, second_output["output_state"], is_whole) == (0, "nothing_due", True)
-    assert (second_output["deleted"], second_output["kept"], list(second_output["waiting"])) == ([], [], ["one"])
-    assert (code, output["deleted"], box.left()) == (0, ["one"], [])
-    assert box.tar_files() == {str(box.tar_file("one", 100))}
+    assert second == [True]
+    assert (code, sorted(output["deleted"]), box.left()) == (0, ["one", "two"], [])
+    assert box.tar_files() == {str(box.tar_file(name, 100)) for name in ("one", "two")}
     files = box.unpack(box.tar_file("one", 100))
     assert {name: content for name, (_, content) in files.items()} == {"work/file": b"x", "work/being saved": b"y"}
 
