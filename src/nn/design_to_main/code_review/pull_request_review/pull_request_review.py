@@ -535,13 +535,12 @@ def log_run_line(log_folder: Path, outcome: ReviewerOutcome, focus: ReviewFocus,
     passes = [ReviewPass(model=outcome.find_model, seconds=outcome.find_wall_s, findings=outcome.candidates if has_second_pass else reported)]
     if has_second_pass:
         passes.append(ReviewPass(model=outcome.model, seconds=round(outcome.wall_s - (outcome.find_wall_s or 0), 1), findings=reported))
+    opening = PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH if is_codex else AGY_BRIEF_PROMPT_FILE  # of both passes
     log_code_review_run(
         log_folder,
         reader="codex" if is_codex else "agy",
         effort=CODEX_EFFORT if is_codex else None,
-        prompt_files=list_prompt_files(
-            focus, PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH if is_codex else AGY_BRIEF_PROMPT_FILE, CHECK_ROLE_PROMPT_FILE
-        ),
+        prompt_files=list_prompt_files(focus, find_opening=opening, check_opening=opening, check_role=CHECK_ROLE_PROMPT_FILE),
         passes=passes,
         answered=answered,
         findings=outcome.findings,

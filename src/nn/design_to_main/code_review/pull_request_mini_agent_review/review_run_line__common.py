@@ -49,12 +49,13 @@ def read_cited_line(finding: Mapping[str, Any], head_dir: Path) -> str | None:
     return lines[finding["line"] - 1].strip() or None if finding["line"] <= len(lines) else None
 
 
-def list_prompt_files(focus: ReviewFocus, opening: Path, check_role: Path) -> tuple[list[Path], list[Path]]:
-    """The files that the first pass's prompt is made from, and those of the second."""
+def list_prompt_files(focus: ReviewFocus, *, find_opening: Path, check_opening: Path | None = None, check_role: Path) -> tuple[list[Path], list[Path]]:
+    """The files that the first pass's prompt is made from, and those of the second. The openings: what a pass is told before its brief, if anything."""
     folder = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER
     brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH
     rules = [folder / focus.rules_prompt] if focus.rules_prompt else []
-    return [opening, brief, folder / focus.find_prompt], [SETUP_FILE, brief, *rules, folder / focus.check_prompt, check_role]
+    check_openings = [check_opening] if check_opening else []
+    return [find_opening, brief, folder / focus.find_prompt], [*check_openings, SETUP_FILE, brief, *rules, folder / focus.check_prompt, check_role]
 
 
 def log_code_review_run(

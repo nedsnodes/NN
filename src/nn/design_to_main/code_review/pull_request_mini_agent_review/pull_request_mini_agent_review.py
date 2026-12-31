@@ -88,6 +88,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     run_two_pass_review,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_line__common import (
+    REVIEW_RESULTS_FOLDER,
     ReviewPass,
     list_prompt_files,
     log_code_review_run,
@@ -280,7 +281,9 @@ def review_pull_request_with_mini_agent(
                 reader="claude",
                 effort=setup.effort,
                 prompt_files=list_prompt_files(
-                    job.focus, PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH, PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / job.focus.check_role_prompt
+                    job.focus,
+                    find_opening=PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
+                    check_role=PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / job.focus.check_role_prompt,
                 ),
                 passes=[
                     ReviewPass(model=setup.model, seconds=one.get("wall_s"), cost_usd=one.get("cost_usd"), findings=count)
@@ -303,7 +306,7 @@ def review_pull_request_with_mini_agent(
             result.planned_actions = [
                 f"run the code_review mini-agent ({setup.model}) on {head_sha[:7]}, once to find problems and once more to check them{only_if}, with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
-                f"append a cost line to {log_path}",
+                f"append a cost line to {log_path}, and a line for the review to the log in {log_path.parent / REVIEW_RESULTS_FOLDER}",
             ]
             return result
         record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
