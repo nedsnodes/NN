@@ -9,7 +9,7 @@ Name the least useful units of the page, the worst first, until about a third of
 For each cut give one reason. For a join, it is the reason why the words that go can go:
 - elsewhere: another place on this page says it too, and you neither delete nor join that place. Give its exact words in "quote": one unbroken passage of at least 5 words.
 - anyway: any good agent does it, or knows it, without being told.
-- history: how something came about, or a past test or number that changes nothing an agent does.
+- history: how something came about, or a past test or number that changes nothing an agent does. A fact by which an agent decides, such as a measured price, the limit of a tool or the reason why an idea was turned down, counts as an instruction, so it is never history.
 
 Exact facts must still stand on the page after your cuts, except in what you cut as history: names, options, paths, codes, amounts, times, and who works for whom or decides what. Don't delete all units of a numbered item, because then the numbers after it change. Code refuses a cut that breaks these two rules.
 Never delete a whole entry of a list in which readers look something up, such as shared functions, tools, jobs or whom to message, whatever the reason: a missing entry reads as "there is none". You may shorten an entry.
