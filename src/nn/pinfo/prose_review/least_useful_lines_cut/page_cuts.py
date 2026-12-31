@@ -20,9 +20,10 @@ _THING = r"(?:%|(?:percent|words?|lines?|minutes?|hours?|days?|weeks?|months?|se
 EXACT_FACTS = (
     re.compile(r"\[\[([^\]]+)\]\]"),
     re.compile(r"`([^`]+)`"),
-    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*(?:=[^\s`]+)?)"),  # an option, with its value if it has one
+    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]*(?:=[^\s`]+)?)"),  # an option, with a value behind =
+    re.compile(r"(?<![\w/-])(--?[A-Za-z][\w-]* +[^\s`-][^\s`]*)"),  # an option with the word after it, which can be its value
     re.compile(r"([\w$#~./-]*[A-Za-z]\w*_\w[\w./-]*)"),  # a name with _
-    re.compile(r"((?:~|\.{1,2})?/[\w./-]{3,})"),  # a path
+    re.compile(r"([\w.~-]*/[\w./-]{3,})"),  # a path
     re.compile(r"(\bexit(?:s| codes?)? \d+)", re.IGNORECASE),
     re.compile(rf"({_NUMBER}[ -]?(?:[\w-]+ )?{_THING})", re.IGNORECASE),  # an amount with its unit, also with a word between, as in 4 Fable runs
     re.compile(rf"{_LIMIT} ({_COUNT}[ -][a-z][\w-]*)", re.IGNORECASE),  # any number behind such words, with the word after it
@@ -157,38 +158,42 @@ def cut_text(page: Page, cuts: Sequence[Cut]) -> str:
 
 def list_facts(text: str) -> set[str]:
     facts = {
-        match.strip(".,:;()\" '-") if not match.startswith("-") else match.rstrip(".,:;()\"'") for pattern in EXACT_FACTS for match in pattern.findall(text)
+        match.rstrip(".,:;()\" '-").lstrip(",:;()\" '-") if not match.startswith("-") else match.rstrip(".,:;()\"'")
+        for pattern in EXACT_FACTS
+        for match in pattern.findall(text)
     }
     return {" ".join(fact.split()) for fact in facts if len(fact) > 1}
 
 
 def _stands_in(fact: str, text: str) -> bool:
     """Whether the text has the whole fact, not only as a part of a longer name, number or path."""
-    return re.search(rf"(?<![\w/~])(?<!\w[.,-]){re.escape(fact)}(?![\w/]|[.,-]\w)", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![\w/~.])(?<!\w[.,-]){re.escape(fact)}(?![\w/]|[.,-]\w)", text, re.IGNORECASE) is not None
 
 
 def _has_quote(quote: str, text_form: str) -> bool:
     return len(quote.split()) >= MIN_QUOTE_WORDS and compare_form(quote) in text_form
 
 
-def keep_harmless(page: Page, cuts: Sequence[Cut]) -> list[Cut]:
+def keep_harmless(page: Page, cuts: Sequence[Cut], *, of_user: bool = False) -> list[Cut]:
     """The cuts that lose no exact fact, no quote that a cut relies on and no whole numbered item, looked at in the page as it is after all of them.
 
     What a cut relies on has to stand outside all cuts or in its own new words: those of another cut may never get into the doc.
+    of_user: for a page that the user has edited. There the second reader's quote and every exact fact have to stand outside all cuts, also if the reason is history.
     """
     kept = list(cuts)
     while kept:
         stays = " ".join(cut_text(page, [replace(cut, now="") for cut in kept]).split())
+        stays_form = compare_form(stays)
         gone = {unit.number for cut in kept if not cut.now for unit in cut.units}
 
-        def is_harmful(cut: Cut, stays: str = stays, gone: set[int] = gone) -> bool:
+        def is_harmful(cut: Cut, stays: str = stays, stays_form: str = stays_form, gone: set[int] = gone) -> bool:
             left = f"{stays}\n{cut.now}"
             left_form = compare_form(left)
             if cut.reason == "elsewhere" and not _has_quote(cut.quote, left_form):
                 return True
-            if cut.proof is not None and not _has_quote(cut.proof, left_form):
+            if cut.proof is not None and not _has_quote(cut.proof, stays_form if of_user else left_form):
                 return True
-            if cut.reason != "history" and not all(_stands_in(fact, left) for fact in list_facts(cut.old_words(page))):
+            if (of_user or cut.reason != "history") and not all(_stands_in(fact, stays if of_user else left) for fact in list_facts(cut.old_words(page))):
                 return True
             line = [unit for unit in page.units if unit.line == cut.units[0].line]
             line_start = page.text.rfind("\n", 0, line[0].start) + 1
@@ -214,16 +219,19 @@ def show_with_cuts(page: Page, cuts: Sequence[Cut]) -> str:
     return text
 
 
-def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut]) -> list[Cut]:
-    """The cuts that the second reader lets through. One without a verdict stays out, and so does one with a verdict against it beside another."""
+def keep_proven(answer: dict[str, Any], page: Page, cuts: Sequence[Cut], *, of_user: bool = False) -> list[Cut]:
+    """The cuts that the second reader lets through. One without a verdict stays out, and so does one with a verdict against it beside another.
+
+    of_user: for a page that the user has edited. There the verdict has to be said, with a quote from outside all cuts.
+    """
     items = [item for item in _list_cuts_in_answer(answer) if type(item.get("cut")) is int]  # True is no number of a cut
     proven = []
     for number, cut in enumerate(cuts, 1):
         verdicts = {item.get("verdict"): item for item in items if item["cut"] == number}
-        if verdicts and verdicts.keys() <= {"said", "needless"}:
+        if verdicts and verdicts.keys() <= ({"said"} if of_user else {"said", "needless"}):
             quote = verdicts["said"].get("quote") if "said" in verdicts else None
             proven.append(replace(cut, proof=quote if isinstance(quote, str) else "") if "said" in verdicts else cut)
-    return keep_harmless(page, proven)
+    return keep_harmless(page, proven, of_user=of_user)
 
 
 # --- The changes of the doc ---

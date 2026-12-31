@@ -13,6 +13,7 @@ For each cut give one reason. For a join, it is the reason why the words that go
 
 Exact facts must still stand on the page after your cuts, except in what you cut as history: names, options, paths, codes, amounts, times, and who works for whom or decides what. Don't delete all units of a numbered item, because then the numbers after it change. Code refuses a cut that breaks these two rules.
 Never delete a whole entry of a list in which readers look something up, such as shared functions, tools, jobs or whom to message, whatever the reason: a missing entry reads as "there is none". You may shorten an entry.
+Never leave a rule that the page states in absolute words, such as nothing, always or never, without the exception that stands with it, whatever the reason: where the rule then stands alone, it is wrong.
 
 Answer with only this JSON: {{"output_state": "answered", "cuts": [{{"ids": ["s12"], "joined": null, "reason": "elsewhere", "quote": "exact words, or null with another reason"}}]}}
 "joined" is null for a deletion, or the shorter text that takes the place of the units in "ids". Use each ID in one cut at most. If nothing should go, "cuts" is an empty list.
