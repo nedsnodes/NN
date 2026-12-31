@@ -105,7 +105,8 @@ class Proposing:
         outcomes: Counter[str] = Counter()
         spent = sum(count_price(answer.cost_usd) for answer in answers)
         for number, answer in zip(COPIES, answers, strict=True):
-            for position, proposal in enumerate(answer.proposals, start=1):
+            for position, answered in enumerate(answer.proposals, start=1):
+                proposal = self._name_skill_page(answered)
                 outcome = self._handle(proposal)
                 self._log_proposal(number, proposal, outcome)
                 outcomes[outcome.word] += 1
@@ -148,6 +149,17 @@ class Proposing:
             **({"write_problem": outcome.write_problem} if outcome.write_problem else {}),
             **({"failure": outcome.failure} if outcome.failure else {}),
         )
+
+    def _name_skill_page(self, proposal: Any) -> Any:
+        """The proposal, with the page of the skill if it names one as agents see it, such as merge or call-agent."""
+        if not is_usable(proposal):
+            return proposal
+        skill_page = f"{proposal['page'].replace('-', '_')}_skill__instructions"
+        try:
+            is_skill = proposal["page"] not in self.pages and skill_page in self.pages
+        except NnGdocsError:  # _handle meets it too and logs it
+            return proposal
+        return {**proposal, "page": skill_page} if is_skill else proposal
 
     def _handle(self, proposal: Any) -> Outcome:
         if not is_usable(proposal):
