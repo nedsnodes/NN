@@ -131,10 +131,10 @@ your detached HEAD has commits that no branch has, and this would leave them beh
 
 When your code works and its tests pass, and before you ask for the first review, simplify it, if the pull request adds more than about 100 Python statements outside tests:
 1. If this pull request added a behavior that neither the contract, your task nor another NN rule asks for, you may drop it. Run the tests, and commit that by itself.
-2. Rewrite each file that you added, or changed for the most part, so that it does the same with about 10% less syntax, and as simply as you can. Less syntax means fewer names, calls and operators, less nesting and shorter expressions, not lines squeezed together. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
+2. Rewrite each file that you added, or changed for the most part, so that it does exactly the same, and make its code clear, direct, specific and crisp. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
 3. Keep every behavior that was there before this pull request. If you come across one that the contract doesn't promise, tell the subsystem's manager, who promises it or says that it may go. Don't wait for the answer: the manager has what may go removed in a later pull request.
 4. Run the tests, and commit the rewrite as a commit of its own.
-5. If this first round made the code clearly simpler, do steps 2 to 4 once more, and then stop. If a round didn't make it clearly simpler, revert its commit, and stop.
+5. If the rewrite didn't make the code clearly easier to understand and to change, revert its commit. Don't do a second round.
 6. Say in the pull request's description whether you simplified the code, and which behaviors you dropped in doing so, or that you dropped none.
 
 ## simplify_new_code_log_failed
