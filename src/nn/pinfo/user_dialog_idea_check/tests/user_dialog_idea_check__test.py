@@ -470,7 +470,7 @@ def tell(folder: Path, records: list[Any], **items: Any) -> str:
 
 
 def test_a_message_says_who_said_it_and_what_is_private(tmp_path: Path) -> None:
-    by_user = tell(tmp_path / "user", [user("red", 0), agent("blue", 1)], contradictions=[contradiction("red")])
+    by_user = tell(tmp_path / "user", [user("red", 0), agent("red", 1)], contradictions=[contradiction("red")])
     by_agent = tell(tmp_path / "agent", [user("blue", 0), agent("red", 1)], contradictions=[contradiction("red")])
     assert "SETTLED red" in by_user and "SETTLED red" in by_agent and by_user != by_agent
 
@@ -480,6 +480,13 @@ def test_a_message_says_who_said_it_and_what_is_private(tmp_path: Path) -> None:
         for first, second in privacy
     ]
     assert all("SETTLED red" in text and "SETTLED blue" in text for text in texts) and len(set(texts)) == 4
+
+
+def test_the_same_report_from_a_later_talk_is_sent_too(world: World) -> None:
+    world.talk(user("a", 0), user("a", 30))
+    for at in (10, 40):
+        world.start(at, answers=[reader_answer(contradictions=[contradiction("a")])])
+    assert world.told("demo_manager").count("SETTLED a") == 2
 
 
 def test_each_report_to_test_systems_manager_has_a_warning(tmp_path: Path) -> None:
