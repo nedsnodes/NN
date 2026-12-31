@@ -241,7 +241,7 @@ class Terminal:
             self.trial.after(self.asks_after, self.take_the_text_and_ask)
             self.asks_after = None
             return
-        text, self.prompt = self.prompt, ""
+        text, self.prompt, self.is_the_programs = self.prompt, "", False
         self.sent.append((self.trial.clock, text))
         if text.split()[0] == RECONNECT:
             assert not self.record.get("bridgeSessionId"), f"{text} in {self.name}, which is connected"
@@ -257,7 +257,7 @@ class Terminal:
 
     def take_the_text_and_ask(self) -> None:
         self.sent.append((self.trial.clock, self.prompt))
-        self.prompt = ""
+        self.prompt, self.is_the_programs = "", False
         self.ask_which_account()
 
     def connect(self) -> None:
