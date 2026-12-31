@@ -73,7 +73,9 @@ def test_an_ordinary_run_and_its_dry_run(world):
     assert world.pages[puffin].text == before[puffin] and not any(world.pages[title].suggested for title in (red, blue, short))
     pages = {page["page"]: page for page in result["pages"]}
     assert set(pages) == {red, puffin, blue}
-    assert {page["page"]: page["cuts"] for page in planned["pages"]} == {title: page["cuts"] for title, page in pages.items()}
+    assert {page["page"]: sorted(one["cut"] for one in page["cuts"]) for page in planned["pages"]} == {
+        title: sorted(one["cut"] for one in page["cuts"]) for title, page in pages.items()
+    }
     for title, page in pages.items():
         assert (page["words_before"], page["words_after"], page["refused"]) == (len(before[title].split()), len(after[title].split()), 0)
         assert {" ".join(one["cut"].split()): one["now"].strip() for one in page["cuts"]} == {old: new for old, (new, _) in CUT_WORDS.items()}

@@ -282,7 +282,7 @@ class World:
         else:
             assert setup.kind == CHECKER
             self.while_checking.get(title, lambda: None)()
-            answer = self.check_answer(brief)
+            answer = self.check_answer(title, brief)
         answer = {"output_state": "answered", "cuts": answer}
         return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "cost_usd": 0.1, "wall_s": 1}
 
@@ -296,11 +296,11 @@ class World:
                 self.not_offered += one["old"]
         return answer
 
-    def check_answer(self, brief):
-        answer = []
+    def check_answer(self, title, brief):
+        answer, on_page = [], " ".join(self.pages[title].shown().split())
         for number, old in re.findall(r"<<CUT (\d+): (.*?) ?=>>", brief, re.DOTALL):
             verdict = next((verdict for words, verdict in self.verdicts.items() if words in old), {"verdict": "needless", "quote": None})
-            if verdict:
+            if verdict and " ".join(old.split()) in on_page:  # the brief also explains the form of a cut with an example
                 answer.append({"cut": int(number), **verdict})
         return answer
 
