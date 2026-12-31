@@ -1553,20 +1553,15 @@ def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: 
 
 
 def move_first_line(folder: Path) -> None:
-    """What google_docs_from_files_update does: a commit in which the page a__AA says that its home is this file. Other changes of the file stay."""
+    """What google_docs_from_files_update does: a commit in which the page a__AA says that its home is this file."""
     page, first_line = folder / "a__AA.md", build_home_notice("a__AA")
     in_head = git(folder, "show", "HEAD:a__AA.md")
     if in_head.startswith(first_line):
         return
-    in_file, moved = page.read_text(encoding="utf-8") if page.exists() else None, "\n".join([first_line, *in_head.split("\n")[1:]])
-    texts = [moved] if in_file == in_head else [moved, in_file]
-    for number, text in enumerate(texts):
-        page.unlink(missing_ok=True)
-        if text is not None:
-            page.write_text(text, encoding="utf-8")
-            page.chmod(0o444)
-        if number == 0:
-            git(folder, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a__AA moves", "--only", "--", "a__AA.md")
+    page.unlink()
+    page.write_text("\n".join([first_line, *in_head.split("\n")[1:]]), encoding="utf-8")
+    page.chmod(0o444)
+    git(folder, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a__AA moves", "--only", "--", "a__AA.md")
 
 
 def change_page(pages: Pages, words: str) -> int:
