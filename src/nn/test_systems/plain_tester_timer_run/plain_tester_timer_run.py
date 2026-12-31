@@ -33,6 +33,7 @@ from nn.common.prompt_file__common import read_prompt_file
 PLAIN_TESTER_TOOL_NAME = "plain_tester_timer_run"
 SHARE = 0.5
 CLAUDE_SHARE = 0.25  # of all pull requests that change code: half of those that codex tests
+CODEX_RESTS_UNTIL = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)  # until its weekly limit starts anew, codex is kept for reviews, and Claude tests in its place
 DAY_LIMIT_USD = 190  # both testers together cost 2 to 9 dollars a pull request, so a day stays about under the 200 above which the user must agree
 UNKNOWN_COST_USD = 5
 FINDINGS_MAX = 10  # of each tester
@@ -87,8 +88,10 @@ def read_draw(number: int) -> float:
     return int(hashlib.sha256(f"{PLAIN_TESTER_TOOL_NAME}:{number}".encode()).hexdigest()[:8], 16) / 2**32
 
 
-def choose_testers(number: int) -> list[str]:
-    """Claude tests only what codex tests too, so that the two can be compared on the same changes."""
+def choose_testers(number: int, now: datetime) -> list[str]:
+    """Claude tests only what codex tests too, so that the two can be compared on the same changes, or all of it while codex rests."""
+    if now < CODEX_RESTS_UNTIL:
+        return ["claude"]
     return ["codex", "claude"] if read_draw(number) < CLAUDE_SHARE else ["codex"]
 
 
@@ -303,7 +306,7 @@ def run_due_pull_request(run: Runner, home: Path, now: Callable[[], datetime], *
     common = {"at": now().isoformat(), "number": number, "head_sha": pull_request["headRefOid"], "branch": pull_request["headRefName"]}
     # Until a tester is done, its line says error, so that whatever happens is in the log.
     empty = {"output_state": "error", "cost_usd": 0, "seconds": 0, "claimed": 0, "sent_to": None}
-    lines = [{**common, "tester": tester, **empty, "reasons": [], "findings": []} for tester in choose_testers(number)]
+    lines = [{**common, "tester": tester, **empty, "reasons": [], "findings": []} for tester in choose_testers(number, now())]
     began = time.monotonic()
     try:
         test_pull_request(run, home, pull_request, case, lines)
