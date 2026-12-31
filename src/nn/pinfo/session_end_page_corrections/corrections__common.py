@@ -75,16 +75,16 @@ class CorrectionsLog:
         return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     def add(self, kind: str, **fields: Any) -> None:
-        append_json_line(self.path, {"kind": kind, "at": self.now().isoformat(), **hide_secrets_in(fields)})
+        append_json_line(self.path, {"kind": kind, "at": self.now().isoformat(), **_hide_secrets_in(fields)})
 
 
-def hide_secrets_in(value: Any) -> Any:
+def _hide_secrets_in(value: Any) -> Any:
     if isinstance(value, str):
         return hide_secrets(value)
     if isinstance(value, dict):
-        return {key: hide_secrets_in(item) for key, item in value.items()}
+        return {key: _hide_secrets_in(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [hide_secrets_in(item) for item in value]
+        return [_hide_secrets_in(item) for item in value]
     return value
 
 

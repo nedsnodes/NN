@@ -9,8 +9,7 @@ import argparse
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Sequence
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,11 +18,10 @@ from typing import Any
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE
-from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, Now, hide_secrets_in
+from nn.pinfo.session_end_page_corrections.corrections__common import LEADER
 from nn.pinfo.user_dialog_idea_check.idea_reader import holds_quote, read_last_object
 from nn.pinfo.user_dialog_idea_check.user_talk import TalkTurn, read_talk
 
@@ -31,8 +29,7 @@ TOOL_NAME = "user_decision_ask"
 COMMAND = "uv run --project ~/NN python -m nn.pinfo.user_decision_ask"
 SETUP_FILE = Path(__file__).with_name("user_decision_ask__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("user_decision_ask__prompt.md")
-LOG_FILE = Path(".local/state/NN_logs/pinfo/user_decision_ask/questions.jsonl")  # in the home folder
-TRANSCRIPTS = Path(".local/state/nn-agents/mac-transcripts")
+TRANSCRIPTS = Path(".local/state/nn-agents/mac-transcripts")  # in the home folder
 FOLDERS = ("*-NN", "*-NN-worktrees", f"*-NN-worktrees-{LEADER}")  # it worked in the first two before it had a worktree
 SPEAKERS = {"USER": "user", "LEADER": LEADER}  # as the files with the talks have them, and as the result does
 MINUTE = "%Y-%m-%d %H:%M"
@@ -46,7 +43,7 @@ NOTE = (
 NO_PROOF = " The answer has no proof: none of its quotes was found among the words that the user typed."
 
 
-def ask_user_decision(question: str, home: Path, run: Runner, now: Now) -> dict[str, Any]:
+def ask_user_decision(question: str, home: Path, run: Runner) -> dict[str, Any]:
     talk = read_talk([file for folder in FOLDERS for file in (home / TRANSCRIPTS).glob(f"{folder}/*.jsonl")])
     if not any(turn.is_user for turn in talk):
         return {"output_state": "error", "changed": False, "reasons": [f"no word of the user's in {home / TRANSCRIPTS}; run this on ned-box"]}
@@ -61,10 +58,7 @@ def ask_user_decision(question: str, home: Path, run: Runner, now: Now) -> dict[
             pack_dir=home / ".local/state/nn-agents/mini-agent-packs",
             runner=run,
         )
-    result = build_result(record, talk)
-    logged = {name: value for name, value in result.items() if name not in ("changed", "note")}
-    append_json_line(home / LOG_FILE, {"at": now().isoformat(), **hide_secrets_in({"question": question, **logged, "seconds": record.get("wall_s")})})
-    return result
+    return build_result(record, talk)
 
 
 def write_talk(talk: list[TalkTurn], folder: Path) -> None:
@@ -154,7 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
         "An answer is no approval, and its quotes may hold private matters: keep them out of the public repo. "
         "For the user's talks with another agent, search with nn.operations.maintenance.user_dialog_search.",
     )
-    parser.add_argument("question", metavar="QUESTION", help='in plain words, such as "Did the user agree to public names of machines?"')
+    parser.add_argument(
+        "question", metavar="QUESTION", help='in plain words, such as "Did the user agree to public names of machines?"; "-" reads it from stdin'
+    )
     return parser
 
 
@@ -162,14 +158,16 @@ def main(
     arguments: Sequence[str] | None = None,
     home: Path | None = None,
     run: Runner = subprocess.run,
-    now: Now = lambda: datetime.now(UTC),
+    stdin: Callable[[], str] = sys.stdin.read,
 ) -> int:
     parser = build_parser()
     question = parser.parse_args(arguments).question
+    if question == "-":
+        question = stdin()
     if not question.strip():
         parser.error("QUESTION is blank")
     try:
-        output = ask_user_decision(question, home or Path.home(), run, now)
+        output = ask_user_decision(question, home or Path.home(), run)
     except Exception as error:  # noqa: BLE001 - the caller must get JSON and exit 2
         output = {"output_state": "error", "changed": False, "reasons": [f"{type(error).__name__}: {error}"]}
     return print_tool_output(TOOL_NAME, output, {"answered": 0})
