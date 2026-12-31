@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, TalkTurn
 
@@ -19,14 +21,13 @@ SETUP_FILE = Path(__file__).with_name("user_dialog_idea_reader__mini_agent_setup
 PROMPT_FILE = Path(__file__).with_name("user_dialog_idea_reader__prompt.md")
 MAX_CHARACTERS_BEFORE = 1500  # of each turn before the stretch
 MAX_QUOTE_CHARACTERS = 200  # the talks hold private matters
-QUOTE = ("user_quote", "quote_speaker")
+LEFT_OUT_WORDS = re.compile(r"\[?(?:\.\.\.|…)\]?")
 FIELDS = {
-    "ideas": ("idea", *QUOTE, "page", "sentence", "delete_or_change", "private"),
-    "contradictions": ("talk", *QUOTE, "page", "page_quote", "who_is_wrong", "sentence", "private"),
+    "ideas": ("idea", "user_quote", "page", "sentence", "delete_or_change", "private"),
+    "contradictions": ("talk", "user_quote", "page", "page_quote", "who_is_wrong", "sentence", "private"),
     "agent_mistakes": ("user_quote", "what"),
 }
 NEVER_BLANK = ("idea", "talk", "page", "sentence", "what")
-CHOICES = {"who_is_wrong": ("page", "agent"), "quote_speaker": ("user", "agent")}
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,10 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     answer = parse_answer(record["result"])
     if answer is None:
         return ReaderAnswer(cost, seconds, problem="its answer isn't the JSON object that was asked for")
-    items = {name: [item for item in map(_clean_item, answer[name]) if _is_usable(name, item)] for name in FIELDS}
+    items = {
+        name: [_complete_item(item, speaker) for item in answer[name] if _is_usable(name, item) and (speaker := find_speaker(item["user_quote"], stretch))]
+        for name in FIELDS
+    }
     return ReaderAnswer(cost, seconds, items, sum(len(answer[name]) - len(items[name]) for name in FIELDS))
 
 
@@ -75,19 +79,26 @@ def parse_answer(text: str) -> dict[str, list[Any]] | None:
         answer = json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         return None
-    lists = {name: answer.get(name, []) for name in FIELDS} if isinstance(answer, dict) else {}
-    return lists if lists and all(isinstance(items, list) for items in lists.values()) else None
+    if not isinstance(answer, dict) or answer.get("output_state", "read") != "read" or not any(name in answer for name in FIELDS):
+        return None  # such as one that says that it couldn't read the pages
+    lists = {name: answer.get(name, []) for name in FIELDS}
+    return lists if all(isinstance(items, list) for items in lists.values()) else None
 
 
-def _clean_item(item: Any) -> Any:
-    if not isinstance(item, dict):
-        return item
-    cleaned = dict(item)
-    if isinstance(quote := item.get("user_quote"), str):
-        cleaned["user_quote"] = quote[:MAX_QUOTE_CHARACTERS]
-    if isinstance(page := item.get("page"), str):
-        cleaned["page"] = page.strip().removesuffix(".md")
-    return cleaned
+def find_speaker(quote: str, stretch: Stretch) -> str | None:
+    """Who said it in the stretch, the user first, or None if nobody did. Dots stand for words left out: each part must be in the same turn."""
+    parts = [part for text in LEFT_OUT_WORDS.split(quote) if (part := text.strip(" \n.,"))]
+    said_by = {turn.is_user for turn in stretch.turns if parts and all(find_quote(part, turn.text, is_prose=True) for part in parts)}
+    return "user" if True in said_by else "agent" if said_by else None
+
+
+def _complete_item(item: dict[str, Any], speaker: str) -> dict[str, Any]:
+    page = {"page": _clean_title(item["page"])} if "page" in item else {}
+    return {**item, **page, "user_quote": item["user_quote"][:MAX_QUOTE_CHARACTERS], "quote_speaker": speaker}
+
+
+def _clean_title(page: str) -> str:
+    return page.strip().removesuffix(".md")
 
 
 def _is_usable(list_name: str, item: Any) -> bool:
@@ -102,9 +113,11 @@ def _is_right_kind(name: str, value: Any, *, may_be_empty: bool) -> bool:
         return isinstance(value, bool)
     if value is None:
         return name == "delete_or_change" or may_be_empty
-    if not isinstance(value, str) or (name in NEVER_BLANK and not value.strip() and not may_be_empty):
+    if not isinstance(value, str):
         return False
-    return name not in CHOICES or value in CHOICES[name]
+    if name == "who_is_wrong":
+        return value in ("page", "agent")
+    return bool((_clean_title(value) if name == "page" else value).strip()) or may_be_empty or name not in NEVER_BLANK
 
 
 def _describe_turn(agent: str, turn: TalkTurn, max_characters: int | None = None) -> str:

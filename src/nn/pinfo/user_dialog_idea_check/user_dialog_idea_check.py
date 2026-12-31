@@ -48,13 +48,12 @@ class IdeaCheck:
 
     def go(self) -> None:
         ready = self.find_ready(log_new_agents=True)
-        recipients = RecipientFinder(self.home, self.run, self.settings.agents, self.warnings)
         for agent, stretches in ready.items():
             for stretch in stretches:
                 if add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day:
                     self.is_over_limit = True
                     break
-                if not self._read(agent, stretch, recipients):
+                if not self._read(agent, stretch):
                     break
             if self.is_over_limit or self.claude_failures >= CLAUDE_FAILURES_THAT_END_A_RUN:
                 break
@@ -79,7 +78,7 @@ class IdeaCheck:
                 ready[agent] = stretches
         return ready
 
-    def _read(self, agent: str, stretch: Stretch, recipients: RecipientFinder) -> bool:
+    def _read(self, agent: str, stretch: Stretch) -> bool:
         """Whether the run may go on with the agent's next stretch."""
         answer = ask_idea_reader(agent, stretch, self._list_found(), self.home, self.run)
         self.cost_usd += count_price(answer.cost_usd)
@@ -100,7 +99,7 @@ class IdeaCheck:
             unusable=answer.unusable,
             agent_mistakes=items["agent_mistakes"],
             agent_wrong=[item for item in items["contradictions"] if item["who_is_wrong"] == "agent"],
-            reports=[{**item, "id": uuid.uuid4().hex, "kind": kind, "recipient": recipients.find(agent, item["page"])} for kind, item in reports],
+            reports=[{**item, "id": uuid.uuid4().hex, "kind": kind} for kind, item in reports],
         )
         self.stretches += 1
         return True
@@ -140,7 +139,8 @@ class IdeaCheck:
         return any(not lines[number]["claude_failed"] for number in failures)
 
     def _send_due_reports(self) -> None:
-        for recipient, reports in group_due_reports(self.log.read(), self.settings.agents, self.log.now()).items():
+        recipients = RecipientFinder(self.home, self.run, self.settings.agents, self.warnings)
+        for recipient, reports in group_due_reports(self.log.read(), recipients, self.log.now()).items():
             if problem := send_reports(recipient, reports, self.run):
                 self.reasons.append(f"the message to {recipient} failed, and the next run tries it again: {problem}")
                 continue
