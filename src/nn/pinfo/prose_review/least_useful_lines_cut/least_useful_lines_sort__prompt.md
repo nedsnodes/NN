@@ -1,3 +1,4 @@
+
 Words are to be taken out of a page by which AI agents of NN, a software project, work, or to be replaced by fewer. For each of these cuts, a job was made up in which an agent that has the old words does better than one that has the page without them. Such a job can be made up for nearly any words, so that says little. Your question is whether the old words matter.
 
 ordinary: does this job, or one like it in which the old words make the same difference, come up in the ordinary work of this page's readers at least about once in three months? Somebody who asks for the exact number of an old test, the date of a count or the history of a decision, only to know it, isn't ordinary. A reader who would undo a decision, repeat a test, skip a step, use the wrong command or tell someone something false because the words are gone is.

@@ -1,6 +1,8 @@
+
 Write jobs that show what some words of a page are good for. AI agents of NN, a software project, work by the page below. NN's glossary is in your system prompt. Under the page is a list of cuts: words that are to be taken out of it, or replaced by fewer.
 
 Write for each cut one job with one point:
+
 - The job is an ordinary piece of daily work, given to a fresh agent that has this page. It comes out better if the agent knows the old words than if it knows the page without them, or with only the new words, where there are some.
 - The point is what a right answer does because of the old words, put so that a judge who sees only the job, the point and the answer can tell. It must follow from the words that would go, and not stand elsewhere on the page.
 
