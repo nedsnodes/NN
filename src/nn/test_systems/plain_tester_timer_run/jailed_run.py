@@ -130,6 +130,8 @@ def run_codex(case: Path, handin: Path, brief: str, folder: Path) -> tuple[int |
         "-c",
         "project_doc_max_bytes=0",
     ]
+    # The fast speeds use up the weekly limit faster.
+    command += ["--disable", "fast_mode", "--disable", "ultrafast_mode"]
     # The login brings the account's connectors, such as Gmail, which no jail keeps out.
     command += ["--web-search", "disabled", "--ignore-user-config", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
     command += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "-"]
