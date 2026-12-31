@@ -275,6 +275,33 @@ def test_the_refusal_of_rm_after_a_variable_guards_the_commands_own_variables_or
     assert refusal(f"rm -rf {rewritten}") is None
 
 
+# A recursive rm of the whole scratch folder
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("rm -rf $TMPDIR", True),
+        ('rm -rf "$TMPDIR"', True),
+        ("rm -r $TMPDIR", True),
+        ("rm -rf $TMPDIR/*", True),
+        ("rm -rf ${TMPDIR:?}/*", True),
+        ('export TMPDIR=$(mktemp -d); ls; rm -rf "$TMPDIR"', False),
+        ("rm -rf $TMPDIR/te", False),
+        ("rm -rf $TMPDIR/te*", False),
+        ("rm -f $TMPDIR", False),
+    ],
+)
+@pytest.mark.parametrize(("cwd", "agent"), [("elsewhere", None), (MINE, ME)])
+def test_a_recursive_rm_of_the_whole_scratch_folder_is_refused_unless_the_command_set_tmpdir(refusal, command, refused, cwd, agent):
+    message = refusal(command, cwd=cwd, agent=agent, environ={"TMPDIR": "/tmp/scratch"})
+    if refused:
+        # Only this rule's refusal says what else the folder holds. That of the rule on wildcards would send the agent back to the same folder.
+        assert "full path" in message and "socket" in message
+    else:
+        assert message is None
+
+
 # The next steps that a refusal names
 
 
@@ -548,6 +575,7 @@ def run_in_claude_code(run_command, home):
         ("rm $W/$E/tests/a.py", "rm ${W:?}/${E:?}/tests/a.py", ["W", "E"]),
         ("for n in a b; do rm -rf $S/$n; done", "for n in a b; do rm -rf ${S:?}/${n:?}; done", ["S", "n"]),
         ("D=src; rm -rf $D/*", "D=src; rm -rf ${D:?}/*", ["D"]),
+        ("rm -f $TMPDIR/*", "rm -f ${TMPDIR:?}/*", ["TMPDIR"]),
         # Every such rm is corrected, and nothing else, also after characters of more than one byte.
         (
             "echo '→ “é” $S/*'\nls $S/* $S/$n\nrm $S/* $S/live/$n /tmp/a $T/$n\nrm $S/*.txt",
@@ -580,8 +608,13 @@ def test_claude_code_gets_the_rm_corrected_and_nothing_else_changed(run_in_claud
         ("Claude Code", "N=NN; rm -rf $HOME/$N"),
         ("Claude Code", "cd ~/NN; D=src; rm -rf $D/*"),
         ("Claude Code", "rm -f $S/*; D=~/NN; rm -rf $D/*"),
+        # The whole scratch folder
+        ("Claude Code", "rm -rf $TMPDIR/*"),
+        ("Claude Code", "rm -f $S/*; rm -rf $TMPDIR"),
         ("codex", "rm -f $S/*"),
         ("agy", "rm -f $S/*"),
+        ("codex", "rm -rf $TMPDIR"),
+        ("agy", "rm -rf $TMPDIR"),
     ],
 )
 def test_an_rm_is_still_refused_for_another_rule_too_and_in_the_other_programs(run_command, run_in_claude_code, home, program, command):
