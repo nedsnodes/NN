@@ -492,7 +492,7 @@ def log_review(
     """Write the run line and return its run_id. findings: each with the reader that gave it. results: of each reader that ran, by its name."""
     text_form = compare_form("\n".join(line.text for line in change.lines))
     # Nothing compares the findings of several readers yet.
-    lines = [build_finding(number, finding, name, text_form, repeats_judged=len(results) == 1) for number, (name, finding) in enumerate(findings, 1)]
+    lines = [build_finding(number, finding, [name], text_form, repeats_judged=len(results) == 1) for number, (name, finding) in enumerate(findings, 1)]
     readers = [
         add_up_reader(name, setup, files, [call for result in given for call in result.calls], answered=all(result.findings is not None for result in given))
         for name, (setup, files, given) in results.items()
