@@ -1,7 +1,7 @@
 """Send a message from a timer or tool to named agents running on this machine.
 
 Usage (without TEXT, or with - as TEXT, the message is read from stdin):
-    uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from SENDER --to AGENT1,AGENT2 [--can_wait] [TEXT] [--dry-run]
+    uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from SENDER --to AGENT1,AGENT2 [--can_wait] [TEXT] [--config PATH] [--dry-run]
 
 Agents message each other with Claude Code's SendMessage tool. A plain program has no such tool, so this one saves TEXT to a file in
 ~/.local/state/nn-agents/messages/ and, for each recipient, writes one line to the messaging socket of its session, the same that
@@ -33,7 +33,7 @@ import sys
 import uuid
 from collections.abc import Callable, Container, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -81,10 +81,10 @@ class MessagingConnection(Protocol):
     def close(self) -> None: ...
 
 
-def build_send_named_agent_message_command(sender: str, recipients: str, *, can_wait: bool = False) -> list[str]:
+def build_send_named_agent_message_command(sender: str, recipients: str, *, can_wait: bool = False, config: Path | None = None) -> list[str]:
     """This tool's own command, for a program that sends through its command runner; recipients is comma-separated, and the text goes on stdin."""
     command = [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients]
-    return [*command, *(["--can_wait"] if can_wait else [])]
+    return [*command, *(["--can_wait"] if can_wait else []), *(["--config", str(config)] if config else [])]
 
 
 @dataclass(frozen=True)
@@ -100,9 +100,11 @@ class SendOutcome:
         return bool(self.sent)
 
 
-def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False) -> SendOutcome:
-    """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
-    command = build_send_named_agent_message_command(sender, recipients, can_wait=can_wait)
+def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False, config: Path | None = None) -> SendOutcome:
+    """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send.
+
+    config: the nn-agents.json that lists the recipients, if not the real one."""
+    command = build_send_named_agent_message_command(sender, recipients, can_wait=can_wait, config=config)
     try:
         done = run(command, input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -321,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="nobody is held up by this message: keep it for each recipient's next prompt, and start nobody; only on ned-box, for its agents and nn-leader",
     )
+    parser.add_argument("--config", type=Path, metavar="PATH", help="the config that lists the agents, if not ~/.config/nn-agents/nn-agents.json")
     parser.add_argument("--dry-run", action="store_true", help="show what would be sent or kept; write and send nothing")
     return parser
 
@@ -338,6 +341,8 @@ def main(
     parser = build_parser()
     args = parser.parse_args(arguments)
     wake_paths = wake_paths or WakePaths()
+    if args.config:
+        wake_paths = replace(wake_paths, config=args.config)
     output: dict[str, Any]
     try:
         text = sys.stdin.read() if args.text in (None, "-") else args.text

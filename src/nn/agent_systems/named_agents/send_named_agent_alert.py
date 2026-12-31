@@ -88,7 +88,7 @@ def plan_named_agent_alert(config: Path, about: str) -> dict[str, Any]:
 def send_named_agent_alert(sender: str, text: str, config: Path, *, about: str, run: Runner) -> dict[str, Any]:
     reasons: list[str] = []
     for recipient in list_managers_to_try(config, about):
-        outcome = run_send_named_agent_message(sender, recipient, text, run)
+        outcome = run_send_named_agent_message(sender, recipient, text, run, config=config)
         if outcome.reached:
             return {"output_state": "sent", "changed": True, "recipient": recipient, "reasons": reasons}
         reasons.append(str(outcome.problem))
