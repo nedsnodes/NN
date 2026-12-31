@@ -15,6 +15,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -44,11 +45,45 @@ TOLD_OF_PUT_BACK = "docs_manager"
 EXIT_CODES = {"changed": 0, "blocked": 1}
 _FIELDS = {"replace": {"op", "find", "text"}, "insert_after": {"op", "find", "text"}, "insert_before": {"op", "find", "text"}, "append": {"op", "text"}}
 
+DOC_UPDATE_WAIT_S = 60.0  # one changed page takes about 5 seconds, and a run of the timer may have to end first
+UpdateGoogleDocs = Callable[[str], str]  # the title; returns why its Google Doc may not have the file's text yet, or nothing
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
 
 def send_as_page_change(recipient: str, text: str, can_wait: bool) -> None:
     send_to_named_agent(recipient, text, can_wait, TOOL_NAME)
+
+
+def update_google_docs(title: str, command: Sequence[str] | None = None, wait_s: float = DOC_UPDATE_WAIT_S) -> str:
+    """Have google_docs_from_files_update write the change into the Google Doc now, and not at its timer's next run, so that whoever reads the doc next sees it."""
+    home = Path.home()
+    # From ~/NN, as the timer does: the caller's worktree can have an older program.
+    command = command or [
+        str(home / ".local/bin/uv"),
+        "run",
+        "--project",
+        str(home / "NN"),
+        "python",
+        "-m",
+        "nn.pinfo.docs_system.google_docs_from_files_update",
+    ]
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as stdout:
+        try:
+            # A session of its own, and never killed: stopped during a write, it couldn't tell its own text from typed text.
+            program = subprocess.Popen(command, cwd=home, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True)
+            exit_code = program.wait(wait_s)
+        except subprocess.TimeoutExpired:
+            return f"google_docs_from_files_update still ran after {wait_s:g} seconds, and goes on"
+        except OSError as error:
+            return f"google_docs_from_files_update didn't start: {error}"
+        stdout.seek(0)
+        try:
+            result = json.load(stdout)
+        except ValueError:
+            return f"google_docs_from_files_update gave no result (exit {exit_code})"
+    if exit_code == 0 or title in result.get("updated", []):
+        return ""
+    return "; ".join(result.get("reasons", [])) or f"google_docs_from_files_update ended with exit {exit_code}"
 
 
 class ChangeRefused(Exception):
@@ -171,11 +206,14 @@ def main(
     stdin: Callable[[], str] = sys.stdin.read,
     lock_wait_s: float = LOCK_WAIT_S,
     send_message: SendMessage = send_as_page_change,
+    update_docs: UpdateGoogleDocs | None = None,
 ) -> int:
     args = build_page_change_parser().parse_args(arguments)
     git = run_git or run_real_git
     home = Path.home()
     title = args.title
+    if update_docs is None and pages_folder is closed_folder is pages_with_file_as_home is None:
+        update_docs = update_google_docs  # it knows only the real folders and the real list
     output: dict[str, Any] = {
         "output_state": "error",
         "changed": False,
@@ -229,6 +267,11 @@ def main(
                     send_message(TOLD_OF_PUT_BACK, f"{TOOL_NAME}: {text}", True)
                 except RuntimeError as error:
                     output["warnings"].append(f"{TOLD_OF_PUT_BACK} couldn't be told of that: {error}")
+        # Without the lock, which google_docs_from_files_update takes too.
+        if output["commit"] and update_docs and (problem := update_docs(title)):
+            output["warnings"].append(
+                f"the page is changed, but its Google Doc may not have the change yet. A timer tries again every 2 minutes. Until then, whoever reads the doc, such as a cold read, sees the old text: {problem}"
+            )
         return {**output, "output_state": "changed", "changed": output["commit"] is not None}
 
     def change_or_refuse() -> dict[str, Any]:
