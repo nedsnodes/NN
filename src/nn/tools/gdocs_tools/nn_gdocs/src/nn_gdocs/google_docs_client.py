@@ -99,6 +99,7 @@ from nn_gdocs.plan_table_column_widths__common import (
 )
 from nn_gdocs.prepare_markdown_import__common import keep_angle_brackets
 from nn_gdocs.render_doc_read__common import collect_tab_suggestion_ids, render_document_markdown
+from nn_gdocs.suggestion_answers__common import ANSWER_NOTES, AnswerNotes, parse_answer_notes, suggestion_statuses, with_answered_by
 from nn_gdocs.write_contained_file import _validate_contained_relative_parts, _write_contained_file
 from nn_gdocs.write_mode__common import DirectWriteMode, RequestedWriteMode, WriteMode, _pick_write_mode, _refuse_direct_on_suggest, how_to_change
 
@@ -822,6 +823,8 @@ class GoogleDocsClient:
             if drive_values:
                 file, why_not = ask_drive().result()
                 values = shown_doc_values(raw, None if file is None else parse_drive_values(file), why_not)
+                if notes := parse_answer_notes(file or {}):
+                    values[ANSWER_NOTES] = (notes, suggestion_statuses(raw))
         short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
         shown = raw if settled.shown is None else settled.shown
         out = render_document_markdown(shown, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
@@ -845,7 +848,14 @@ class GoogleDocsClient:
 
     def get_drive_values(self, doc_id: str) -> DriveValues:
         """What Drive's file properties hold of the doc (see doc_drive_values)."""
-        return parse_drive_values(self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(properties)", params=_PROPERTIES_ONLY))
+        return parse_drive_values(self._get_drive_properties(doc_id))
+
+    def get_answer_notes(self, doc_id: str) -> AnswerNotes:
+        """Which suggestion answers which comment of the doc, as Drive's file properties have it (see suggestion_answers__common)."""
+        return parse_answer_notes(self._get_drive_properties(doc_id))
+
+    def _get_drive_properties(self, doc_id: str) -> dict[str, Any]:
+        return self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(properties)", params=_PROPERTIES_ONLY)
 
     def _try_drive_file(self, doc_id: str) -> tuple[dict[str, Any] | None, str | None]:
         """The doc's file in Drive, with its properties and permissionIds, or None and why not. It is only an extra to a read, so it is asked once, and not for long."""
@@ -2168,7 +2178,7 @@ def threads_of_people_refusals(threads: dict[str, dict[str, Any] | None]) -> dic
 
 
 def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:
-    """Return a read_doc result with threads_awaiting_agent placed just before its text.
+    """Return a read_doc result with threads_awaiting_agent placed just before its text, and answered_by in each open comment that has notes.
 
     The agent accounts are looked up only when some open thread's last message isn't this account's own,
     since without the human-edits-watch config file the lookup calls Google once per local account. If the
@@ -2189,6 +2199,10 @@ def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:
                 warning = f"Couldn't look up the agent accounts, so this list may include other agents' messages: {' '.join(str(exc).split())}"
         return agents.matches(author)
 
+    if ANSWER_NOTES in result:
+        notes, statuses = result[ANSWER_NOTES]
+        comments = with_answered_by(result["comments"], notes, statuses, is_agent)
+        result = {**{key: value for key, value in result.items() if key != ANSWER_NOTES}, "comments": comments}
     added: dict[str, Any] = {"threads_awaiting_agent": threads_awaiting_agent(result, is_agent)}
     if warning:
         added["threads_awaiting_agent_warning"] = warning

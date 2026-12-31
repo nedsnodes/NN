@@ -28,6 +28,7 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
 )
 
 CODEX_MODEL_START = "gpt-"
+_FAST_MODES_OFF = ("fast_mode", "ultrafast_mode")  # they would use up codex's weekly limit faster
 _TOOLS_OFF = (
     "shell_tool",
     "apps",
@@ -59,8 +60,8 @@ ProcessRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[in
 def build_codex_command(setup: MiniAgentSetup, answer_file: Path) -> list[str]:
     command = ["codex", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-s", "read-only"]
     command += ["-m", setup.model, "-c", 'web_search="disabled"', *_OVER_HTTP]
-    for tool in _TOOLS_OFF:
-        command += ["--disable", tool]
+    for feature in (*_TOOLS_OFF, *_FAST_MODES_OFF):
+        command += ["--disable", feature]
     if setup.effort:
         command += ["-c", f'model_reasoning_effort="{setup.effort}"']
     return [*command, "-o", str(answer_file), "-"]

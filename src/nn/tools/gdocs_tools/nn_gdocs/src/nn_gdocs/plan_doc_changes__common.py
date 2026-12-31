@@ -36,6 +36,7 @@ from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
 from nn_gdocs.plan_replacement__common import Replacement, plan_replacement
 from nn_gdocs.plan_table_row_changes import _plan_table_cell_set, _plan_table_row_delete, _plan_table_row_insert
+from nn_gdocs.suggestion_answers_note import NOTE_ANSWER
 from nn_gdocs.write_mode__common import WriteMode
 
 CHANGE_OPS = (
@@ -49,8 +50,9 @@ CHANGE_OPS = (
     "table_row_insert",
     "table_row_delete",
     "table_cell_set",
+    NOTE_ANSWER,
 )
-_OPS_BESIDE_TEXT = ("comment", "reply")
+_OPS_BESIDE_TEXT = ("comment", "reply", NOTE_ANSWER)
 
 
 def changes_text(change: dict[str, Any]) -> bool:
@@ -116,6 +118,7 @@ def plan_doc_changes(
     resolve_refusals: dict[str, str] | None = None,
     threads_of_people: Collection[str] = (),
     why_text_stays: str | None = None,
+    invalid_answers: Mapping[int, str] | None = None,
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
@@ -125,6 +128,7 @@ def plan_doc_changes(
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
     why_text_stays refuses every change of the text, because the page's home is a file.
+    invalid_answers has the changes whose answer to a comment is invalid, each with the reason (suggestion_answers_note).
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
@@ -159,6 +163,12 @@ def plan_doc_changes(
             first = next((r["index"] for r in plan.results if r["op"] not in _OPS_BESIDE_TEXT and r["status"] == "refused"), None)
             reason = why_text_stays if first is None else f"the page's home is a file, as change {index_map[first] if index_map else first} says"
             plan.results.append(_refuse(i, op, "refused", reason))
+            continue
+        if invalid_answers and i in invalid_answers:
+            plan.results.append(_refuse(i, op, "invalid", invalid_answers[i]))
+            continue
+        if op == NOTE_ANSWER:  # it writes nothing in the doc
+            plan.results.append({"index": i, "op": op, "status": "would_apply"})
             continue
         cells = change.get("cells")
         if not isinstance(change.get("ends_list", False), bool):

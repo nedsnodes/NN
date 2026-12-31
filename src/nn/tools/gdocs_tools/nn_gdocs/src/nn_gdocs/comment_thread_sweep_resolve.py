@@ -9,6 +9,11 @@ is still the one the sweep judged, an agent wrote that reply, it starts with Don
 If the text the comment is attached to is gone from the doc, it is enough that the last post is an agent's and asks nothing: it has no
 question mark and doesn't start with Question (the user, 2026-12-26, asked for such comments to be cleaned up in near real time).
 
+A comment can also be answered by suggestions, which nn-gdocs notes (suggestion_answers__common.py). While one of them is pending, the thread
+stays open. When all are accepted, the last at least 48 hours ago, and the user has done nothing in the thread since they were noted, it is closed whatever its last
+reply is, unless an agent asks something there or defers it. For this rule the user said "y" on 2026-12-30 to "May the cleanup program
+close your comment two days after you've accepted the suggestion that answers it?"
+
     python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment_id ID --last_reply_post_id ID --text AUDIT_REPLY
 
 Prints one JSON object. Exit 0 if resolved, 1 if refused or if the doc changed after the thread was read, 2 on error.
@@ -28,20 +33,28 @@ from nn_gdocs.build_thread_requests__common import build_reply_comment_requests
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError
+from nn_gdocs.suggestion_answers__common import AnswerNotes, answer_state, last_acceptance, suggestion_statuses
 
 MIN_AGE = timedelta(hours=48)
 _TOOL_NAME = "comment_thread_sweep_resolve"
 AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"
 _READY_REPLY_RE = re.compile(r"(?:Done|Suggested)\b")
 _ASKS_RE = re.compile(r"Question\b|.*\?", re.DOTALL)
+_WAITS_RE = re.compile(r"(?:Question|Deferred)\b|.*\?", re.DOTALL)
 
 
 def sweep_resolve_refusal(
-    raw: dict[str, Any], comment_id: str, last_reply_post_id: str | None, *, is_agent: Callable[[dict[str, Any]], bool], now: datetime
+    raw: dict[str, Any],
+    comment_id: str,
+    last_reply_post_id: str | None,
+    *,
+    is_agent: Callable[[dict[str, Any]], bool],
+    now: datetime,
+    notes: AnswerNotes | None = None,
 ) -> str | None:
     """Return why the sweep may not resolve this thread, or None if it may. ``raw`` must be read with comments.
 
-    ``last_reply_post_id`` is None if the thread had no replies when the sweep judged it.
+    ``last_reply_post_id`` is None if the thread had no replies when the sweep judged it. ``notes`` says which suggestions answer which comments.
     """
     thread = next((t for t in comments_with_text_gone(raw) if t.get("commentId") == comment_id), None)
     if thread is None:
@@ -50,15 +63,44 @@ def sweep_resolve_refusal(
         return "the thread isn't open"
     try:
         replies = sorted(thread.get("replies") or [], key=lambda r: (datetime.fromisoformat(r["createTime"]), str(r.get("postId"))))
-        written = datetime.fromisoformat(replies[-1]["createTime"]) if replies else None
-        old_enough = written is not None and now - written >= MIN_AGE
     except (KeyError, TypeError, ValueError):
         return "a reply has no readable time"
     if (replies[-1].get("postId") if replies else None) != last_reply_post_id:
         return "the last reply isn't the one the sweep judged"
     last = replies[-1] if replies else thread.get("headPost") or {}
-    if last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
-        return "the last reply is deleted, or resolved or reopened the thread"
+    if last.get("deleted") is True:
+        return "the last reply is deleted"
+    noted = (notes or {}).get(comment_id)
+    if not noted:
+        return _refusal_by_last_reply(thread, last, is_agent, now, has_replies=bool(replies))
+    state = answer_state(thread, noted, suggestion_statuses(raw), is_agent)
+    if state == "pending":
+        return "a suggestion that answers the comment still waits for the user"
+    by_answers = _refusal_by_answers(raw, list(noted), last, is_agent, now) if state == "accepted" else "a suggestion that answered the comment no longer does"
+    if by_answers is None:
+        return None
+    by_last_reply = _refusal_by_last_reply(thread, last, is_agent, now, has_replies=bool(replies))
+    return by_last_reply and f"{by_last_reply}, and {by_answers}"
+
+
+def _refusal_by_answers(
+    raw: dict[str, Any], suggestion_ids: list[str], last: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool], now: datetime
+) -> str | None:
+    """Why a thread whose suggestions are all accepted may not be closed for that, or None. The user has written nothing there since they were noted."""
+    if is_agent(last.get("author") or {}) and _WAITS_RE.match(str(last.get("content") or "").strip()):
+        return "an agent's last reply asks something or is Deferred"
+    accepted = last_acceptance(raw, suggestion_ids)
+    if accepted is None:
+        return "Google doesn't say when each suggestion that answers the comment was accepted"
+    return None if now - accepted >= MIN_AGE else "the last suggestion that answers the comment was accepted less than 48 hours ago"
+
+
+def _refusal_by_last_reply(
+    thread: dict[str, Any], last: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool], now: datetime, *, has_replies: bool
+) -> str | None:
+    """Why the last reply, or the first post without one, doesn't let the sweep close the thread, or None if it does."""
+    if last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
+        return "the last reply resolved or reopened the thread"
     if not is_agent(last.get("author") or {}):
         return "the last reply isn't by an agent account"
     text = str(last.get("content") or "").strip()
@@ -66,7 +108,7 @@ def sweep_resolve_refusal(
         return None
     if not _READY_REPLY_RE.match(text):
         return "the last reply doesn't start with Done or Suggested"
-    if not old_enough:
+    if not has_replies or now - datetime.fromisoformat(last["createTime"]) < MIN_AGE:
         return "the last reply is less than 48 hours old, and the commented text isn't gone from the doc or the reply asks something"
     return None
 
@@ -88,7 +130,8 @@ def run_comment_thread_sweep_resolve(argv: list[str] | None = None) -> int:
         is_agent = agent_account_matcher().matches
         with GoogleDocsClient(account=args.account) as client:
             raw = client.get_raw_doc(args.doc, include_comments=True)
-            refusal = sweep_resolve_refusal(raw, args.comment_id, args.last_reply_post_id, is_agent=is_agent, now=datetime.now(UTC))
+            notes = client.get_answer_notes(raw["documentId"])
+            refusal = sweep_resolve_refusal(raw, args.comment_id, args.last_reply_post_id, is_agent=is_agent, now=datetime.now(UTC), notes=notes)
             if refusal:
                 reason = f"Refusing to resolve comment thread {args.comment_id}: {refusal}."
                 print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)

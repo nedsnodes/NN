@@ -180,6 +180,7 @@ def gdocs_read(
 
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on, unless a suggestion of yours answers it.
+    It leaves out a comment that a suggestion answers already (answered_by in the comment: suggestion_ids, and state pending or accepted; with void, the suggestion no longer answers it).
     owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether the text has changed since (null: not known).
     When a count is nonzero and you will act on the doc, read again with include_comments or
     include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
@@ -306,8 +307,12 @@ def gdocs_doc_change_list_apply(
     {"op": "table_row_delete", "cells": [CELL, ...]} (refused for a table's first row or a row with a person's open comment or suggestion; returns its ``cells``), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
-    Each change made as a suggestion returns its ``suggestion_ids``. If a suggestion of yours answers a comment, don't reply there:
-    in a person's thread, a reply that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked.
+    Each change made as a suggestion returns its ``suggestion_ids``. If a suggestion of yours answers a person's comment, don't reply there, but
+    name the comment, so that it no longer counts as unanswered: give the change two more fields, "answers_comment": COMMENT_ID,
+    "last_message_time": TIME. For suggestions that exist already, send
+    {"op": "note_answer", "comment_id": ID, "last_message_time": TIME, "suggestion_ids": [ID, ...]} (it changes nothing in the doc).
+    TIME is the time of the last message in the thread that you have read, as threads_awaiting_agent in gdocs_read gives it; if the person has
+    written since, the change is invalid, and the reason gives the new message. In a person's thread, a reply that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked.
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
     unless it touches the #edit or #suggest tag, and the rest, a paragraph_kind_set in the header too, are Suggested Edits.
     A list with both kinds takes two writes, and the result has write_mode "MIXED" plus a write_mode on each change.

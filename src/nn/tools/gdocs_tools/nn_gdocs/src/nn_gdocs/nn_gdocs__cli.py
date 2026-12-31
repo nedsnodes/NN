@@ -181,7 +181,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 note_found=_say_found_by_title if _is_plain_text_read(args) else note_found_by_title,
                 tab_id=args.tab,
                 short_links=short_links,
-                drive_values=not args.lines_with and args.format != "text",
+                drive_values=not args.lines_with,
                 pending_suggestions=args.pending_suggestions or ("mark" if args.include_suggestions else None),
             )
             if args.lines_with:

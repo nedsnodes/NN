@@ -17,17 +17,17 @@ import pytest
 
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_cold_read import main
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import MARKS
 
-NOW = datetime(2026, 12, 20, 13, tzinfo=UTC)
+NOW = datetime(2026, 12, 28, 13, tzinfo=UTC)  # 5:00 in the Pacific time zone
+NEVER_READ_SINCE = datetime(2026, 12, 26, tzinfo=UTC)  # since when a doc waits that nobody has ever read, if it is there at the first run
 FIRST_READ = "2026-12-01T00:00:00+00:00"
 OLD_LINE = "An old line that stays."
 
 
 HUNTS = ["defect_hunt", "defect_hunt_2"]
 FULL = [*HUNTS, "sentence_restater"]
-FULL_LIMIT = 10  # full reads in 20 hours
-FAST_LIMIT = 10
 CHANGED_PARAGRAPHS_LIMIT = 100  # changed_paragraphs_cold_reads in 24 hours
 CHANGED_PARAGRAPHS_READ = "nn.pinfo.prose_review.changed_paragraphs_cold_read"
 COMMENT_START = re.compile(r"Cold read(?: \((writing_guide_checker)\))?: ")
@@ -67,6 +67,12 @@ def kind_said(notice: str, name: str) -> str:
     """Whether the notice says that the doc's read was of the kind changed_paragraphs, fast or full."""
     (kind,) = {kind for line in notice.splitlines() if name in line for kind in re.findall(r"\b(changed_paragraphs|fast|full)\b", line)}
     return kind
+
+
+def check_reminder_of_kept_cases(world: "World", notice: str, name: str, cases_file: Path) -> None:
+    """The notice says how to try the doc's mended text on its kept cases: first a command that saves this text, and then one that tries it."""
+    [(line, saved)] = saving_lines(notice, world.home / "reminder").items()
+    assert saved == (NEW_TEXT, read_of(f"ID-{name}", "claude")) and line < trying_line(notice, cases_file)
 
 
 def only_warned_about(output: dict, *names: str) -> bool:
@@ -120,6 +126,7 @@ class World:
         self.review_log = home / ".local/state/NN_logs/pinfo/prose_review/review_results"
         self.uses_folder = home / ".local/state/NN_logs/operations/skill_mini_agent_doc_uses"
         self.uses_folder.mkdir(parents=True)
+        self.queue_log = home / ".local/state/NN_logs/pinfo/prose_review/changed_docs_cold_read/queue.jsonl"
         self.save_uses({})
         (home / ".config/nn-agents").mkdir(parents=True)
         agents = ["tools_manager", "docs_manager", "agent_systems_manager", "pinfo_manager", "nn-leader"]
@@ -185,7 +192,7 @@ class World:
             assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
             if self.drive_problem:
                 return 2, {"output_state": "error", "reasons": [self.drive_problem]}
-            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(options["--time"]):
+            if name not in self.drive or self.drive[name]["time"][:16] <= options["--time"][:16]:  # both in UTC, and an older one can be only a day
                 self.drive[name] = {"time": options["--time"], "fingerprint": options.get("--fingerprint")}
             return 0, {"output_state": "ok", "changed": True, "header_changes": []}
         if words[0] != "check_cold_read":
@@ -327,16 +334,41 @@ class World:
         code = main(list(argv), home=self.home, now=lambda: self.now, runner=self.runner, send=self.send)
         return code, json.loads(self.capsys.readouterr().out)
 
-    def run_next_day(self) -> tuple[int, dict]:
-        self.now += timedelta(days=1)
-        self.reads, self.notices = [], []
-        return self.command("run")
-
-    def start(self, hours_later: float = 0) -> tuple[int, dict]:
+    def start(self, hours_later: float = 0, *options: str) -> tuple[int, dict]:
         """What the timer does, this many hours later."""
         self.now += timedelta(hours=hours_later)
         self.reads, self.notices = [], []
-        return self.command("run", "--if_due")
+        return self.command("run", *options)
+
+    def run_next_day(self) -> tuple[int, dict]:
+        return self.start(24)
+
+    def run_next_day_and_each_hour(self, starts: int) -> list[tuple[int, dict]]:
+        """So many starts, the first of them a day later. Keeps the reads and the notices of all of them."""
+        self.now += timedelta(hours=23)
+        self.reads, self.notices, answers = [], [], []
+        for _ in range(starts):
+            self.now += timedelta(hours=1)
+            answers.append(self.command("run"))
+        return answers
+
+    def queue(self) -> list[dict]:
+        """The queue that a dry run gives now, with waiting_since as a time."""
+        queue = self.command("run", "--dry_run")[1]["queue"]
+        assert all(set(entry) == {"doc", "read", "words_changed", "waiting_since"} for entry in queue)
+        return [entry | {"waiting_since": datetime.fromisoformat(entry["waiting_since"])} for entry in queue]
+
+    def queue_lines(self) -> list[dict]:
+        return [json.loads(line) for line in self.queue_log.read_text().splitlines()]
+
+    def save_queue_lines(self, *lines: tuple[float, int, int]) -> None:
+        """Each with its age in days, its queue_length and its reads_per_run."""
+        self.queue_log.parent.mkdir(parents=True, exist_ok=True)
+        more = {"docs_held_back_by_owner_limit": 0, "owners_with_two_unrecorded_docs": [], "longest_waiting_doc": None, "longest_waiting_since": None}
+        records = [
+            {"at": (self.now - timedelta(days=days)).isoformat(), "queue_length": length, "reads_per_run": reads, **more} for days, length, reads in lines
+        ]
+        self.queue_log.write_text("".join(f"{json.dumps(record)}\n" for record in records))
 
     def edit(self, name: str, label: str, new_words: int) -> None:
         """Someone other than the user adds words to the doc now."""
@@ -397,15 +429,20 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             {"from_writing_guide": True, "anchor": OLD_LINE, "problem": "Missing: a heading.", "reason": "occurs 2 times"},
         ],
     )
+    [cases_file] = keep_cases(world.home, "a__notes")
     assert world.command("run")[0] == 0 and world.reads == []
 
-    code, output = world.run_next_day()
+    (code_of_b, output_of_b), (code, output) = world.run_next_day_and_each_hour(2)
 
+    numbers = ["queue_length", "docs_held_back_by_owner_limit", "reads_per_run", "reads_left_out_because"]
+    assert code_of_b == 0 and output_of_b["sent"] == [] and [output_of_b[number] for number in numbers] == [1, 0, 1, None]
     assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 11}]
-    assert sorted(world.reads) == [("a__notes", "fast"), ("b__notes", "fast")]
+    assert [output[number] for number in numbers] == [0, 0, 1, None]
+    assert world.reads == [("b__notes", "fast"), ("a__notes", "fast")]  # first the one with more changed words
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_findings_taken ID-a__notes --taken_numbers" in notice and "--real_fault_numbers" in notice
     assert "b__notes" not in notice
+    check_reminder_of_kept_cases(world, notice, "a__notes", cases_file)
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
@@ -419,15 +456,6 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         "[10] What is missing?",
         "[11] Missing: a heading.",
     ]
-
-
-def test_a_run_reads_the_ten_docs_that_changed_most(world):
-    for number in range(12):
-        world.add_doc(f"doc_{number}__notes", 120 + 4 * number)
-    (world.snapshots / "ID-doc_11__notes.json").unlink()  # it never had a read
-    world.command("run")
-    world.run_next_day()
-    assert sorted(world.reads) == sorted((f"doc_{number}__notes", "fast") for number in range(2, 12))
 
 
 def test_a_doc_that_its_owner_had_read_in_between_waits_another_day(world):
@@ -512,8 +540,9 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     world.failing, world.send_problem = {("a__notes", "fast"): ["defect_hunt", "sentence_restater"]}, "no session"
     world.command("run")
     world.add_doc("c__HLD", 148, full_read_text=OLD_LINE)
-    code, output = world.run_next_day()
-    assert code == 2 and len(output["reasons"]) == 2
+    (code_of_a, output_of_a), (code_of_b, output_of_b) = world.run_next_day_and_each_hour(2)
+    assert code_of_a == code_of_b == 2 and world.reads == [("a__notes", "fast"), ("b__notes", "fast")]
+    assert "a__notes" in " ".join(output_of_a["reasons"]) and "docs_manager" in " ".join(output_of_b["reasons"])
 
     world.failing, world.send_problem = {}, None
     world.now += timedelta(days=1)
@@ -522,16 +551,19 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     files_before = {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()}
     code, plan = world.command("run", "--dry_run")
     assert code == 1 and plan["to_send"] == ["b__notes"]
-    assert sorted((doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]) == [("a__notes", "fast", 120), ("c__HLD", "full", 148)]
+    assert [plan[number] for number in ("queue_length", "docs_held_back_by_owner_limit", "reads_per_run")] == [2, 0, 1]
+    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["queue"]] == [("a__notes", "fast", 120), ("c__HLD", "full", 148)]
+    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]] == [("a__notes", "fast", 120)]
     assert world.reads == world.notices == []
     assert {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
 
     code, output = world.command("run")
-    assert code == 1 and sorted(world.reads) == [("a__notes", "fast"), ("c__HLD", "full")]
+    assert code == 1 and world.reads == [("a__notes", "fast")]
     notices = dict(world.notices)
     assert len(world.notices) == 2 and "ID-a__notes" in notices["tools_manager"] and "ID-b__notes" in notices["docs_manager"]
     assert "b__notes" not in notices["tools_manager"] and "a__notes" not in notices["docs_manager"]
     assert sorted(sent["doc"] for sent in output["sent"]) == ["a__notes", "b__notes"]
+    assert world.start(1)[0] == 0 and world.reads == [("c__HLD", "full")]
 
 
 # Full reads
@@ -549,24 +581,26 @@ OTHER = "Another text."
         ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
         ("by_full__HLD", {"text": NEARLY, "readers": FULL}, OTHER, "full"),
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
+        ("day_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, OTHER, "full"),
         ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
         ("both_but_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, PRESENT, "fast"),
         ("not_in_drive__HLD", {"text": PRESENT}, None, "full"),
         ("never__HLD", None, None, "full"),
         ("never_but_in_drive__HLD", None, PRESENT, "fast"),
         ("some__notes", {"text": OLD_LINE}, None, "fast"),
-        ("some__instructions", None, None, None),
+        ("some__instructions", None, None, "full"),
         ("archived__notes", None, None, None),
         ("exempt__notes", None, None, None),
     ],
 )
 def test_which_read_a_settled_doc_gets(world, title: str, snapshot: dict[str, Any] | None, text_in_drive: str | None, read: str | None):
+    """Drive can have only the day of the last full review."""
     world.texts[title] = PRESENT
     world.folders["archived__notes"], world.exempt_docs = "archived", {"exempt__notes"}
     if snapshot:
         world.save_snapshot(title, FIRST_READ, **snapshot)
     if text_in_drive:
-        world.save_drive(title, FIRST_READ, text_in_drive)
+        world.save_drive(title, "2026-11-20" if title == "day_in_drive__HLD" else FIRST_READ, text_in_drive)
     assert world.command("run")[0] == 0 and world.reads == []
     assert world.run_next_day()[0] == 0 and world.reads == ([(title, read)] if read else [])
 
@@ -580,77 +614,34 @@ def test_a_doc_has_settled_once_it_has_kept_its_text_for_a_day_but_for_100_words
             world.texts["busy__HLD"] += f"\n{lines(f'day_{day}', 120)}"
         if day == 1:
             world.texts["calm__HLD"] += f"\n{lines('more', 88)}"
-        assert world.run_next_day()[0] == 0
+        assert [code for code, _ in world.run_next_day_and_each_hour(2)] == [0, 0]
         reads.append(sorted(world.reads))
     assert reads == [[], [("busy__HLD", "fast"), ("calm__HLD", "full")], [], [("busy__HLD", "full")]]
 
 
-def add_docs_due_for_both(world: World, count: int) -> list[str]:
-    """The later a doc, the more often agents read it, and the fewer of its words have changed."""
-    names = [f"both_{number:02}__HLD" for number in range(count)]
-    for number, name in enumerate(names):
-        world.add_doc(name, 120 + 4 * (count - number), full_read_text=OLD_LINE)
-    world.save_uses({name: number for number, name in enumerate(names)})
-    return names
-
-
 def add_doc_due_for_full_only(world: World, name: str = "only_full__HLD") -> str:
-    """More of its words have changed than of the docs above."""
     world.texts[name] = text = f"{OLD_LINE}\n{lines('only_full', 300)}"
     world.save_snapshot(name, FIRST_READ, text, full_read_text=OLD_LINE)
     return name
 
 
 @pytest.mark.parametrize("uses", ["known", "no file", "not JSON"])
-def test_the_docs_that_agents_read_most_often_get_the_full_reads(world, uses: str):
+def test_of_the_docs_that_wait_since_one_day_those_that_agents_read_most_often_go_first(world, uses: str):
     """If nobody knows how often agents read them, the docs with the most changed words do."""
-    names = add_docs_due_for_both(world, FULL_LIMIT + 2)
-    only_full = add_doc_due_for_full_only(world)
-    # The third and the fourth are read equally often, and only one of them gets a full read: the one with more changed words.
-    world.save_uses({name: 2 if number == 3 else number for number, name in enumerate(names)} | {only_full: 99})
+    names = [f"both_{number}__HLD" for number in range(5)]
+    for number, name in enumerate(names):
+        world.add_doc(name, 160 - 4 * number, full_read_text=OLD_LINE)
+    world.save_uses(dict(zip(names, (0, 1, 2, 2, 99), strict=True)))  # of the two that are read equally often, the one with more changed words goes first
     if uses == "no file":
         for path in world.uses_folder.iterdir():
             path.unlink()
     elif uses == "not JSON":
         (world.uses_folder / "2026-12-14_to_2026-12-21.json").write_text("not JSON")
-    left_out = [names[0], names[1], names[3]] if uses == "known" else names[-3:]
     world.command("run")
-    code, output = world.run_next_day()
-    assert world.docs_read("full") == sorted({*names, only_full} - {*left_out}) and world.docs_read("fast") == left_out
-    assert code == 0 and bool(output.get("warnings")) == (uses != "known")
-    world.run_next_day()
-    assert world.docs_read("full") == left_out and world.docs_read("fast") == []
-
-
-def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
-    names = add_docs_due_for_both(world, FULL_LIMIT)
-    notes = [f"some_{number:02}__notes" for number in range(FAST_LIMIT + 1)]
-    for number, name in enumerate(notes):
-        world.add_doc(name, 120 + 4 * number)
-    world.command("run")
-    world.run_next_day()
-    assert world.docs_read("full") == names and world.docs_read("fast") == notes[1:]
-
-
-def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world):
-    names = add_docs_due_for_both(world, FULL_LIMIT + 1)
-    world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
-    world.failing = {(names[-1], "full"): ["sentence_restater"]}
-    world.command("run")
-    code, output = world.run_next_day()
-    assert world.docs_read("full") == names[1:] and world.docs_read("fast") == [names[0], names[-1]]
-    assert code == 2 and names[-1] in " ".join(output["reasons"]) and [sent["doc"] for sent in output["sent"]] == [names[3]]
-
-
-def test_after_a_full_read_without_any_defect_hunt_the_run_starts_no_other(world):
-    """Codex is then probably out of credits."""
-    names = add_docs_due_for_both(world, 3)
-    only_full = add_doc_due_for_full_only(world)
-    world.failing = {(names[-1], "full"): HUNTS}
-    world.command("run")
-    assert world.run_next_day()[0] == 2 and world.docs_read("full") == names[-1:] and world.docs_read("fast") == names
-    world.failing = {}
-    assert world.run_next_day()[0] == 0 and world.docs_read("full") == [*names, only_full] and world.docs_read("fast") == []
+    answers = world.run_next_day_and_each_hour(5)
+    expected = [names[number] for number in ((4, 2, 3, 1, 0) if uses == "known" else range(5))]
+    assert world.reads == [(name, "full") for name in expected]
+    assert all(code == 0 and bool(output.get("warnings")) == (uses != "known") for code, output in answers)
 
 
 def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
@@ -676,22 +667,28 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
     world.add_doc("leaders__notes", 120)
     world.add_doc("strangers__notes", 120)
     world.add_doc("nobodys__notes", 120)
-    world.owners |= {"leaders__notes": "nn-leader", "strangers__notes": "gone_manager", "nobodys__notes": None}
+    world.owners |= {"c__notes": "docs_manager", "leaders__notes": "nn-leader", "strangers__notes": "gone_manager", "nobodys__notes": None}
     for name in ("a__HLD", "b__HLD"):
         world.findings[name] = ([comment(OLD_LINE, "Old?"), comment("New line middle 1.", "Middle?"), comment("New line last 1.", "Last?")], [])
     for name in ("c__notes", "leaders__notes", "strangers__notes", "nobodys__notes"):
         world.findings[name] = ([comment(f"New line {name} 1.", "Who?")], [])
     world.command("run")
-    assert world.run_next_day()[0] == 1 and world.docs_read("full") == ["a__HLD", "b__HLD"]
+    assert [code for code, _ in world.run_next_day_and_each_hour(6)] == [1] * 6 and world.docs_read("full") == ["a__HLD", "b__HLD"]
     sent = world.sent_findings()
     assert sorted(sent["a__HLD"]) == ["Cold read: Last?", "Cold read: Middle?"]
     assert sorted(sent["b__HLD"]) == ["Cold read: Last?", "Cold read: Middle?", "Cold read: Old?"]
-    notices = dict(world.notices)
-    assert len(world.notices) == 3 and set(notices) == {"tools_manager", "agent_systems_manager", "pinfo_manager"}
-    assert "record_findings_taken ID-leaders__notes" in notices["agent_systems_manager"]
-    assert all(f"record_findings_taken ID-{name}" in notices["pinfo_manager"] for name in ("strangers__notes", "nobodys__notes"))
-    for name, kind in (("a__HLD", "full"), ("b__HLD", "full"), ("c__notes", "fast")):
-        assert f"record_findings_taken ID-{name}" in notices["tools_manager"] and kind_said(notices["tools_manager"], name) == kind
+    notices = {doc: (owner, notice) for owner, notice in world.notices for doc in re.findall(r"record_findings_taken ID-(\w+)", notice)}
+    assert len(world.notices) == len(notices) == 6
+    assert {name: owner for name, (owner, _) in notices.items()} == {
+        "a__HLD": "tools_manager",
+        "b__HLD": "tools_manager",
+        "c__notes": "docs_manager",
+        "leaders__notes": "agent_systems_manager",
+        "strangers__notes": "pinfo_manager",
+        "nobodys__notes": "pinfo_manager",
+    }
+    for name, (_, notice) in notices.items():
+        assert kind_said(notice, name) == ("full" if name in ("a__HLD", "b__HLD") else "fast")
 
 
 # record_findings_taken after a full read
@@ -820,7 +817,7 @@ def test_what_the_owner_records_goes_to_the_log_of_reviews_by_the_ids_of_the_run
     world.findings["a__notes"][1][0]["anchor"] = None
     world.findings["c__notes"] = ([comment(OLD_LINE, "Which line?")], [])
     world.command("run")
-    assert world.run_next_day()[0] == 1 and [name for name, _ in world.reads if name == "c__notes"] == ["c__notes"]
+    assert [code for code, _ in world.run_next_day_and_each_hour(2)] == [1, 0] and world.reads == [("a__notes", "fast"), ("c__notes", "fast")]
     [left_out] = world.outcome_lines()
     assert (left_out["run_id"], left_out["source"], left_out["results"]) == ("run-c__notes", "owner", {"f1": "not_sent"})
 
@@ -1011,297 +1008,354 @@ def test_the_run_itself_records_a_full_read_without_findings(world, problem: str
     assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
 
 
-# Rounds, and the wait between them. A start is what the timer does: run --if_due. An empty round has no real fault.
+# One page an hour. A start is a run, by the timer or by hand. Unless a test says otherwise, no read has findings.
 
 
-def hours_until_next_round(output: dict, end: datetime) -> float:
-    """The wait that the output gives, counted from the end of the last round."""
-    return (datetime.fromisoformat(output["next_round_at"]) - end) / timedelta(hours=1)
+def add_never_read(world: World, *names: str) -> None:
+    for name in names:
+        world.texts[name] = PRESENT
 
 
-def start_until_a_read(world: World) -> dict:
-    """Starts 1, 3, 7, 11 and so on hours from now, until one makes a read. Checks the others, and gives the output of the one before it."""
-    hours, before = [1, 2, *[4] * 30], {}
-    for hours_later in hours:
-        code, output = world.start(hours_later)
-        if world.reads:
-            assert output["reads_left_out_because"] is None
-            return before
-        assert (code, output["output_state"]) == (0, "nothing_sent")
-        before = output
-    raise AssertionError("no start made a read")
+def left_out_because(answer: tuple[int, dict]) -> str | None:
+    """Why the start made no read, or fewer than it could. It is no error."""
+    code, output = answer
+    assert (code, output["output_state"]) == (0, "nothing_sent")
+    return output["reads_left_out_because"]
 
 
-def add_docs_of_round(world: World, number: int, kind: str) -> None:
-    """The docs of a round. They are due once 20 hours have passed since the next start."""
-    name = f"round_{number}__{'HLD' if kind == 'full' else 'notes'}"
-    world.add_doc(name, 120, **({"full_read_text": OLD_LINE} if kind == "full" else {}))
-    if kind in {"no real fault", "a real fault", "not recorded"}:
-        world.findings[name] = ([comment(f"New line {name} 1.", "Who?"), comment(f"New line {name} 2.", "When?")], [])
-    if kind == "a real fault":
-        world.add_doc(f"open_{number}__notes", 120)
-        world.findings[f"open_{number}__notes"] = ([comment(f"New line open_{number}__notes 1.", "Who?")], [])
-    if kind in {"a failed read", "no defect_hunt"}:
-        failing = f"failing_{number}__{'HLD' if kind == 'no defect_hunt' else 'notes'}"
-        world.add_doc(failing, 120, full_read_text=OLD_LINE)
-        world.failing = {(failing, "full"): HUNTS, (failing, "fast"): ["defect_hunt", "sentence_restater"] if kind == "a failed read" else []}
+def test_the_doc_that_has_waited_longest_goes_first_and_on_the_same_day_the_one_that_agents_read_most(world):
+    """The days are those of UTC. A page that is new after the first run waits since the run that first sees it."""
+    world.now = datetime(2026, 12, 29, 1, tzinfo=UTC)
+    add_never_read(world, "old_often__notes", "old_seldom__notes")
+    world.add_doc("changed__notes", 120)
+    world.add_doc("later_often__notes", 0)
+    world.save_uses({"old_often__notes": 5, "old_seldom__notes": 1, "changed__notes": 9, "later_often__notes": 20, "busy__notes": 50})
+    assert left_out_because(world.start()) is None and world.reads == [("old_often__notes", "fast")]
+    assert left_out_because(world.start(1)) is None and world.reads == [("old_seldom__notes", "fast")]
+    world.texts["later_often__notes"] += f"\n{lines('later', 120)}"
+    assert left_out_because(world.start(2)) == "nothing_to_read" and world.reads == []
+    world.texts["busy__notes"] = lines("busy", 400)
+    assert left_out_because(world.start(21)) is None and world.reads == [("later_often__notes", "fast")]
+    assert left_out_because(world.start(21)) is None and world.reads == [("changed__notes", "fast")]
+    assert left_out_because(world.start(1)) is None and world.reads == [("busy__notes", "fast")]
 
 
-@pytest.mark.parametrize(
-    ("rounds", "waits"),
-    [
-        (["fast"], [40]),
-        (["full"], [40]),
-        (["fast", "full"], [40, 80]),
-        (["no real fault"], [40]),
-        (["fast", "a real fault"], [40, 20]),
-        (["not recorded"], [20]),
-        (["fast", "a failed read"], [40, 20]),
-        (["fast", "no defect_hunt"], [40, 20]),
-        (["fast", "by hand"], [40, 40]),
-    ],
-    ids=lambda value: ", ".join(map(str, value)),
-)
-def test_the_wait_after_each_round(world, rounds: list[str], waits: list[int]):
-    """Before the first round there is none. The one by hand comes 5 hours after the round before it. The docs of each round are due in time.
-
-    In the round with a real fault, the findings on a second doc aren't recorded.
-    """
-    add_docs_of_round(world, 0, rounds[0])
-    code, output = world.start()
-    assert code == 0 and world.reads == [] and (output["reads_left_out_because"], output["next_round_at"]) == ("nothing_to_read", None)
-    if "by hand" in rounds:
-        add_docs_of_round(world, 1, "by hand")  # due 4 hours after the docs of the first round
-        world.start(4)
-    end = None
-    for number, (kind, wait) in enumerate(zip(rounds, waits, strict=True)):
-        if kind == "by hand":
-            world.now += timedelta(hours=5)
-            world.reads = []
-            assert world.command("run")[0] == 0 and world.docs_read("fast") == [f"round_{number}__notes"]
-        else:
-            before = start_until_a_read(world)
-            assert not end or hours_until_next_round(before, end) == waits[number - 1]
-        end = world.now
-        world.failing = {}
-        if kind in {"no real fault", "a real fault"}:
-            assert record_findings_taken(world, f"round_{number}__notes", 2, real_faults=int(kind == "a real fault")) == 0
-        if rounds[number + 1 :] != ["by hand"]:
-            add_docs_of_round(world, number + 1, (*rounds, "fast")[number + 1])
-    before = start_until_a_read(world)
-    assert before["reads_left_out_because"] == "wait" and hours_until_next_round(before, end) == wait
-    assert world.now - end == timedelta(hours=wait + 3)
-
-
-@pytest.mark.parametrize(
-    ("name", "read", "failed", "unparsed"),
-    [
-        ("only_full__HLD", "full", ["sentence_restater"], []),
-        ("only_fast__HLD", "fast", ["writing_guide_checker"], []),
-        ("some__notes", "fast", ["defect_hunt", "sentence_restater"], ["sentence_restater"]),
-    ],
-)
-def test_a_run_whose_only_read_failed_is_a_round_if_a_reader_had_answered(world, name: str, read: str, failed: list[str], unparsed: list[str]):
-    """Its answers are paid for, so the doc is read again only after the wait. An unparsed answer counts too."""
-    if read == "full":
-        add_doc_due_for_full_only(world, name)
-    else:
+def test_since_when_a_doc_waits(world):
+    """For the fast and for the full read apart: a read by somebody else ends the wait for it, and so does an edit after which the doc hasn't settled."""
+    world.now = first_day = datetime(2026, 12, 29, 1, tzinfo=UTC)
+    fillers = [f"filler_{number}__notes" for number in range(3)]  # they are read on the first three days
+    for name in fillers:
         world.add_doc(name, 120)
-    if name == "only_fast__HLD":
-        world.save_drive(name, FIRST_READ, world.texts[name])  # so that no full read is due
-    world.failing, world.unparsed = {(name, read): failed}, {*unparsed}
+    world.save_uses(dict.fromkeys(fillers, 9))
+    for name in ("fast_since__HLD", "full_since__HLD"):
+        world.add_doc(name, 120, full_read_text=OLD_LINE)
+    add_doc_due_for_full_only(world, "edited__HLD")
     world.start()
-    code, output = world.start(23)
-    end = world.now
-    assert code == 2 and world.reads == [(name, read)] and name in " ".join(output["reasons"])
-    assert hours_until_next_round(output, end) == 20
-    world.failing = {}
-    before = start_until_a_read(world)
-    assert before["reads_left_out_because"] == "wait" and hours_until_next_round(before, end) == 20
-    assert world.reads == [(name, read)] and world.now - end == timedelta(hours=23)
+    assert world.reads == []
+    world.start(21)
+    settled_at = world.now
+    assert world.reads == [(fillers[0], "fast")]
+
+    world.now += timedelta(hours=1)
+    world._save_read("fast_since__HLD", "fast", ["defect_hunt"])
+    world._save_read("full_since__HLD", "full", FULL)
+    world.add_doc("second_day__notes", 120)
+    world.start(23)
+    second_day = world.now
+    for name in ("full_since__HLD", "edited__HLD"):
+        world.texts[name] += f"\n{lines('third_day', 120)}"
+    world.start(24)
+    third_day = world.now
+    assert world.reads == [(fillers[2], "fast")]
+
+    world.now = first_day + timedelta(days=4)
+    queue = world.queue()
+    assert [(entry["doc"], entry["read"], entry["waiting_since"]) for entry in queue[:2]] == [
+        ("fast_since__HLD", "full", settled_at),
+        ("second_day__notes", "fast", second_day),
+    ]
+    assert queue[0]["words_changed"] == 120
+    assert sorted((entry["doc"], entry["read"], entry["waiting_since"]) for entry in queue[2:]) == [
+        ("edited__HLD", "full", third_day),
+        ("full_since__HLD", "full", third_day),
+    ]
+    assert world.start()[0] == 0 and world.reads == [("fast_since__HLD", "full")]
 
 
-def test_docs_that_the_limit_left_out_are_read_without_the_longer_wait_and_an_empty_round_still_doubles_it(world):
-    add_docs_of_round(world, 0, "fast")
+def test_prompts_instructions_and_pages_that_nobody_has_read_wait_until_they_have_settled_and_then_go_first(world):
+    names = ["never__HLD", "never__prompt", "nn-leader__instructions", "some__messages"]
+    add_never_read(world, *names)
+    world.add_doc("a__notes", 120)
+    for hours_later in (0, 1):
+        world.start(hours_later)
+        assert world.reads == [] and not {entry["doc"] for entry in world.queue()} & {*names}
+    world.now += timedelta(hours=20)
+    queue = world.queue()
+    assert sorted((entry["doc"], entry["read"], entry["waiting_since"]) for entry in queue[:-1]) == [(name, "full", NEVER_READ_SINCE) for name in names]
+    assert queue[-1]["doc"] == "a__notes"
+    reads = []
+    for hours_later in (0, 1, 1, 1, 1, 1):
+        world.start(hours_later)
+        reads.append(world.reads)
+    assert sorted(reads[:4]) == [[(name, "full")] for name in names] and reads[4:] == [[("a__notes", "fast")], []]
+
+
+def give_a_finding(world: World, *names: str) -> None:
+    for name in names:
+        world.findings[name] = ([comment(world.texts[name].splitlines()[-1], "Who does this?")], [])
+
+
+def add_docs_of_two_owners(world: World) -> None:
+    """Three docs of tools_manager, and then one of docs_manager. Nobody has ever read them, so all are ready. The first two have findings."""
+    names = ["a1__notes", "a2__notes", "a3__notes", "b1__notes"]
+    add_never_read(world, *names)
+    give_a_finding(world, *names[:2])
+    world.owners["b1__notes"] = "docs_manager"
+    world.save_uses({name: 9 - number for number, name in enumerate(names)})
+
+
+def test_an_owner_of_two_docs_with_unrecorded_findings_gets_no_third_one_read(world):
+    """Its other docs keep their places."""
+    add_docs_of_two_owners(world)
+    for name, hours_later in (("a1__notes", 0), ("a2__notes", 1)):
+        code, output = world.start(hours_later)
+        assert code == 1 and world.reads == [(name, "fast")]
+        [(owner, notice)] = world.notices
+        assert owner == "tools_manager" and re.findall(r"record_findings_taken ID-(\w+)", notice) == [name]
+    assert output["docs_held_back_by_owner_limit"] == 1
+    assert left_out_because(world.start(1)) is None and world.reads == [("b1__notes", "fast")]
+    code, output = answer = world.start(1)
+    assert left_out_because(answer) == "nothing_to_read" and world.reads == [] and output["docs_held_back_by_owner_limit"] == 1
+
+    world.texts["a1__notes"] += f"\n{lines('more', 120)}"
+    world.add_doc("b2__notes", 120)
+    world.owners["b2__notes"] = "docs_manager"
+    world.start(1)
+    assert world.reads == []
+    world.now += timedelta(hours=21)
+    code, plan = world.command("run", "--dry_run")
+    assert [entry["doc"] for entry in plan["queue"]] == ["b2__notes"] and plan["docs_held_back_by_owner_limit"] == 2
+    assert record_findings_taken(world, "a2__notes", 0) == 0
     world.start()
-    start_until_a_read(world)
-    names = [f"doc_{number:02}__notes" for number in range(FAST_LIMIT + 1)]
-    for number, name in enumerate(names):
-        world.add_doc(name, 120 + 4 * number)
-    start_until_a_read(world)
-    end = world.now
-    assert world.docs_read("fast") == names[1:]
-    assert hours_until_next_round(start_until_a_read(world), end) == 20
-    assert world.reads == [(names[0], "fast")] and world.now - end == timedelta(hours=23)
-    assert hours_until_next_round(world.start(1)[1], world.now - timedelta(hours=1)) == 80
+    assert world.reads == [("a3__notes", "fast")]
+    world.start(1)
+    assert world.reads == [("b2__notes", "fast")]
 
 
-@pytest.mark.parametrize("corrected", [False, True])
-def test_an_owner_who_records_late_changes_the_result_of_the_round(world, corrected: bool):
-    add_docs_of_round(world, 0, "fast")
-    world.start()
-    start_until_a_read(world)
-    add_docs_of_round(world, 1, "not recorded")
-    start_until_a_read(world)
-    end = world.now
-    add_docs_of_round(world, 2, "fast")
-    for hours_later in (1, 2, *[4] * 6):
-        output = world.start(hours_later)[1]
-        assert world.reads == [] and output["reads_left_out_because"] == "wait" and hours_until_next_round(output, end) == 40
-    world.now += timedelta(hours=3)
-    assert record_findings_taken(world, "round_1__notes", 1, real_faults=1) == 0
-    if corrected:
-        assert record_findings_taken(world, "round_1__notes", 1, real_faults=0) == 0
-    output = world.start(1)[1]
-    assert world.reads == ([] if corrected else [("round_2__notes", "fast")])
-    assert not corrected or (output["reads_left_out_because"] == "wait" and hours_until_next_round(output, end) == 80)
+@pytest.mark.parametrize("case", ["notices that can't be sent", "docs of nn-leader", "findings on changed paragraphs"])
+def test_which_docs_with_unrecorded_findings_count_for_the_owner_limit(world, case: str):
+    """The agent that counts is the one that gets the notices, also when they can't be sent. Findings on changed paragraphs don't count."""
+    if case == "findings on changed paragraphs":
+        for name in ("a1__notes", "a2__notes"):
+            world.add_doc(name, 48)
+            world.changed_paragraphs_findings[name] = [changed_paragraphs_finding(f"New line {name} 1.", "Who does this?")]
+        assert world.run_changed_paragraphs_cold_reads()[0] == 1 and len(world.reads) == 2
+        add_never_read(world, "a3__notes")
+        world.start()
+        assert world.reads == [("a3__notes", "fast")]
+        return
+    add_docs_of_two_owners(world)
+    if case == "docs of nn-leader":
+        world.owners |= {"a1__notes": "agent_systems_manager", "a2__notes": "nn-leader", "a3__notes": "nn-leader"}
+    else:
+        world.send_problem = "no session"
+    reads = []
+    for hours_later in (0, 1, 1, 1):
+        world.start(hours_later)
+        reads += world.reads
+    assert reads == [("a1__notes", "fast"), ("a2__notes", "fast"), ("b1__notes", "fast")]
 
 
-def test_during_the_wait_a_start_does_all_but_the_reads(world):
-    """A notice and a record in Drive that failed in the round are made up for, and docs become due and settle."""
-    add_docs_of_round(world, 0, "fast")
-    world.start()
-    start_until_a_read(world)
-    add_docs_of_round(world, 1, "not recorded")
-    world.add_doc("refused__HLD", 120, full_read_text=OLD_LINE)
-    world.send_problem, world.drive_problem = "no session", "Drive is down"
-    start_until_a_read(world)
-    end = world.now
-    assert sorted(world.reads) == [("refused__HLD", "full"), ("round_1__notes", "fast")] and "refused__HLD" not in world.drive
-    world.send_problem = world.drive_problem = None
-    world.add_doc("late__notes", 120)
-    world.add_doc("late__HLD", 120, full_read_text=OLD_LINE)
+def add_four_docs_of_which_some_fail(world: World, *failing: int) -> list[str]:
+    """All are ready, in the order of their numbers."""
+    names = [f"p{number}__notes" for number in range(1, 5)]
+    add_never_read(world, *names)
+    world.save_uses({name: 9 - number for number, name in enumerate(names)})
+    world.failing = {(names[number - 1], "fast"): ["defect_hunt", "sentence_restater"] for number in failing}
+    return names
+
+
+def test_a_doc_whose_read_failed_is_tried_again_after_4_hours_and_the_others_go_on(world):
+    """While it goes on failing, it is an error at most once in 24 hours, and otherwise a warning."""
+    names = add_four_docs_of_which_some_fail(world, 1)
+    code, output = world.start()
+    assert code == 2 and world.reads == [(names[0], "fast")] and names[0] in " ".join(output["reasons"])
+    for name in names[1:]:
+        assert world.start(1)[0] == 0 and world.reads == [(name, "fast")]
     code, output = world.start(1)
-    assert code == 1 and [sent["doc"] for sent in output["sent"]] == ["round_1__notes"] and len(world.notices) == 1
-    assert world.reads == [] and output["reads_left_out_because"] == "wait"
-    assert world.drive["refused__HLD"]["fingerprint"] == fingerprint(world.texts["refused__HLD"])
-    world.start(1)  # so that no later one comes exactly 40 hours after the round
-    before = start_until_a_read(world)
-    assert hours_until_next_round(before, end) == 40 and timedelta(hours=40) < world.now - end <= timedelta(hours=44)
-    assert sorted(world.reads) == [("late__HLD", "full"), ("late__notes", "fast")]
+    assert code == 0 and world.reads == [(names[0], "fast")] and only_warned_about(output, names[0])
+    code, output = world.start(21)
+    assert code == 2 and world.reads == [(names[0], "fast")] and names[0] in " ".join(output["reasons"])
 
 
-def test_runs_without_a_read_and_reads_of_changed_paragraphs_are_no_rounds(world):
-    add_docs_of_round(world, 0, "fast")
-    world.start()
-    world.failing = {("round_0__notes", "fast"): ["defect_hunt", "sentence_restater"]}
-    code, output = world.start(23)
-    assert code == 2 and len(world.reads) == 1 and output["next_round_at"] is None
+def test_after_two_failed_reads_in_a_row_one_is_tried_every_4_hours_until_one_works(world):
+    """So that an AI account without credits doesn't cost a failed read an hour."""
+    names = add_four_docs_of_which_some_fail(world, 1, 2, 3, 4)
+    for name, hours_later in ((names[0], 0), (names[1], 1)):
+        assert world.start(hours_later)[0] == 2 and world.reads == [(name, "fast")]
+
+    def pause(hours_later: int) -> None:
+        answer = world.start(hours_later)
+        assert left_out_because(answer) == "failed_reads" and world.reads == [] and answer[1]["queue_length"] == 4
+
+    for _ in range(3):
+        pause(1)
+    world.start(1)
+    assert len(world.reads) == 1
+    for hours_later in (1, 2):
+        pause(hours_later)
     world.failing = {}
-    assert world.start(4)[1]["reads_left_out_because"] is None and len(world.reads) == 1
-    end = world.now
-    world.add_doc("little__notes", 48)
-    world.changed_paragraphs_findings["little__notes"] = [changed_paragraphs_finding("New line little__notes 1.", "Who?")]
-    assert world.run_changed_paragraphs_cold_reads(minutes_later=60)[0] == 1
-    assert record_findings_taken(world, "little__notes", 1, real_faults=1) == 0
-    world.add_doc("late__notes", 120)
-    for hours_later in (1, 4, 4, 4, 4, 4):
-        output = world.start(hours_later)[1]
-        assert world.reads == [] and output["reads_left_out_because"] == "wait" and hours_until_next_round(output, end) == 40
-    world.now += timedelta(hours=2)
-    for options, to_read, reason in ((["--if_due"], [], "wait"), ([], ["late__notes"], None)):
-        code, plan = world.command("run", "--dry_run", *options)
-        assert code == 0 and [doc["doc"] for doc in plan["to_read"]] == to_read
-        assert plan["reads_left_out_because"] == reason and hours_until_next_round(plan, end) == 40
+    reads = []
+    for _ in range(2):
+        assert left_out_because(world.start(1)) is None and len(world.reads) == 1
+        reads += world.reads
+    assert len({*reads}) == 2
 
 
-@pytest.mark.parametrize("by_hand", [False, True])
-def test_a_doc_that_goes_on_failing_is_an_error_of_the_starts_once_a_day(world, by_hand: bool):
-    """The first failed run is one by hand or a start. A run by hand doesn't count for the starts."""
-    add_docs_of_round(world, 0, "fast")
+def test_a_doc_that_goes_on_failing_does_not_keep_the_others_from_their_reads(world):
+    """It is the first in the queue. The second fails once, so there is a pause of 4 hours, and after it a doc is tried that hasn't failed."""
+    names = add_four_docs_of_which_some_fail(world, 1, 2)
+    for name, hours_later in ((names[0], 0), (names[1], 1)):
+        assert world.start(hours_later)[0] == 2 and world.reads == [(name, "fast")]
+    del world.failing[names[1], "fast"]
+    reads = []
+    for hours_later in (4, 1, 1, 1):
+        world.start(hours_later)
+        reads += world.reads
+    assert reads == [(names[number], "fast") for number in (2, 0, 1, 3)]
+
+
+def test_after_a_full_read_without_any_defect_hunt_only_fast_reads_are_made_for_20_hours(world):
+    """Codex is then probably out of credits. The doc whose read failed gets its fast read without a wait of 4 hours."""
+    names = ["f1__HLD", "f2__HLD", "b__HLD"]
+    for name in ("f1__HLD", "b__HLD"):
+        world.add_doc(name, 120, full_read_text=OLD_LINE)
+    add_doc_due_for_full_only(world, "f2__HLD")
+    world.save_uses({name: 9 - number for number, name in enumerate(names)})
+    world.failing = {(name, "full"): HUNTS for name in names}
+    world.now = datetime(2026, 12, 29, 2, tzinfo=UTC)
     world.start()
-    start_until_a_read(world)  # so the next starts are during a wait
+    assert world.reads == []
+    code, output = world.start(20)
+    assert code == 2 and world.reads == [("f1__HLD", "full")] and "f1__HLD" in " ".join(output["reasons"])
+    world.failing = {}
+    for name in ("f1__HLD", "b__HLD"):
+        assert left_out_because(world.start(1)) is None and world.reads == [(name, "fast")]
+    for _ in range(3, 20):
+        assert left_out_because(world.start(1)) == "nothing_to_read" and world.reads == []
+    assert world.start(2)[0] == 0 and len(world.docs_read("full")) == len(world.reads) == 1
+
+
+def test_a_run_makes_two_reads_while_the_queue_is_long_and_grows(world):
+    """The queue has 27 docs at first. The first run of each day in the Pacific time zone writes a line, and sets how many reads the later runs make."""
+    names = [f"doc_{number:02}__notes" for number in range(27)]
+    add_never_read(world, *names)
+    world.save_uses({name: 99 - number for number, name in enumerate(names)})
+    world.owners |= dict.fromkeys(names[1:3], "docs_manager")
+    give_a_finding(world, *names[1:3])
+    world.save_queue_lines((10, 30, 1), (4, 25, 1))
+
+    code, output = world.start()
+    assert code == 0 and world.reads == [(names[0], "fast")] and (output["queue_length"], output["reads_per_run"]) == (26, 2)
+    [_, _, line] = world.queue_lines()
+    assert (line["queue_length"], line["reads_per_run"], line["docs_held_back_by_owner_limit"]) == (26, 2, 0)
+    assert datetime.fromisoformat(line["at"]) == world.now and datetime.fromisoformat(line["longest_waiting_since"]) == NEVER_READ_SINCE
+    assert line["longest_waiting_doc"] in names[1:]
+
+    new = [f"new_{number}__notes" for number in range(5)]
+    add_never_read(world, *new)
+    code, output = world.start(1)
+    assert code == 1 and world.reads == [(name, "fast") for name in names[1:3]] and output["reads_left_out_because"] is None
+    assert [owner for owner, _ in world.notices] == ["docs_manager"] * 2
+    world.start(12)  # the next day in UTC, but not in the Pacific time zone
+    assert len(world.reads) == 2 and len(world.queue_lines()) == 3
+    for hours_later, reads, expected in ((11, 2, (25, 2)), (24, 2, (23, 1))):
+        output = world.start(hours_later)[1]
+        assert len(world.reads) == reads and (output["queue_length"], output["reads_per_run"]) == expected
+        line = world.queue_lines()[-1]
+        assert (line["queue_length"], line["reads_per_run"]) == expected and datetime.fromisoformat(line["at"]) == world.now
+    assert len(world.queue_lines()) == 5
+    world.start(1)
+    assert len(world.reads) == 1
+
+
+@pytest.mark.parametrize("line", [(4, 26, 1), (2, 10, 1)], ids=["the queue doesn't grow", "no line is 3 days old"])
+def test_a_run_goes_on_with_one_read_if_the_queue_is_not_known_to_grow(world, line: tuple[float, int, int]):
+    names = [f"doc_{number:02}__notes" for number in range(27)]
+    add_never_read(world, *names)
+    world.save_queue_lines(line)
+    output = world.start()[1]
+    assert (output["queue_length"], output["reads_per_run"]) == (26, 1)
+    world.start(1)
+    assert len(world.reads) == 1
+
+
+def test_the_second_read_of_a_run_goes_by_what_the_first_one_found(world):
+    """The first one gives the owner its second doc with unrecorded findings, so the next doc of the same owner is passed over."""
+    add_never_read(world, "a0__notes")
+    names = ["a1__notes", "a2__notes", "b1__notes"]
+    for name in names:
+        world.add_doc(name, 120)
+    give_a_finding(world, "a0__notes", "a1__notes")
+    world.owners["b1__notes"] = "docs_manager"
+    world.save_uses({name: 9 - number for number, name in enumerate(names)})
+    assert world.start()[0] == 1 and world.reads == [("a0__notes", "fast")]
+    world.now += timedelta(days=1)
+    world.save_queue_lines((4, 26, 2))
+    assert world.start()[0] == 1 and world.reads == [("a1__notes", "fast"), ("b1__notes", "fast")]
+
+
+def test_a_doc_that_can_not_be_checked_is_an_error_once_a_day(world):
     world.add_doc("a__notes", 120)
     world.failing_checks = {"a__notes"}
-
-    def fail(code: int, output: dict, *, is_error: bool) -> None:
+    for hours_later, is_error in ((0, True), *[(4, False)] * 5, (5, True)):
+        code, output = world.start(hours_later)
         assert code == (2 if is_error else 0) and world.reads == []
         if is_error:
             assert "a__notes" in " ".join(output["reasons"])
         else:
             assert output["output_state"] == "nothing_sent" and only_warned_about(output, "a__notes")
 
-    world.now += timedelta(hours=1)
-    world.reads = []
-    fail(*(world.command("run") if by_hand else world.start()), is_error=True)
-    if by_hand:
-        fail(*world.start(4), is_error=True)
-        return
-    for _ in range(5):
-        fail(*world.start(4), is_error=False)
-    fail(*world.start(5), is_error=True)
-    world.failing_checks = set()
-    assert world.start(4)[0] == 0
-    world.failing_checks = {"a__notes"}
-    fail(*world.start(4), is_error=True)
-
 
 @pytest.mark.parametrize("refused", ["notice", "record in Drive"])
-def test_what_is_refused_again_and_again_is_an_error_of_the_starts_once_a_day(world, refused: str):
+def test_what_is_refused_again_and_again_is_an_error_once_a_day(world, refused: str):
     """Each owner whose notice can't be sent, and each doc whose full read can't be recorded, counts apart."""
     of_notice = refused == "notice"
-    first, second, third = (f"{name}__{'notes' if of_notice else 'HLD'}" for name in ("first", "second", "third"))
+    first, second = (f"{name}__{'notes' if of_notice else 'HLD'}" for name in ("first", "second"))
     names = ["tools_manager", "docs_manager"] if of_notice else [first, second]
 
     def add(name: str, owner: str) -> None:
         world.add_doc(name, 120, full_read_text=OLD_LINE)
         world.owners[name] = owner
         if of_notice:
-            world.findings[name] = ([comment(f"New line {name} 1.", "Who?")], [])
+            give_a_finding(world, name)
 
     def start(hours_later: float, reads: list[str], *, error: str | None, warned: list[str]) -> None:
         code, output = world.start(hours_later)
-        assert sorted(name for name, _ in world.reads) == reads and (code, output["output_state"]) == ((2, "error") if error else (0, "nothing_sent"))
+        assert [name for name, _ in world.reads] == reads and (code, output["output_state"]) == ((2, "error") if error else (0, "nothing_sent"))
         said = {field: " ".join(output.get(field) or []) for field in ("reasons", "warnings")}
         assert [name for name in names if name in said["reasons"]] == ([error] if error else [])
         assert [name for name in names if name in said["warnings"]] == warned
 
     add(first, "tools_manager")
-    if not of_notice:  # a read whose findings aren't recorded, so that the wait stays 20 hours
-        add_docs_of_round(world, 0, "not recorded")
     world.start()
     add(second, "docs_manager")
     world.send_problem, world.drive_problem = ("no session", None) if of_notice else (None, "Drive is down")
-    start(23, [first] if of_notice else [first, "round_0__notes"], error=names[0], warned=[])
+    start(23, [first], error=names[0], warned=[])
     start(4, [], error=None, warned=names[:1])
-    if of_notice:
-        add(third, "tools_manager")
     start(17, [second], error=names[1], warned=names[:1])
     start(4, [], error=names[0], warned=names[1:])
-    if not of_notice:
-        return
-    world.send_problem = None
+    world.send_problem = world.drive_problem = None
     code, output = world.start(4)
-    assert (code, output["output_state"]) == (1, "findings_sent") and len(world.notices) == 2
-    world.send_problem = "no session"
-    start(13, [third], error=names[0], warned=[])  # 17 hours after it was last named
-
-
-@pytest.mark.parametrize("by_hand", [False, True])
-def test_after_a_full_read_without_any_defect_hunt_the_starts_make_no_full_read_for_20_hours(world, by_hand: bool):
-    """Of the two docs, only the first is tried. A run by hand may make full reads before that."""
-    names = [add_doc_due_for_full_only(world, f"only_full_{number}__HLD") for number in range(2)]
-    world.failing = {(name, "full"): HUNTS for name in names}
-    world.start()
-    assert world.start(23)[0] == 2 and len(world.reads) == 1
-    world.failing = {}
-    if by_hand:
-        world.now += timedelta(hours=4)
-        world.reads = []
-        assert world.command("run")[0] == 0 and world.docs_read("full") == names
-        return
-    for hours_later in (3, 4, 4, 4, 4):
-        code, output = world.start(hours_later)
-        assert code == 0 and world.reads == [] and output["reads_left_out_because"] == "nothing_to_read"
-    assert world.start(4)[0] == 0 and world.docs_read("full") == names
+    assert (code, output["output_state"]) == ((1, "findings_sent") if of_notice else (0, "nothing_sent"))
+    assert len(world.notices) == (2 if of_notice else 0) and set(world.drive) == (set() if of_notice else {first, second})
 
 
 def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_codex(world):
     """The doc that is due only for a full read keeps its place, and the one that got its fast read instead is still due for the full one. The two that
-    nobody has ever read wait too, also the one that changes meanwhile and hasn't settled. The round of fast reads is empty, so the wait after it is
-    40 hours, and it is over at each of the two last starts."""
+    nobody has ever read wait too, also the one that changes meanwhile and hasn't settled."""
     end = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
-    options = ("--if_due", "--without_codex_until", "2027-01-06T01:48Z")
+    options = ("--without_codex_until", "2027-01-06T01:48Z")
 
     def start(hours_before_the_end: float, *more: str) -> dict:
         world.now, world.reads, world.without_codex = end - timedelta(hours=hours_before_the_end), [], []
@@ -1311,69 +1365,40 @@ def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_code
         assert not [name for name in waiting if name in said]
         return output
 
+    def place_of_full_only(plan: dict) -> tuple[str, datetime]:
+        [entry] = [entry for entry in plan["queue"] if entry["doc"] == waiting[0]]
+        return entry["read"], datetime.fromisoformat(entry["waiting_since"])
+
     world.add_doc("a__notes", 120)
     world.add_doc("both__HLD", 160, full_read_text=OLD_LINE)
     waiting = [add_doc_due_for_full_only(world), "never__HLD", "never_and_busy__HLD"]
-    for name in waiting[1:]:
-        world.texts[name] = PRESENT
-    fast = ["a__notes", "both__HLD"]
+    add_never_read(world, *waiting[1:])
     start(70)
     assert world.reads == []
     world.texts["never_and_busy__HLD"] += f"\n{lines('more', 120)}"
+    start(49.5)  # it finds the docs settled, and they have been due for more than 20 hours
+    assert world.reads == [("both__HLD", "fast")] and world.without_codex == ["both__HLD"]
+    settled_at = world.now
     plan = start(48, "--dry_run")
-    assert sorted((doc["doc"], doc["read"]) for doc in plan["to_read"]) == [(name, "fast") for name in fast]
+    assert [(doc["doc"], doc["read"]) for doc in plan["to_read"]] == [("a__notes", "fast")] and place_of_full_only(plan) == ("full", settled_at)
     start(48)
-    assert sorted(world.reads) == [(name, "fast") for name in fast] and sorted(world.without_codex) == fast
-    assert start(4)["reads_left_out_because"] == "nothing_to_read" and world.reads == []
-    start(0)
-    assert sorted(world.reads) == sorted((name, "full") for name in ["both__HLD", *waiting]) and world.without_codex == []
+    assert world.reads == [("a__notes", "fast")] and world.without_codex == ["a__notes"]
+    for hours_before_the_end in (47, 4):
+        assert start(hours_before_the_end)["reads_left_out_because"] == "nothing_to_read" and world.reads == []
+    assert place_of_full_only(start(0, "--dry_run")) == ("full", settled_at)
+    reads = []
+    for hours_after_the_end in range(4):
+        start(-hours_after_the_end)
+        reads += world.reads
+        assert world.without_codex == []
+    assert sorted(reads[:2]) == [("never__HLD", "full"), ("never_and_busy__HLD", "full")]
+    assert sorted(reads[2:]) == [("both__HLD", "full"), (waiting[0], "full")]
 
     world.reads = []
     for wrong in ("2027-01-06", "2027-01-06T01:48"):
         with pytest.raises(SystemExit) as stopped:
             world.command("run", "--without_codex_until", wrong)
         assert stopped.value.code == 2 and world.capsys.readouterr().out == "" and world.reads == []
-
-
-def test_a_round_that_left_the_full_reads_out_for_want_of_a_defect_hunt_is_not_empty(world):
-    """The full read of the first of two docs failed, in a run that was no round. A doc for a fast read is due only at the next start."""
-    names = [add_doc_due_for_full_only(world, f"only_full_{number}__HLD") for number in range(2)]
-    world.failing = {(name, "full"): HUNTS for name in names}
-    world.start()
-    add_docs_of_round(world, 0, "fast")
-    world.start(5)
-    code, output = world.start(18)
-    assert code == 2 and len(world.docs_read("full")) == len(world.reads) == 1 and output["next_round_at"] is None
-    world.failing = {}
-    code, output = world.start(4)
-    end = world.now
-    assert code == 0 and world.reads == [("round_0__notes", "fast")] and hours_until_next_round(output, end) == 20
-    assert world.start(19)[1]["reads_left_out_because"] == "wait" and world.reads == []
-    code, output = world.start(2)
-    assert code == 0 and world.docs_read("full") == names and hours_until_next_round(output, world.now) == 40
-
-
-def test_without_a_readable_file_of_rounds_no_read_is_made_and_the_numbers_are_still_saved(world):
-    add_docs_of_round(world, 0, "fast")
-    world.start()
-    start_until_a_read(world)
-    add_docs_of_round(world, 1, "not recorded")
-    start_until_a_read(world)
-    add_docs_of_round(world, 2, "fast")
-    for hours_later in (1, 22):
-        world.start(hours_later)
-        assert world.reads == []
-    rounds = world.home / ".local/state/changed_docs_cold_read/rounds.jsonl"
-    good = rounds.read_bytes()
-    rounds.write_bytes(good + b"not JSON\n")
-    assert world.command("run")[0] == 2 and world.reads == []
-    assert record_findings_taken(world, "round_1__notes", 1, real_faults=1) == 2
-    report = world.command("findings_taken_report")[1]
-    assert (report["taken"], report["real_faults"]) == (1, 1)
-    rounds.write_bytes(good)
-    assert record_findings_taken(world, "round_1__notes", 1, real_faults=1) == 0
-    world.start(1)
-    assert world.reads == [("round_2__notes", "fast")]  # after 24 hours, and the wait was 40 before
 
 
 @pytest.mark.parametrize(
@@ -1399,7 +1424,7 @@ def test_a_higher_version_of_the_full_read_makes_an_unchanged_doc_due(world, mon
     assert world.run_next_day()[0] == int(is_read) and world.reads == ([(title, "full")] if is_read else [])
     if is_read:
         assert world.sent_findings()[title] == ["Cold read: Which line?"] and record_findings_taken(world, title, 0) == 0
-        code, output = world.start(41)  # the wait is over
+        code, output = world.run_next_day()
         assert code == 0 and world.reads == [] and output["reads_left_out_because"] == "nothing_to_read"
 
 
@@ -1419,6 +1444,9 @@ def test_which_docs_get_a_changed_paragraphs_cold_read(world):
         ("current__notes", 4, activity()),
         ("exempt__notes", 48, activity()),
         ("some__instructions", 48, activity()),
+        ("some__prompt", 48, activity()),
+        ("nn-leader__instructions", 48, activity()),
+        ("tools__AA", 48, activity()),  # in changed_docs_cold_read_left_out.json
         ("first__notes", 48, activity(180)),
         ("edited_meanwhile__notes", 48, activity(60.5)),  # so it is behind the three others with a known time
     ):
@@ -1429,7 +1457,8 @@ def test_which_docs_get_a_changed_paragraphs_cold_read(world):
     for name in ("first__notes", "quiet__HLD", "quiet__notes"):  # each of them, because some reads run at the same time
         world.while_reading[name] = lambda: world.edit("edited_meanwhile__notes", "more", 4)
     assert world.run_changed_paragraphs_cold_reads()[0] == 0
-    assert world.docs_read("changed_paragraphs") == ["first__notes", "quiet__HLD", "quiet__notes", "unknown_times__notes"] and len(world.reads) == 4
+    read = ["first__notes", "nn-leader__instructions", "quiet__HLD", "quiet__notes", "some__instructions", "some__prompt", "unknown_times__notes"]
+    assert world.docs_read("changed_paragraphs") == read and len(world.reads) == len(read)
     assert world.run_changed_paragraphs_cold_reads(minutes_later=15)[0] == 0 and world.reads == [("busy__notes", "changed_paragraphs")]
     assert world.run_changed_paragraphs_cold_reads(minutes_later=46)[0] == 0 and ("edited_meanwhile__notes", "changed_paragraphs") in world.reads
 
@@ -1532,6 +1561,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
         changed_paragraphs_finding("read b__notes", "Why first?"),  # the link in it is only suggested
         changed_paragraphs_finding("New line a__notes 9.", "Why nine?"),  # a deletion is suggested inside it
     ]
+    [cases_file] = keep_cases(world.home, "a__notes")
     code, output = world.run_changed_paragraphs_cold_reads()
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
@@ -1544,6 +1574,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
         and kind_said(notice, "a__notes") == "changed_paragraphs"
         and "ID-b__notes" not in notice
     )
+    check_reminder_of_kept_cases(world, notice, "a__notes", cases_file)
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     found = {without_numbers(finding["text"]): finding for finding in json.loads(findings_file.read_text())}
@@ -1681,12 +1712,12 @@ def test_a_doc_that_goes_on_failing_is_an_error_at_its_third_failure_and_then_on
     run(15, a_read, is_error=True)
 
 
-def test_while_run_is_going_a_start_and_run_changed_paragraphs_cold_reads_do_nothing(world):
+def test_while_run_is_going_another_run_and_run_changed_paragraphs_cold_reads_do_nothing(world):
     world.add_doc("a__notes", 120)
     world.add_doc("b__notes", 48)
     world.command("run")
     ended = []
-    commands = (["run", "--if_due"], ["run_changed_paragraphs_cold_reads"])
+    commands = (["run"], ["run_changed_paragraphs_cold_reads"])
     world.while_reading["a__notes"] = lambda: ended.extend(world.command(*words) for words in commands)
     assert world.run_next_day()[0] == 0 and world.reads == [("a__notes", "fast")]
     assert [(code, output["output_state"], output["other_run_is_going"]) for code, output in ended] == [(0, "nothing_sent", True)] * 2

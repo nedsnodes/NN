@@ -17,6 +17,7 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES
 from nn_gdocs.doc_paragraph_place__common import TextAround, _paragraph_text, text_around
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, build_char_index_map, short_links_as_words
+from nn_gdocs.find_new_suggestions__common import all_suggestion_ids
 from nn_gdocs.google_docs_client import threads_of_people_refusals
 from nn_gdocs.parse_new_text__common import parse_inline_links
 from nn_gdocs.plan_replacement__common import build_replace_requests
@@ -174,15 +175,6 @@ def _text_with_chips(cell: dict[str, Any], *, is_edit: bool, as_marks: bool = Fa
     return _cell_text({"content": chips_as_text(cell.get("content") or [], as_marks=as_marks)}, is_edit=is_edit)[0].strip()
 
 
-def _all_suggestion_ids(node: Any) -> set[str]:
-    """The IDs of all pending suggestions in this part of a doc, those of a link or a format included."""
-    if isinstance(node, list):
-        return {sid for item in node for sid in _all_suggestion_ids(item)}
-    if not isinstance(node, dict):
-        return set()
-    return {sid for key, value in node.items() for sid in (value or () if key.startswith("suggested") else _all_suggestion_ids(value))}
-
-
 def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
     """The threads of the open comments on any part of the row and of the suggestions in it, by ID; None for one that isn't in the read."""
     anchors = doc_tab.get("commentAnchors") or {}
@@ -195,7 +187,7 @@ def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str,
         if comment.get("status") == "OPEN" and any(start < end and _overlaps(row_span, (start, end)) for start, end in spans):
             threads[comment["commentId"]] = comment
     suggestions = {s.get("suggestionId"): s for s in raw.get("suggestions") or []}
-    return threads | {sid: suggestions.get(sid) for sid in sorted(_all_suggestion_ids(row))}
+    return threads | {sid: suggestions.get(sid) for sid in sorted(all_suggestion_ids(row))}
 
 
 def _several_rows(i: int, op: str, key: str, count: int, *, is_edit: bool) -> dict[str, Any]:

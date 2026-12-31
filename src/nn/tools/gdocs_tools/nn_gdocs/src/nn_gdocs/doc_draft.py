@@ -28,7 +28,7 @@ from nn_gdocs.compare_draft_lines__common import (
 )
 from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import select_tab
-from nn_gdocs.doc_change_list_apply import apply_doc_change_list
+from nn_gdocs.doc_change_list_apply import AFTER_REFUSALS, apply_doc_change_list
 from nn_gdocs.doc_header_lines__common import ChangeMode, resolve_write_mode
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed
 from nn_gdocs.doc_text_index import short_links_as_words
@@ -272,7 +272,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             raise
     if result["changed"]:
         base_file.write_text(json.dumps({**base, "applied": True}), encoding="utf-8")
-    reasons = [r for r in result["reasons"] if not r.startswith("Fix the refused changes")]
+    reasons = [r for r in result["reasons"] if r != AFTER_REFUSALS]
     if reasons:  # the header edits of a #suggest doc have a write of their own, which can fail after the first
         reasons.append(f"The rest is done. For what is left, save a new draft: {save_again}")
     return {**result, "not_made": [], "conflicts": [], "reasons": reasons, "warnings": list(dict.fromkeys([*result["warnings"], *warnings]))}

@@ -25,6 +25,7 @@ from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 from nn_gdocs.parse_new_text__common import parse_inline_links
+from nn_gdocs.suggestion_answers__common import post_time
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
 
@@ -40,7 +41,8 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
     """List every open comment and suggestion thread whose last message is from a person, not an agent.
 
     A person's suggestion that nobody has answered counts too; its last_message is empty, because a
-    suggestion's first post has no text. "on" is the commented text or the suggested change.
+    suggestion's first post has no text. A comment that a pending or accepted suggestion answers is left out: its
+    answered_by says so (suggestion_answers__common). "on" is the commented text or the suggested change.
     """
     waiting: list[dict[str, str]] = []
     for kind, key, id_key, on_key in (
@@ -48,7 +50,7 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
         ("suggestion", "suggestion_threads", "suggestionId", "summaryText"),
     ):
         for thread in result.get(key) or []:
-            if not _is_open(thread):
+            if not _is_open(thread) or (thread.get("answered_by") or {}).get("state") in ("pending", "accepted"):
                 continue
             last = (thread.get("replies") or [thread.get("headPost") or {}])[-1]
             author = last.get("author") or {}
@@ -62,7 +64,7 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
                     "on": on if len(on) <= MAX_ON_CHARS else on[:MAX_ON_CHARS] + "...",
                     "last_message": last.get("content") or "",
                     "author": author.get("displayName") or "",
-                    "time": last.get("createTime") or "",
+                    "time": post_time(thread, last) if kind == "comment" and last.get("createTime") else last.get("createTime") or "",
                 }
             )
     return waiting
