@@ -12,6 +12,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -1654,14 +1655,16 @@ def test_a_request_for_a_review_that_does_not_arrive_is_sent_after_an_hour_also_
     assert [recipient for recipient, _ in review_requests(pages)] == ["a_manager"] * (not reviewed)
 
 
-@pytest.mark.parametrize("case", ["test plan", "opened to anyone"])
+@pytest.mark.parametrize("case", ["test plan", "test plan with a new owner", "opened to anyone"])
 def test_nobody_is_asked_to_review_a_page_that_they_may_not_be_told_about(pages: Pages, case: str) -> None:
-    long_page(pages, "a__test_plan" if case == "test plan" else "a__AA")
+    is_told_first = case != "test plan"  # the first message goes out, and then its reader may no longer be told
+    long_page(pages, "a__AA" if case == "opened to anyone" else "a__test_plan", "a_test_manager" if case == "test plan with a new owner" else "a_manager")
     events = {30: retype(pages, 0, 150)}
-    if case == "opened to anyone":
-        events[400] = lambda: pages.put("A", named=False, open=True)
+    if is_told_first:
+        change_of_the_doc = {"open": True} if case == "opened to anyone" else {"owner": "a_manager"}
+        events[400] = lambda: pages.put("A", named=False, **change_of_the_doc)
     pages.follow(events, until=1200)
-    assert len(pages.messages) == (case == "opened to anyone") and review_requests(pages) == []
+    assert len(pages.messages) == is_told_first and review_requests(pages) == []
 
 
 @pytest.mark.parametrize("case", ["an agent's words", "words that the user takes back"])
@@ -1720,6 +1723,29 @@ def test_words_that_only_look_changed_in_one_version_do_not_count(pages: Pages, 
     assert asked == [0]
     ((_, message),) = review_requests(pages)
     assert most != 1 or re.search(r"\b101\b", message)
+
+
+@pytest.mark.parametrize("agent_writes, asked_at_first, words", [(False, 0, 101), (True, 1, 120)], ids=["only the user", "an agent in between"])
+def test_half_typed_words_count_only_if_an_agent_wrote_in_between(pages: Pages, agent_writes: bool, asked_at_first: int, words: int) -> None:
+    long_page(pages)
+    pages.put("A", text=pages.docs["A"]["text"] + "\nThe user's line.\n\nAsk Ann.\n")
+    typed = [f"{number}word" for number in range(60)]
+    asked: list[int] = []
+    # In each step the last half word becomes a whole one, and half of the next word comes: 1 + 59 * 2 + 1 words, counted step by step.
+    lines = [
+        "The user's line.",
+        *(" ".join(["The user's line.", *typed[:number], typed[number][:-2]]) for number in range(60)),
+        " ".join(["The user's line.", *typed]),
+    ]
+    events: dict[int, Step] = {40 * number: change(pages, f"{old}\n", f"{new}\n") for number, (old, new) in enumerate(pairwise(lines), 1)}
+    if agent_writes:
+        events[1220] = change(pages, "Ask Ann.", "Ask Bob.", AGENT, marked=True)
+    events[3500] = lambda: asked.append(len(review_requests(pages)))
+    events[3600] = retype(pages, 0, 41)
+    pages.follow(events, until=4600)
+    assert asked == [asked_at_first]
+    ((_, message),) = review_requests(pages)
+    assert re.search(rf"\b{words}\b", message)
 
 
 def test_a_request_for_a_review_waits_for_a_new_look_after_a_late_first_message(pages: Pages) -> None:
