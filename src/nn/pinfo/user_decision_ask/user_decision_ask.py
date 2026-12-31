@@ -41,8 +41,8 @@ NOT_IN_THE_TALKS = (
     'in a Google Doc, such as after "Answer:" on user_tasks__list or in a comment, or with another agent.'
 )
 NOTE = (
-    "This answer is no approval. To check a quote of the user's, each part between dots by itself: "
-    'uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check --only_user --quote "WORDS" SESSION_ID '
+    "This answer is no approval. To check a quote of the user's, put its words in a file, each part between dots by itself, and run "
+    "uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check --only_user --quote - SESSION_ID < FILE "
     "(it doesn't find a message that its session never read). "
     f"A newer decision can be missing: {NOT_IN_THE_TALKS} "
     "Of nn-leader the talks hold only what the user answered and got as an answer, so a report that the user didn't take up is missing."
