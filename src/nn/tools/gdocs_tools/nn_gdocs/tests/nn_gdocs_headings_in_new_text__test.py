@@ -400,6 +400,33 @@ def test_whole_lines_inserted_right_above_a_list_are_items_only_if_marked(google
     assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind.endswith("bullet")]
 
 
+@pytest.mark.parametrize(
+    ("write", "pending"),
+    [
+        ("edit", None),
+        ("suggest", None),
+        ("doc_change_list", None),
+        ("edit", "inserted_by"),
+        ("suggest", "inserted_by"),
+        ("edit", "deleted_by"),
+        ("suggest", "deleted_by"),
+    ],
+    indirect=["write"],
+)
+def test_a_bullet_inserted_after_a_whole_line_goes_below_it_but_never_splits_off_a_persons_pending_words(google, write, pending) -> None:
+    persons = google.text(" more", **{pending: "suggest.person"}) if pending else []
+    doc = google.add(google.text("Alpha"), persons, google.text("\nBelow\n"))
+    before = doc.lines(accepted=False)
+    write("insert", "Alpha", "- New")
+    if pending:
+        assert doc.text() == "Alpha- New more\nBelow\n"
+        assert "".join(token["unit"] for token in doc.tokens if token.get(pending) == ["suggest.person"]) == " more"
+    else:
+        assert doc.lines() == [("text", "Alpha"), ("bullet", "New"), ("text", "Below")] and doc.wrong_indents() == []
+    if doc.suggestions:
+        assert doc.lines(accepted=False) == before
+
+
 @pytest.mark.parametrize("level", [1, 3], ids=["same_level", "another_level"])
 def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style(google, write, level) -> None:
     doc = google.add(google.text("Old\n", style=f"HEADING_{level}"), google.text("Top\n", style="HEADING_1"), google.text("End.\n"))
