@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import re
@@ -7,7 +6,6 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -15,8 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, run_due_agent_messages_send
-from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_park, named_agent_start, send_named_agent_message
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.named_agents import named_agent_park, named_agent_start
 from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
@@ -27,6 +24,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
+from nn.agent_systems.named_agents.tests.waiting_messages_in_transcripts__common import deliver_at_a_prompt, keep, send_with_the_command
 from nn.agent_systems.tests.claude_terminals__common import (
     FIRST_ACCOUNT,
     ORGANIZATION,
@@ -3504,27 +3502,6 @@ def write_session(box, session_id, records, note=NOTE):
     return box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
 
 
-def send_with_the_command(box, sender, to, text, moment, *options):
-    """Runs send_named_agent_message. Returns its JSON object, and the prompt of the claude that it starts, or an empty text."""
-    prompts = []
-
-    def run(command, **more):
-        prompts.append(command[2])
-        return subprocess.CompletedProcess(command, 1, "", "")
-
-    state_folder, printed = box.start_paths.state_folder, io.StringIO()
-    wake_paths = WakePaths(config=box.config, requests=state_folder / "wake-requests", sessions=box.sessions_folder)
-    places = {"folder": state_folder / "messages", "state_folder": state_folder, "wake_paths": wake_paths}
-    with redirect_stdout(printed), redirect_stderr(io.StringIO()):
-        send_named_agent_message.main(["--from", sender, "--to", to, text, *options], run=run, platform="linux", now=lambda: moment, **places)
-    return json.loads(printed.getvalue()), "".join(prompts)
-
-
-def keep(box, sender, to, text, moment):
-    output, _ = send_with_the_command(box, sender, to, text, moment, "--can_wait")
-    assert output["output_state"] == "kept"
-
-
 def ask_to_read(box, sender, text, moment):
     """The message in which send_named_agent_message asks the agent to read a file, and that file."""
     output, prompt = send_with_the_command(box, sender, box.name, text, moment)
@@ -3552,28 +3529,6 @@ def ask_to_read_what_is_due(box, moment, *rows):
     assert run_due_agent_messages_send(due_paths, moment, run=run)["output_state"] == "told"
     [request] = requests
     return request
-
-
-def deliver_at_a_prompt(box, name, *, a_park_waits=False):
-    """What named_agent_context_handoff_hook adds to the next prompt of this agent: the messages that waited for it.
-
-    If a park waits, the hook also adds a reminder of it."""
-    home, record = box.folder / "home", box.start_paths.state_folder / name / "session_record.json"
-    if not home.exists():
-        for link, target in {".local/state/nn-agents": box.start_paths.state_folder, ".config/nn-agents/nn-agents.json": box.config}.items():
-            (home / link).parent.mkdir(parents=True)
-            (home / link).symlink_to(target)
-    worktree = home / "NN-worktrees" / name
-    worktree.mkdir(parents=True, exist_ok=True)
-    box.write_state(record, json.dumps({"session_id": OLD_ID, "resumed_at": None}))
-    hook_input = json.dumps({"session_id": OLD_ID, "transcript_path": str(home / "none.jsonl"), "cwd": str(worktree)})
-    environment, printed = {"NN_AGENT_NAME": name, "CLAUDE_PROJECT_DIR": str(worktree)}, io.StringIO()
-    tmux = lambda command, **options: subprocess.CompletedProcess(command, 0 if a_park_waits else 1, "", "")
-    assert named_agent_context_handoff_hook.main(io.StringIO(hook_input), printed, environment, home, tmux, platform="linux") == 0
-    record.unlink()
-    text = json.loads(printed.getvalue())["hookSpecificOutput"]["additionalContext"]
-    assert ("quiet-park" in text) is a_park_waits
-    return text
 
 
 def hears_what_waited(box, **options):
