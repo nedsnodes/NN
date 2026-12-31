@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -19,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from compression import zstd
 
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import AgentTempFilesPaths, run_agent_temp_files_delete_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
@@ -43,6 +43,11 @@ def _tar(content: bytes) -> bytes:
     return tar.getvalue()
 
 
+def _zstd(content: bytes, *options: str) -> bytes:
+    """Compress with the real zstd, or decompress with -d."""
+    return subprocess.run(["zstd", "-q", "-c", *options], input=content, stdout=subprocess.PIPE, check=True).stdout
+
+
 class Kept:
     """A temporary home folder with kept tar files. No agent has a folder in claude_tmp, so a run only deletes and packs these."""
 
@@ -55,11 +60,11 @@ class Kept:
     def add(self, folder: str, *times: str, size: int = 200_000) -> dict[str, bytes]:
         """Keep a tar file of each time, and return what is in each once it is unzipped, by the name that it has in a pack."""
         tars = {}
-        for time in times:
-            tars[f"{time}.tar"] = _tar(random.Random(folder + time).randbytes(size))
-            path = self.top / folder / f"{time}.tar.gz"
+        for stamp in times:
+            tars[f"{stamp}.tar"] = _tar(random.Random(folder + stamp).randbytes(size))
+            path = self.top / folder / f"{stamp}.tar.gz"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(gzip.compress(tars[f"{time}.tar"]))
+            path.write_bytes(gzip.compress(tars[f"{stamp}.tar"]))
         return tars
 
     def session(self, folder: str, last_moment: datetime) -> None:
@@ -173,6 +178,7 @@ def test_a_pack_is_deleted_90_days_after_its_last_time_and_a_sessions_with_its_f
 DAMAGES: dict[str, Callable[[bytes], bytes]] = {
     "cut off": lambda content: content[:-1000],
     "one wrong byte": lambda content: content[: len(content) // 2] + bytes([content[len(content) // 2] ^ 1]) + content[len(content) // 2 + 1 :],
+    "a wrong byte that breaks the compression": lambda content: content[:10] + b"\xff" + content[11:],  # right after gzip's header
     "no gzip file": lambda content: b"kept" + content[4:],
 }
 
@@ -186,7 +192,7 @@ def test_a_group_with_a_damaged_tar_file_stays_and_the_others_are_packed(kept: K
     damaged.write_bytes(damage(whole))
     before = {path: content for path, content in kept.files().items() if path.startswith("b/")}
     code, output = kept.run(DUE)
-    assert (code, output["output_state"]) == (2, "error") and any(str(damaged.parent) in reason for reason in output["reasons"])
+    assert (code, output["output_state"]) == (2, "error") and any(str(damaged) in reason for reason in output["reasons"])
     assert {path: content for path, content in kept.files().items() if path.startswith("b/")} == before
     assert set(kept.files()) == {f"a/{PACK}", f"c/{PACK}", *before}
     damaged.write_bytes(whole)
@@ -212,11 +218,19 @@ _when_read_back: list[tuple[Path, Callable[[Path], object]]] = []
 
 
 def _audit(event: str, arguments: tuple[Any, ...]) -> None:
-    if event == "open" and _when_read_back and isinstance(arguments[0], str | os.PathLike) and arguments[1] in ("r", "rb"):
-        (folder, change), path = _when_read_back[0], Path(arguments[0])
+    if not _when_read_back:
+        return
+    opened = []
+    if event == "open" and isinstance(arguments[0], str | os.PathLike) and arguments[1] in ("r", "rb"):
+        opened = [arguments[0]]
+    elif event == "subprocess.Popen":  # a program that gets the pack's path as an argument
+        opened = list(arguments[1])
+    folder, change = _when_read_back[0]
+    for path in map(Path, opened):
         if path.parent == folder and not path.name.endswith(".tar.gz"):
             _when_read_back.clear()
             change(path)
+            return
 
 
 sys.addaudithook(_audit)  # Python can't remove it again. It does nothing while _when_read_back is empty.
@@ -235,9 +249,9 @@ def _when_pack_read_back(folder: Path, change: Callable[[Path], object]) -> Iter
 
 def _with_another_byte(content: bytes) -> bytes:
     """A whole pack, whose last tar file differs in one byte."""
-    tars = zstd.decompress(content)
+    tars = _zstd(content, "-d")
     at = tars.rindex(b"work/file") + 1000
-    return zstd.compress(tars[:at] + bytes([tars[at] ^ 1]) + tars[at + 1 :])
+    return _zstd(tars[:at] + bytes([tars[at] ^ 1]) + tars[at + 1 :])
 
 
 @pytest.mark.parametrize("change", [lambda content: content[:-1000], _with_another_byte], ids=["cut off", "another byte"])
@@ -251,7 +265,8 @@ def test_tar_files_stay_if_their_pack_does_not_give_the_same_bytes(kept: Kept, c
     assert kept.run(DUE)[0] == 0 and set(kept.files()) == {f"one/{PACK}"}
 
 
-# A run that kills itself, as a crash or a restart of ned-box would, just before the given one of the steps in which it opens, renames or deletes a kept file.
+# A run that kills itself, as a crash or a restart of ned-box would, just before the given one
+# of the steps in which it opens, renames or deletes a kept file or starts a program.
 KILLED_RUN = """
 import os, signal, sys
 from datetime import datetime
@@ -260,13 +275,26 @@ from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete i
 home, now, step, steps = Path(sys.argv[1]), datetime.fromisoformat(sys.argv[2]), int(sys.argv[3]), 0
 def audit(event, arguments):
     global steps
-    if event in ("open", "os.rename", "os.remove", "os.link", "os.truncate") and "agent_temp_files_kept/one/" in str(arguments[0]):
+    of_kept_file = event in ("open", "os.rename", "os.remove", "os.link", "os.truncate") and "agent_temp_files_kept/one/" in str(arguments[0])
+    if of_kept_file or event == "subprocess.Popen":
         steps += 1
         if steps == step:
             os.kill(os.getpid(), signal.SIGKILL)
 sys.addaudithook(audit)
 sys.exit(run_agent_temp_files_delete_cli([], paths=AgentTempFilesPaths(home=home, timeshift_logs=home / "timeshift"), run=None, now=lambda: now))
 """
+
+
+def _wait_for_group(group: int) -> None:
+    """Wait until the programs that a killed run had started have ended too."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.01)
+    raise AssertionError("a program of a killed run goes on")
 
 
 def test_a_run_killed_at_any_step_loses_no_tar_file_and_the_next_one_goes_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -278,11 +306,13 @@ def test_a_run_killed_at_any_step_loses_no_tar_file_and_the_next_one_goes_on(tmp
         home = tmp_path / str(step)
         shutil.copytree(template.home, home)
         command = [sys.executable, "-c", KILLED_RUN, str(home), DUE.isoformat(), str(step)]
-        runs.append(subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        runs.append(subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
         if len(runs) % 8 == 0:  # not too many at once
             for run in runs:
                 run.wait(60)
     codes = [run.wait(60) for run in runs]
+    for run in runs:
+        _wait_for_group(run.pid)
     killed = codes.count(-signal.SIGKILL)
     assert codes == [-signal.SIGKILL] * killed + [0] * (len(codes) - killed) and killed >= 8 and codes[-1] == 0
 
@@ -298,7 +328,7 @@ def test_a_run_killed_at_any_step_loses_no_tar_file_and_the_next_one_goes_on(tmp
                 if path.endswith(".tar.gz"):
                     found[Path(path).name.removesuffix(".gz")] = gzip.decompress(content)
                 elif path.endswith(".tar.zst"):
-                    with tarfile.open(fileobj=io.BytesIO(zstd.decompress(content))) as pack:
+                    with tarfile.open(fileobj=io.BytesIO(_zstd(content, "-d"))) as pack:
                         found |= {name: pack.extractfile(name).read() for name in pack.getnames()}  # type: ignore[union-attr]
             return found
 
