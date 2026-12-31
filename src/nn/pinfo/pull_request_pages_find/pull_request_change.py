@@ -25,6 +25,8 @@ REOPENED_BY = timedelta(hours=1)  # an author closes and reopens a pull request 
 # git_and_github__contract, on task_to_pull_request open, defines the line.
 PAGES_LINE = re.compile(r"^\s*(?:[-*]\s+|#+\s+)?(?:\*\*)?pages(?::\*\*|\*\*\s*:|:)(?P<rest>.*)$", re.IGNORECASE | re.MULTILINE)
 
+IN_PARENTHESES = re.compile(r"\([^()]*\)")
+
 
 class OutsideProgramError(RuntimeError):
     """gh or git failed."""
@@ -45,7 +47,7 @@ class PullRequest:
     def named_pages(self) -> list[str]:
         """The titles in the Pages line of the description."""
         line = PAGES_LINE.search(self.body)
-        rest = line["rest"].strip(" *") if line else ""
+        rest = IN_PARENTHESES.sub("", line["rest"]).strip(" *") if line else ""
         if re.match(r"\W*none\b", rest, re.IGNORECASE):
             return []
         return [title for part in rest.split(",") if (title := part.strip(" []`*.").removesuffix(".md"))]
@@ -128,7 +130,7 @@ class Repository:
         self._refs.clear()
 
     def read_change(self, pull_request: PullRequest, main: str) -> Change | None:
-        """None if the pull request conflicts with main: its author has to settle that before the merge."""
+        """None if the pull request has to wait: it conflicts with main, or main has its change already, as when it was merged a moment ago."""
         if pull_request.merge_commit:
             commit = tree = pull_request.merge_commit
             before = f"{commit}^"
@@ -136,7 +138,7 @@ class Repository:
             head = self.fetch(f"refs/pull/{pull_request.number}/head", str(pull_request.number))
             commit = self._git("rev-parse", head).strip()
             before, tree = main, self._merge_on_trial(main, commit)
-            if tree is None:
+            if tree in (None, self._git("rev-parse", f"{main}^{{tree}}").strip()):
                 return None
         paths = ["--", ".", *LEFT_OUT]
         files = self._git("diff", "--name-only", before, tree, *paths).splitlines()
