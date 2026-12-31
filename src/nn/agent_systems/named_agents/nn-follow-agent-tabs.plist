@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Install on the user's Mac: replace __HOME__ with the Mac's home folder and __UV__ with the absolute path of uv
+(command -v uv), save it as
+~/Library/LaunchAgents/com.nedsnodes.nn-follow-agent-tabs.plist, then run
+  launchctl bootout gui/$(id -u)/com.nedsnodes.nn-follow-agent-tabs   (only if the job is loaded already)
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-follow-agent-tabs.plist
+It must be a LaunchAgent, as this is, because it controls iTerm2 in the user's desktop session.
+macOS gave the permission to control iTerm2 to /bin/bash, so bash starts the program and stays running until it ends:
+without the exit after the command, bash would replace itself with uv.
+It runs every 10 seconds. The program keeps a log of its own; the log named here gets a line for each run that fails.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nedsnodes.nn-follow-agent-tabs</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>"$0" "$@"; exit $?</string>
+    <string>__UV__</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>--quiet</string>
+    <string>--project</string>
+    <string>__HOME__/NN</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nn.agent_systems.named_agents.agent_tabs_open</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>10</integer>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.local/state/nn-agents/nn-follow-agent-tabs-errors.log</string>
+</dict>
+</plist>

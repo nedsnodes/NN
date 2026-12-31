@@ -194,7 +194,7 @@ def start_named_agent(
         )
         if resume_without_prompt:
             raise NothingToResumeError(reason)
-        account_warnings = [f"{name}'s last session wasn't resumed: {reason}. A new one takes its place, and is told to read the old one's note and dialog"]
+        account_warnings = [f"{name}'s last session wasn't resumed: {reason}. A new one follows it, as with --previous_transcript"]
         previous_transcript = transcript
         session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=True)
     role, git_author_written = set_named_agent_git_author(name, account, paths, run, python, dry_run=dry_run)
