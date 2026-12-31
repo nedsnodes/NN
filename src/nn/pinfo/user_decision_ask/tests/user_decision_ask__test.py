@@ -240,6 +240,7 @@ def test_whose_talks_are_searched(world: World) -> None:
     world.talk(user("To another agent.", 5), number=5, folder="-Users-someone-NN-worktrees-demo-test-manager")
     world.talk(user("A program's request.", 6, entrypoint="sdk-cli"), number=6)
     path = world.talk(user("The app's request.", 7, origin={}, hostSaysNotTyped=True, turnOrigin="host_synthetic"), number=7)
+    world.talk(user("Start up as nn-leader.\n\nThe old launch text.", 8), number=7)
     path.write_text("{no JSON\n" + path.read_text())
 
     _, result = world.ask(reply(quote("own folder"), quote("the first folder", "2027-01-12 12:03")))
@@ -247,7 +248,7 @@ def test_whose_talks_are_searched(world: World) -> None:
     [text] = world.files.values()
     texts = ("From nn-leader's own folder.", "I hand off.", "After the hand-off.", "From the first folder.", "From the second folder.")
     assert [text.count(part) for part in texts] == [1] * 5
-    assert [part for part in ("To another agent.", "A program's request.", "The app's request.") if part in text] == []
+    assert [part for part in ("To another agent.", "A program's request.", "The app's request.", "The old launch text.") if part in text] == []
     copied, only_once = (found["session_id"] for found in result["quotes"])
     assert copied in (session(1), session(2)) and only_once == session(3)
 

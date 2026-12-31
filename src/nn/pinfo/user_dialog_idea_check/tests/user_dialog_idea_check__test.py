@@ -176,6 +176,7 @@ def test_a_talk_over_two_transcripts_is_read_once_and_whole(world: World) -> Non
     path = world.talk(*first, never_read("Nobody read this.", 3))
     world.talk(*first, user("After the hand-off.", 5), agent("I go on.", 6), session=2)
     world.talk(user("The app's request.", 4, origin={}, hostSaysNotTyped=True, turnOrigin="host_synthetic"), session=2)
+    world.talk(user("Start up as demo_manager.\n\nThe old launch text.", 4), session=2)
     world.talk(user("A program's request.", 2, entrypoint="sdk-cli"), session=3)
     path.write_text("{no JSON\n" + path.read_text())
     os.utime(path, (minute(3).timestamp(),) * 2)
@@ -184,7 +185,7 @@ def test_a_talk_over_two_transcripts_is_read_once_and_whole(world: World) -> Non
     [brief] = world.briefs
     texts = ("Before the hand-off.", "I hand off.", "Nobody read this.", "After the hand-off.", "I go on.")
     assert [brief.count(text) for text in texts] == [1] * 5
-    assert "A program's request." not in brief and "The app's request." not in brief
+    assert [text for text in ("A program's request.", "The app's request.", "The old launch text.") if text in brief] == []
     assert world.stretches() == [(0, 6)]
 
 
