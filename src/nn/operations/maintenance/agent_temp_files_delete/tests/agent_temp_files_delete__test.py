@@ -109,6 +109,10 @@ class NedBox:
     def _paths(self) -> set[str]:
         return {os.path.join(folder, name) for top in (self.claude_tmp, self.kept) for folder, inner, files in os.walk(top) for name in inner + files}
 
+    def _folder_modes(self) -> dict[str, int]:
+        """The permissions of each folder in claude_tmp that can be reached."""
+        return {folder: os.lstat(folder).st_mode for folder in self._paths() if os.path.isdir(folder) and not os.path.islink(folder)}
+
     def tar_files(self) -> set[str]:
         return {str(path) for path in self.kept.rglob("*") if path.is_file()}
 
@@ -134,6 +138,7 @@ class NedBox:
         """Run the command at this minute, and return its exit code and its JSON. After a real run, changed must be true to the facts."""
         paths = AgentTempFilesPaths(home=self.home, timeshift_logs=self.logs)
         files, tar_files, state = self._paths(), self.tar_files(), self.state_file.read_bytes() if self.state_file.exists() else None
+        modes = self._folder_modes()
         code = run_agent_temp_files_delete_cli(list(arguments), paths=paths, run=self._run, now=lambda: self.at(minutes))
         printed = self.capsys.readouterr()
         self.stderr = printed.err
@@ -142,7 +147,8 @@ class NedBox:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--dry-run" in arguments)
             if not arguments:
                 state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
-                assert output["changed"] is (bool(files - self._paths()) or state_changed or bool(self.tar_files() - tar_files))
+                opened = any(modes.get(folder, mode) != mode for folder, mode in self._folder_modes().items())
+                assert output["changed"] is (bool(files - self._paths()) or state_changed or opened or bool(self.tar_files() - tar_files))
                 assert sorted(output["kept"]) == sorted(self.tar_files() - tar_files)
                 expired = [Path(path) for path in output["expired"]]  # tar files, and folders of sessions
                 assert {path for path in tar_files if any(Path(path).is_relative_to(top) for top in expired)} == tar_files - self.tar_files()
@@ -708,11 +714,15 @@ def test_closed_folders_of_a_closed_session_are_opened_and_later_deleted(box: Ne
         snapshot = int(time.time()) + 1
         time.sleep(snapshot + 0.05 - time.time())
         box.snapshot(minute(snapshot) + 0.001)
-        box.assert_error(*box.check(minute(snapshot) + 100, "--dry-run"), "one/listable")
+        code, output = box.check(minute(snapshot) + 100, "--dry-run")
+        assert (code, output["output_state"], output["changed"], output["deleted"], list(output["waiting"])) == (0, "nothing_due", True, [], ["one"])
+        planned = "\n".join(output["planned_actions"])
+        assert all(f"one/{closed}" in planned for closed in ("listable", "nothing", "read-only", "pytest-of-nedlern/read-only"))
+        assert "listable/inner" not in planned and "busy/" not in planned
         assert [(box.claude_tmp / "one" / closed).stat().st_mode & 0o777 for closed in ("listable", "nothing", "read-only")] == [0o600, 0, 0o500]
 
-        code, output = box.check(minute(snapshot) + 100)
-        assert (code, output["output_state"], output["deleted"], list(output["waiting"])) == (0, "nothing_due", [], ["one"])
+        code, output = box.check(minute(snapshot) + 100)  # changed is true only for the opening
+        assert (code, output["output_state"], output["changed"], output["deleted"], list(output["waiting"])) == (0, "nothing_due", True, [], ["one"])
         assert all((box.claude_tmp / "one" / closed).stat().st_mode & 0o700 == 0o700 for closed in reversed(modes))
 
         folder = box.claude_tmp / "one"
