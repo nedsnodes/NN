@@ -34,5 +34,8 @@
   "naming__AA",
   "ned_lerner_biography",
   "ned_lerner_biography__notes"
+ ],
+ "only_claude_may_read_about_its_project": [
+  "jhawk_manager__instructions"
  ]
 }

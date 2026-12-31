@@ -1,6 +1,6 @@
 """When a job that a timer starts every few hours makes its next round of cold reads, and how often it reports a failure that lasts.
 
-tool_message_cold_read and changed_docs_cold_read use it. A round is a run that read something. After a round that found nothing worth
+tool_message_cold_read uses it. A round is a run that read something. After a round that found nothing worth
 fixing, the job waits twice as long before the next one, and after a find half as long (maintenance__AA, section 6). ReviewedItems keeps
 the rounds with their results in rounds.jsonl and works out the wait. pace.json, beside it, holds what ReviewedItems has no place for:
 whether a round left something unread, which lets the next one start after SHORTEST_WAIT, and when a failure was last reported.

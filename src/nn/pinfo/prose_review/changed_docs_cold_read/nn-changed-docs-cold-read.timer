@@ -1,8 +1,8 @@
 [Unit]
-Description=Every 4 hours, have AI readers read the NN docs that changed and that nobody had read, if the wait since the last round is over
+Description=Every hour, have AI readers read the NN doc that has waited longest for a cold read
 
 [Timer]
-OnCalendar=*-*-* 01/4:00:00 America/Los_Angeles
+OnCalendar=hourly
 Persistent=true
 
 [Install]
