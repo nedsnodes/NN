@@ -65,11 +65,20 @@ NOTE = "This is what AI readers prefer, not how well agents work with it."
 EXIT_CODES = {"compared": 0, "planned": 0}
 
 
+def name_input(path: str) -> str:
+    """How a message calls it."""
+    return "stdin" if path == "-" else path
+
+
 @dataclass(frozen=True)
 class Version:
     path: str
     text: str
     sha256: str
+
+    @property
+    def name(self) -> str:
+        return name_input(self.path)
 
 
 @dataclass(frozen=True)
@@ -102,14 +111,14 @@ def read_versions(paths: Sequence[str], stdin: TextIO) -> tuple[list[Version], l
             content = stdin.read().encode("utf-8") if path == "-" else Path(path).read_bytes()
             text = content.decode("utf-8")
         except (OSError, UnicodeDecodeError) as error:
-            reasons.append(f"can't read {path}: {error}. Give a text file in UTF-8.")
+            reasons.append(f"can't read {name_input(path)}: {error}. Give a text file in UTF-8.")
             continue
         if not text.strip():
-            reasons.append(f"{path} is empty.")
+            reasons.append(f"{name_input(path)} is empty.")
         versions.append(Version(path, text, hashlib.sha256(content).hexdigest()))
     if not reasons:
         reasons = [
-            f"{new.path} holds the same text as {versions[0].path}, so there is nothing to compare." for new in versions[1:] if new.text == versions[0].text
+            f"{new.name} holds the same text as {versions[0].name}, so there is nothing to compare." for new in versions[1:] if new.text == versions[0].text
         ]
     return versions, reasons
 
@@ -202,9 +211,9 @@ def compare(args: argparse.Namespace, *, stdin: TextIO, home: Path, now: Callabl
     for new in new_versions:
         own_answers = [answer for call, answer in zip(calls, answers, strict=True) if call[0] is new]
         counted, numbers, problems = compare_answers(own_answers)
-        warnings += [f"In the comparison with {new.path}, {problem}." for problem in problems]
+        warnings += [f"In the comparison with {new.name}, {problem}." for problem in problems]
         if numbers["mean_difference"] is None:
-            reasons.append(f"the comparison with {new.path} has fewer than {JUDGES_NEEDED} judges that count, so it says nothing. Run the command again once.")
+            reasons.append(f"the comparison with {new.name} has fewer than {JUDGES_NEEDED} judges that count, so it says nothing. Run the command again once.")
         shown = [
             {**{field: answer[field] for field in ("model", "order")}, "difference": round(answer["new"] - answer["old"], 1)}
             | {field: answer[field] for field in ("better", "worst_in_both")}
