@@ -244,7 +244,9 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
             continue
         seen.add(key)
         command = name_command(call.tool, call.tool_input)
-        kind, stable = classify(call.tool, call.error)
+        # Before the key is made from it: the key goes into the message and the log too.
+        error = hide_secrets(call.error.replace(_NEWLINE, "\n")).replace("\n", _NEWLINE)
+        kind, stable = classify(call.tool, error)
         failures.append(
             Failure(
                 agent=call.agent.split(" subagent ")[0],
@@ -254,7 +256,7 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
                 kind=kind,
                 key=build_key(command, kind, stable),
                 tool_input=head_and_tail(hide_secrets(call.tool_input, is_shell_command=call.tool == "Bash").replace("\n", _NEWLINE), 200),
-                error=head_and_tail(hide_secrets(call.error.replace(_NEWLINE, "\n")).replace("\n", _NEWLINE)),
+                error=head_and_tail(error),
             )
         )
     return failures
