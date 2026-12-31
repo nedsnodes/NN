@@ -47,8 +47,10 @@ def has_parked(name: str, stdout: str) -> bool:
     return park.get("output_state") == "parking" and park.get("dry_run") is False and bool(park.get("note_file")) and park.get("warnings") == []
 
 
-def is_only_tool_call(tool_use_id: str, transcript: Path) -> bool:
-    """Whether the agent's message with this tool call holds no other one. The transcript has a line for each part of a message."""
+def is_only_tool_call(tool_use_id: object, transcript: Path) -> bool:
+    """Whether the agent's message with this tool call holds no other one; False if the transcript doesn't have the call.
+
+    Each part of a message has a line of its own in the transcript, and other lines can stand between them."""
     calls: dict[str, set[str]] = {}  # the IDs of the tool calls, by message ID
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -69,7 +71,7 @@ def run_park_turn_end_hook(hook_input: Mapping[str, Any], environment: Mapping[s
         return None
     transcript = Path(hook_input["transcript_path"])
     try:
-        if not is_only_tool_call(hook_input["tool_use_id"], transcript) or did_user_write_lately(transcript, time.time() if now is None else now):
+        if not is_only_tool_call(hook_input.get("tool_use_id"), transcript) or did_user_write_lately(transcript, time.time() if now is None else now):
             return None
     except (OSError, ValueError):
         return None
