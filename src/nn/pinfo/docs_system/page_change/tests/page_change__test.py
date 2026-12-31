@@ -493,6 +493,26 @@ def test_the_agent_hears_of_a_program_that_gives_no_answer_or_cannot_start(tmp_p
         assert page_change.update_google_docs("a__contract", command=command, wait_s=30)
 
 
+REPORT_ENVIRONMENT = """
+import json, os
+from pathlib import Path
+(Path(__file__).parent / "environment.json").write_text(json.dumps(dict(os.environ)))
+print('{"updated": [], "not_up_to_date": [], "reasons": []}')
+"""
+
+
+def test_the_program_sees_nothing_of_the_agents_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("CLAUDE_CODE_SESSION_ID", "NN_AGENT_NAME", "NN_GDOCS_ACCOUNT", "SOME_OTHER_VARIABLE"):
+        monkeypatch.setenv(name, "of_the_agent")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setenv("USER", "somebody")
+    monkeypatch.delenv("LOGNAME", raising=False)
+    passed_on = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "SHELL", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+    assert not page_change.update_google_docs("a__contract", command=program(tmp_path, REPORT_ENVIRONMENT), wait_s=30)
+    seen = json.loads((tmp_path / "environment.json").read_text())
+    assert seen == {name: os.environ[name] for name in passed_on if name in os.environ}
+
+
 SLOW_PROGRAM = """
 import sys, time
 from pathlib import Path
