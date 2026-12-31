@@ -6,14 +6,14 @@ import pytest
 
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import (
-    COMMANDS_IN_REPO,
     PYTEST,
     REPO,
+    SETTINGS_FILE,
     FakeMachine,
     StandInMachine,
-    entry,
     git,
     needs_timeout,
+    settings,
 )
 
 
@@ -35,10 +35,11 @@ def run_group(machine, heads, limit_s=200):
     return node.run_pull_request_group_combined_test(REPO, heads, "main", limit_s, runner=machine)
 
 
-def find_answers(origin, tmp_path, heads, questions, last):
-    """Test the group with a list in PR last's head that asks these questions. Return each one's answer, in words."""
+def find_answers(origin, tmp_path, heads, questions, number, *, is_first=False):
+    """Test the group with one more PR, its first or last, whose settings ask these questions. Return each one's answer, in words."""
     script = " && ".join(f"{question} >> {shlex.quote(str(tmp_path / name))}" for name, question in questions.items())
-    heads |= {last: add_pr(origin, last, {COMMANDS_IN_REPO: entry([["", PYTEST], ["", script]])})}
+    asking = {number: add_pr(origin, number, {SETTINGS_FILE: settings([["", PYTEST], ["", script]])})}
+    heads = asking | heads if is_first else heads | asking
     result = run_group(StandInMachine(origin, tmp_path), heads)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     return {name: (tmp_path / name).read_text().split() for name in questions}
@@ -61,11 +62,11 @@ def test_a_group_is_tested_once_in_one_commit_with_the_changes_of_all_its_prs(or
         "files": "git ls-files",
         "uncommitted": "git status --porcelain",
     }
-    assert find_answers(origin, tmp_path, {7: origin.head, 9: nine}, questions, last=8) == {
+    assert find_answers(origin, tmp_path, {7: origin.head, 9: nine}, questions, number=8, is_first=True) == {
         "parents": [origin.main],
         "count": ["2"],
-        "changes": ["A", "from_pr.txt", "A", "nine.txt", "D", "shared.txt", "A", COMMANDS_IN_REPO],
-        "files": ["from_main.txt", "from_pr.txt", "nine.txt", COMMANDS_IN_REPO],
+        "changes": ["A", "from_pr.txt", "A", "nine.txt", "M", SETTINGS_FILE, "D", "shared.txt"],
+        "files": ["from_main.txt", "from_pr.txt", "nine.txt", SETTINGS_FILE],
         "uncommitted": [],
     }
 
@@ -87,7 +88,7 @@ def test_commits_that_two_prs_share_do_not_conflict(origin, tmp_path, cut_from):
         first = add_pr(origin, 6, {"six.txt": "6\n"}, start=origin.head)
     second = add_pr(origin, 8, {"eight.txt": "8\n"}, start=origin.head)
     heads = {6: first, 8: second} if cut_from == "a commit they share" else {7: first, 8: second}
-    answers = find_answers(origin, tmp_path, heads, {"contents": "cat from_pr.txt eight.txt from_main.txt"}, last=9)
+    answers = find_answers(origin, tmp_path, heads, {"contents": "cat from_pr.txt eight.txt from_main.txt"}, number=9)
     assert answers == {"contents": ["pr", "8", "main"]}
 
 
@@ -101,8 +102,7 @@ def test_a_group_is_combined_by_squash_merges_and_not_by_history(origin):
 @needs_timeout
 def test_prs_that_pass_alone_but_fail_together_fail_as_a_group(origin, tmp_path):
     together = "if test -f from_pr.txt && test -f eight.txt; then exit 3; fi"
-    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
-    (origin.folder / COMMANDS_IN_REPO).write_text(entry([["", "true"], ["", PYTEST], ["", together]]))
+    (origin.folder / SETTINGS_FILE).write_text(settings([["", "true"], ["", PYTEST], ["", together]]))
     git(origin.folder, "add", ".")
     git(origin.folder, "commit", "--quiet", "-m", "list")
     eight = add_pr(origin, 8, {"eight.txt": "8\n"})

@@ -1,8 +1,8 @@
 """Test pull requests combined with the latest commit of their base branch, just before pull_request_merge merges them.
 
 Usually that is one PR; those that wait to merge at the same time are tested together. PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
-would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's test commands on them
-(pull_request_combined_test_run). For NN those run only the tests that the PR can affect: all_tests_timer_run runs
+would make, in a throwaway clone, and has the Unix user nn-merge-test run the setup, checks and tests of the repo's
+project_settings.json on them (pull_request_combined_test_run). For NN those run only the tests that the PR can affect: all_tests_timer_run runs
 every test on main every few hours, which holds nobody up. uv sync and the tests both run code from the PR, so neither runs as the user that
 holds the merge gate's keys. Only a "passed" result lets a PR merge.
 """
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import subprocess
 import sys
 import tarfile
@@ -21,7 +20,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn import log_unusual_event
+from nn.common.project_settings__common import (
+    PROJECT_SETTINGS_FILE_NAME,
+    ProjectSettings,
+    ProjectSettingsError,
+    has_required_test,
+    parse_project_settings,
+)
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 COMBINED_TEST_USER = "nn-merge-test"
@@ -33,14 +38,8 @@ COMBINED_TEST_GIT_IDENTITY = ("-c", "user.name=nn-merge-gate", "-c", "user.email
 # shorter time, timeout ends it as that user, since the merge gate can't kill another user's process.
 COMBINED_TEST_STOP_GRACE_S = 8
 COMBINED_TEST_REPORT_GRACE_S = 15
-# Each repo's commands, as [folder, command] pairs: sync downloads the packages and runs first, so a failed download means
-# that the tests didn't run; commands are the rest, run at the same time. A test compares NN's with ci.yml's.
-# NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
-COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test_commands.json")
-COMBINED_TEST_NN_REPO = "nedsnodes/NN"
+# Its exit 2 means that it couldn't tell whether the tests pass.
 COMBINED_TEST_SELECTOR = "python -m nn.test_systems.affected_tests_run"
-# Some command at the top of the repo must be one of these, or a PR could pass with no tests run. pytest --collect-only runs none.
-COMBINED_TEST_REQUIRED_COMMAND = re.compile(rf"uv run (--\S+ )*(pytest(?!.* --collect-only)|{re.escape(COMBINED_TEST_SELECTOR)})( |$)")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -99,31 +98,28 @@ def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: b
     return done.stdout
 
 
-def is_command_list(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair) for pair in value)
+def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, base: str) -> ProjectSettings:
+    """The combined files' own settings, so that a PR that changes the commands is tested with them. But they must hold the test
+    that the base's settings require, or a PR could pass with no tests run."""
 
-
-def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> dict:
-    """The repo's entry in COMBINED_TEST_COMMANDS_PATH: for NN, as the combined files have it, unless the PR moves the list."""
-    text = COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8")
-    if repo == COMBINED_TEST_NN_REPO:
-        path = COMBINED_TEST_COMMANDS_PATH.relative_to(COMBINED_TEST_COMMANDS_PATH.parents[5]).as_posix()
+    def read(revision: str, whose: str) -> ProjectSettings:
+        what = f"read {PROJECT_SETTINGS_FILE_NAME} of {whose}"
+        if not run_step(runner, [*git, "ls-tree", "--name-only", revision, "--", PROJECT_SETTINGS_FILE_NAME], what, COMBINED_TEST_GIT_TIMEOUT_S):
+            raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; put it there in the PR")
+        text = run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S)
         try:
-            text = run_step(runner, [*git, "show", f"{tree_sha}:{path}"], "read the PR's own test commands", COMBINED_TEST_GIT_TIMEOUT_S).decode()
-        except CombinedTestNotRunError as exc:
-            # The PR moves the list, so the running copy's stands.
-            log_unusual_event("1858c0e6c7d05ff7f061d08c26aeade7", "program_failed", "Git couldn't give the test commands of a PR", exc, tree=tree_sha[:12])
-    try:
-        lists = json.loads(text)
-    except ValueError as exc:
-        raise CombinedTestNotRunError(f"{COMBINED_TEST_COMMANDS_PATH.name} isn't valid JSON ({exc}); fix it in the PR") from None
-    entry = lists.get(repo) if isinstance(lists, dict) else None
-    if not isinstance(entry, dict) or not all(is_command_list(entry.get(name)) for name in ("sync", "commands")):
+            return parse_project_settings(text.decode("utf-8", "replace"))
+        except ProjectSettingsError as exc:
+            raise CombinedTestNotRunError(f"{exc}, in {whose}; fix it in the PR") from None
+
+    required_test = read(base_sha, base).required_test
+    settings = read(tree_sha, f"the PR combined with {base}")
+    if not has_required_test(settings.tests, required_test):
         raise CombinedTestNotRunError(
-            f"{COMBINED_TEST_COMMANDS_PATH.name} must be an object with an entry {repo} that has sync and commands, both lists of [FOLDER, COMMAND]; "
+            f'tests in {PROJECT_SETTINGS_FILE_NAME} has no command with FOLDER "" that starts with {required_test}, which required_test on {base} asks for; '
             "fix it in the PR"
         )
-    return entry
+    return settings
 
 
 def describe_failure(result: dict) -> str:
@@ -133,7 +129,7 @@ def describe_failure(result: dict) -> str:
 
 
 def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = run_and_end_gently) -> CombinedTestResult:
-    """Combine the PR's head with the latest base and run the repo's CI commands on the result, within limit_s seconds."""
+    """Combine the PR's head with the latest base and run the repo's setup, checks and tests on the result, within limit_s seconds."""
     return run_pull_request_group_combined_test(repo, {number: head}, base, limit_s, runner)
 
 
@@ -165,12 +161,7 @@ def run_pull_request_group_combined_test(
                 # The commit that a squash merge would make, for the next PR to be combined with.
                 commit = [*at, *COMBINED_TEST_GIT_IDENTITY, "commit-tree", tree_sha, "-p", onto, "-m", f"PR {number}"]
                 onto = run_git(commit, f"make the squashed commit of PR {number}").decode().strip()
-            commands = read_commands(repo, runner, ["git", *at], tree_sha)
-            if not any(folder == "" and COMBINED_TEST_REQUIRED_COMMAND.match(command) for folder, command in commands["commands"]):
-                raise CombinedTestNotRunError(
-                    f"{COMBINED_TEST_COMMANDS_PATH.name} has no command at the top of the repo that starts with uv run pytest or "
-                    f"uv run {COMBINED_TEST_SELECTOR}; fix it in the PR"
-                )
+            settings = read_settings(runner, ["git", *at], tree_sha, result.base_sha, base)
             # A repository of two commits, the base and the squash merge, so that the commands can ask Git what the PR changes.
             commit = [*at, *COMBINED_TEST_GIT_IDENTITY, "commit-tree", tree_sha, "-p", result.base_sha, "-m", f"PR {number}"]
             commit_sha = run_git(commit, "commit the combined files").decode().strip()
@@ -181,7 +172,7 @@ def run_pull_request_group_combined_test(
             with tarfile.open(fileobj=packed, mode="w") as archive:
                 archive.add(f"{folder}/tree", arcname=".")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
-        spec = json.dumps({"limit_s": left_s, "memory_folder": memory_folder, "sync": commands["sync"], "commands": commands["commands"]})
+        spec = json.dumps({"limit_s": left_s, "memory_folder": memory_folder, "sync": settings.setup, "commands": settings.checks + settings.tests})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
         script = COMBINED_TEST_RUN_PATH.read_text(encoding="utf-8")
         report = json.loads(

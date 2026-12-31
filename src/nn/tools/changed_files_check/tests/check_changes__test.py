@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import COMBINED_TEST_COMMANDS_PATH
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 from nn.tools.changed_files_check.__main__ import main
 from nn.tools.changed_files_check.check_changes import check_changes
@@ -503,7 +502,8 @@ def test_the_command_of_the_merge_gate_stops_a_mistake_but_not_for_a_broken_chec
     repo.write(f"{TOOLS}/sort-lines.py" if change == "wrong" else f"{TOOLS}/sort_lines.py")
     repo.commit()
     _clone_as_the_gate(repo)
-    [command] = [command for _, command in json.loads(COMBINED_TEST_COMMANDS_PATH.read_text())["nedsnodes/NN"]["commands"] if "changed_files_check" in command]
+    settings = json.loads((Path(__file__).resolve().parents[5] / "project_settings.json").read_text())
+    [command] = [command for _, command in settings["checks"] if "changed_files_check" in command]
     command = command.replace("uv run python", shlex.quote(sys.executable))
     done = subprocess.run(["bash", "-ec", command], cwd=repo.folder, capture_output=True, text=True, check=False)
     assert done.returncode == code, done.stderr

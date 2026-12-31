@@ -11,7 +11,7 @@ import pytest
 
 REPO = "nedsnodes/NN"
 PYTEST = "uv run pytest"
-COMMANDS_IN_REPO = "src/nn/design_to_main/merge/pull_request_merge/pull_request_combined_test_commands.json"
+SETTINGS_FILE = "project_settings.json"
 
 
 def git(folder, *args):
@@ -22,8 +22,8 @@ def git(folder, *args):
 class FakeMachine:
     """Runs git for real, against the local origin, and answers for nn-merge-test with a prepared report."""
 
-    def __init__(self, origin, report=None, returncode=0, repo=REPO):
-        self.url = f"https://github.com/{repo}.git"
+    def __init__(self, origin, report=None, returncode=0):
+        self.url = f"https://github.com/{REPO}.git"
         self.origin, self.report, self.returncode = origin, report, returncode
         self.spec, self.envs = None, []
 
@@ -107,5 +107,6 @@ class StandInMachine:
 needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")
 
 
-def entry(commands, sync=(("", "true"),)):
-    return json.dumps({REPO: {"sync": sync, "commands": commands}})
+def settings(tests, *, setup=(("", "true"),), checks=(), required_test=PYTEST, **others):
+    """The text of a project_settings.json."""
+    return json.dumps({"setup": setup, "checks": checks, "tests": tests, "required_test": required_test, **others})

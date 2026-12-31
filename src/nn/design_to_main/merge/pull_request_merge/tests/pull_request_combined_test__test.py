@@ -15,26 +15,28 @@ from pathlib import Path
 import pytest
 
 import nn
+from nn.common.project_settings__common import has_required_test, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import (
-    COMMANDS_IN_REPO,
     PYTEST,
     REPO,
+    SETTINGS_FILE,
     FakeMachine,
     StandInMachine,
-    entry,
     git,
     needs_timeout,
+    settings,
 )
 
 AFFECTED = "uv run python -m nn.test_systems.affected_tests_run"
 COULD_NOT_TELL = f"{AFFECTED} --fake-exit=2"
-COMMANDS = json.loads(node.COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8"))
+NN_REPO = Path(__file__).resolve().parents[6]
+NN_SETTINGS = json.loads((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
 
 
-def run(origin, machine, head=None, repo=REPO):
-    return node.run_pull_request_combined_test(repo, 7, head or origin.head, "main", 200, runner=machine)
+def run(origin, machine, head=None):
+    return node.run_pull_request_combined_test(REPO, 7, head or origin.head, "main", 200, runner=machine)
 
 
 def test_the_repos_own_commands_run_without_the_callers_token(origin, monkeypatch):
@@ -42,7 +44,7 @@ def test_the_repos_own_commands_run_without_the_callers_token(origin, monkeypatc
     machine = FakeMachine(origin)
     result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
-    assert {key: machine.spec[key] for key in ("sync", "commands")} == COMMANDS[REPO]
+    assert (machine.spec["sync"], machine.spec["commands"]) == ([["", "true"]], [["", PYTEST]])
     assert all("GH_TOKEN" not in env for env in machine.envs)
 
 
@@ -50,25 +52,6 @@ def test_tests_that_could_not_run_are_not_reported_as_failed(origin):
     result = run(origin, FakeMachine(origin, returncode=1))
     assert result.output_state == "not_run" and "didn't run" in result.reasons[0] and "sudo: a password is required" in result.reasons[0]
     assert "design_to_main_manager" in " ".join(result.reasons)  # whom to tell if it happens again
-
-
-def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
-    git(origin.folder, "switch", "--quiet", "topic")
-    own = {"sync": [["", "uv sync"]], "commands": [["", "uv run pytest --a-new-option"]]}
-    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
-    (origin.folder / COMMANDS_IN_REPO).write_text(json.dumps({REPO: own}))
-    git(origin.folder, "add", ".")
-    git(origin.folder, "commit", "--quiet", "-m", "change ci")
-    head = git(origin.folder, "rev-parse", "HEAD")
-    git(origin.folder, "update-ref", "refs/pull/7/head", head)
-    machine = FakeMachine(origin)
-    assert run(origin, machine, head=head).output_state == "passed"
-    assert {key: machine.spec[key] for key in own} == own
-
-
-def test_a_repo_without_a_list_does_not_run(origin):
-    unknown = run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other")
-    assert_blames_the_list(unknown)
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -80,21 +63,25 @@ def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
 
 
 def test_nn_is_tested_with_the_commands_ci_runs():
+    """A PR that weakens how NN is tested must change this test too, where its reviewers see it."""
     # A PR that changes CI holds the new ci.yml in the staging folder until pull_request_workflow_push moves it.
-    github = Path(__file__).resolve().parents[6] / ".github"
-    staged = github / "workflows-staged" / "ci.yml"
-    ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    staged = NN_REPO / ".github" / "workflows-staged" / "ci.yml"
+    ci = (staged if staged.exists() else NN_REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     in_ci = []
     for text in re.split(r"^\s+- ", ci, flags=re.MULTILINE)[1:]:
         step = dict(re.findall(r"^\s*(if|run|working-directory): (.+)", text, re.MULTILINE))
         assert "if" not in step
         if "run" in step:
             in_ci.append([step.get("working-directory", ""), step["run"]])
-    commands = [["", "uv sync"], *COMMANDS[REPO]["commands"]]
-    tests = f"{AFFECTED} --base HEAD^"
-    # The gate runs the same commands, but hides the tests' output.
-    assert ["", f"{tests} >/dev/null"] in commands
-    assert in_ci == [["", tests] if command == ["", f"{tests} >/dev/null"] else command for command in commands]
+    # The gate sets nn_gdocs up as well, and hides the tests' output.
+    setup, tests = [["", "uv sync"], ["src/nn/tools/gdocs_tools/nn_gdocs", "uv sync --frozen"]], ["", f"{AFFECTED} --base HEAD^"]
+    assert NN_SETTINGS["setup"] == setup
+    assert NN_SETTINGS["tests"] == [["", f"{tests[1]} >/dev/null"]]
+    assert sorted([setup[0], *NN_SETTINGS["checks"], tests]) == sorted(in_ci)
+    assert NN_SETTINGS["required_test"] == AFFECTED
+    # The gate tests a PR with main's reader. If a PR's new reader refused NN's file, it would block every later merge, its repair too.
+    read = parse_project_settings((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
+    assert has_required_test(read.tests, read.required_test)
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
@@ -105,49 +92,48 @@ def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
 
 
-def commit_list(origin, text):
-    """Give the PR its own list of commands, and return its new head."""
-    git(origin.folder, "switch", "--quiet", "topic")
-    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True, exist_ok=True)
-    (origin.folder / COMMANDS_IN_REPO).write_text(text)
+def commit_settings(origin, text, branch="topic"):
+    """Give the PR, or main, its own project_settings.json, or none if text is None, and return the PR's new head."""
+    git(origin.folder, "switch", "--quiet", branch)
+    if text is None:
+        (origin.folder / SETTINGS_FILE).unlink()
+    else:
+        (origin.folder / SETTINGS_FILE).write_text(text)
     git(origin.folder, "add", ".")
-    git(origin.folder, "commit", "--quiet", "-m", "change the list")
+    git(origin.folder, "commit", "--quiet", "--allow-empty", "-m", "change the settings")
+    git(origin.folder, "switch", "--quiet", "topic")
+    if branch == "main":
+        # So that a later change of the PR's settings doesn't conflict with main's.
+        git(origin.folder, "merge", "--quiet", "-m", "merge main", "main")
     head = git(origin.folder, "rev-parse", "HEAD")
     git(origin.folder, "update-ref", "refs/pull/7/head", head)
     git(origin.folder, "switch", "--quiet", "main")
     return head
 
 
-def run_with_list(origin, machine, text):
-    """Test a PR whose own list of commands is text."""
-    return run(origin, machine, head=commit_list(origin, text))
-
-
-def assert_blames_the_list(result):
+def assert_blames_the_settings(result, *named):
     reasons = " ".join(result.reasons)
     assert result.output_state == "not_run", reasons
-    assert "pull_request_combined_test_commands.json" in reasons and re.search(r"\bfix\b", reasons, re.IGNORECASE)
+    assert all(text in reasons for text in (SETTINGS_FILE, *named)), reasons
 
 
 @needs_timeout
 @pytest.mark.parametrize(
-    ("commands", "expected"),
+    ("commands", "checks", "expected"),
     [
-        ([["", PYTEST]], "passed"),
-        ([["", "true"], ["", f"{PYTEST} -q src"]], "passed"),
-        ([["", "uv run --frozen pytest"]], "passed"),
-        ([["", "uv run --frozen --no-sync pytest -q"]], "passed"),
-        ([["", f"{AFFECTED} --base HEAD^ >/dev/null"]], "passed"),
-        ([["", AFFECTED.replace("run", "run --frozen", 1)]], "passed"),
-        ([["", f"{PYTEST} --fake-exit=1"]], "failed"),
-        ([["", f"{AFFECTED} --fake-exit=1"]], "failed"),
-        ([["", f"{PYTEST} --fake-exit=2"]], "failed"),
-        ([["", PYTEST], ["", "exit 1"]], "failed"),
-        ([["", AFFECTED], ["", "exit 2"]], "failed"),
+        ([["", PYTEST]], [], "passed"),
+        ([["", "true"], ["", f"{PYTEST} -q src"]], [["", "true"]], "passed"),
+        ([["", f"{PYTEST} --fake-exit=1"]], [], "failed"),
+        ([["", f"{PYTEST} --fake-exit=2"]], [], "failed"),
+        ([["", PYTEST], ["", f"{AFFECTED} --fake-exit=1"]], [], "failed"),
+        ([["", PYTEST], ["", "exit 1"]], [], "failed"),
+        ([["", PYTEST], ["", AFFECTED], ["", "exit 2"]], [], "failed"),
+        ([["", PYTEST]], [["", "exit 1"]], "failed"),
     ],
 )
-def test_a_list_that_runs_the_tests_at_the_top_of_the_repo_gives_the_commands_result(origin, tmp_path, commands, expected):
-    result = run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands))
+def test_the_prs_own_settings_decide_what_runs_and_every_command_counts(origin, tmp_path, commands, checks, expected):
+    head = commit_settings(origin, settings(commands, checks=checks))
+    result = run(origin, StandInMachine(origin, tmp_path), head=head)
     assert result.output_state == expected, result.reasons
 
 
@@ -155,59 +141,52 @@ def test_a_list_that_runs_the_tests_at_the_top_of_the_repo_gives_the_commands_re
 @pytest.mark.parametrize("command", [f"{AFFECTED} --base HEAD^ --fake-exit=2 >/dev/null", f"{AFFECTED.replace('run', 'run --frozen', 1)} --fake-exit=2"])
 @pytest.mark.parametrize(("other", "expected"), [("true", "not_run"), ("echo it broke; exit 1", "failed")])
 def test_affected_tests_that_could_not_tell_give_not_run_unless_another_command_failed(origin, tmp_path, command, other, expected):
-    result = run_own(origin, tmp_path, [["", command], ["", other]])
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", command], ["", other]])
     assert result.output_state == expected, result.reasons
     assert ("the-end-of-uv" if expected == "not_run" else "it broke") in " ".join(result.reasons).replace(other, "")
 
 
 @needs_timeout
 @pytest.mark.parametrize(
-    "commands",
+    ("tests", "expected"),
     [
-        [],
-        [["", "true"]],
-        [["", "true # pytest"]],
-        [["", f"true # {PYTEST}"]],
-        [["", f"echo {PYTEST}"]],
-        [["", "uv run ruff check . # pytest"]],
-        [["", "uv run python -c 'pytest = 1'"]],
-        [["src", PYTEST]],
-        [["", f"{PYTEST} --collect-only -q"]],
-        [["", f"echo {AFFECTED}"]],
-        [["", "uv run python -m nn.test_systems.another_tool"]],
-        [["src", AFFECTED]],
+        ([["", AFFECTED]], "passed"),
+        ([["", f"{AFFECTED} --base HEAD^ >/dev/null"]], "passed"),
+        ([["", "true"], ["", AFFECTED]], "passed"),
+        ([["", "true"]], "not_run"),
+        ([["", PYTEST]], "not_run"),
+        ([["", f"echo {AFFECTED}"]], "not_run"),
+        ([["", f"{AFFECTED}_not"]], "not_run"),
+        ([["", AFFECTED.replace("run", "run --frozen", 1)]], "not_run"),
+        ([["src", AFFECTED]], "not_run"),
     ],
 )
-def test_a_list_without_tests_at_the_top_of_the_repo_does_not_run(origin, tmp_path, commands):
-    """Otherwise a PR that empties the list, or only mentions the tests in it, would pass with no tests run."""
-    # Tests among the sync commands don't count.
-    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands, sync=[["", PYTEST], ["", AFFECTED]])))
+def test_a_pr_cannot_drop_the_test_that_its_base_requires(origin, tmp_path, tests, expected):
+    """Otherwise it would pass with no tests run. The PR asks for less in its own required_test, and has the test among its other commands."""
+    commit_settings(origin, settings([["", AFFECTED]], required_test=AFFECTED), branch="main")
+    elsewhere = [["", AFFECTED]]
+    head = commit_settings(origin, settings(tests, setup=elsewhere, checks=elsewhere, required_test=tests[0][1]))
+    result = run(origin, StandInMachine(origin, tmp_path), head=head)
+    if expected == "passed":
+        assert result.output_state == expected, result.reasons
+    else:
+        assert_blames_the_settings(result, AFFECTED)
+        assert re.search(r"\bfix\b", " ".join(result.reasons), re.IGNORECASE)
 
 
 @needs_timeout
-@pytest.mark.parametrize(
-    "text",
-    [
-        "{not json",
-        "[]",
-        json.dumps({"nedsnodes/other": {"sync": [], "commands": [["", PYTEST]]}}),
-        json.dumps({REPO: [["", PYTEST]]}),
-        json.dumps({REPO: {"commands": [["", PYTEST]]}}),
-        entry([["", PYTEST]], sync=None),
-        entry(None),
-        # Beside a good command, so that only the bad one can stop the test. "ab" could pass for a pair.
-        *(entry([["", PYTEST], bad]) for bad in (5, "ab", ["true"], ["", "true", "more"], ["", 5], [5, "true"])),
-        entry([["", PYTEST]], sync=[["", 5]]),
-    ],
-)
-def test_a_list_that_is_not_json_or_has_the_wrong_shape_does_not_run(origin, tmp_path, text):
-    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), text))
-
-
-@needs_timeout
-def test_other_keys_and_other_repos_in_the_list_are_ignored(origin, tmp_path):
-    text = json.dumps({REPO: {"sync": [], "commands": [["", PYTEST]], "note": 5}, "nedsnodes/other": 5})
-    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
+def test_settings_that_are_missing_or_wrong_stop_the_test_and_the_reason_says_whose(origin, tmp_path):
+    good, reasons = settings([["", PYTEST]], note="other names are ignored"), {}
+    machine = StandInMachine(origin, tmp_path)
+    for text, named in ((None, ()), ("{not json", ()), (settings([["", PYTEST]], checks=5), ("checks",))):
+        for on_main, in_pr in ((good, text), (text, good)):
+            commit_settings(origin, on_main, branch="main")
+            result = run(origin, machine, head=commit_settings(origin, in_pr))
+            assert_blames_the_settings(result, *named)
+            reasons[in_pr == good] = " ".join(result.reasons).replace(origin.main, "")
+        assert reasons[True] != reasons[False]
+        commit_settings(origin, good, branch="main")
+    result = run(origin, machine, head=commit_settings(origin, good))
     assert result.output_state == "passed", result.reasons
 
 
@@ -220,7 +199,7 @@ def without_command(result, command):
 
 def run_own(origin, tmp_path, commands, sync=(("", "true"),), limit_s=200, machine=None):
     """Test a PR whose own list has these commands, which really run."""
-    head = commit_list(origin, entry(commands, sync=sync))
+    head = commit_settings(origin, settings(commands, setup=sync))
     return node.run_pull_request_combined_test(REPO, 7, head, "main", limit_s, runner=machine or StandInMachine(origin, tmp_path))
 
 
@@ -248,8 +227,8 @@ def test_the_commands_can_ask_git_what_the_pr_changes(origin, tmp_path):
         "commits": [origin.main],
         "parents": [origin.main],
         "count": ["2"],
-        "changes": ["A", "from_pr.txt", "A", "second.txt", "D", "shared.txt", "A", COMMANDS_IN_REPO],
-        "files": ["from_main.txt", "from_pr.txt", "second.txt", COMMANDS_IN_REPO],
+        "changes": ["A", "from_pr.txt", "M", SETTINGS_FILE, "A", "second.txt", "D", "shared.txt"],
+        "files": ["from_main.txt", "from_pr.txt", SETTINGS_FILE, "second.txt"],
         "uncommitted": [],
     }
 
@@ -284,7 +263,7 @@ sys.exit(bool(failed))
 @pytest.mark.parametrize(("prs_test", "expected"), [("assert False", "failed"), ("assert True", "passed")])
 def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_main_has(origin, tmp_path, prs_test, expected):
     """Runs the real affected_tests_run. Only uv and pytest are fakes."""
-    [command] = [command for command in COMMANDS[REPO]["commands"] if AFFECTED in command[1]]
+    [command] = NN_SETTINGS["tests"]
     nn_folder = Path(nn.__file__).parent
     listed = subprocess.run([sys.executable, "-c", LIST_NN_FILES_OF_AFFECTED_TESTS_RUN], capture_output=True, text=True, check=True)
     for file in json.loads(listed.stdout.splitlines()[-1]):
@@ -295,7 +274,7 @@ def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_mai
         ".gitignore": "__pycache__/\n",  # as in NN: affected_tests_run counts new files that Git doesn't ignore as changes
         "src/nn/pr__test.py": f'def test_it():\n    {prs_test}, "from_pr.txt"\n',
         "src/nn/main__test.py": 'def test_it():\n    assert False, "from_main.txt"\n',
-        COMMANDS_IN_REPO: entry([command]),
+        SETTINGS_FILE: settings([command], required_test=NN_SETTINGS["required_test"]),
     }
     for path, text in files.items():
         (origin.folder / path).parent.mkdir(parents=True, exist_ok=True)
@@ -455,7 +434,7 @@ def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkey
     monkeypatch.setenv("TMPDIR", str(temporary))
     monkeypatch.setattr(tempfile, "tempdir", None)
     seen = tmp_path / "seen"
-    head = commit_list(origin, entry([["", PYTEST], ["", f'printf "%s\\n" "$PWD" "$HOME" > {shlex.quote(str(seen))}; exit 1']]))
+    head = commit_settings(origin, settings([["", PYTEST], ["", f'printf "%s\\n" "$PWD" "$HOME" > {shlex.quote(str(seen))}; exit 1']]))
     refs = git(origin.folder, "for-each-ref")
     machine = StandInMachine(origin, tmp_path)
     assert run(origin, machine, head=head).output_state == "failed"
