@@ -10,7 +10,7 @@ passing checks), this tool:
   - fetches that head commit H1 into a temporary repository;
   - builds one commit on H1 that moves every file under .github/workflows-staged/ to
     the same name under .github/workflows/, byte for byte, and changes nothing else;
-  - pushes it to the PR's branch, fast-forward only, as nn-tools, with a token narrowed
+  - pushes it to the PR's branch, if that is still at H1, as nn-tools, with a token narrowed
     to the PR's repository and to contents, workflows and pull-request reads.
 The new head has no approvals, so the PR is reviewed again (a rename-only diff) and
 merged with pull_request_merge as usual. Run again after a push, it reports the
@@ -67,6 +67,10 @@ class GitTimeoutError(GitError):
     """A git command did not finish in time, so whether it took effect is unknown."""
 
 
+class NotAPlainFileError(GitError):
+    """A commit stages something that isn't a plain file, so it can't be moved."""
+
+
 @dataclass
 class PullRequestWorkflowPushResult:
     output_state: str  # "pushed", "blocked" or "error"
@@ -108,7 +112,7 @@ def plan_workflow_moves(tree_listing: str) -> list[tuple[str, str, str, str]]:
         if not path.startswith(WORKFLOW_STAGING_FOLDER):
             continue
         if kind != "blob" or mode not in ("100644", "100755"):
-            raise GitError(f"{path} is not a plain file (mode {mode}); stage only workflow files")
+            raise NotAPlainFileError(f"{path} is not a plain file (mode {mode}); stage only workflow files")
         moves.append((mode, blob, path, WORKFLOW_FOLDER + path.removeprefix(WORKFLOW_STAGING_FOLDER)))
     return moves
 
@@ -138,7 +142,10 @@ def find_done_move(head: str, workdir: Path, env: dict[str, str], git: GitRunner
         parent = git(["rev-parse", "--verify", "-q", f"{head}^"], env, workdir).strip()
     except GitError:
         return None
-    built = build_workflow_tree(parent, workdir, env, git)
+    try:
+        built = build_workflow_tree(parent, workdir, env, git)
+    except NotAPlainFileError:  # nobody can have moved it, so head isn't the move
+        return None
     if built is None or built[0] != git(["rev-parse", f"{head}^{{tree}}"], env, workdir).strip():
         return None
     return parent, built[1]
@@ -158,6 +165,33 @@ def build_workflow_commit(head: str, workdir: Path, env: dict[str, str], git: Gi
     message = f"Move the reviewed staged workflows into {WORKFLOW_FOLDER}\n\nReviewed at {head}. {PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME} moved, unchanged: {', '.join(targets)}\n"
     commit = git(["commit-tree", tree, "-p", head, "-m", message], {**env, **ident}, workdir).strip()
     return commit, targets
+
+
+def push_commit(commit: str, head: str, branch: str, remote_url: str, workdir: Path, env: dict[str, str], git: GitRunner) -> tuple[bool | None, str]:
+    """Push commit, a child of head, to branch if branch is still at head.
+
+    Return whether branch now has it (None if that is unknown), and the reason if not.
+    """
+    ref = f"refs/heads/{branch}"
+    # The token reaches git through a credential helper reading the environment, never an argument.
+    helper = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+    # The lease refuses a branch that moved or was deleted; a plain push would make a deleted one again.
+    push = ["push", "-q", f"--force-with-lease={ref}:{head}", remote_url, f"{commit}:{ref}"]
+    try:
+        git(["-c", "credential.helper=", "-c", f"credential.helper={helper}", *push], env, workdir)
+        return True, ""
+    except GitError as exc:
+        error = exc
+    # The push may have worked although git failed, as when the connection broke before GitHub's answer came.
+    try:
+        found = git(["ls-remote", remote_url, ref], env, workdir).split()[:1]
+    except GitError:
+        found = None
+    if found == [commit]:
+        return True, ""
+    if found is None or isinstance(error, GitTimeoutError):
+        return None, fill_message("push_may_have_landed", error=error, branch=branch, remote_url=remote_url, commit=commit)
+    return False, f"{error} (the push only adds to {branch} while it is at {head[:7]}, so it fails if the branch moved or was deleted)"
 
 
 def push_pull_request_workflows(
@@ -199,23 +233,23 @@ def push_pull_request_workflows(
                 result.output_state = "blocked"
                 result.reasons = [f"the PR would not merge as it stands: {blocker}" for blocker in blockers]
                 return result
-            if json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))["head"]["sha"] != head:
+            latest = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+            if latest["head"]["sha"] != head:
                 raise GhError(f"PR {number}'s head moved while it was checked; run this again")
+            if latest["state"] != "open":
+                result.output_state = "blocked"
+                result.reasons.append(f"PR {number} was closed while it was checked, so nothing was pushed")
+                return result
             commit, result.moved = build_workflow_commit(head, workdir, env, git)
             result.pushed_head = commit
             if dry_run:
                 result.output_state, result.changed = "pushed", True
                 return result
-            # The token reaches git through a credential helper reading the environment, never an argument.
-            helper = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
-            try:
-                git(["-c", "credential.helper=", "-c", f"credential.helper={helper}", "push", "-q", remote_url, f"{commit}:refs/heads/{branch}"], env, workdir)
-                result.output_state, result.changed = "pushed", True
-            except GitTimeoutError as exc:
-                result.changed = None
-                result.reasons.append(fill_message("push_may_have_landed", error=exc, branch=branch, remote_url=remote_url, commit=commit))
-            except GitError as exc:
-                result.reasons.append(f"{exc} (the push only fast-forwards {branch} from {head[:7]}, so it fails if the branch moved)")
+            result.changed, reason = push_commit(commit, head, branch, remote_url, workdir, env, git)
+            if result.changed:
+                result.output_state = "pushed"
+            else:
+                result.reasons.append(reason)
             append_workflow_push_log(log_path, result)
     except (GhError, GitError, json.JSONDecodeError, KeyError, ValueError) as exc:
         result.output_state = "error"
