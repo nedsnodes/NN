@@ -1101,6 +1101,29 @@ def test_the_users_first_words_are_told_when_only_an_agents_comment_left_a_mark_
     assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
 
 
+@pytest.mark.parametrize("marked", [True, False])
+def test_the_users_first_words_are_told_when_the_report_of_an_agents_earlier_change_brought_them(pages: Pages, marked: bool) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports = []
+
+    def write() -> None:
+        change(pages, "a hammer", "a saw", AGENT, marked=marked)()
+        late_reports.append(pages.changes.pop())
+
+    def type_unreported() -> None:
+        assert ("a saw" in pages.read("a__AA.md")) == marked
+        pages.put("A", text=pages.docs["A"]["text"].replace("short words", "plain words"), by=USER, named=False)
+
+    def report_the_users() -> None:
+        assert "plain words" in pages.read("a__AA.md") and pages.messages == []
+        pages.name_change("A")
+
+    pages.follow({30: write, 90: type_unreported, 200: lambda: pages.changes.extend(late_reports), 260: report_the_users}, until=600)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "Write plain words." in message and "can be an agent's" in message
+
+
 @pytest.mark.parametrize("second_export_fails", [False, True])
 def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: Pages, second_export_fails: bool) -> None:
     page(pages)
