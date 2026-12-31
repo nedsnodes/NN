@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 import stat
@@ -61,7 +62,7 @@ def with_blocks(text: str) -> list[tuple[str, bool]]:
     """Each line, and whether it belongs to a code block."""
     result, inside = [], False
     for line in text.splitlines():
-        fence = line.startswith("```")
+        fence = line.startswith("```") and "`" not in line[3:]
         result.append((line, inside or fence))
         inside ^= fence
     return result
@@ -128,6 +129,11 @@ def as_page(text: str) -> list[str]:
     return ["|---|" if re.fullmatch(r"[|\s:-]+", line) else " ".join(re.sub(r"\\`|[*`]", "", line).split()) for line in lines]
 
 
+def revision_id(doc: dict[str, Any]) -> str:
+    """Which version of the doc this is. Like Google's, the IDs have no order."""
+    return hashlib.sha256(f"{doc['title']} {doc['version']}".encode()).hexdigest()[:12]
+
+
 def cells(row: str) -> list[str]:
     """The text of each cell. In a draft, a bar inside a cell has a backslash."""
     return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", row)[1:-1]]
@@ -158,6 +164,7 @@ class World:
         self.typed_rows: set[str] = set()  # lines of a doc that only look like table rows
         self.linked: dict[str, str] = {}  # the titles of pages that others link, by doc ID
         self.draft_shows = ("\0", "")  # a text of the doc, and what only the draft has in its place
+        self.reported: dict[str, datetime] | None = None  # when each doc last changed, as Google reports it if that is out of date
         self.unknown: set[str] = set()  # docs that pages_folder_update doesn't know yet
         self.calls: list[str] = []
         self.step: Callable[[int, str], None] = lambda number, when: None  # called before and after each call of nn-gdocs and Git
@@ -187,7 +194,14 @@ class World:
         doc_id = f"ID_{title}"
         self.titles[title] = doc_id
         self.list.write_text(json.dumps(self.titles))
-        self.docs[doc_id] = {"title": title, "text": BODY if doc_text is None else doc_text, "changed": self.now, "suggestions": 0, "owner": owner}
+        self.docs[doc_id] = {
+            "title": title,
+            "text": BODY if doc_text is None else doc_text,
+            "changed": self.now,
+            "version": 1,
+            "suggestions": 0,
+            "owner": owner,
+        }
         self.save(title, COPY.format(title, title) + (f"\n\nOwner: {owner}\n\n" if owner else "\n\n") + BODY)
 
     def add_linked(self, title: str) -> str:
@@ -216,8 +230,9 @@ class World:
         self.write(doc, doc["text"].replace(old, new))
 
     def write(self, doc: dict[str, Any], text: str) -> None:
+        """Any change of the doc, also a comment, for which the text stays the same."""
         self.now += timedelta(seconds=1)
-        doc |= {"text": text, "changed": self.now}
+        doc |= {"text": text, "changed": self.now, "version": doc["version"] + 1}
 
     def put_back(self) -> None:
         """What pages_folder_update does within seconds with a file that differs from its last commit."""
@@ -264,6 +279,9 @@ class World:
             assert arguments[2:] == ["--pending-suggestions", "exclude"]
             doc = self.docs[target]
             return {"output_state": "ok", "markdown": as_export(doc["text"], self.typed_rows)} | ({"skipped_tabs": doc["tabs"]} if doc.get("tabs") else {})
+        if command == "read":
+            assert arguments[2:] == ["--outline-only"]
+            return {"output_state": "ok", "revision_id": revision_id(self.docs[target])}
         assert "--from_home_file" in arguments
         if command == "doc_draft_apply":
             return self.apply(Path(target))
@@ -293,6 +311,9 @@ class World:
                 )
         if sum(line.startswith("| ---") for line in new.splitlines()) > sum(line.startswith("| ---") for line in base.splitlines()):
             self.refuse(f"can't make {added}", not_made=[{"line": line, "reason": "a draft can't add a table"} for line in added], conflicts=[])
+        for group in re.findall(r"(?:^\|.*\n)+", "".join(f"{line}\n" for line in new_lines if line not in self.typed_rows), re.MULTILINE):
+            if not re.search(r"\A.*\n\| ---", group):
+                self.refuse(f"can't make {group}", not_made=[{"line": group, "reason": "a new row needs a table row right above it"}], conflicts=[])
         now = as_draft(doc["text"])
         texts = {"now": now, "base": base, "new": new}
         for name, text in texts.items():
@@ -305,10 +326,11 @@ class World:
         text = self.formatted(doc["text"], merged.stdout) if merged.stdout != now else doc["text"]
         for written, shown in self.shown_as.items():
             text = text.replace(written, shown)
-        changed = text != doc["text"]
+        changed, before = text != doc["text"], revision_id(doc)
         if changed:
             self.write(doc, text)
-        return {"output_state": "applied", "changed": changed, "not_made": [], "conflicts": [], "reasons": []}
+        versions = {"read_revision_id": before if changed else None, "revision_id": revision_id(doc) if changed else None}
+        return {"output_state": "applied", "changed": changed, "not_made": [], "conflicts": [], "reasons": [], **versions}
 
     def formatted(self, old: str, draft: str) -> str:
         """The doc's new text: a line that the draft leaves alone keeps its formatting, and one that it changes keeps its place in a list."""
@@ -358,8 +380,9 @@ class World:
     def run(self, *arguments: str, minutes_later: float = 2, **more: Any) -> tuple[int, dict[str, Any]]:
         """One run, some minutes after the last one. pages_folder_update knows by then what changed in Google."""
         self.now += timedelta(minutes=minutes_later)
+        changed = self.reported or {doc_id: doc["changed"] for doc_id, doc in self.docs.items()}
         pages = {
-            doc_id: {"title": doc["title"], "changed_at": doc["changed"].strftime("%Y-%m-%dT%H:%M:%S.000Z"), "owner": doc["owner"]}
+            doc_id: {"title": doc["title"], "changed_at": changed[doc_id].strftime("%Y-%m-%dT%H:%M:%S.000Z"), "owner": doc["owner"]}
             for doc_id, doc in self.docs.items()
             if doc_id not in self.unknown
         }
@@ -412,7 +435,7 @@ def test_a_page_moves_and_then_its_doc_gets_each_change_of_the_file(world: World
     world.add()
     before = world.doc()
     code, output = world.run()
-    assert (code, output["updated"], world.doc(), set(world.calls)) == (0, [PAGE], before, {"doc_draft_save", "export"})
+    assert (code, output["updated"], world.doc(), set(world.calls)) == (0, [PAGE], before, {"read", "doc_draft_save", "export"})
     text = world.path().read_text(encoding="utf-8")
     first, rest = text.split("\n", 1)
     assert "page_change a__contract" in first and "copy of the Google Doc a__contract" not in first
@@ -515,6 +538,32 @@ def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: Worl
     assert world.run()[0] == 0 and "The very last rule." in world.doc() and address in world.doc() and len(world.messages) == 1
 
 
+TABLE_AT_THE_END = "| Key | Value |\n| --- | --- |\n| x | y |\n"
+
+
+@pytest.mark.parametrize(
+    "above, new",
+    [("| ugly | 2 |", "| worst | 3 |"), ("| x | y |", "| z | w |"), ("- Second rule.", "- Third rule.")],
+    ids=["a row", "a row at the end", "an item"],
+)
+def test_a_new_last_row_or_list_item_lands_right_below_the_line_above(world: World, above: str, new: str) -> None:
+    world.add(doc_text=BODY.replace("Last rule.\n", TABLE_AT_THE_END))
+    world.edit("Last rule.\n", TABLE_AT_THE_END)
+    assert world.run()[0] == 0
+    world.edit(above, f"{above}\n{new}")
+    before = world.doc()
+    assert world.run()[0] == 0 and world.messages == []
+    assert world.doc() == before.replace(above, f"{above}\n{new}")
+
+
+def test_a_line_that_starts_with_code_between_three_marks_opens_no_code_block(world: World) -> None:
+    add_with(world, "```uv sync``` comes first.", "`uv sync` comes first.")
+    world.edit("Last rule.", "The **very** last rule.")
+    assert world.run()[0] == 0 and "The very last rule." in world.doc()
+    world.edit("comes first.", "comes **before** all.")
+    assert world.run()[0] == 0 and "comes before all." in world.doc() and world.is_up_to_date() and world.messages == []
+
+
 def test_a_code_block_is_written_as_it_stands(world: World) -> None:
     block = "```\n1. one_two\n  - old: **x**\nlast\n```"
     add_with(world, block, block)
@@ -601,7 +650,7 @@ def test_a_change_of_nothing_but_marks_stays_in_the_file(world: World) -> None:
     world.add_moved()
     before = world.doc()
     world.edit("- Second rule.", "- **Second** `rule`.")
-    assert world.run()[0] == 0 and world.doc() == before and set(world.calls) == {"doc_draft_save", "export"} and world.messages == []
+    assert world.run()[0] == 0 and world.doc() == before and "doc_draft_apply" not in world.calls and world.messages == []
 
 
 def test_a_new_owner_in_drive_stands_in_the_file(world: World) -> None:
@@ -772,7 +821,24 @@ def test_replacing_typed_text_that_the_file_has_by_now_is_a_success(world: World
         assert world.run()[0] == 0
     world.calls.clear()
     assert world.run("--replace_typed_text", replacement_id(world.messages[0][1]))[0] == 0
-    assert set(world.calls) <= {"doc_draft_save", "export"} and world.is_up_to_date() and len(world.messages) == 1
+    assert set(world.calls) <= {"read", "doc_draft_save", "export"} and world.is_up_to_date() and len(world.messages) == 1
+
+
+def test_the_owner_hears_of_typed_text_only_after_google_has_reported_it_and_ten_minutes_without_a_change(world: World) -> None:
+    world.add_moved()
+    world.now += timedelta(hours=1)
+    world.reported = {doc_id: doc["changed"] for doc_id, doc in world.docs.items()}
+    world.type("Middle.", "Middle, ty")
+    world.edit("Last rule.", "The very last rule.")
+    for _ in range(3):
+        assert world.run(minutes_later=6)[0] == 1 and world.messages == []
+    world.type("Middle, ty", "Middle, typed.")
+    typed = world.doc()
+    world.reported = None
+    assert world.run(minutes_later=5)[0] == 1 and world.messages == []
+    for _ in range(2):
+        assert world.run(minutes_later=6)[0] == 1
+    assert world.told() == ["a_manager"] and "Middle, typed." in world.messages[0][1] and world.doc() == typed
 
 
 def test_typed_text_that_is_taken_back_needs_nothing_more(world: World) -> None:
@@ -825,10 +891,13 @@ def full_change(world: World) -> None:
     world.edit("Last rule.", "The very last rule.")
 
 
-@pytest.mark.parametrize("typed", ["another line", "the same line", "the deleted row's neighbor", "the deleted row"])
+@pytest.mark.parametrize(
+    "typed", ["another line", "another line, beside one in another form", "the same line", "the deleted row's neighbor", "the deleted row"]
+)
 def test_text_typed_at_any_moment_of_a_run_stays_and_the_owner_hears_of_it(tmp_path: Path, capsys: pytest.CaptureFixture[str], typed: str) -> None:
     old, new = {
         "another line": ("Middle.", "Middle, typed."),
+        "another line, beside one in another form": ("Middle.", "Middle, typed."),
         "the same line": ("rule.\n\n|", "rule, typed.\n\n|"),
         "the deleted row's neighbor": ("| ugly | 2 |", "| ugly | 2, typed |"),
         "the deleted row": ("| good | 0 |", "| good | 0, typed |"),
@@ -841,6 +910,8 @@ def test_text_typed_at_any_moment_of_a_run_stays_and_the_owner_hears_of_it(tmp_p
             world = World(tmp_path / f"{number}_{when}", capsys)
             world.add_moved()
             full_change(world)
+            if "another form" in typed:
+                world.shown_as = {"Rule two.": "Rule 2."}
             has_typed: list[int] = []
 
             def step(at: int, moment: str, world: World = world, wanted: tuple[int, str] = (number, when), has_typed: list[int] = has_typed) -> None:
@@ -863,9 +934,11 @@ def test_text_typed_at_any_moment_of_a_run_stays_and_the_owner_hears_of_it(tmp_p
                 continue
             seen += 1
             world.put_back()
-            for minutes in (1, 11, 11):
+            for minutes in (1, 11, 12):
+                world.edit("# Rules\n", f"# Rules\n\nNew line {minutes}.\n")
                 world.run(minutes_later=minutes)
-                assert "typed" in world.doc(), (number, when)
+                assert "typed" in world.doc() and "New line" not in world.doc(), (number, when)
+            world.shown_as = {}
             # The owner hears of what was typed before the program read the doc, and docs_manager of what was typed while it wrote.
             assert set(world.told()) <= {"a_manager", "docs_manager"}, (number, when, world.messages)
             given = [message for _, message in world.messages if "--replace_typed_text" in message]
@@ -959,34 +1032,83 @@ def test_a_change_by_page_change_at_any_moment_of_a_run_reaches_the_doc(tmp_path
     assert changed or begins_with == "the move"
 
 
-def test_docs_manager_hears_of_text_that_google_shows_in_another_form_and_the_owner_does_not(world: World) -> None:
+def change_in_another_form(world: World) -> str:
+    """A change of the file, and the form in which Google will show it: a page's bare title becomes a link."""
+    shown = f"See [b__AA]({world.add_linked('b__AA')})."
+    world.shown_as = {"See b__AA.": shown}
+    world.edit("Middle.", "See b__AA.")
+    return shown
+
+
+def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after_a_comment(world: World) -> None:
     world.add_moved()
-    world.shown_as = {"Center.": "Centre."}
-    world.edit("Middle.", "Center.")
-    for _ in range(3):
-        assert world.run(minutes_later=11)[0] == 1
-    world.edit("Last rule.", "The very last rule.")
+    shown = change_in_another_form(world)
+    assert world.run()[0] == 0 and shown in world.doc()
     world.run()
-    assert world.told() == ["docs_manager"] and "Centre." in world.doc() and "The very last rule." not in world.doc()
-    world.shown_as = {}
-    world.run("--replace_typed_text", replacement_id(world.messages[0][1]))
-    assert world.run()[0] == 0 and world.is_up_to_date() and len(world.messages) == 1
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
+    world.edit("- Second rule.", "- Rule two.")
+    assert world.run()[0] == 0 and "- Rule two." in world.doc() and shown in world.doc()
+
+    doc = world.docs[f"ID_{PAGE}"]
+    world.now += timedelta(days=1)
+    world.write(doc, doc["text"])  # a comment
+    before = dict(doc)
+    for _ in range(3):
+        assert world.run(minutes_later=11)[0] == 0
+    assert doc == before
+    world.edit("Last rule.", "The very last rule.")
+    assert world.run()[0] == 0 and "The very last rule." in world.doc() and shown in world.doc() and world.messages == []
 
 
 def test_what_somebody_types_after_a_line_in_another_form_goes_to_the_owner(world: World) -> None:
     world.add_moved()
-    world.shown_as = {"Center.": "Centre."}
-    world.edit("Middle.", "Center.")
+    change_in_another_form(world)
     world.run()
     world.type("Last rule.", "Last rule, typed.")
     world.run(minutes_later=11)
-    assert world.told() == ["docs_manager", "a_manager"] and "Last rule, typed." in world.messages[1][1] and "Last rule, typed." in world.doc()
+    assert world.told() == ["a_manager"] and "Last rule, typed." in world.messages[0][1] and "Last rule, typed." in world.doc()
+
+
+@pytest.mark.parametrize(
+    "moment, told",
+    [
+        (("doc_draft_apply", "before"), ["docs_manager"]),
+        (("doc_draft_apply", "after"), ["docs_manager"]),
+        # docs_manager's message shows a text without what was typed, so the owner gets one that has it
+        (("export", "after"), ["docs_manager", "a_manager"]),
+        (("read", "before"), ["docs_manager", "a_manager"]),
+    ],
+    ids=["before the write lands", "after the write", "after the text is read", "before the version is read"],
+)
+def test_docs_manager_hears_of_what_somebody_types_while_the_program_writes_and_it_stays(world: World, moment: tuple[str, str], told: list[str]) -> None:
+    world.add_moved()
+    change_in_another_form(world)
+    typed: list[bool] = []
+
+    def step(_number: int, when: str) -> None:
+        if not typed and "doc_draft_apply" in world.calls and (world.calls[-1], when) == moment:
+            typed.append(True)
+            world.type("Last rule.", "Last rule, typed.")
+
+    world.step = step
+    assert world.run()[0] == 1 and typed
+    before = world.doc()
+    assert "Last rule, typed." in before
+    for number in range(3):
+        world.edit("# Rules", f"# Rules\n\nNew line {number}.")
+        assert world.run(minutes_later=11)[0] == 1
+    assert world.doc() == before and world.told() == told
+    assert all("Last rule, typed." in message for recipient, message in world.messages if recipient == "a_manager")
+    world.shown_as = {}
+    world.run("--replace_typed_text", replacement_id(world.messages[-1][1]))
+    assert world.run()[0] == 0 and world.is_up_to_date() and world.told() == told
 
 
 # What goes wrong (15.4)
 
 
-@pytest.mark.parametrize("command", ["doc_draft_save", "export", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
+@pytest.mark.parametrize("command", ["read", "doc_draft_save", "export", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
 def test_a_failed_question_to_google_is_tried_again(world: World, command: str) -> None:
     world.add_moved()
     full_change(world)
@@ -997,7 +1119,7 @@ def test_a_failed_question_to_google_is_tried_again(world: World, command: str) 
     assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
 
 
-@pytest.mark.parametrize("command", ["doc_draft_save", "export", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
+@pytest.mark.parametrize("command", ["read", "doc_draft_save", "export", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
 def test_docs_manager_hears_once_of_questions_that_fail_for_an_hour_until_they_work_again(world: World, command: str) -> None:
     body = BODY.replace("Middle.", "".join(f"Line {number}.\n\n" for number in range(4)))
     body = body.replace("| ugly | 2 |\n", "| ugly | 2 |\n" + "".join(f"| row {number} | 0 |\n" for number in range(4)))
