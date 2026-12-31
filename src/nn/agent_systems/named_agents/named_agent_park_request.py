@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER
 from nn.agent_systems.named_agents.named_agent_park_helper import did_user_write_lately
@@ -50,7 +51,14 @@ def may_be_parking(name: str, run: Runner) -> bool:
     for suffix in (PARK_SESSION_SUFFIX, QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX):
         try:
             done = run(["tmux", "has-session", "-t", f"={name}{suffix}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S)
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log_unusual_event(
+                "428f68fa349a488aa73c88d010220f65",
+                "program_failed",
+                "tmux can't say whether an agent is parking, so the agent isn't asked to park",
+                error,
+                agent=name,
+            )
             return True
         if done.returncode != 1:
             return True
