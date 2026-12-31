@@ -40,6 +40,12 @@ def outcome_line(run_id, source, *words, at=NOW - timedelta(hours=1)):
     return line | ({} if source == "text" else {"real_faults": None})
 
 
+def queue_line(length, *, days_ago):
+    line = {"at": (NOW - timedelta(days=days_ago)).isoformat(), "queue_length": length, "docs_held_back_by_owner_limit": 3, "reads_per_run": 2}
+    line |= {"owners_with_two_unrecorded_docs": ["some_manager"], "longest_waiting_doc": f"page_of_{length}__notes"}
+    return line | {"longest_waiting_since": "2026-12-26T00:00:00+00:00"}
+
+
 class Tool:
     """texts has what check_cold_read gives for a doc, by the doc's ID: its text, None for an answer without one, or an exception."""
 
@@ -55,6 +61,12 @@ class Tool:
         for line in lines:
             with (folder / ("outcomes.jsonl" if "results" in line else "runs.jsonl")).open("a", encoding="utf-8") as file:
                 file.write(f"{json.dumps(line)}\n")
+
+    def write_queue(self, *lines):
+        """The lines of changed_docs_cold_read on its queue."""
+        file = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_docs_cold_read/queue.jsonl"
+        file.parent.mkdir(parents=True)
+        file.write_text("".join(f"{json.dumps(line)}\n" for line in lines), encoding="utf-8")
 
     def outcomes(self):
         """The results of each run that has an outcome line, by its run_id. A run has at most one in these tests."""
@@ -204,6 +216,8 @@ def test_each_number_of_the_table(tool):
         outcome_line("E", "owner", "taken", "taken", "taken"),
         folder=tool.gate_folder,
     )
+    queue = [queue_line(length, days_ago=days) for length, days in ((811, 57), (822, 2), (833, 1))]
+    tool.write_queue(*queue)
     with (tool.folder / "runs.jsonl").open("a", encoding="utf-8") as file:
         file.write('{"run_id": "cut_off", "at": "2026-12-2')
 
@@ -212,6 +226,7 @@ def test_each_number_of_the_table(tool):
     fast = {(new, "fast", name) for name in (dh, gpr, guide, "sentence_restater")}
     assert set(rows) == fast | {(new, "code_review", "code_reader"), (old, "fast", dh)}
     assert [row["group"] for row in result["rows"]] == [new] * 5 + [old] and len(result["warnings"]) == 1
+    assert result["queue"] == queue[1:]
     row = rows[new, "fast", dh]
     check_row(row, runs=2, findings_per_run=2.5, findings_per_1000_words=1.25, by_severity={"wrong_action": 2, "stuck": 2, "lost_time": 1}, alone_share=2 / 3)
     check_row(row, taken_share=0.5, settled_findings=2, mistaken_share=None, quote_gone_share=0.5, compared_findings=2, cost_per_run=1.5, cost_per_taken=1.0)
@@ -231,7 +246,9 @@ def test_each_number_of_the_table(tool):
 
     # In its usual form it prints the same numbers as a text table
     code = main(["report"], home=tool.home, gate_folder=tool.gate_folder, now=lambda: tool.now, runner=tool.runner)
-    lines = [re.split(r" {2,}", line.strip()) for line in tool.capsys.readouterr().out.splitlines()]
+    text = tool.capsys.readouterr().out
+    assert "833" in text and "page_of_833__notes" in text and "page_of_822__notes" not in text
+    lines = [re.split(r" {2,}", line.strip()) for line in text.splitlines()]
     [names] = [cells for cells in lines if "runs" in cells]
     [row] = [dict(zip(names, cells, strict=True)) for cells in lines if {new, gpr} <= set(cells)]
     assert (code, row["kind"], row["quote_gone_share"]) == (0, "fast", "-")
@@ -239,4 +256,5 @@ def test_each_number_of_the_table(tool):
 
 
 def test_without_a_log_the_table_is_empty(tool):
-    assert tool.rows()[0] == {}
+    rows, result = tool.rows()
+    assert rows == {} and result["queue"] == []

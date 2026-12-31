@@ -213,6 +213,7 @@ RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
     ("doc_change_list_apply", "one"),
     ("suggestion", "answers", "don't reply"),
+    ("answers_comment", "note_answer"),
     ("every other", "thread", "reply", "done", "question", "deferred", "answered"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),

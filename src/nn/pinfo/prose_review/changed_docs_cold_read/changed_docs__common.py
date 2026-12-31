@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.review_results_log__common import ReviewOutcome, log_review_outcome
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import SETTLED_BY_VARIABLE
 
 TOOL_NAME = "changed_docs_cold_read"
@@ -34,9 +35,15 @@ COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_co
 READ_KINDS = ("changed_paragraphs", "fast", "full")
 RECORDS_LOCK_WAIT_S = 60  # each holds it for less than a second
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
-_LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
+_LEFT_OUT_NAME = re.compile(r"trial_.*|.*__handoff|.*[^\w-].*", re.DOTALL)  # NN's own docs have no spaces in their names
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def _make[T](kind: type[T], saved: dict[str, Any]) -> T:
+    """The object without the fields that an older version of this code saved and that nothing needs any more."""
+    names = {field.name for field in fields(kind)}
+    return kind(**{name: value for name, value in saved.items() if name in names})
 
 
 class ChangedDocsColdReadError(Exception):
@@ -62,7 +69,6 @@ class DocRead:
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
     kind: str = "fast"  # one of READ_KINDS
     is_in_drive: bool = False  # whether a full read needs no record in Drive any more
-    round_id: str | None = None  # of the run that made this read of the whole doc; None if that was before there were rounds
     # The findings sent, in the order of their numbers, each with its id in the log of reviews and found_by. None if the read was before they had numbers.
     numbered_findings: list[dict[str, Any]] | None = None
     left_out: list[str] = field(default_factory=list)  # the ids of the findings that weren't sent
@@ -87,11 +93,29 @@ class FailingDoc:
     reported_at: str | None  # when it last made a run fail
 
 
+@dataclass(frozen=True)
+class DueSince:
+    since: str  # the first run that saw the doc due, with no later one that didn't
+    last_read: str | None  # the read that this counts from
+
+
+@dataclass(frozen=True)
+class FailedRead:
+    """A fast or full read that failed."""
+
+    doc_id: str
+    at: str
+    both_defect_hunts_failed: bool
+
+
 @dataclass
 class Records:
-    due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
+    due_since: dict[str, dict[str, DueSince]] = field(default_factory=dict)  # by doc and kind of read
+    queue_began_at: str | None = None  # the first run that kept due_since for each kind of read
     reads: list[DocRead] = field(default_factory=list)
-    failed_full_reads: list[str] = field(default_factory=list)  # when each failed
+    failed_reads: list[FailedRead] = field(default_factory=list)  # those of the last hours, and all of the present row
+    failures_in_a_row: int = 0  # of fast and full reads, whichever docs they were of
+    failures_reported_at: dict[str, str] = field(default_factory=dict)  # when a failure that lasts, such as that of a doc's check, last made a run fail
     both_defect_hunts_failed_at: str | None = None  # in the last full read in which they did: codex was probably out of credits
     failed_changed_paragraphs_cold_reads: list[str] = field(default_factory=list)
     failing_docs: dict[str, FailingDoc] = field(default_factory=dict)  # by doc, of run_changed_paragraphs_cold_reads alone
@@ -142,7 +166,21 @@ class Outside:
             return Records()
         data = json.loads(self.records_file.read_text(encoding="utf-8"))
         failing_docs = {doc_id: FailingDoc(**failing) for doc_id, failing in data.get("failing_docs", {}).items()}
-        return Records(**{**data, "reads": [DocRead(**read) for read in data["reads"]], "failing_docs": failing_docs})
+        due_since = {
+            # Before there was a queue, it was a list for the fast read alone.
+            doc_id: {"fast": DueSince(*since)} if isinstance(since, list) else {kind: DueSince(**due) for kind, due in since.items()}
+            for doc_id, since in data["due_since"].items()
+        }
+        return _make(
+            Records,
+            data
+            | {
+                "due_since": due_since,
+                "reads": [_make(DocRead, read) for read in data["reads"]],
+                "failed_reads": [FailedRead(**failed) for failed in data.get("failed_reads", [])],
+                "failing_docs": failing_docs,
+            },
+        )
 
     def change_records(self, change: Callable[[Records], None]) -> bool:
         """Read the records, change and save them, while no other process does. Return whether anything changed."""
@@ -271,24 +309,30 @@ def build_record_command(read: DocRead) -> str:
     return f"{COMMAND} record_findings_taken {read.doc_id} {options}"
 
 
-def build_notice(reads: Sequence[DocRead]) -> str:
+def build_notice(reads: Sequence[DocRead], home: Path) -> str:
     docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.kind} read, {read.sent} finding(s) in {read.findings_file}" for read in reads)
     commands = "\n".join(f"- {read.name}: {build_record_command(read)}" for read in reads)
-    return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
+    reminders = [
+        f"{read.name}: {reminder}" for read in reads if (reminder := build_kept_cases_reminder(read.name, home=home, account=ACCOUNT, doc=read.doc_id))
+    ]
+    return "\n\n".join([read_prompt_file(NOTICE_FILE, docs=docs, commands=commands), *reminders])
 
 
-def send_notices(outside: Outside, output: dict[str, Any]) -> dict[str, str]:
-    """Send each owner one notice of the findings that wait, and note it in the output. Return what went wrong, by owner."""
-    problems = {}
+def send_notices(outside: Outside, output: dict[str, Any]) -> list[tuple[str, str]]:
+    """Send the owners the notices of the findings that wait, and note it in the output. Return each owner whose notice failed, and why.
+
+    A fast or full read has a notice of its own; the reads of changed paragraphs of one owner share one.
+    """
+    problems = []
     agents = read_nn_agents_config(nn_agents_config_path(outside.home))["agents"]
-    by_recipient: dict[str, list[DocRead]] = {}
+    by_notice: dict[tuple[str, str | None], list[DocRead]] = {}
     for read in outside.read_records().reads:
         if read.is_open and not read.notice_sent:
-            by_recipient.setdefault(find_recipient(read.owner, agents), []).append(read)
-    for owner, reads in by_recipient.items():
-        if problem := outside.send(owner, build_notice(reads)):
+            by_notice.setdefault((find_recipient(read.owner, agents), None if read.kind == "changed_paragraphs" else read.doc_id), []).append(read)
+    for (owner, _), reads in by_notice.items():
+        if problem := outside.send(owner, build_notice(reads, outside.home)):
             names = ", ".join(read.name for read in reads)
-            problems[owner] = f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it."
+            problems.append((owner, f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it."))
             continue
         for read in reads:
             output["changed"] |= outside.change_read(read, notice_sent=True)
