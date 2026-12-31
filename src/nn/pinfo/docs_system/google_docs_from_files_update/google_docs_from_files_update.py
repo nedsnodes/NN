@@ -101,6 +101,7 @@ class SavedDoc:
     draft: str
     text: str
     open_suggestions: int
+    version: str
 
 
 class GoogleDocsFromFiles:
@@ -144,24 +145,28 @@ class GoogleDocsFromFiles:
             return has_new_header
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:  # only this user can read it, as a test plan needs
             doc = self._read_doc(title, doc_id, Path(drafts) / "before")
-            is_same, digest, after = is_same_text(doc.text, page), build_digest(doc.text), doc
+            digest, text, was_written = build_digest(doc.text), doc.text, False
             is_replaced_text = digest == replaced_text
-            if not is_same:
+            if not is_same_text(doc.text, page):
                 if digest not in [*known.our_texts, replaced_text]:
                     if digest == known.unlike_file:
                         raise self._describe_unlike(title, doc_id, digest)
-                    is_quiet = not doc_changed_at or self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME
+                    is_reported = doc_changed_at != known.doc_changed_at  # else Google hasn't said yet when the last change was
+                    is_quiet = not doc_changed_at or (is_reported and self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME)
                     old_page = self._read_page(folder, name, known.commit)
                     raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, doc.text, is_quiet=is_quiet)
-                self._write_doc(title, doc_id, doc, page, known, keep)
-                after = self._read_doc(title, doc_id, Path(drafts) / "after")
-                if not is_same_text(after.text, page):
-                    # Somebody typed meanwhile, or nn-gdocs wrote a line otherwise than the file has it: only a look can tell, so nothing more is written.
-                    known.our_texts, known.unlike_file = [], build_digest(after.text)
-                    raise self._describe_unlike(title, doc_id, known.unlike_file)
+                if (
+                    commit != known.commit or is_replaced_text
+                ):  # else the doc only has a line in another form than the file, and somebody commented, for example
+                    written, was_written = self._write_doc(title, doc_id, doc, page, known, keep), True
+                    text = self._read_text(title, doc_id)
+                    if not is_same_text(text, page) and self._read_version(doc_id) != written:
+                        # Somebody changed the doc during the write. Only a look can tell whether that was typing, so nothing more is written.
+                        known.our_texts, known.unlike_file = [], build_digest(text)
+                        raise self._describe_unlike(title, doc_id, known.unlike_file)
         self.has_replaced_typed_text |= is_replaced_text
-        known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(after.text)], ""
-        return has_new_header or not is_same
+        known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(text)], ""
+        return has_new_header or was_written
 
     def _read_last_commit(self, folder: Path, name: str) -> str:
         return self._run_git(["log", "-1", "--format=%H", "--", name], folder).strip()
@@ -205,22 +210,31 @@ class GoogleDocsFromFiles:
             return True, save(path, folder, title, new, TOOL_NAME, self._run_git), remove_copy_notice(new)
 
     def _read_doc(self, title: str, doc_id: str, folder: Path) -> SavedDoc:
-        """First the draft: what somebody types between the two reads is then in the text, which is compared, and nn-gdocs refuses to write over it."""
+        """The version comes first: if a write is based on it, nobody changed the doc in between, so the draft and the text are of this version too."""
+        version = self._read_version(doc_id)
         saved = self._run_gdocs(["doc_draft_save", doc_id, "--dir", str(folder)])
+        text = self._read_text(title, doc_id)
+        path = Path(saved["draft"])
+        return SavedDoc(path, path.read_text(encoding="utf-8"), text, saved["open_suggestions"], version)
+
+    def _read_text(self, title: str, doc_id: str) -> str:
         exported = self._run_gdocs(["export", doc_id, "--pending-suggestions", "exclude"])
         if exported.get("skipped_tabs"):
             raise NotUpToDate(
                 f"the Google Doc {doc_id} of {title} has more than one tab, so the home of this page can't be its file: this program writes only the first"
             )
-        path = Path(saved["draft"])
-        text = remove_copy_notice(build_page_text(exported["markdown"], title, None, self._titles))
-        return SavedDoc(path, path.read_text(encoding="utf-8"), text, saved["open_suggestions"])
+        return remove_copy_notice(build_page_text(exported["markdown"], title, None, self._titles))
 
-    def _write_doc(self, title: str, doc_id: str, doc: SavedDoc, page: str, known: KnownPage, keep: Callable[[], None]) -> None:
+    def _read_version(self, doc_id: str) -> str:
+        """Google's name for the doc's present version. Any change gives another one, also a comment."""
+        return self._run_gdocs(["read", doc_id, "--outline-only"])["revision_id"]
+
+    def _write_doc(self, title: str, doc_id: str, doc: SavedDoc, page: str, known: KnownPage, keep: Callable[[], None]) -> str | None:
+        """What _apply_draft returns."""
         known.remember_texts(build_digest(doc.text), build_digest(page))
         keep()  # before each write, else after a stop the doc's new text would count as typed by somebody
         try:
-            self._apply_draft(doc, page)
+            return self._apply_draft(doc, page)
         except NnGdocsError as error:
             if not (error.output or {}).get("not_made"):  # Google failed, or somebody changed the doc in just that moment: the next run tries again
                 raise
@@ -233,19 +247,23 @@ class GoogleDocsFromFiles:
                 known.unlike_file = build_digest(new_doc.text)
                 raise self._describe_unlike(title, doc_id, known.unlike_file) from error
             try:
-                self._apply_draft(new_doc, page)
+                return self._apply_draft(new_doc, page)
             except NnGdocsError as error_without_rows:
                 if not (error_without_rows.output or {}).get("not_made"):
                     raise
                 raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
 
-    def _apply_draft(self, doc: SavedDoc, page: str) -> None:
+    def _apply_draft(self, doc: SavedDoc, page: str) -> str | None:
+        """The version that it wrote, or None if somebody changed the doc since it was read: nn-gdocs keeps such a change and writes the rest."""
         try:
             new_draft = bring_changes_into_draft(doc.draft, doc.text, page)
         except LinesDiffer as error:
             raise NotUpToDate(f"the Google Doc behind {doc.draft_path.name} couldn't be brought up to date from its file: {error}") from error
         doc.draft_path.write_text(new_draft, encoding="utf-8")
-        self._run_gdocs(["doc_draft_apply", str(doc.draft_path), "--from_home_file"])
+        applied = self._run_gdocs(["doc_draft_apply", str(doc.draft_path), "--from_home_file"])
+        if not applied["changed"]:  # then it names no version
+            return doc.version
+        return applied["revision_id"] if applied["read_revision_id"] == doc.version else None
 
     def _delete_rows(self, doc_id: str, doc: SavedDoc, rows: list[tuple[int, list[str]]], known: KnownPage, keep: Callable[[], None]) -> None:
         """A draft can't delete the row of a table. One by one, so that after a stop the state file knows the doc's text, and the last first, so that the
@@ -273,8 +291,8 @@ class GoogleDocsFromFiles:
 
     def _describe_unlike(self, title: str, doc_id: str, digest: str) -> NotUpToDate:
         return NotUpToDate(
-            f"right after an update, the Google Doc {doc_id} of {title} differed from its file. Either somebody typed there in just that moment, or nn-gdocs shows a line otherwise "
-            "than the file has it. Compare the two, carry what somebody typed into the file, and then run this on ned-box: "
+            f"somebody changed the Google Doc {doc_id} of {title} in the seconds in which it was brought up to date, perhaps only with a comment, and its text isn't "
+            "the file's. Compare the two, carry what somebody typed into the file, and then run this on ned-box: "
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )
 

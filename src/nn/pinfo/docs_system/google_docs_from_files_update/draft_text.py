@@ -15,7 +15,7 @@ from collections.abc import Sequence
 _OWNER_RE = re.compile(r"Owner: \S+\s*")
 _INDENTED_ITEM_RE = re.compile(r"^\s+(?:[-*]|\w+[.)]) ")
 _NUMBER_RE = re.compile(r"^\d+[.)] ")
-_FENCE_RE = re.compile(r"\s*(`{3,})")
+_FENCE_RE = re.compile(r"\s*(`{3,})[^`]*$")  # a line that closes its own backticks opens no block
 _SEPARATOR_RE = re.compile(r"\|(?:\s*:?-+:?\s*\|)+\s*")
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
 
@@ -25,6 +25,7 @@ class LinesDiffer(ValueError):
 
 
 def is_same_text(doc_text: str, page: str) -> bool:
+    """True is certain. False can also mean that nn-gdocs has given a line of the file another form, such as a link for a page's bare title."""
     return list_plain_lines(doc_text) == list_plain_lines(page)
 
 
@@ -100,6 +101,13 @@ def bring_changes_into_draft(draft: str, doc_text: str, page: str) -> str:
             end = old[i2][0] if i2 < len(old) else len(old_raw)
             result += old_raw[old[i1][0] : end]
             continue
+        empty_below = 0
+        if (
+            j1 < j2 and new[j1][0] and new_raw[new[j1][0] - 1].strip()
+        ):  # right below the line above, such as a new last row of a table, whose doc has an empty line there
+            while result and not result[-1].strip():
+                result.pop()
+                empty_below += 1
         for place, _ in new[j1:j2]:
             keep_empty_line_above(place)
             line = new_raw[place]
@@ -108,6 +116,7 @@ def bring_changes_into_draft(draft: str, doc_text: str, page: str) -> str:
                 if line.startswith("|"):
                     line = line.replace("<br>", " ")  # as a draft shows the end of a paragraph in a cell; written as it stands, it would be text
             result.append(line)
+        result += [""] * empty_below
         if j2 < len(new):
             keep_empty_line_above(new[j2][0])
     return "\n".join(result).rstrip("\n") + "\n"
