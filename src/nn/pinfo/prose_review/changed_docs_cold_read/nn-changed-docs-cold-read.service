@@ -9,7 +9,8 @@ Type=oneshot
 # Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read --help >/dev/null || exit 2'
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet --help >/dev/null || exit 2'
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run --if_due
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run --if_due --without_codex_until 2027-01-06T01:48Z
+# Until its weekly limit starts anew, on 2027-01-05, codex is spared.
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
 # At worst 10 full reads, one at a time, then 10 fast ones, 2 at a time, each of 40 minutes, and then the notices: 10 hours of reads.

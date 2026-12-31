@@ -3,7 +3,7 @@
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
         [--full | --reader sentence_restater | --reader defect_hunt | --reader general_prompt_reader | --reader writing_guide_checker] [--title TITLE] [--zero_context]
-        [--account claude] [--model MODEL] [--dry_run]
+        [--without_codex] [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
 accepted: inline links keep only their text and heading marks are dropped, because the doc_change_list applier matches
@@ -27,7 +27,7 @@ model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py
 A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
-place, and stderr and the list warnings say so. No other read has a stand-in. If general_prompt_reader fails, the read counts
+place, and stderr and the list warnings say so. With --without_codex, it does so from the start, and nothing that needs codex runs. No other read has a stand-in. If general_prompt_reader fails, the read counts
 without it, and only the list warnings say so, unless --reader asked for nobody else. If only one of the two defect_hunt runs of a
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
@@ -260,6 +260,11 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         action="store_true",
         help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
     )
+    p.add_argument(
+        "--without_codex",
+        action="store_true",
+        help="make a fast cold read with sentence_restater in place of defect_hunt, for a time in which codex is to be spared. Not with --full, --reader or --model",
+    )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, which reads NN_glossary and --doc (default: claude)")
     p.add_argument("--model", help="run every reader on this model, instead of its own (not with --full)")
     p.add_argument("--dry_run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
@@ -296,8 +301,10 @@ def _run(
     glossary = choose_reader_glossary(glossaries, target.owner)
     pack, general_pack = (no_context_pack if args.zero_context else build_glossary_pack(own, glossary) for own in (setup, general_setup))
     about = describe_cold_read_target(target, list_meanings(glossaries))
-    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
-    has_stand_in = not (args.reader or args.full or args.model)
+    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full, without_codex=args.without_codex)
+    if args.without_codex:
+        warnings.append(f"codex was left out, as --without_codex asked, so {FAST_READER_STAND_IN} reads in place of {FAST_READER}, and finds fewer problems.")
+    has_stand_in = not (args.reader or args.full or args.model or args.without_codex)
     contract = None
     if is_test_plan(target.title) and not args.zero_context and CODEX_READERS.intersection(readers):
         contract = read_contract_of_test_plan(RUN_COLD_READ_TOOL_NAME, target.title, args.account, runner=runner, nn_gdocs_bin=nn_gdocs_bin, warnings=warnings)
@@ -585,6 +592,8 @@ def run_cold_read_cli(
         parser.error("--title is for --file; a Google Doc's own title is used")
     if args.full and args.model is not None:
         parser.error("--full and --model can't go together, because a full read takes models of two companies. Use --reader to name the readers instead")
+    if args.without_codex and (args.full or args.reader or args.model is not None):
+        parser.error("--without_codex goes only with a plain fast read, not with --full, --reader or --model")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     warnings: list[str] = []
