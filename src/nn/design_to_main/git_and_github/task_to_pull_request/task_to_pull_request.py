@@ -12,7 +12,7 @@ one it already has. --base names the branch a stacked pull request builds on. It
 first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
-It warns, and goes on, if a new pull request seems to change how NN uses Git or GitHub and its description neither names a Git & GitHub doc nor says why none changes.
+It refuses a new pull request, unless it is a draft, whose description has no line "Pages: ..." (pages_line__common).
 
 Without NN_AGENT_NAME, which named_agent_start sets, the worktree's folder must be named exactly for the agent.
 
@@ -31,12 +31,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
-from nn.design_to_main.git_and_github.git_doc_named__common import (
-    GIT_COMMAND,
-    build_git_doc_step,
-    find_git_files,
-    says_what_happens_to_git_docs,
-)
+from nn.design_to_main.git_and_github.pages_line__common import build_pages_line_step, has_pages_line
 from nn.design_to_main.git_and_github.task_to_pull_request.code_writer_rules_trial import draw_and_log
 from nn.design_to_main.git_and_github.task_to_pull_request.simplify_new_code_trial import draw_and_log_simplify_new_code
 
@@ -152,19 +147,6 @@ class Task:
         if login != author:
             raise Blocked(fill_message("wrong_github_account", login=login, author=author))
 
-    def git_doc_warnings(self, base: str, description: str) -> list[str]:
-        """A reminder if the branch seems to change how NN uses Git or GitHub and the description says nothing about the Git & GitHub docs."""
-        if says_what_happens_to_git_docs(description):
-            return []
-
-        def changed(*options: str) -> list[str]:
-            return self.git("-c", "core.quotePath=false", "diff", "--name-only", *options, f"origin/{base}...HEAD").splitlines()
-
-        files = find_git_files(changed("--no-renames"), changed("-G", GIT_COMMAND))
-        if not files:
-            return []
-        return [fill_message("git_docs_not_mentioned", files=first_five(files), step=build_git_doc_step())]
-
     def open(self, title: str, body_file: Path, base: str, draft: bool, dry_run: bool) -> dict:
         if not self.branch.startswith(f"{self.agent}/"):
             where = f"on {self.branch}" if self.branch else "on no branch"
@@ -194,8 +176,8 @@ class Task:
         listed = self.output(self.worktree, "gh", "pr", "list", "--head", self.branch, "--state", "open", "--json", "number,url")
         existing = next(iter(json.loads(listed)), None)
         result = {"output_state": "opened", "changed": needs_push or existing is None, "branch": self.branch, "head": head, "pushed": False, "warnings": []}
-        if not existing:
-            result["warnings"] += self.git_doc_warnings(base, body_file.read_text(errors="replace"))
+        if not existing and not draft and not has_pages_line(body_file.read_text(errors="replace")):
+            raise Blocked(fill_message("pages_line_missing", file=body_file, step=build_pages_line_step()))
         if dry_run:
             planned = [f"push {self.branch}"] if needs_push else []
             planned += [] if existing else [f"open a pull request from {self.branch} into {base}"]
