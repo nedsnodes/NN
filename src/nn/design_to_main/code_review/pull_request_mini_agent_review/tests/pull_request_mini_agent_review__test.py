@@ -40,11 +40,13 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_kept_with_its_evidence,
     assert_posted_review_holds,
     assert_reasons_say,
+    assert_run_line,
     assert_stands_in_a_block,
     failure,
     finding,
     git,
     github_review,
+    read_run_lines,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
 
@@ -679,7 +681,7 @@ runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review",
 # The log
 
 
-def test_a_review_adds_one_line_to_the_log(tmp_path, capsys):
+def test_a_review_adds_one_line_to_each_log(tmp_path, capsys):
     world = World(tmp_path, capsys, setup={"effort": "high"})
     given = [failure("x = 1"), finding("minor"), finding("minor", line=None)]
     world.claude = answer("approve", *given)
@@ -696,9 +698,24 @@ def test_a_review_adds_one_line_to_the_log(tmp_path, capsys):
     )
     for kept, wanted in zip(line["kept"], given, strict=True):
         assert kept["summary"].startswith(wanted["summary"]) and kept | {"summary": wanted["summary"]} == wanted
+    (run,) = read_run_lines(world.log)
+    reader = {"reader": "claude", "model": "some-model", "effort": "high", "output_state": "answered", "cost_usd": 0.36}
+    assert_run_line(run, world.head, reader, [{"name": name, "cost_usd": 0.18, "findings": 3} for name in ("find", "check")], ["x = 1", "x = 1", None])
+    assert [found["severity"] for found in run["findings"]] == ["important", "minor", "minor"]
     world.github.reviews = []
     world.run()
-    assert len(world.logged()) == 2
+    assert len(world.logged()) == len({run["run_id"] for run in read_run_lines(world.log)}) == 2
+
+
+def test_the_run_line_quotes_the_line_of_a_finding_but_never_private_data(world):
+    head = world.push_to_pr({"x.py": "x = 1\nhome = '1 Main Street'\n"})
+    private = finding("blocking", "x.py", 2, "A home address.", kind="committed_private_data")
+    world.claude = answer("request_changes", private, finding("minor", "x.py", 1), finding("minor", "x.py", 99))
+    world.run()
+    (run,) = read_run_lines(world.log)
+    assert run["target"]["version"] == head
+    assert [(found["quote"], found["quote_found"]) for found in run["findings"]] == [(None, False), ("x = 1", True), (None, False)]
+    assert "Main Street" not in json.dumps(run)
 
 
 def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world):
@@ -706,6 +723,8 @@ def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world):
     world.run()
     (line,) = world.logged()
     assert line["verdict"] is None and line["head_sha"] == world.head and "usage_limit" not in line
+    (run,) = read_run_lines(world.log)
+    assert_run_line(run, world.head, {"reader": "claude", "output_state": "error"}, [{"name": "find", "findings": None}], [])
 
 
 def test_the_log_and_the_rules_go_to_the_users_state_folder_by_default(tmp_path):
@@ -724,7 +743,8 @@ sys.exit(run_pull_request_mini_agent_review_cli(world.argv(), **fakes))
     done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60, cwd=home, env={**os.environ, "HOME": str(home)})
     assert done.returncode == 0, done.stdout
     state = home / ".local/state/nn-agents"
-    assert len((state / "code-review/pull_request_mini_agent_review.jsonl").read_text().splitlines()) == 1 and list((state / "mini-agent-packs").iterdir())
+    log = state / "code-review/pull_request_mini_agent_review.jsonl"
+    assert len(log.read_text().splitlines()) == len(read_run_lines(log)) == 1 and list((state / "mini-agent-packs").iterdir())
 
 
 # The reviewer can only read, and the App's token
@@ -781,7 +801,7 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     code, result = world.run("--review_past_commit", old)
     assert (code, result["output_state"], result["changed"], result["head_sha"]) == (0, "replayed", False, old)
     assert all("+x = 1" in call.request and call.files["x.py"] == b"x = 1\n" for call in world.reviews)
-    assert (world.github.posts, world.logged()) == ([], [])
+    assert (world.github.posts, world.logged(), read_run_lines(world.log)) == ([], [], [])
     assert world.minted == [("nn-review1", ["NN"], {"contents": "read", "pull_requests": "read"})]
     replay = result["replay"]
     assert (replay["answer"], replay["cost_usd"], replay["output_tokens"], replay["claude_version"]) == (SERIOUS, 0.36, 100, CLAUDE_VERSION)
