@@ -22,11 +22,12 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import print_tool_output
+from nn.design_to_main.code_review.agy_medium_trial__common import choose_agy_model
 from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, build_short_repeat_line, find_short_repeat, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
@@ -236,6 +237,8 @@ def review_pull_request_with_second_family(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> SecondFamilyReviewResult:
     result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
+    if tool.agent == "agy":
+        tool = replace(tool, reviewer=replace(tool.reviewer, model=choose_agy_model(number, now())))
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     head = result.head_sha = pr["head"]["sha"]
     base = result.base_ref = pr["base"]["ref"]

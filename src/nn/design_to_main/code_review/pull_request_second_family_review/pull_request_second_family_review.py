@@ -4,14 +4,14 @@ Usage (only through the merge gate's launcher, which alone can read the two toke
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy_review NUMBER [--repo OWNER/REPO] [--dry-run]
 
---reviewer says who reviews: codex (the gpt model family) or agy (Gemini Neon High). It:
+--reviewer says who reviews: codex (the gpt model family) or agy (Gemini Neon High, and Medium for some PRs in a trial: agy_medium_trial__common). It:
   1. Reads the token from --token-file, does every GitHub call with it alone, and stops unless it is that reviewer's account's.
   2. Does what pull_request_second_family_review__common describes with that reviewer of pull_request_review: reviews the
      head, then posts APPROVE, or COMMENT with its findings, once for each head, base and PR description.
 
 pull_request_merge counts either approval of a PR's head as the other model family's approval that every PR needs. It counts
-nn-agy's only with this tool's marker for the head and base that names the model in SECOND_FAMILY_REVIEW_TOOLS (the user,
-2026-12-22: "pin agy's reviews to gemini neon high"). The marker shows which model reviewed; it doesn't prove it, since
+nn-agy's only with this tool's marker for the head and base that names one of AGY_MODELS
+(agy_medium_trial__common, which quotes the user's words on them). The marker shows which model reviewed; it doesn't prove it, since
 whoever holds nn-agy's token could write one by hand.
 
 --dry-run does everything except the post, and prints the review body it would post.
