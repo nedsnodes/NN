@@ -15,7 +15,8 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # so that a run which tim
 is_merge = pwd.getpwuid(os.getuid()).pw_name == MERGE_TEST_USER
 if not is_merge:
     os.setpriority(os.PRIO_PROCESS, 0, max(GIVE_WAY, os.getpriority(os.PRIO_PROCESS, 0)))
-starts_tests = not {"--dry-run", "-h", "--help"} & set(sys.argv[1:])
-with nullcontext() if is_merge or not starts_tests else wait_for_turn(Path.home() / ".cache/nn-tests"):
+# A test that starts this command is itself part of a run, which has its place already.
+needs_no_turn = is_merge or "PYTEST_CURRENT_TEST" in os.environ or {"--dry-run", "-h", "--help"} & set(sys.argv[1:])
+with nullcontext() if needs_no_turn else wait_for_turn(Path.home() / ".cache/nn-tests"):
     exit_code = main(sys.argv[1:])
 sys.exit(exit_code)
