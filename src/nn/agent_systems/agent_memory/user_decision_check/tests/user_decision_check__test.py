@@ -28,6 +28,7 @@ class World:
         self.docs = self.paths.state_folder / "docs"
         self.files: list[dict] = []  # what the NN folder lists
         self.texts: dict[str, str] = {}  # each doc's text
+        self.edits = 0
         self.breaking = lambda verb, target: None  # may answer a command, or raise, before the fake does
         self.read: list[str] = []  # the docs that the newest run read, or tried to read
         self.unlisted: list[list[str]] = []
@@ -41,8 +42,9 @@ class World:
         file |= fields
 
     def edit_doc(self, doc_id: str) -> None:
-        self.change_doc(doc_id, modifiedTime="2026-12-20T10:00:00.000Z")
-        self.texts[doc_id] = f"A NEWER TEXT OF {doc_id}.\n"
+        self.edits += 1
+        self.change_doc(doc_id, modifiedTime=f"2026-12-20T10:00:{self.edits:02}.000Z")
+        self.texts[doc_id] = f"TEXT {self.edits} OF {doc_id}.\n"
 
     def remove_doc(self, doc_id: str) -> None:
         """The doc leaves the NN folder."""
