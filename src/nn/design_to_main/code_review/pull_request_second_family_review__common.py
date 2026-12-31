@@ -214,7 +214,9 @@ def build_second_family_review_body(
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
     )
     if short_repeat_since:
-        lines.append(f"_A short repeat review: it checked only the changes since {short_repeat_since[:7]} and {tool.agent}'s earlier findings._")
+        lines.append(
+            f"_A short repeat review: it checked only the changes since {short_repeat_since[:7]}, {tool.agent}'s earlier findings, and those of agy's latest review if that requested changes._"
+        )
         lines.append(build_short_repeat_line(short_repeat_since))
     lines.append(build_description_line(description))
     lines.append(build_second_family_review_marker(tool, SecondFamilyReviewMarker(head_sha, base_ref, answer["output_state"], tool.reviewer.model)))
