@@ -24,6 +24,7 @@ GOOGLE_DOC = "application/vnd.google-apps.document"
 START = datetime(2026, 12, 30, 12, tzinfo=UTC)
 Step = Callable[[], object]
 USER, AGENT = "11", "22"  # permission IDs
+ADVICE = " ".join((Path(__file__).parents[1] / "user_typing_message__prompt.md").read_text(encoding="utf-8").split())
 
 
 def link(doc_id: str, words: str) -> str:
@@ -870,6 +871,7 @@ def test_the_owner_hears_once_what_the_user_typed_with_a_warning_of_an_agents_wo
     assert all(words in message for words in ("Write short words.", "Write plain words.", "Test each rule.", "Test every rule."))
     assert "a hammer" in message and "a saw" in message and "can be an agent's" in message
     assert f"Owner: {in_drive or 'none'}" in message and ("pass it on" in message) == (in_drive not in (None, told))
+    assert ADVICE and " ".join(message.split()).endswith(ADVICE)
 
 
 def test_an_owner_named_just_before_the_message_goes_out_gets_it(pages: Pages) -> None:
@@ -1361,6 +1363,44 @@ def test_the_users_first_words_in_an_agents_version_are_told_when_google_reports
     ((_, message),) = pages.messages
     assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
     assert "a saw" in message and "can be an agent's" in message
+
+
+def test_the_quiet_minutes_start_again_when_google_reports_the_users_words_in_a_second_agents_version(pages: Pages) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports: list[tuple[dict[str, Any], datetime]] = []
+    sent_too_soon = []
+
+    def both(*replacements: tuple[str, str]) -> Step:
+        def step() -> None:
+            named_before, text = pages.docs["A"]["named"], pages.docs["A"]["text"]
+            for old, new in replacements:
+                assert old in text
+                text = text.replace(old, new)
+            pages.put("A", text=text, by=USER)
+            pages.mark("A")
+            late_reports.append((pages.changes.pop(), pages.docs["A"]["named"]))  # Google shows the change neither here nor in the folder's list
+            pages.docs["A"]["named"] = named_before
+
+        return step
+
+    def report_next() -> None:
+        assert "every rule" in pages.read("a__AA.md") and pages.messages == []
+        report, pages.docs["A"]["named"] = late_reports.pop(0)
+        pages.changes.append(report)
+
+    events = {
+        90: both(("a hammer", "a saw"), ("short words", "plain words")),
+        130: both(("Ask Ann", "Ask Bob"), ("each rule", "every rule")),
+        200: report_next,
+        260: report_next,
+        375: lambda: sent_too_soon.extend(pages.messages),  # 2 minutes after the first report, but not after the second
+    }
+    pages.follow(events, until=700)
+    ((_, message),) = pages.messages
+    assert sent_too_soon == []
+    assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
+    assert "a saw" in message and "Ask Bob" in message and "can be an agent's" in message
 
 
 def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages) -> None:
