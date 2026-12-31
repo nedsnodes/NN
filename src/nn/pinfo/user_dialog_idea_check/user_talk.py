@@ -10,7 +10,7 @@ from pathlib import Path
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import list_turns_by_time
 from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, keep_user_talk, read_session_dialog, read_typed_text
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, was_started_by_program
-from nn.common.transcript_read__common import hide_secrets
+from nn.common.transcript_read__common import LAUNCH_OPENING, hide_secrets
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import refuse_direct_run
 
@@ -103,6 +103,8 @@ def _read_turns(transcript: Path, max_characters: int | None = None) -> list[Tal
     for sent, turn in list_turns_by_time(SessionDialog(dialog.turns, unread)):
         if sent and turn.speaker in ("USER", "AGENT"):
             is_user = turn.speaker == "USER"
+            if is_user and LAUNCH_OPENING.match(turn.text):  # until 2026-12-10, a launch text didn't end as those of programs do now
+                continue
             text = hide_secrets(read_typed_text(turn.text) if is_user else turn.text)[:max_characters]
             time = datetime.fromisoformat(sent)
             turns.append(TalkTurn(time if time.tzinfo else time.replace(tzinfo=UTC), is_user, text, transcript.stem))
