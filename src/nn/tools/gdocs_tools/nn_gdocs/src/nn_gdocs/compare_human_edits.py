@@ -57,12 +57,13 @@ def match_answers(old: DocSnapshot | SavedAnswers, new: DocSnapshot) -> dict[str
     under_new_title = [a for a in new.answers if new_titles[a.item_title or ""] > old_titles[a.item_title or ""]]
     places = [{(a.item_title, a.item_number, a.number_in_item) for a in answers} for answers in (old.answers, new.answers)]
     changed_titles = {title for title, *_ in places[0] ^ places[1]}  # under which an Answer: line or an item came or went
+    filled = [a for a in new.answers if a.text]  # an old empty Answer: line below the same line could have been filled in
     # What tells an answer in both lists, and whether it does so only if its words are the same.
     steps: list[tuple[list[AnswerEntry], list[AnswerEntry], _Tell, bool]] = [
         (old.answers, new.answers, lambda a: a.line_above and (a.item_title, a.line_above), False),
         (old.answers, new.answers, lambda a: a.item_sha and (a.item_title, a.item_sha, a.number_in_item), False),
         (under_gone_title, under_new_title, lambda a: a.item_sha and (a.item_sha, a.number_in_item), False),
-        (old.answers, new.answers, lambda a: a.text and a.item_title in changed_titles and (a.item_title, a.line_above), True),
+        (old.answers, filled, lambda a: a.item_title in changed_titles and (a.item_title, a.line_above), True),
         (old.answers, new.answers, lambda a: (a.item_title, a.item_number, a.number_in_item), False),
     ]
     old_keys: dict[str, str] = {}
