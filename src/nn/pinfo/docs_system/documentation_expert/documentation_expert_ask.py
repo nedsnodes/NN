@@ -54,6 +54,7 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     has_compact_boundary,
     hold_refresh_lock,
     is_cache_warm,
+    is_commit_in_history,
     list_changed_corpus_files,
     price_new_model_calls,
     read_state,
@@ -155,14 +156,19 @@ If the question is where something belongs and you can't tell, ask pinfo_manager
     return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer, find it in the code or message {manager}."
 
 
-def is_session_usable(config: SystemExpertConfig, state: dict | None) -> bool:
+def has_right_build(config: SystemExpertConfig, state: dict | None) -> bool:
     """Whether there is a warm session, built with the flags that a fork of it would use now."""
     return state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"])
 
 
-def can_answer(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None) -> bool:
+def is_session_usable(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None, run: Runner) -> bool:
+    """A session whose commit has gone can hold what was taken out of the history, such as a secret."""
+    return has_right_build(config, state) and is_commit_in_history(paths, state["corpus_commit"], run)
+
+
+def can_answer(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None, run: Runner) -> bool:
     """Whether an ask can use the session as it is: usable, and its transcript is there and holds the docs, not a summary."""
-    if not is_session_usable(config, state) or state.get("compacted_at_build"):
+    if not is_session_usable(paths, config, state, run) or state.get("compacted_at_build"):
         return False
     transcript = paths.transcript(state["warm_session_id"])
     return transcript.is_file() and not has_compact_boundary(transcript)
@@ -190,7 +196,7 @@ def prepare_warm_session(
     """The warm session's state, after a refresh if it needs one. Without refresh, only a missing or unusable session is built."""
 
     def is_ready(state: dict | None) -> bool:
-        return is_session_usable(config, state) and not (refresh and needs_refresh(paths, config, state, run, now().timestamp()))
+        return is_session_usable(paths, config, state, run) and not (refresh and needs_refresh(paths, config, state, run, now().timestamp()))
 
     state = read_state(paths, config)
     if is_ready(state):
@@ -200,7 +206,7 @@ def prepare_warm_session(
         if is_ready(state):
             return state
         if not held:
-            if can_answer(paths, config, state):
+            if can_answer(paths, config, state, run):
                 return state
             raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute.")
         refresh_output: dict = {"warnings": [], "reasons": []}
@@ -208,7 +214,7 @@ def prepare_warm_session(
             refresh_documentation_expert(
                 paths,
                 config,
-                state["model"] if is_session_usable(config, state) else config.default_model,
+                state["model"] if has_right_build(config, state) else config.default_model,
                 refresh_output,
                 rebuild=False,
                 dry_run=False,
@@ -218,7 +224,7 @@ def prepare_warm_session(
                 for_ask=True,
             )
         except DocumentationExpertError as error:
-            if not can_answer(paths, config, state):
+            if not can_answer(paths, config, state, run):
                 raise
             output["warnings"].append(f"the refresh before this ask failed, so the expert answers from what it read earlier: {error}")
             return state

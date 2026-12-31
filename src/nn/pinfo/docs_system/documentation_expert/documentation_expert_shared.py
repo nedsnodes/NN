@@ -292,6 +292,13 @@ def find_latest_commit(paths: DocumentationExpertPaths, run: Runner) -> str:
     return run_git(paths, ["rev-parse", "HEAD"], run).strip()
 
 
+def is_commit_in_history(paths: DocumentationExpertPaths, commit: str, run: Runner) -> bool:
+    """False if the history was rewritten, such as to take a secret out, or restored from an older copy."""
+    return bool(run_git(paths, ["rev-list", "--ignore-missing", "-1", commit], run)) and not run_git(
+        paths, ["rev-list", "--ignore-missing", "-1", commit, "^HEAD"], run
+    )
+
+
 def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, commit: str, run: Runner) -> list[str]:
     names = run_git(paths, ["ls-tree", "-z", "--name-only", commit], run).split("\0")
     return sorted(name for name in names if name.endswith(".md") and (name in config.read_anyway or not name.endswith(config.left_out)))
@@ -377,11 +384,10 @@ def normalize_for_match(text: str) -> str:
     return show_visible_text(text, is_prose=True).text
 
 
-def file_contains_quote(quote: str, path: str, text: str) -> bool:
+def file_contains_quote(quote: str, text: str) -> bool:
     """Whether the file holds the quote as whole words. The dots may stand for what the expert left out at either end."""
-    is_prose = path.endswith(".md")
-    left_out = r"[\s.…*`\\]+" if is_prose else r"[\s.…]+"
-    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=is_prose))
+    left_out = r"[\s.…*`\\]+"
+    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=True))
 
 
 def list_headings(text: str) -> list[str]:
@@ -392,7 +398,6 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     """Problems with one citation against the corpus snapshot; an empty list means it checks out.
 
     A quote found in the doc verifies the citation; without a quote, the section must match one of the doc's headings.
-    Code has no headings, so a citation of it needs a quote.
     (A quote from a page's header has no heading to match.)
     """
     doc = str(citation.get("doc", "")).strip().removeprefix("./")
@@ -401,12 +406,10 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
         return [f"cites {doc or 'no doc'}, which is not in the corpus"]
     text = path.read_text(encoding="utf-8")
     quote = str(citation.get("quote", ""))
-    if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
-        if file_contains_quote(quote, doc, text):
+    if normalize_for_match(quote).strip(".… \n"):
+        if file_contains_quote(quote, text):
             return []
         return [f"{doc} does not contain the quote {quote[:80]!r}. Look in that doc before you rely on what this citation supports"]
-    if path.suffix != ".md":
-        return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))
     headings = [heading for heading in (normalize_for_match(line) for line in list_headings(text)) if heading]
     if not any(section and (section in heading or heading in section) for heading in headings):

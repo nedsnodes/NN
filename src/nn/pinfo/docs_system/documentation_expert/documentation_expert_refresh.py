@@ -63,6 +63,7 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     has_compact_boundary,
     hold_refresh_lock,
     is_cache_warm,
+    is_commit_in_history,
     list_changed_corpus_files,
     list_corpus_files,
     price_new_model_calls,
@@ -84,14 +85,18 @@ KEEP_WARM_CACHE_AGE_S = 40 * 60
 KEEP_WARM_PROMPT = 'This is no question. Give the answer "ready", with kind "answered" and no citations.'
 
 
-def choose_refresh_action(state: dict | None, fingerprint: str, rebuild: bool, list_changes: Callable[[str], list[tuple[str, str]]]) -> tuple[str, str]:
-    """('rebuild' | 'diff' | 'current', why). list_changes: the corpus files that changed since a commit."""
+def choose_refresh_action(
+    state: dict | None, fingerprint: str, rebuild: bool, has_commit: Callable[[str], bool], list_changes: Callable[[str], list[tuple[str, str]]]
+) -> tuple[str, str]:
+    """('rebuild' | 'diff' | 'current', why). has_commit: whether a commit is still in the history of ~/NN-pages; list_changes: the corpus files that changed since it."""
     if rebuild:
         return "rebuild", "--rebuild was given"
     if state is None:
         return "rebuild", "no warm session exists yet"
     if state["fingerprint"] != fingerprint:
         return "rebuild", "the model or the expert's prompt, schema or reading list changed since the warm session was built"
+    if not has_commit(state["corpus_commit"]):
+        return "rebuild", "the commit that the warm session has read is no longer in the history of ~/NN-pages"
     if not list_changes(state["corpus_commit"]):
         return "current", "the warm session already holds the newest pages"
     return "diff", f"the corpus changed since {state['corpus_commit'][:12]}"
@@ -256,7 +261,11 @@ def refresh_documentation_expert(
             raise
         state = None
     action, why = choose_refresh_action(
-        state, fingerprint_expert(config, model), rebuild, lambda commit: list_changed_corpus_files(paths, config, commit, target, run)
+        state,
+        fingerprint_expert(config, model),
+        rebuild,
+        lambda commit: is_commit_in_history(paths, commit, run),
+        lambda commit: list_changed_corpus_files(paths, config, commit, target, run),
     )
     if action != "rebuild" and has_compact_boundary_if_present(paths.transcript(state["warm_session_id"])):
         if state.get("compacted_at_build") and action == "current":  # rebuilding the same corpus would compact again
@@ -335,8 +344,9 @@ def renew_expert_cache(
     elif not KEEP_WARM_CACHE_AGE_S <= started - last.cache_used_at < CACHE_LIFETIME_S:
         why = "the cache isn't about to expire, or has expired already"
     else:
-        output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours", changed=True)
+        output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours")
         if dry_run:
+            output["changed"] = True
             output["planned_actions"].append("send the warm session one short prompt")
             return
         source = paths.transcript(state["warm_session_id"])
@@ -367,6 +377,7 @@ def renew_expert_cache(
                 f"the call that keeps the cache warm failed ({'; '.join(fork_output['reasons'])}). Nothing to do: the next run tries again, and asks still work. "
                 "If the cache expires first, the next ask rebuilds the expert, which takes longer and costs more."
             )
+        output["changed"] = True
         record_last_use(paths, cache_used_at=started)
         return
     output.update(action="none", why=why)
