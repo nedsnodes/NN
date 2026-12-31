@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -473,3 +475,12 @@ def test_the_time_of_the_last_message_decides_whether_a_note_counts(google, worl
     answers, waiting = world.read()
     assert (answers[COMMENT][1] if COMMENT in answers else None, COMMENT in waiting) == (state, state != "pending")
     assert ("20 dollars" in world.doc.text()) is (status == "applied")
+
+
+def test_without_a_usable_list_of_agents_nothing_in_the_list_is_written(world) -> None:
+    """Whether a message is a person's can't be told then."""
+    changes = [world.answering(ONE[0]), TWO[1]]
+    Path(os.environ["HOME"], ".config/nedsnodes/human-edits-watch.json").write_text("not JSON")
+    before = world.doc.snapshot()
+    result = world.apply(*changes)
+    assert (result.state, result.exit_code) == ("error", 2) and world.doc.snapshot() == before, result
