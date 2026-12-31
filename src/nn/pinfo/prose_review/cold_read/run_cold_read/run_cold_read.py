@@ -57,8 +57,8 @@ has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that m
 agent with no other context, such as NN_glossary itself.
 
 Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
-text with the sentence ids the reader saw. Every finding is in the doc_change_list or under unplaced, so nobody needs to
-open the report, with one exception: a finding whose problem is empty is dropped, and a warning says to look for it there.
+text with the sentence ids the reader saw. Every finding is in the doc_change_list, under unplaced, or, if it was joined into
+another, under joined in OUT-STEM__found_by.json, so nobody needs to open the report, with one exception: a finding whose problem is empty is dropped, and a warning says to look for it there.
 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
@@ -93,7 +93,7 @@ Once its readers have ended, the read adds a line to the log of review results (
 
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
-including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
+including a reader that failed (a lost answer is never a clean read), apart from the three exceptions above.
 """
 
 from __future__ import annotations
