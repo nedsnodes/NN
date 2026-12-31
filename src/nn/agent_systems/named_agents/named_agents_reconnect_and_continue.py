@@ -283,8 +283,8 @@ class ReconnectAndContinueRun:
         running = {session.session_id for session in sessions}
 
         def is_recent(state: SessionState) -> bool:
-            ends = [add_time(state.reconnect_failed_at, STATE_OF_ENDED_SESSION_IS_KEPT), add_time(state.told_at, STATE_OF_ENDED_SESSION_IS_KEPT)]
-            return any(end and end > self.now for end in ends)
+            times = [state.reconnect_failed_at, state.told_at, state.rename_failed_at]
+            return any((end := add_time(time_text, STATE_OF_ENDED_SESSION_IS_KEPT)) and end > self.now for time_text in times)
 
         self.state.sessions = {session_id: state for session_id, state in self.state.sessions.items() if session_id in running or is_recent(state)}
 
@@ -528,32 +528,35 @@ class ReconnectAndContinueRun:
                 )
         return connected
 
+    def filter_now(self, sessions: list[AgentSession], fits: Callable[[AgentSession], bool]) -> list[AgentSession]:
+        """Those that fit by what their files say now."""
+        return [session for session in sessions if (current := read_session(session.name, self.paths)) and fits(current)]
+
     def rename(self, sessions: list[AgentSession]) -> None:
-        quiet = self.find_quiet([session for session in sessions if self.needs_rename(session)])
-        lines = {session: f"/rename {session.name}" for session in quiet}
-        entered, failed = self.type_lines(lines, only_if=lambda current: current.is_connected and current.session_name != current.name)
+        def may_be_renamed(current: AgentSession) -> bool:
+            return current.is_connected and self.needs_rename(current)
+
+        quiet = self.find_quiet(self.filter_now(sessions, may_be_renamed))
+        entered, failed = self.type_lines({session: f"/rename {session.name}" for session in quiet}, only_if=may_be_renamed)
         typed = [session for session in entered if session.name not in self.at_question]
         missing = self.wait_until(lambda current: current.session_name == current.name, typed)
         self.output["renamed"] += [session.name for session in typed if session not in missing]
         for session in self.list_failed([*missing, *failed]):
             self.find_state(session).rename_failed_at = self.now.isoformat()
-            self.name_waiting([session], f"/rename was typed, but its name was still {session.session_name} {COMMAND_WAIT_S} seconds later")
+            self.name_waiting([session], f"/rename was typed, but {COMMAND_WAIT_S} seconds later the session still had another name")
 
-    def list_to_ask_to_park(self, sessions: list[AgentSession]) -> list[AgentSession]:
+    def may_ask_to_park(self, session: AgentSession) -> bool:
         paths = self.paths
-        return [
-            session
-            for session in sessions
-            if (current := read_session(session.name, paths))
-            and current.status == STATUS_IDLE
-            and may_park_early(session.name, session.session_id, paths.claude_projects_folder, paths.claude_json, self.now.timestamp(), self.run)
-        ]
+        return session.status == STATUS_IDLE and may_park_early(
+            session.name, session.session_id, paths.claude_projects_folder, paths.claude_json, self.now.timestamp(), self.run
+        )
 
     def ask_to_park(self, reconnected: list[AgentSession]) -> None:
         """Ask those that lose little by a new session. No later run tries this again, so nothing in the output says why one wasn't asked."""
         waiting = dict(self.output["waiting"])
-        quiet = self.find_quiet(self.list_to_ask_to_park(reconnected))
-        asked, _ = self.type_lines(dict.fromkeys(quiet, read_prompt_file(PARK_PROMPT_FILE)), only_if=lambda current: current.status == STATUS_IDLE)
+        quiet = self.find_quiet(self.filter_now(reconnected, self.may_ask_to_park))
+        # Looked at again right before the line, because the user may have written to the agent meanwhile, or signed in to another account.
+        asked, _ = self.type_lines(dict.fromkeys(quiet, read_prompt_file(PARK_PROMPT_FILE)), only_if=self.may_ask_to_park)
         self.output["asked_to_park"] += [session.name for session in asked if session.name not in self.at_question]
         self.output["waiting"] = waiting
 
@@ -668,7 +671,7 @@ class ReconnectAndContinueRun:
         quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *misnamed, *stopped]))) if self.may_type_now(session)]
         self.output["planned_actions"] += [f"connect {session.name} to Remote Control again" for session in quiet if session in disconnected]
         self.output["planned_actions"] += [f"rename {session.session_name} to {session.name}" for session in quiet if session in misnamed]
-        to_ask = self.list_to_ask_to_park([session for session in quiet if session in disconnected])
+        to_ask = self.filter_now([session for session in quiet if session in disconnected], self.may_ask_to_park)
         self.output["planned_actions"] += [f"ask {session.name} to park, once it is connected" for session in to_ask]
         to_tell = [session for session in quiet if session in stopped]
         if not self.was_limit_just_checked(to_tell):
@@ -690,7 +693,7 @@ class ReconnectAndContinueRun:
                 self.plan(disconnected, misnamed, stopped)
             else:
                 reconnected = self.reconnect(disconnected)
-                self.rename([session for session in others if session.is_connected or session in reconnected])
+                self.rename(others)
                 self.ask_to_park(reconnected)
                 self.tell_to_go_on(stopped)
         finally:

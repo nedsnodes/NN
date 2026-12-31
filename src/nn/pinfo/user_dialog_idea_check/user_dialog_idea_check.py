@@ -27,6 +27,7 @@ from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, grou
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
 
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1, "over_daily_limit": 1}
+CACHE_FILE = Path(".cache/user_dialog_idea_check/transcripts_without_talk.json")  # in the home folder; without it, each transcript is read again
 KNOWN_FOR = timedelta(hours=48)  # an owner can get a message a day late
 CLAUDE_FAILURES_THAT_END_A_RUN = 2  # in a row, as at a usage limit
 
@@ -93,7 +94,7 @@ class IdeaCheck:
             for agent in self._list_new_agents():
                 self._add_line("first_seen", agent=agent, taken_until=self.log.now().isoformat())
         ready = {}
-        cache = self.home / LOG_FOLDER / "transcripts_without_talk.json"  # only to save time: without it, each is read again
+        cache = self.home / CACHE_FILE
         without_talk = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
         for agent in self._list_agents():
             if agent not in cursors:

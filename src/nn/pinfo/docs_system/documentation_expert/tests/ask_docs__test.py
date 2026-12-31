@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "ask_docs.sh"
-SEARCH = "grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge"
+SEARCH = "grep -ril --include='*.md' -e WORD ~/NN-pages"
 MODULE = "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_ask.py"
 
 HOSTNAME = """

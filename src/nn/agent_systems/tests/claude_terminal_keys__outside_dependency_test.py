@@ -183,12 +183,17 @@ def read_file_of_a_headless_claude() -> dict:
             raise OutsideDependencyStepMalfunctioned(f"claude -p couldn't start: {type(error).__name__}") from None
         try:
             happens(has_an_entrypoint_or_ended, 60)
-            if not record and process.poll():
+            if not record and process.poll() != 0:
                 printed.seek(0)
-                raise OutsideDependencyStepMalfunctioned(f"claude -p failed: {printed.read().strip()[-300:]}")
+                how = "hangs" if process.poll() is None else "failed"
+                raise OutsideDependencyStepMalfunctioned(f"claude -p {how}, and wrote no session file: {printed.read().strip()[-300:]}")
         finally:
-            process.kill()
-            process.wait()
+            process.terminate()  # so that claude deletes its file in ~/.claude/sessions
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
             delete_transcripts(session_id)
     return record
 
