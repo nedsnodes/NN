@@ -246,7 +246,9 @@ def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str 
         _author_user_id(post) not in config.agent_user_ids and post.get("updateTime") and datetime.fromisoformat(post["updateTime"]) > written for post in posts
     ):
         return "edited_after_the_last_post"
-    return ASKS_ON_GONE_TEXT if ASKS_RE.match(str(last.get("content") or "")) else None
+    if ASKS_RE.match(str(last.get("content") or "")):
+        return ASKS_ON_GONE_TEXT  # before the next reason, because the doc's owner is told of the question
+    return "answering_suggestion_still_pending" if (comment.get("answered_by") or {}).get("state") == "pending" else None
 
 
 def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str, Any], config: SweepConfig, now: datetime) -> tuple[str, dict[str, Any]]:
