@@ -70,8 +70,9 @@ class GoogleDoc:
         comments = "&commentsViewMode=COMMENTS_VIEW_MODE_INCLUDED" if view == "SUGGESTIONS_INLINE" else ""
         return self._call(f"{DOCS_API}/{self.doc_id}?includeTabsContent=true&suggestionsViewMode={view}{comments}")
 
-    def write(self, requests: list[dict]) -> None:
-        self._call(f"{DOCS_API}/{self.doc_id}:batchUpdate", {"requests": requests})
+    def write(self, requests: list[dict], seen: dict) -> None:
+        """seen: the doc as it was read. Google refuses the write if the doc has changed since."""
+        self._call(f"{DOCS_API}/{self.doc_id}:batchUpdate", {"requests": requests, "writeControl": {"requiredRevisionId": seen["revisionId"]}})
 
     def delete_comments(self) -> None:
         listed = self._call(f"{DRIVE_API}/{self.doc_id}/comments?fields=comments(id)&pageSize=100")
@@ -82,7 +83,7 @@ class GoogleDoc:
         """Replace all that the doc holds by the header, the table and the page."""
         old = self.read()
         if left := pending_suggestions(old):  # one on the last line break would outlive the text
-            self.write([{"rejectSuggestion": {"suggestionId": suggestion_id}} for suggestion_id in left])
+            self.write([{"rejectSuggestion": {"suggestionId": suggestion_id}} for suggestion_id in left], old)
             old = self.read()
         old_end = tab_of(old)["body"]["content"][-1]["endIndex"] - 1
         requests: list[dict] = [{"deleteContentRange": {"range": span(1, old_end)}}] if old_end > 1 else []
@@ -134,7 +135,7 @@ class GoogleDoc:
                     style = {"range": span(cell, cell + len(table[0][column])), "textStyle": {"bold": True}, "fields": "bold"}
                     requests.append({"updateTextStyle": style})
         requests.append({"pinTableHeaderRows": {"tableStartLocation": {"index": table_at}, "pinnedHeaderRowsCount": 1}})
-        self.write(requests)
+        self.write(requests, old)
 
 
 def span(start: int, end: int) -> dict:

@@ -335,7 +335,10 @@ class Episode:
         for change in changes:
             change.edit.pending = suggest
         before = set(pending_suggestions(self.google.read())) if suggest else set()
-        command = self.command_of(changes[0].listed, suggest=suggest) if len(changes) == 1 and self.random.random() < 0.6 else None
+        # Google can make a change right beside a suggestion part of that one. Only the result of a list then names the suggestion.
+        names_needed = suggest and self.are_beside(touched, self.pending_keys())
+        by_command = len(changes) == 1 and not names_needed and self.random.random() < 0.6
+        command = self.command_of(changes[0].listed, suggest=suggest) if by_command else None
         if command:
             self.call(*command)
         else:
@@ -468,15 +471,17 @@ class Episode:
             self.delete_as_somebody_else(others)
             self.edits.append(Edit(put_in_place(others.key, []), set()))
         before = set(pending_suggestions(self.google.read()))
-        self.call("doc_draft_apply", str(draft), "--mode", "suggest" if suggest else "edit")
+        answer = self.call("doc_draft_apply", str(draft), "--mode", "suggest" if suggest else "edit")
         edit = Edit(in_order(*applies), touched | {added.key}, pending=suggest)
         self.edits.append(edit)
-        edit.suggestion_ids = set(pending_suggestions(self.check())) - before
+        named = {suggestion_id for change in answer.get("changes", []) for suggestion_id in change.get("suggestion_ids", [])}
+        edit.suggestion_ids = (set(pending_suggestions(self.check())) - before) | named
 
     def delete_as_somebody_else(self, paragraph: Paragraph) -> None:
-        for element in tab_of(self.google.read())["body"]["content"]:
+        raw = self.google.read()
+        for element in tab_of(raw)["body"]["content"]:
             if "paragraph" in element and "".join(text for text, _look in read_runs(element["paragraph"])) == paragraph.words:
-                self.google.write([{"deleteContentRange": {"range": span(element["startIndex"], element["endIndex"])}}])
+                self.google.write([{"deleteContentRange": {"range": span(element["startIndex"], element["endIndex"])}}], raw)
                 self.log.append(f"somebody else deleted the line {paragraph.words!r}")
                 return
         raise MismatchError(f"the line {paragraph.words!r} isn't in the doc")
