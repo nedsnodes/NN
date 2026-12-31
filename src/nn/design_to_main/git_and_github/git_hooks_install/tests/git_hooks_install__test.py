@@ -742,6 +742,9 @@ def test_in_a_project_the_worktrees_folder_and_never_the_session_tells_whose_bra
     project.git(project.worktree, "tag", "t")
     project.push(f"{ME}/task", "HEAD:refs/heads/no-owner", "t", f":{OTHER}/old", agent=agent)
     assert {project.remote(ref) for ref in (f"{ME}/task", "no-owner", "t")} == {project.head(project.worktree)} and not project.remote(f"{OTHER}/old")
+    project.git(project.worktree, "commit", "-q", "--amend", "--no-verify", "-m", "again")
+    project.push("--force", f"{ME}/task", agent=agent)
+    assert project.remote() == project.head(project.worktree)
 
 
 def test_a_push_from_a_projects_main_checkout_goes_through_with_one_line_that_the_owner_was_not_checked(project):

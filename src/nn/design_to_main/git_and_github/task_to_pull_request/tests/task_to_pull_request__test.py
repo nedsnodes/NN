@@ -388,7 +388,8 @@ def test_open_pushes_the_branch_and_opens_its_pull_request(started):
     code, result = started.open()
     head = started.git(started.worktree, "rev-parse", "HEAD")
     assert (code, result["output_state"], result["changed"], result["pushed"]) == (0, "opened", True, True)
-    assert (result["branch"], result["head"], result["url"], result["warnings"]) == (f"{ME}/fix", head, URL, []) and result["next"]
+    assert (result["branch"], result["head"], result["url"], result["warnings"]) == (f"{ME}/fix", head, URL, []) and "merge skill" in result["next"]
+    assert "manager" not in result["next"]
     assert started.github() == before | {f"{ME}/fix": head}
     assert started.called(CREATE) == [[*CREATE, "--head", f"{ME}/fix", "--base", "main", "--title", "T", "--body-file", str(started.body)]]
     assert started.git(started.worktree, "rev-parse", "--abbrev-ref", "@{upstream}") == f"origin/{ME}/fix"
@@ -615,6 +616,7 @@ def test_a_project_has_its_own_main_branch_and_the_folder_as_owner_and_no_pages_
     project.body.write_text("why\n")
     code, opened = project.open()
     assert (code, opened["output_state"], opened["warnings"]) == (0, "opened", [])
+    assert "manager" in opened["next"]  # NN's merge skill works only for NN
     [create] = project.called(CREATE)
     assert create[create.index("--base") + 1] == "trunk" and create[create.index("--head") + 1] == "screen_2/fix"
     assert not {"before_review", "simplify_before_review"} & (started.keys() | opened.keys()) and not (project.home / ".local").exists()
