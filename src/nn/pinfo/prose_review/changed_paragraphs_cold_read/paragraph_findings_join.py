@@ -52,12 +52,7 @@ class JudgedFindings:
 
 
 def _name(finding: PlacedFinding) -> NamedFinding:
-    return NamedFinding(finding.reader, str(finding.finding["anchor"] or ""), finding.finding["problem"])
-
-
-def _name_for_judge(finding: PlacedFinding) -> NamedFinding:
-    """Each place_reader, and each general_prompt_reader, has a name of its own there, because the prompt tells the judge to take only one finding of each reader."""
-    return replace(_name(finding), shown_reader=finding.reader if finding.job == 1 else f"{finding.reader}_{finding.job}")
+    return NamedFinding(finding.reader, str(finding.finding["anchor"] or ""), finding.finding["problem"], finding.job)
 
 
 def _is_same(one: NamedFinding, other: NamedFinding) -> bool:
@@ -83,7 +78,7 @@ def join_by_rule(findings: Sequence[PlacedFinding], section_of: SectionOf) -> li
     """section_of: in a file of messages, the finding's message. An agent gets only one of them, so findings of two are never the same."""
     result = [finding for finding in findings if finding.reader not in ORDER_OF_RULE]
     for found in _list_by_section([finding for finding in findings if finding.reader in ORDER_OF_RULE], section_of):
-        result += _join(found, group_by_rule([_name(finding) for finding in found], _is_same, one_for_each_reader=False), ORDER_OF_RULE)
+        result += _join(found, group_by_rule([_name(finding) for finding in found], _is_same), ORDER_OF_RULE)
     return result
 
 
@@ -96,7 +91,7 @@ def join_by_judge(findings: Sequence[PlacedFinding], section_of: SectionOf, *, j
     to_judge = [found for found in _list_by_section(joinable, section_of) if len({finding.reader for finding in found}) > 1]
 
     def judge(found: Sequence[PlacedFinding]) -> Repeats:
-        return judge_repeats([_name_for_judge(finding) for finding in found], _is_same, job_runner=job_runner, pack_dir=pack_dir, one_for_each_reader=False)
+        return judge_repeats([_name(finding) for finding in found], _is_same, job_runner=job_runner, pack_dir=pack_dir)
 
     with ThreadPoolExecutor(JUDGES_AT_ONCE) as pool:
         verdicts = list(pool.map(judge, to_judge))

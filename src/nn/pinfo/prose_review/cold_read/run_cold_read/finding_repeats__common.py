@@ -32,7 +32,11 @@ class NamedFinding:
     reader: str
     anchor: str
     problem: str
-    shown_reader: str | None = None  # the name that the judge sees, if it isn't reader
+    number: int = 1  # which of several readers with this name gave it
+
+    @property
+    def shown_reader(self) -> str:
+        return self.reader if self.number == 1 else f"{self.reader}_{self.number}"
 
 
 @dataclass(frozen=True)
@@ -54,14 +58,12 @@ def judge_repeats(
     *,
     job_runner: JobRunner,
     pack_dir: Path,
-    one_for_each_reader: bool = True,
 ) -> Repeats:
-    """is_same decides if the judge fails twice. one_for_each_reader: ignore a group with two findings of one reader, because one of them would be lost."""
+    """is_same decides if the judge fails twice."""
     setup = read_mini_agent_setup(SETUP_FILE)
     pack = build_mini_agent_context_pack(setup, REPO_ROOT)
     shown = [
-        f'f{number}, {finding.shown_reader or finding.reader}, on "{_in_one_line(finding.anchor)}": {_in_one_line(finding.problem)}'
-        for number, finding in enumerate(findings, 1)
+        f'f{number}, {finding.shown_reader}, on "{_in_one_line(finding.anchor)}": {_in_one_line(finding.problem)}' for number, finding in enumerate(findings, 1)
     ]
     brief = "\n\n".join([read_judge_prompt(), *shown]) + "\n"
     cost_usd, why = 0.0, ""
@@ -70,9 +72,9 @@ def judge_repeats(
         cost_usd += record.get("cost_usd") or 0.0
         groups = _read_groups(record, len(findings))
         if groups is not None:
-            return Repeats([group for group in groups if _can_join(group, findings, one_for_each_reader)], cost_usd, "")
+            return Repeats([group for group in groups if _can_join(group, findings)], cost_usd, "")
         why = "; ".join(record.get("reasons") or []) or "its answer has no list of groups of the findings' IDs"
-    return Repeats(group_by_rule(findings, is_same, one_for_each_reader), cost_usd, why)
+    return Repeats(group_by_rule(findings, is_same), cost_usd, why)
 
 
 def _in_one_line(text: str) -> str:
@@ -91,27 +93,26 @@ def _read_groups(record: dict[str, Any], count: int) -> list[list[int]] | None:
     return [[places[id_] for id_ in group] for group in groups] if len(ids) == len(set(ids)) else None
 
 
-def _can_join(group: Sequence[int], findings: Sequence[NamedFinding], one_for_each_reader: bool) -> bool:
-    readers = {findings[place].reader for place in group}
-    return len(readers) > 1 and (len(readers) == len(group) or not one_for_each_reader)
+def _can_join(group: Sequence[int], findings: Sequence[NamedFinding]) -> bool:
+    """Not two findings of one reader, because one of them would be lost, nor only findings of readers with the same name."""
+    return len({findings[place].reader for place in group}) > 1 and len({findings[place].shown_reader for place in group}) == len(group)
 
 
-def group_by_rule(findings: Sequence[NamedFinding], is_same: Callable[[NamedFinding, NamedFinding], bool], one_for_each_reader: bool) -> list[list[int]]:
-    """Each finding joins the first group in which it is the same as every other one."""
+def group_by_rule(findings: Sequence[NamedFinding], is_same: Callable[[NamedFinding, NamedFinding], bool]) -> list[list[int]]:
+    """Each finding joins the first group in which it is the same as every other one, and which has none of its reader."""
     groups: list[list[int]] = []
     for place, finding in enumerate(findings):
 
         def fits(group: Sequence[int], finding: NamedFinding = finding) -> bool:
             others = [findings[other] for other in group]
-            is_new = all(other.reader != finding.reader for other in others)
-            return (is_new or not one_for_each_reader) and all(is_same(finding, other) for other in others)
+            return all(other.shown_reader != finding.shown_reader and is_same(finding, other) for other in others)
 
         fitting = next((group for group in groups if fits(group)), None)
         if fitting is None:
             groups.append([place])
         else:
             fitting.append(place)
-    return [group for group in groups if _can_join(group, findings, one_for_each_reader)]
+    return [group for group in groups if _can_join(group, findings)]
 
 
 if __name__ == "__main__":
