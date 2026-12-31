@@ -259,6 +259,7 @@ def read_page(run: Run, doc: Json, *, by_hand: bool) -> tuple[Page, Json, bool]:
         )
     if of_user:  # Google can join a suggested cut with somebody else's suggestion right beside it
         suggested_spans = widen_to_neighbors(suggested_spans, text)
+    last_pass = find_last_pass(run, doc)
     page = split_into_units(
         doc["name"],
         text,
@@ -266,7 +267,7 @@ def read_page(run: Run, doc: Json, *, by_hand: bool) -> tuple[Page, Json, bool]:
         code_blocks=code_spans,
         open_threads=[*suggested_spans, *find_comments(text, about.get("comments") or [])],
         put_back=[line["cut"] for line in run.cut_lines if is_about(line, doc)],
-        known=list_known_units(find_last_pass(run, doc), offer_undecided=True),
+        known=list_known_units(last_pass, [*list_left_over(last_pass), *list_undecided(last_pass)]),
         repeated_may_be_cut=not suggested,
     )
     return page, about, of_user
@@ -276,23 +277,29 @@ def find_last_pass(run: Run, doc: Json) -> Json | None:
     return next((line for line in reversed(run.passes) if is_about(line, doc)), None)
 
 
-def is_undecided(needed: Json, title: str) -> bool:
-    """Whether the test kept this cut out only because the job writer left it out, or because the sorter, who isn't asked about a design, gave no verdict."""
-    return needed["job"] is None or (needed["harm"] is None and not title.endswith("__HLD"))
+def list_left_over(last_pass: Json | None) -> list[str]:
+    return (last_pass or {}).get("left_over") or []
 
 
-def list_known_units(last_pass: Json | None, *, offer_undecided: bool = False) -> set[str]:
-    """The units that the last pass has seen, in the form in which they are compared, without those that it left over.
+def list_undecided(last_pass: Json | None) -> list[str]:
+    """The cuts that the test kept out only because the job writer left them out, or because the sorter, who isn't asked about a design, gave no verdict."""
+    needed = (last_pass or {}).get("needed") or []
+    return [cut["cut"] for cut in needed if cut["job"] is None or (cut["harm"] is None and not last_pass["page"].endswith("__HLD"))]
 
-    offer_undecided: also without those of cuts on which its test gave no verdict. The first reader gets them again, but they don't count as new.
-    """
+
+def list_known_units(last_pass: Json | None, offered_again: Sequence[str]) -> set[str]:
+    """The units that the last pass has seen, in the form in which they are compared, without those of these old words."""
     if last_pass is None:
         return set()
     page = split_into_units(last_pass["page"], last_pass["text_after"])
-    undecided = [needed["cut"] for needed in last_pass.get("needed") or [] if offer_undecided and is_undecided(needed, last_pass["page"])]
-    left_over = [compare_form(words) for words in [*(last_pass.get("left_over") or []), *undecided]]
+    again = [compare_form(words) for words in offered_again]
     forms = {compare_form(page.words_of(unit)) for unit in page.units}
-    return {form for form in forms if not any(form in words for words in left_over)}
+    return {form for form in forms if not any(form in words for words in again)}
+
+
+def has_more_to_suggest(run: Run, doc: Json, last_pass: Json) -> bool:
+    """Whether the last pass left cuts over and suggested some. If the test kept out all that it chose, the next one would mostly choose the same again."""
+    return bool(list_left_over(last_pass)) and any(line["at"] == last_pass["at"] and is_about(line, doc) for line in run.cut_lines)
 
 
 def count_new_words(run: Run, doc: Json, text: str) -> int:
@@ -300,18 +307,19 @@ def count_new_words(run: Run, doc: Json, text: str) -> int:
     last_pass = find_last_pass(run, doc)
     if last_pass is None:
         return count_words(text)
-    known, page = list_known_units(last_pass), split_into_units(doc["name"], text)
+    again = list_left_over(last_pass) if has_more_to_suggest(run, doc, last_pass) else []
+    known, page = list_known_units(last_pass, again), split_into_units(doc["name"], text)
     put_back = [compare_form(line["cut"]) for line in run.cut_lines if is_about(line, doc)]
     units = [page.words_of(unit) for unit in page.units]
     return sum(count_words(words) for words in units if (form := compare_form(words)) not in known and not any(form in old for old in put_back))
 
 
 def has_enough_to_read(run: Run, doc: Json, text: str) -> bool:
-    """Whether the page is long, and has had no pass, or the last one left cuts over, or much of it is new since then."""
+    """Whether the page is long, and has had no pass, or the last one has more to suggest, or much of it is new since then."""
     if count_words(text) <= MIN_PAGE_WORDS:
         return False
     last_pass = find_last_pass(run, doc)
-    return bool(last_pass and last_pass.get("left_over")) or count_new_words(run, doc, text) >= MIN_NEW_SHARE * count_words(text)
+    return (last_pass is not None and has_more_to_suggest(run, doc, last_pass)) or count_new_words(run, doc, text) >= MIN_NEW_SHARE * count_words(text)
 
 
 def is_due(run: Run, doc: Json) -> bool:
@@ -699,7 +707,7 @@ def build_parser() -> ToolArgumentParser:
         "run",
         help="cut the pages that are due, and tell their owners",
         description=f"Exit 0 if it ran, whether or not there was something to cut, 1 if --page names a page that is never cut, isn't there or still has open suggestions of this job, 2 if something failed. "
-        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or at least {MIN_NEW_SHARE:.0%} of its words are new since its last one (none need be new if the last one left cuts over), and has been quiet for an hour. "
+        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or at least {MIN_NEW_SHARE:.0%} of its words are new since its last one (none need be new if the last one made suggestions and left cuts over), and has been quiet for an hour. "
         f"At most {MAX_PASSES} pages in 20 hours, those that agents open most first.",
     )
     run.add_argument("--page", metavar="TITLE", help="cut only the page with this title, whether or not it is due, and also if today's limit is used up")
