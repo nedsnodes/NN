@@ -593,7 +593,8 @@ def _copy_own_code(repo: Repo) -> None:
     """Copy this command, the NN modules that are imported in this run, which include all that it needs, and both conftest.py files."""
     source = Path(nn.__file__).parents[1]
     imported = [Path(module.__file__) for name, module in list(sys.modules.items()) if name.split(".")[0] == "nn" and getattr(module, "__file__", None)]
-    own = [source / "conftest.py", source / "nn" / "conftest.py", (source.parent / CODE).with_name("__main__.py")]
+    folder = (source.parent / CODE).parent
+    own = [source / "conftest.py", source / "nn" / "conftest.py", folder / "__main__.py", folder / "test_run_turn.py"]
     for path in {*imported, *own}:
         if path.is_relative_to(source) and "tests" not in path.parts[len(source.parts) :]:
             repo.write(f"src/{path.relative_to(source)}", path.read_text(encoding="utf-8"))
@@ -612,7 +613,8 @@ def test_sigterm_leaves_no_temporary_folder_and_exits_2_without_a_result(tmp_pat
     usual.mkdir()
     (start / "sitecustomize.py").write_text(FULL_DISK, encoding="utf-8")
     kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
-    environment = {**kept, "TMPDIR": str(usual), "PYTHONPATH": f"{start}:{repo.top / 'src'}"}
+    # With PYTEST_CURRENT_TEST, the command doesn't wait for its turn, so a merge that tests at the same time can't hold up this test.
+    environment = {**kept, "PYTEST_CURRENT_TEST": "zoo", "TMPDIR": str(usual), "PYTHONPATH": f"{start}:{repo.top / 'src'}"}
     command = [sys.executable, "-m", "nn.test_systems.affected_tests_run"]
     with (tmp_path / "out").open("w") as out, (tmp_path / "err").open("w") as err:
         run = subprocess.Popen(command, cwd=repo.top, env=environment, stdout=out, stderr=err, start_new_session=True)
