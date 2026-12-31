@@ -11,10 +11,16 @@ from nn.pinfo.prose_review.least_useful_lines_cut.tests.least_useful_lines_cut_f
     ACCOUNTS_UNREAD,
     CHECKER,
     CUTTER,
+    FILLER_WORDS,
     HISTORY_UNREAD,
+    JOB_WRITER,
+    JUDGE,
     NO_CUTS_FIELD,
     NOW,
     READER_FAILS,
+    SORTER,
+    WORKER,
+    Trial,
     cut,
     shape,
     without,
@@ -48,23 +54,41 @@ CUT_WORDS = {
 }
 
 
+def needed(*lists):
+    """The lists of cuts that the test kept out, from the output or passes.jsonl: the old words of each cut with its new ones, job, point and harm."""
+    for one in lists:
+        assert all(set(entry) == {"cut", "now", "job", "point", "harm"} for entry in one)
+    first, *others = [[(" ".join(e["cut"].split()), e["now"].strip(), e["job"], e["point"], e["harm"]) for e in one] for one in lists]
+    assert all(other == first for other in others)
+    return first
+
+
+def kept_out(trials):
+    """What needed gives for deletions that the test kept out, from their old words and their trials."""
+    return [(old, "", trial.job, trial.point, None if trial.left_out_by in (JOB_WRITER, SORTER) else trial.harm) for old, trial in trials.items()]
+
+
 # One ordinary run
 
 
 def test_an_ordinary_run_and_its_dry_run(world):
-    """The dry run comes first and changes nothing. One of the cuts deletes two sentences that stand apart, which count as two. Puffin is a page of the user."""
+    """The dry run comes first and changes nothing. One of the cuts deletes two sentences that stand apart, which count as two. Puffin is a page of the user.
+    The page of red_walrus has one more cut, which the test of each cut keeps out."""
     red, puffin = "red_walrus__runbook", "red_puffin__runbook"
     blue, short = "blue_lizard__notes", "short_ferret__notes"
     for title, more in {red: {}, puffin: OF_USER, blue: {"owner": "blue_manager"}, short: {"sentences": 80}}.items():
         world.add_page(title, *LINES, **more)
         world.cuts[title] = CUTS
     world.verdicts = dict.fromkeys(CUT_WORDS, QUOTED)
+    world.cuts[red] = [*CUTS, cut("Give it to the head keeper.")]
+    world.trials = {red: {"Give it to the head keeper.": Trial(verdict="not_met")}}
     before = {title: page.text for title, page in world.pages.items()}
     assert 800 < len(before[short].split()) < 1000 < len(before[red].split())
     code, planned = world.command("run", "--dry_run")
     assert (code, planned["output_state"]) == (0, "planned") and world.messages == []
     assert {title: page.shown() for title, page in world.pages.items()} == before
     assert not world.passes.exists() and not world.cut_lines.exists() and all("--dry-run" in options for _, options in world.applied)
+    assert {page["page"]: needed(page["needed"]) for page in planned["pages"]} == {red: kept_out(world.trials[red]), puffin: [], blue: []}
 
     code, result = world.command("run")
     assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {red, puffin, blue}
@@ -81,6 +105,7 @@ def test_an_ordinary_run_and_its_dry_run(world):
         assert {" ".join(one["cut"].split()): one["now"].strip() for one in page["cuts"]} == {old: new for old, (new, _) in CUT_WORDS.items()}
         [one_pass] = [line for line in world.lines(world.passes) if line["page"] == title]
         assert one_pass["text_after"].strip() == world.pages[title].shown().strip()
+        assert needed(page["needed"], one_pass["needed"]) == (kept_out(world.trials[red]) if title == red else [])
         assert (one_pass["words_before"], one_pass["words_after"]) == (page["words_before"], page["words_after"])
         lines = [line for line in world.lines(world.cut_lines) if line["page"] == title]
         assert {" ".join(line["cut"].split()): (line["now"].strip(), line["reason"]) for line in lines} == CUT_WORDS and len(lines) == len(CUT_WORDS)
@@ -289,6 +314,9 @@ OTHER_CHANGE = "Another agent wrote this meanwhile.\n"
         pytest.param(CUTTER, NO_CUTS_FIELD, id="the first reader's answer can't be used"),
         pytest.param(CHECKER, READER_FAILS, id="the second reader fails"),
         pytest.param(CHECKER, NO_CUTS_FIELD, id="the second reader's answer can't be used"),
+        pytest.param(JOB_WRITER, READER_FAILS, id="the job writer fails"),
+        pytest.param(WORKER, lambda answers: answers * 2, id="the worker names a job twice"),
+        pytest.param(JUDGE, lambda verdicts: [*verdicts, {"job": 99, "verdict": "met"}], id="the judge names a job that it didn't get"),
         pytest.param(CHECKER, None, id="the page has changed meanwhile"),
     ],
 )
@@ -296,6 +324,7 @@ def test_a_page_whose_reader_fails_stays_as_it_was_and_is_cut_in_a_later_run(wor
     """A page that failed waits 20 hours, one that only changed doesn't."""
     first, second = (world.add_page(title, *LINES) for title in (FIRST, SECOND))
     world.cuts = {FIRST: [cut(GOOD)], SECOND: [cut(GOOD)]}
+    world.trials = {FIRST: {GOOD: Trial()}, SECOND: {GOOD: Trial()}}
     if failure:
         world.failures = {(FIRST, kind): failure}
     else:
@@ -326,6 +355,141 @@ def test_a_run_in_which_no_page_can_be_cut_changes_nothing(world, readers_fail):
     code, result = world.command("run")
     assert (code, result["output_state"]) == ((2, "error") if readers_fail else (0, "nothing_cut")) and [page.text for page in pages] == before
     assert world.lines(world.passes) == world.lines(world.cut_lines) == world.messages == []
+
+
+# The test of each cut: a cut is made only if an agent that reads the page without the words still does its job right
+
+SENTENCES = [
+    f"Say hello to {name} first." for name in ("Ada", "Ben", "Cleo", "Dan", "Eve", "Finn", "Gus", "Hal", "Ida", "Jon", "Kit", "Lea", "Mia", "Ned", "Oda", "Pia")
+]
+KINDS = ["calm", "quiet", "gentle", "friendly", "patient", "careful", "honest", "cheerful", "modest", "clever", "humble", "polite"]
+KEEPERS = [f"A good {' '.join(KINDS[:count])} keeper waits here." for count in range(1, 13)]  # from 6 to 17 words
+
+
+def test_only_a_cut_that_passes_its_test_is_made(world):
+    """The 17 cuts, in the order of the page, need two calls of the job writer. The first two are neighbors. One more cut is lost by the second reader."""
+    lost, joined = "Wave to the last boat.", " ".join(GATE)
+    names = iter(SENTENCES)
+    trials = {
+        next(names): Trial(),
+        next(names): Trial(verdict="not_met"),
+        next(names): Trial(verdict="not_met", harm="slower"),
+        next(names): Trial(left_out_by=JOB_WRITER),
+        next(names): Trial(left_out_by=WORKER),
+        next(names): Trial(left_out_by=JUDGE),
+        next(names): Trial(verdict="perhaps"),
+        next(names): Trial(verdict="not_met", left_out_by=SORTER),
+        next(names): None,  # no job needs it
+        joined: Trial(),
+        next(names): Trial(verdict="not_met", ordinary="no", harm=None),
+        next(names): Trial(verdict="not_met", harm="none"),
+        **{next(names): Trial() for _ in range(5)},
+    }
+    stays = {old: trials[old] for old in [*trials][1:8]}
+    lines = [f"Look up. {' '.join([*trials][:2])} Look down."]
+    lines += [f"Look up. {old} Look down." for old in [*trials][2:]]
+    page = world.add_page(FIRST, *lines, f"Go home. {lost} Sleep well.")
+    before = page.text
+    of_joined = {joined: cut(*GATE, new=SHORTER_GATE)}
+    world.cuts[FIRST] = [of_joined.get(old) or cut(old) for old in [lost, *reversed(trials)]]
+    world.verdicts = {lost: {"verdict": "lost", "quote": None}}
+    world.trials[FIRST] = {old: trial for old, trial in trials.items() if trial}
+    code, result = world.command("run")
+
+    assert len(trials) == 17 and (code, result["output_state"]) == (0, "cut")
+    made = [old for old in trials if old not in stays]
+    assert shape(page.text) == shape(without(before, *((old, SHORTER_GATE if old == joined else "") for old in made)))
+    assert sorted(world.cut_words(FIRST)) == sorted(made)
+    [shown], [one_pass] = result["pages"], world.lines(world.passes)
+    assert needed(shown["needed"], one_pass["needed"]) == kept_out(stays) and shown["refused"] == 1 and FIRST in " ".join(result["warnings"])
+
+    given = {kind: [text for one, text in world.given if one == kind] for kind in (JOB_WRITER, WORKER, JUDGE, SORTER)}
+    units = [unit for old in trials for unit in (GATE if old == joined else [old])]
+    tried = {old: trial for old, trial in trials.items() if trial and trial.job}
+    assert len(given[JOB_WRITER]) == 2 and all(unit in text for text in given[JOB_WRITER] for unit in [*units, lost])
+    for text in given[WORKER]:
+        assert not [unit for unit in units if unit in text] and lost in text and SHORTER_GATE in text and FILLER_WORDS in text
+        assert not [trial for trial in tried.values() if trial.point in text] and sum(trial.job in text for trial in tried.values()) <= 5
+    judged = [old for old, trial in tried.items() if any(trial.job in text for text in given[JUDGE])]
+    assert judged == [old for old, trial in tried.items() if trial.left_out_by != WORKER]
+    for text in given[JUDGE]:
+        assert not [unit for unit in units if unit in text] and FILLER_WORDS not in text
+        assert all(trial.point in text and trial.answer in text for trial in tried.values() if trial.job in text)
+    sorted_cuts = [old for old in trials if any(old in text for text in given[SORTER])]
+    assert sorted_cuts == [old for old, trial in tried.items() if trial.verdict != "met" or trial.left_out_by]
+
+
+def test_on_a_page_that_says_why_a_cut_that_fails_its_test_is_never_made(world):
+    """The sorter isn't asked there. A later pass offers only the unit again for which there was no job."""
+    page = world.add_page("red_walrus__HLD", *LINES)
+    before = page.text
+    met, no_job, not_met, left_out = GOOD, HISTORY, HISTORY_TOO, SAID_TWICE
+    world.cuts[page.title] = [cut(old) for old in (met, no_job, not_met, left_out)]
+    trials = {left_out: Trial(left_out_by=JOB_WRITER), not_met: Trial(verdict="not_met")}  # in the order of the page
+    world.trials[page.title] = {met: Trial(), **trials}
+    code, result = world.command("run")
+    assert (code, result["output_state"], result.get("warnings") or []) == (0, "cut", []) and shape(page.text) == shape(without(before, met, no_job))
+    [shown] = result["pages"]
+    assert needed(shown["needed"]) == [(old, "", trial.job, trial.point, None) for old, trial in trials.items()]
+    assert SORTER not in {kind for _, kind in world.starts}
+
+    world.add_share(page.title, 12, NEW_TEN)
+    before = page.text
+    world.cuts[page.title] = [cut(not_met), cut(left_out)]
+    world.trials[page.title] = {not_met: Trial(), left_out: Trial()}
+    code, result = world.run_later()
+    assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(before, left_out))
+
+
+@pytest.mark.parametrize(
+    ("failure", "of_user_too"),
+    [(READER_FAILS, True), (lambda cuts: [], True), (READER_FAILS, False)],
+    ids=["it fails on both pages", "its answers are empty on both pages", "it fails on one page"],
+)
+def test_without_the_sorter_no_cut_is_made_that_failed_its_test(world, failure, of_user_too):
+    """The other cuts are made. The page is read again a day later, without new words if a cut of a page of the user was left for later."""
+    ordinary = world.add_page(FIRST, *LINES)
+    of_user = world.add_page("red_puffin__runbook", *LINES, *[f"Look up. {keeper} Look down." for keeper in KEEPERS[:11]], **OF_USER)
+    design = world.add_page("red_walrus__HLD", *LINES)
+    before = {page.title: page.text for page in (ordinary, of_user, design)}
+    chosen = KEEPERS[1:11]  # the ten that save the most words
+    world.cuts = {ordinary.title: [cut(GOOD), cut(HISTORY)], of_user.title: [cut(keeper) for keeper in KEEPERS[:11]], design.title: [cut(GOOD)]}
+    world.verdicts = {"keeper waits here": QUOTED}
+    failing = {ordinary.title: {HISTORY: Trial(verdict="not_met")}, of_user.title: {keeper: Trial(verdict="not_met") for keeper in chosen}}
+    world.trials = {ordinary.title: {GOOD: Trial(), **failing[ordinary.title]}, of_user.title: failing[of_user.title], design.title: {GOOD: Trial()}}
+    world.failures = {(title, SORTER): failure for title in (ordinary.title, *([of_user.title] if of_user_too else []))}
+    code, result = world.command("run")
+    assert (code, result["output_state"]) == ((2, "error") if of_user_too else (0, "cut"))
+    warned = " ".join(result["warnings"])
+    assert ordinary.title in warned and (of_user.title in warned) == of_user_too
+    assert shape(ordinary.text) == shape(without(before[ordinary.title], GOOD)) and shape(design.text) == shape(without(before[design.title], GOOD))
+    assert of_user.shown() == before[of_user.title]
+    passes = {line["page"]: line for line in world.lines(world.passes)}
+    assert set(passes) == set(before) and [" ".join(words.split()) for words in passes[of_user.title]["left_over"]] == KEEPERS[:1]
+    for title, trials in failing.items():
+        harm = None if title == ordinary.title or of_user_too else "wrong"
+        assert needed(passes[title]["needed"]) == [(old, "", trial.job, trial.point, harm) for old, trial in trials.items()]
+    if not of_user_too:
+        return
+
+    world.failures = {}
+    world.trials = {title: {old: Trial() for old in trials} for title, trials in world.trials.items()}
+    assert world.run_later(hours=4)[0] == 0 and world.starts == []
+    code, result = world.run_later(hours=17)
+    assert (code, result["output_state"]) == (0, "cut") and {title for title, _ in world.starts} == {of_user.title}
+    assert of_user.text == before[of_user.title] and shape(of_user.shown()) == shape(without(before[of_user.title], *chosen))
+
+
+def test_a_step_of_the_test_that_fails_once_is_done_again(world):
+    page = world.add_page(FIRST, *LINES)
+    before = page.text
+    world.cuts[FIRST] = [cut(GOOD), cut(HISTORY), cut(HISTORY_TOO)]
+    stays = {HISTORY: Trial(verdict="not_met")}
+    world.trials[FIRST] = {GOOD: Trial(), **stays, HISTORY_TOO: Trial(verdict="not_met", ordinary="no", harm=None)}
+    world.failures = {(FIRST, kind): [READER_FAILS] for kind in (JOB_WRITER, WORKER, JUDGE, SORTER)}
+    code, result = world.command("run")
+    assert (code, result["output_state"], result.get("warnings") or []) == (0, "cut", [])
+    assert shape(page.text) == shape(without(before, GOOD, HISTORY_TOO)) and needed(result["pages"][0]["needed"]) == kept_out(stays)
 
 
 # A line that was put back stays
@@ -541,32 +705,33 @@ def test_which_cuts_are_refused_on_a_page_of_the_user(world, wanted, verdict):
     assert shape(page.shown()) == shape(without(before, GOOD)) and world.cut_words(FIRST) == [GOOD]
 
 
-KINDS = ["calm", "quiet", "gentle", "friendly", "patient", "careful", "honest", "cheerful", "modest", "clever", "humble", "polite"]
-KEEPERS = [f"A good {' '.join(KINDS[:count])} keeper waits here." for count in range(1, 13)]  # from 6 to 17 words
-
-
 def test_a_page_of_the_user_gets_ten_suggestions_at_a_time_and_none_again_that_was_rejected(world):
-    left, rejected = KEEPERS[:2], KEEPERS[11]
+    """One of the ten that are chosen in the first run fails its test. It isn't suggested, then or later, and doesn't make room for another one."""
+    left, rejected, failing = KEEPERS[:2], KEEPERS[11], KEEPERS[5]
+    suggested = [keeper for keeper in KEEPERS[2:] if keeper != failing]
     in_page_order = [KEEPERS[1], rejected, KEEPERS[0], *KEEPERS[2:11]]
     page = world.add_page(FIRST, *LINES, *[f"Look up. {keeper} Look down." for keeper in in_page_order], **OF_USER)
     before = page.text
     world.cuts[FIRST] = [cut(keeper) for keeper in in_page_order]
     world.verdicts = {"keeper waits here": QUOTED, GOOD: QUOTED}
+    world.trials[FIRST] = {failing: Trial(verdict="not_met")}
     code, result = world.command("run")
-    assert (code, result["output_state"], page.text, len(page.open)) == (0, "cut", before, 10)
-    assert shape(page.shown()) == shape(without(before, *KEEPERS[2:]))
+    assert (code, result["output_state"], page.text, len(page.open)) == (0, "cut", before, 9)
+    assert shape(page.shown()) == shape(without(before, *suggested))
     [one_pass] = world.lines(world.passes)
+    assert needed(one_pass["needed"]) == kept_out(world.trials[FIRST])
     assert sorted(" ".join(words.split()) for words in one_pass["left_over"]) == sorted(left)
 
     code, result = world.run_later()
     assert (code, result["output_state"], world.starts) == (0, "nothing_cut", [])
     code, result = world.command("run", "--page", FIRST)
-    assert (code, result["output_state"], world.starts, len(page.open)) == (1, "refused", [], 10)
+    assert (code, result["output_state"], world.starts, len(page.open)) == (1, "refused", [], 9)
 
     page.settle(world.now, rejected)
     settled = page.text
-    assert shape(settled) == shape(without(before, *KEEPERS[2:11]))
-    world.cuts[FIRST] = [cut(keeper) for keeper in (rejected, *left)] + [cut(GOOD)]
+    assert shape(settled) == shape(without(before, *(keeper for keeper in suggested if keeper != rejected)))
+    world.cuts[FIRST] = [cut(keeper) for keeper in (rejected, failing, *left)] + [cut(GOOD)]
+    world.trials = {}
     code, result = world.run_later(hours=0.5)  # the user may still be at work on the page
     assert (code, result["output_state"], world.starts, page.open) == (0, "nothing_cut", [], [])
     code, result = world.run_later(hours=1.5)

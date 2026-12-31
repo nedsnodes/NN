@@ -17,6 +17,9 @@ LEFT_OUT = Path(__file__).parents[1] / "least_useful_lines_cut_left_out.json"  #
 NOW = datetime(2026, 12, 30, 20, tzinfo=UTC)
 STATES = {0: ["cut", "nothing_cut", "planned", "reported"], 1: ["refused"], 2: ["error"]}
 CUTTER, CHECKER = "least-useful-lines-cut", "least-useful-lines-check"  # the kinds of the two readers' setups
+JOB_WRITER, WORKER, JUDGE, SORTER = (f"least-useful-lines-{step}" for step in ("jobs", "worker", "judge", "sort"))  # those of the test of each cut
+ANSWER_LISTS = {CUTTER: "cuts", CHECKER: "cuts", JOB_WRITER: "jobs", WORKER: "answers", JUDGE: "verdicts", SORTER: "cuts"}
+FILLER_WORDS = "naps over there until noon"  # they stand in every page
 LOOKS = ["old", "wet", "calm", "loud", "slow", "shy", "bold", "pale", "round", "tired", "happy", "grey"]
 ANIMALS = ["seal", "otter", "gull", "crab", "whale", "heron", "newt", "swan", "toad", "goose", "stork", "mole"]
 HISTORY_UNREAD = "the doc's history couldn't be read"  # then nn-gdocs gives no time of the last change either
@@ -101,6 +104,23 @@ class Page:
         self.text, self.revision, self.changed_at = text, self.revision + 1, now
 
 
+@dataclass
+class Trial:
+    """What the test of a cut gives. left_out_by is the kind of the step whose answer leaves the cut out."""
+
+    verdict: str = "met"
+    ordinary: str = "yes"
+    harm: str | None = "wrong"
+    left_out_by: str | None = None
+    job: str | None = None  # this and the next two are set when the job writer writes the job
+    point: str | None = None
+    answer: str | None = None
+
+    def write_job(self, number):
+        self.job = f"Somebody asks you what comes after step {number} of the dance."
+        self.point, self.answer = f"The agent looks up step {number} first.", f"I would guess what follows {number} and say so."
+
+
 def cut(*old, new=None, reason="anyway", quote=None, copy=1):
     """What the first reader answers: old holds the units. copy says which one it means if they stand on the page more than once."""
     return {"old": old, "joined": new, "reason": reason, "quote": quote, "copy": copy}
@@ -113,7 +133,9 @@ def with_nth_replaced(text, old, new, nth):
 
 class World:
     """cuts has what the first reader wants to cut, by page. The second one calls each cut needless, unless verdicts has another answer for some of its
-    old words, or None if it leaves the cut out. failures has what a reader gives instead, by page and kind."""
+    old words, or None if it leaves the cut out. trials has the test of each cut, by page and by words of the cut; for any other cut the job writer
+    answers that no job needs it. failures has what a reader gives instead, by page and kind: a record, a function that spoils its list, or a list of
+    these for its first starts."""
 
     def __init__(self, folder: Path, capsys):
         self.capsys, self.home, self.repo, self.now = capsys, folder / "home", folder / "repo", NOW
@@ -127,9 +149,12 @@ class World:
         self.pages: dict[str, Page] = {}
         self.cuts: dict[str, list[dict]] = {}
         self.verdicts: dict[str, dict | None] = {}
-        self.failures: dict[tuple[str, str], dict] = {}
+        self.trials: dict[str, dict[str, Trial]] = {}
+        self.jobs_written = 0
+        self.failures: dict[tuple[str, str], object] = {}
         self.while_checking: dict[str, Callable[[], object]] = {}  # what happens while the second reader has a page's cuts
         self.starts: list[tuple[str, str]] = []  # the page and the kind of each start of a reader
+        self.given: list[tuple[str, str]] = []  # the kind of each start, and all that the reader got
         self.not_offered: list[str] = []  # units that a reader was to cut, but that had no ID in its brief
         self.applied: list[tuple[str, dict]] = []  # the page and the options of each doc_change_list_apply
         self.messages: list[tuple[str, str]] = []  # those that arrived in the last run
@@ -274,18 +299,25 @@ class World:
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         given = f"{pack.text}\n{brief}"
-        [title] = [title for title in self.pages if f" of {title.replace('_', '')} naps" in given]
         with self.lock:
+            if setup.kind in (JUDGE, SORTER):  # they don't see the page
+                [title] = [title for title, trials in self.trials.items() if any(trial.job and trial.job in brief for trial in trials.values())]
+            else:
+                [title] = [title for title in self.pages if f" of {title.replace('_', '')} naps" in given]
             self.starts.append((title, setup.kind))
-        if (title, setup.kind) in self.failures:
-            return self.failures[title, setup.kind]
-        if setup.kind == CUTTER:
-            answer = self.cut_answer(title, brief)
-        else:
-            assert setup.kind == CHECKER
+            self.given.append((setup.kind, given))
+            failure = self.failures.get((title, setup.kind))
+            if isinstance(failure, list):
+                failure = failure.pop(0) if failure else None
+        if isinstance(failure, dict):
+            return failure
+        if setup.kind == CHECKER:
             self.while_checking.get(title, lambda: None)()
-            answer = self.check_answer(title, brief)
-        answer = {"output_state": "answered", "cuts": answer}
+        by_kind = {CUTTER: self.cut_answer, CHECKER: self.check_answer, JOB_WRITER: self.write_jobs}
+        by_kind |= {WORKER: self.do_jobs, JUDGE: self.judge_jobs, SORTER: self.sort_cuts}
+        with self.lock:
+            answer = by_kind[setup.kind](title, brief)
+        answer = {"output_state": "answered", ANSWER_LISTS[setup.kind]: failure(answer) if callable(failure) else answer}
         return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "cost_usd": 0.1, "wall_s": 1}
 
     def cut_answer(self, title, brief):
@@ -298,12 +330,52 @@ class World:
                 self.not_offered += one["old"]
         return answer
 
+    def cuts_in(self, title, brief):
+        """The number and the old words of each cut in the brief, which also explains the form of a cut with an example."""
+        on_page = " ".join(self.pages[title].shown().split())
+        found = [(int(number), " ".join(old.split())) for number, old in re.findall(r"<<CUT (\d+): (.*?) ?=>>", brief, re.DOTALL)]
+        return [(number, old) for number, old in found if old in on_page]
+
     def check_answer(self, title, brief):
-        answer, on_page = [], " ".join(self.pages[title].shown().split())
-        for number, old in re.findall(r"<<CUT (\d+): (.*?) ?=>>", brief, re.DOTALL):
+        answer = []
+        for number, old in self.cuts_in(title, brief):
             verdict = next((verdict for words, verdict in self.verdicts.items() if words in old), {"verdict": "needless", "quote": None})
-            if verdict and " ".join(old.split()) in on_page:  # the brief also explains the form of a cut with an example
-                answer.append({"cut": int(number), **verdict})
+            if verdict:
+                answer.append({"cut": number, **verdict})
+        return answer
+
+    def trial_of(self, title, old):
+        return next((trial for words, trial in self.trials.get(title, {}).items() if words in old), None)
+
+    def write_jobs(self, title, brief):
+        answer = []
+        for number, old in self.cuts_in(title, brief):
+            trial = self.trial_of(title, old)
+            if not trial:
+                answer.append({"cut": number, "job": None, "point": None})
+            elif trial.left_out_by != JOB_WRITER:
+                self.jobs_written += 1
+                trial.write_job(100 + self.jobs_written)
+                answer.append({"cut": number, "job": trial.job, "point": trial.point})
+        return answer
+
+    def jobs_in(self, title, brief):
+        """The number and the trial of each job in the brief."""
+        parts = re.findall(r"\bJOB (\d+)\b(.*?)(?=\bJOB \d+\b|\Z)", brief, re.DOTALL)
+        return [(int(number), trial) for number, text in parts for trial in self.trials[title].values() if trial.job and trial.job in text]
+
+    def do_jobs(self, title, brief):
+        return [{"job": number, "answer": trial.answer} for number, trial in self.jobs_in(title, brief) if trial.left_out_by != WORKER]
+
+    def judge_jobs(self, title, brief):
+        return [{"job": number, "verdict": trial.verdict} for number, trial in self.jobs_in(title, brief) if trial.left_out_by != JUDGE]
+
+    def sort_cuts(self, title, brief):
+        answer = []
+        for number, old in self.cuts_in(title, brief):
+            trial = self.trial_of(title, old)
+            if trial.left_out_by != SORTER:
+                answer.append({"cut": number, "ordinary": trial.ordinary} | ({"harm": trial.harm} if trial.harm else {}))
         return answer
 
     def send(self, owner, text):
@@ -313,7 +385,7 @@ class World:
         return None
 
     def command(self, *argv):
-        self.starts, self.not_offered, self.applied, self.messages = [], [], [], []
+        self.starts, self.given, self.not_offered, self.applied, self.messages = [], [], [], [], []
         fakes = {"now": lambda: self.now, "runner": self.runner, "job_runner": self.job_runner, "send": self.send}
         code = main(list(argv), home=self.home, repo=self.repo, **fakes)
         shown = self.capsys.readouterr()

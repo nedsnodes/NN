@@ -15,13 +15,14 @@ from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIN
 
 STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "page_reader", "glossary_conflict_check", "new_names"}
-PLAN_FIELDS |= {"general_prompt_readers"}
+PLAN_FIELDS |= {"general_prompt_readers", "source_checker"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "cost_usd_by_reader", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
 NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
 PAGE_READER = "changed-paragraphs-page"
 CONFLICT_CHECK = "glossary_conflict_check"
 GENERAL_READER = "changed-paragraphs-general-prompt"
+SOURCE_CHECKER = "changed-paragraphs-sources"
 KNOWN_NAMES = "my_big_lion, __init__, zebra_edit, walrus_manager and walrus_glossary"  # those in the texts of the tests that aren't about new names
 NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 
@@ -102,6 +103,7 @@ class Ran:
     judge_calls: list[str]  # the brief of each start of the judge of repeats
     name_calls: list[str]  # the brief of each start of the name reader
     page_calls: list[str]  # what the page reader gets at each start, with its context
+    source_calls: list[str]  # the brief of each start of the source checker
     conflict_calls: list[str]  # the brief of each start of the glossary conflict check
     logs: list[dict]  # those that this run wrote
     review_run_id: str | None  # these two are for the log of reviews, and no longer in the result
@@ -158,6 +160,7 @@ class Tool:
         self.conflict_check_fails = False  # both times, so that there is a warning
         self.general_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.general_first = 0  # how many general_prompt_readers end before any place_reader does, because otherwise they may be dropped
+        self.source_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)  # what the source checker gives
         self.judge_answer: Callable[[str, int], dict] = lambda brief, start: join_problems(brief, [])
         self.judge_fails = False  # both times, so that there is a warning
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
@@ -182,6 +185,7 @@ class Tool:
         self.conflict_timeouts: list[float] = []  # timeout_s of the setup at each start
         self.general_calls: list[str] = []
         self.judge_calls: list[str] = []
+        self.source_calls: list[str] = []
         self.general_ended = 0
         self.running = self.most_running = 0  # without the general_prompt_readers, which have places of their own
         self.lock = threading.Lock()
@@ -218,6 +222,7 @@ class Tool:
             CONFLICT_CHECK: (self.conflict_calls, self.conflict_contexts, self.conflict_answer),
             GENERAL_READER: (self.general_calls, [], self.general_answer),
             JUDGE: (self.judge_calls, [], self.judge_answer),
+            SOURCE_CHECKER: (self.source_calls, [], self.source_answer),
         }
         is_general = setup.kind == GENERAL_READER
         calls, contexts, answer = by_kind.get(setup.kind, (self.calls, self.contexts, self.answer))
@@ -262,7 +267,7 @@ class Tool:
 
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
-        self.general_calls, self.judge_calls = [], []
+        self.general_calls, self.judge_calls, self.source_calls = [], [], []
         self.general_ended = 0
         self.page_calls, self.page_contexts, self.conflict_calls, self.conflict_contexts, self.conflict_timeouts = [], [], [], [], []
         before = self.log_files()
@@ -281,7 +286,7 @@ class Tool:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
         page_calls = [context + brief for context, brief in zip(self.page_contexts, self.page_calls, strict=True)]
-        calls = self.calls, self.general_calls, self.judge_calls, self.name_calls, page_calls, self.conflict_calls
+        calls = self.calls, self.general_calls, self.judge_calls, self.name_calls, page_calls, self.source_calls, self.conflict_calls
         return Ran(code, result, shown.err, *calls, logs, *for_the_log)
 
     def run_changes(self, paragraphs, changed, *options):
