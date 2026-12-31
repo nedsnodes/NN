@@ -46,7 +46,7 @@ PROMPT_FILE = Path(__file__).with_name("plain_tester__prompt.md")
 PULL_REQUEST_FIELDS = "number,title,body,headRefName,headRefOid,isCrossRepository,files"
 FINDING_FIELDS = ("title", "input", "expected", "happened", "harm", "proof")
 
-MESSAGE = """Plain testers found {count} in your pull request {number} (branch {branch}, commit {head}). They are {testers}, on trial: each got the finished change and tried it out, without seeing what another one found. Each finding below was seen by running the code.
+MESSAGE = """Plain testing found {count} in your pull request {number} (branch {branch}, commit {head}). Tested by {testers}, on trial: each got the finished change and tried it out, without seeing what another one found. Each finding below was seen by running the code.
 https://github.com/{repo}/pull/{number}
 
 {findings}
@@ -157,7 +157,6 @@ def prepare_case(run: Runner, home: Path, pull_request: dict, case: Path) -> Non
     git = ["git", "-C", str(repo)]
     shutil.rmtree(case, ignore_errors=True)
     (case / "in").mkdir(parents=True)
-    run_program(run, [*git, "fetch", "--quiet", "origin"])
     base = run_program(run, [*git, "merge-base", "origin/main", head]).strip()
     changed_files = run_program(run, [*git, "-c", "core.quotePath=false", "diff", "--name-only", base, head]).splitlines()
     make_checkout(run, repo, base, case / "before", changed_files)
@@ -206,7 +205,7 @@ def build_message(pull_request: dict, lines: list[dict], case: Path) -> str:
         number=pull_request["number"],
         branch=pull_request["headRefName"],
         head=pull_request["headRefOid"][:7],
-        testers=" and ".join(line["tester"] for line in lines),
+        testers=" and ".join(line["tester"] for line in lines if line["output_state"] == "tested"),
         repo=GITHUB_REPO,
         findings="\n".join(texts),
     )
@@ -298,6 +297,8 @@ def run_due_pull_request(run: Runner, home: Path, now: Callable[[], datetime], *
         }
     if dry_run:
         return {"output_state": "planned", "changed": True, "number": number, "reasons": []}
+    # Before there is a line for the log: that a fetch fails, as when another one runs, says nothing about the pull request.
+    run_program(run, ["git", "-C", str(home / "NN"), "fetch", "--quiet", "origin"])
     case = home / ".local/state/nn-agents/plain_tester" / str(number)
     common = {"at": now().isoformat(), "number": number, "head_sha": pull_request["headRefOid"], "branch": pull_request["headRefName"]}
     # Until a tester is done, its line says error, so that whatever happens is in the log.
