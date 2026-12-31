@@ -475,8 +475,8 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
     doc = world.docs[f"ID_{PAGE}"]
     doc["suggestions"] = int(why == "an open suggestion")
     before = world.path().read_text(encoding="utf-8"), world.doc()
-    for _ in range(2):
-        assert world.run()[0] == 1
+    for _ in range(3):
+        assert world.run(minutes_later=11)[0] == 1
         assert (world.path().read_text(encoding="utf-8"), world.doc()) == before
     ((recipient, message),) = world.messages
     assert recipient == "docs_manager" and (PAGE in message or f"ID_{PAGE}" in message)
@@ -530,7 +530,9 @@ def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: Worl
     git(world.folder, "commit", "-q", "-m", "A new title")
     world.edit("Last rule.", "The very last rule.")
     before = world.doc()
-    world.run(minutes_later=11)
+    assert world.run()[0] == 1 and world.messages == []
+    for _ in range(2):
+        assert world.run(minutes_later=11)[0] == 1  # Google never reports a change of this doc
     ((recipient, message),) = world.messages
     assert recipient == "a_manager" and "c__AA" in message and world.doc() == before
     world.edit("[[b__AA]]", "b__AA ([[c__AA]])")
@@ -824,20 +826,18 @@ def test_replacing_typed_text_that_the_file_has_by_now_is_a_success(world: World
     assert set(world.calls) <= {"read", "doc_draft_save", "export"} and world.is_up_to_date() and len(world.messages) == 1
 
 
-def test_the_owner_hears_of_typed_text_only_after_google_has_reported_it_and_ten_minutes_without_a_change(world: World) -> None:
+def test_the_owner_hears_of_typed_text_that_google_has_not_reported_once_it_has_been_the_same_for_ten_minutes(world: World) -> None:
     world.add_moved()
     world.now += timedelta(hours=1)
     world.reported = {doc_id: doc["changed"] for doc_id, doc in world.docs.items()}
-    world.type("Middle.", "Middle, ty")
     world.edit("Last rule.", "The very last rule.")
-    for _ in range(3):
+    for old, new in (("Middle.", "Middle, t"), ("Middle, t", "Middle, ty"), ("Middle, ty", "Middle, typed.")):
+        world.type(old, new)
         assert world.run(minutes_later=6)[0] == 1 and world.messages == []
-    world.type("Middle, ty", "Middle, typed.")
     typed = world.doc()
-    world.reported = None
-    assert world.run(minutes_later=5)[0] == 1 and world.messages == []
-    for _ in range(2):
-        assert world.run(minutes_later=6)[0] == 1
+    assert world.run(minutes_later=8)[0] == 1 and world.messages == []
+    for _ in range(3):
+        assert world.run(minutes_later=3)[0] == 1
     assert world.told() == ["a_manager"] and "Middle, typed." in world.messages[0][1] and world.doc() == typed
 
 
@@ -1062,7 +1062,7 @@ def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after
 
 
 @pytest.mark.parametrize("killed", [False, True], ids=["nn-gdocs's answer is lost", "the program is killed"])
-def test_the_owner_is_not_told_that_somebody_typed_what_the_program_wrote_before_it_was_stopped(world: World, killed: bool) -> None:
+def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(world: World, killed: bool) -> None:
     world.add_moved()
     shown = change_in_another_form(world)
 
@@ -1080,7 +1080,22 @@ def test_the_owner_is_not_told_that_somebody_typed_what_the_program_wrote_before
     assert shown in world.doc()
     for _ in range(3):
         world.run(minutes_later=11)
-    assert "a_manager" not in world.told()
+    assert world.told() == ["docs_manager"]
+    world.shown_as = {}
+    world.run("--replace_typed_text", replacement_id(world.messages[0][1]))
+    assert world.run()[0] == 0 and world.is_up_to_date() and len(world.messages) == 1
+
+
+def test_what_somebody_types_after_a_refused_write_goes_to_the_owner(world: World) -> None:
+    world.add_moved()
+    world.edit("Middle.", "Center.")
+    world.failing = {"a conflict"}
+    assert world.run()[0] == 1
+    world.failing = set()
+    world.type("Last rule.", "Last rule, typed.")
+    for _ in range(3):
+        assert world.run(minutes_later=11)[0] == 1
+    assert world.told() == ["a_manager"] and "Last rule, typed." in world.messages[0][1] and "Last rule, typed." in world.doc()
 
 
 def test_what_somebody_types_after_a_line_in_another_form_goes_to_the_owner(world: World) -> None:
