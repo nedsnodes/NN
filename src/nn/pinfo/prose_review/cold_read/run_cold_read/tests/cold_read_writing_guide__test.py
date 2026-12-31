@@ -6,7 +6,14 @@ import shutil
 
 import pytest
 
-from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, names, run_on_copy, says_not_to_run_again
+from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import (
+    GUIDE_MARK,
+    TERM_CHECKERS,
+    WITH_TERM_CHECKERS,
+    names,
+    run_on_copy,
+    says_not_to_run_again,
+)
 from nn.pinfo.prose_review.tests.live_glossary__common import LIVE_MEANINGS, UNUSED_MEANING, checkout_texts_in
 
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
@@ -229,9 +236,9 @@ def test_writing_guide_checker_gets_the_header_the_meanings_of_the_subtype_and_t
 
 
 def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
-    run = tool.file(*ALL, "--reader", GENERAL)
-    assert len(run.calls) == 4
-    for reader in ("sentence_restater", "defect_hunt", GENERAL):
+    run = tool.file("--full", *WITH_TERM_CHECKERS)
+    assert len(run.calls) == 7
+    for reader in ("sentence_restater", "defect_hunt", GENERAL, *TERM_CHECKERS.values()):
         brief = tool.beside(reader, "brief")
         assert GUIDE_MARK not in brief and all(meaning in brief for meaning in LIVE_MEANINGS.values())
     assert UNUSED_MEANING not in tool.beside("writing_guide_checker", "brief")

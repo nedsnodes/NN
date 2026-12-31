@@ -18,7 +18,7 @@ import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
-from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
+from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import OWN_KINDS, TERM_CHECKERS, WITH_TERM_CHECKERS, names, says_not_to_run_again
 from nn.pinfo.prose_review.tests.finding_repeats__common import JUDGE, find_ids, join_problems, judged
 from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
 from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
@@ -40,6 +40,7 @@ BOTH = ("--reader", "sentence_restater", "--reader", "defect_hunt")
 FULL = ["defect_hunt", "defect_hunt_2", "sentence_restater"]
 GENERAL = "general_prompt_reader"
 FULL_AND_GENERAL = sorted([*FULL, GENERAL])
+MISUSED, PARAPHRASED = TERM_CHECKERS.values()
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
 READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "cold_read_snapshot_file", "steps_after_the_read"}
 REPEATED = " (The last read reported this too.)"
@@ -132,16 +133,16 @@ class Tool:
         return nn_gdocs_result(cmd, self.read)
 
     def run_raw(self, *argv, records=None):
-        records = {"sentence_restater": answered(), "defect_hunt": answered(), GENERAL: answered()} | (records or {})
+        records = {reader: answered() for reader in ("sentence_restater", "defect_hunt", *OWN_KINDS.values())} | (records or {})
         self.started, self.given, self.judge_briefs, self.most_running = [], [], [], 0
-        if self.names_a_reader and not {"--reader", "--full"} & set(argv):
+        if self.names_a_reader and not {"--reader", "--full", "--with_reader"} & set(argv):
             argv = (*argv, "--reader", "sentence_restater")
 
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
             if setup.kind == JUDGE:
                 return self.join_repeats(brief)
             by_brief = "sentence_restater" if re.search(r"^\[s\d+\] ", brief, re.MULTILINE) else "defect_hunt"
-            reader = GENERAL if setup.kind == "general-prompt-reader" else by_brief
+            reader = OWN_KINDS.get(setup.kind, by_brief)
             with self.lock:
                 self.given.append((reader, brief))
                 start = self.given.count((reader, brief))
@@ -258,6 +259,11 @@ def tool(tmp_path, capsys, monkeypatch):
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt_2"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt", "--reader", "defect_hunt_2"],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", "--without_codex", *more] for more in (["--full"], ["--reader", GENERAL], ["--model", "m"])],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", MISUSED],
+        *[
+            ["--file", "x.md", "--doc_change_list_file", "o.json", "--with_reader", *more]
+            for more in (["defect_hunt"], [MISUSED, "--with_reader", MISUSED], [MISUSED, "--reader", "defect_hunt"], [MISUSED, "--zero_context"])
+        ],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
@@ -286,6 +292,8 @@ def test_help_exits_0(tool):
         (["--reader", GENERAL], [GENERAL]),
         (BOTH, ["defect_hunt", "sentence_restater"]),
         (["--reader", "defect_hunt", "--reader", "defect_hunt"], ["defect_hunt"]),
+        (["--with_reader", MISUSED], ["defect_hunt", GENERAL, MISUSED]),
+        (["--full", *WITH_TERM_CHECKERS], sorted([*FULL_AND_GENERAL, MISUSED, PARAPHRASED])),
     ],
 )
 def test_which_readers_run(tool, argv, readers):
@@ -927,7 +935,7 @@ NO_CONTRACT = subprocess.CompletedProcess([], 2, "", "a warning\nno doc has this
 @pytest.mark.parametrize(
     ("source", "argv", "failure", "get_it"),
     [
-        pytest.param("doc", ["--full"], None, FULL[:2], id="a full read"),
+        pytest.param("doc", ["--full", *WITH_TERM_CHECKERS], None, FULL[:2], id="a full read"),
         pytest.param("doc", [], NO_CONTRACT, [], id="no contract"),
         pytest.param("doc", [], subprocess.TimeoutExpired("nn-gdocs", 60), [], id="too slow"),
         pytest.param("file", [], None, ["defect_hunt"], id="a file"),
@@ -948,7 +956,7 @@ def test_the_defect_hunts_of_a_test_plan_get_the_contract_of_its_subsystem_too(t
         return result, {row["reader"]: tool.beside(row["reader"], "brief").read_text(encoding="utf-8") for row in result["readers"]}
 
     result, briefs = read(failure or {"text": CONTRACT_GIVEN, "title": "walrus__contract", "document_id": "DOC7", "suggestions": pending(CONTRACT_GIVEN)})
-    assert sorted(briefs) == (FULL_AND_GENERAL if "--full" in argv else ["defect_hunt", GENERAL])
+    assert sorted(briefs) == (sorted([*FULL_AND_GENERAL, MISUSED, PARAPHRASED]) if "--full" in argv else ["defect_hunt", GENERAL])
     assert ("walrus__contract" in [command[4] for command in tool.commands]) == ("--zero_context" not in argv)
     behind = {reader: brief.partition(TEXT.strip())[2] for reader, brief in briefs.items() if reader in FULL[:2]}
     assert all(behind.values())
@@ -1514,15 +1522,17 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
 # general_prompt_reader (section 10)
 
 
-def test_general_prompt_reader_gets_the_text_and_the_glossaries_and_nothing_about_the_header(tool):
+def test_general_prompt_reader_and_those_for_glossary_terms_get_the_text_and_the_glossaries_and_nothing_about_the_header(tool):
     """The meaning of the header's tag stands in the glossary, and in the briefs of the other readers once more, where the header is explained."""
     tool.names_a_reader, tag = False, LIVE_MEANINGS["#not_user_approved"]
     text = f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}"
-    for argv, in_glossary in (([], 1), (["--zero_context"], 0)):
+    for argv, readers, in_glossary in ((WITH_TERM_CHECKERS, [GENERAL, MISUSED, PARAPHRASED], 1), (["--zero_context"], [GENERAL], 0)):
         tool.file(*argv, text=text, name="page__HLD.md")
-        general, hunted = (tool.beside(reader, "brief").read_text(encoding="utf-8") for reader in (GENERAL, "defect_hunt"))
-        assert TEXT.strip() in general and tool.briefs[GENERAL] in general and (UNUSED_MEANING in general) == bool(in_glossary)
-        assert (general.count(tag), hunted.count(tag)) == (in_glossary, in_glossary + 1)
+        assert tool.beside("defect_hunt", "brief").read_text(encoding="utf-8").count(tag) == in_glossary + 1
+        for reader in readers:
+            brief = tool.beside(reader, "brief").read_text(encoding="utf-8")
+            assert TEXT.strip() in brief and tool.briefs[reader] in brief and (UNUSED_MEANING in brief) == bool(in_glossary)
+            assert brief.count(tag) == in_glossary
 
 
 @pytest.mark.parametrize("record", [FAILED, answered() | {"answer": {"output_state": "answered", "findings": "none"}}], ids=["error", "unusable findings"])
@@ -1646,6 +1656,41 @@ def test_a_judge_that_fails_is_started_again_and_then_the_rule_for_repeated_find
     assert ("warnings" in result) == (fails == "twice") and {found["repeats_judged"] for found in tool.run_line()["findings"]} == {fails == "once"}
 
 
+# The two readers for glossary terms (section 10): with --with_reader, beside those that a read has anyway
+
+
+def test_the_findings_on_glossary_terms_stand_in_the_one_list(tool):
+    """The judge joins one of them with one of defect_hunt, which has equal harm and stays."""
+    tool.names_a_reader, tool.groups = False, [["the wrong word", "not what the term means"]]
+    records = {
+        "defect_hunt": answered(finding("Alpha beta", "the wrong word", harm="stuck")),
+        MISUSED: answered(finding("Eta theta", "not what the term means", harm="stuck")),
+        PARAPHRASED: answered(finding("Kappa lambda", "a term says this", harm="lost_time")),
+    }
+    code, _ = tool.file(*WITH_TERM_CHECKERS, records=records)
+    assert code == 1 and shown_problems(tool) == ["a term says this", "the wrong word"]
+    readers = {"Alpha beta": sorted(["defect_hunt", MISUSED]), "Kappa lambda": [PARAPHRASED]}
+    assert {one["anchor"]: sorted(one["found_by"]) for one in tool.found_by()} == readers
+    logged = tool.run_line()["findings"]
+    assert {one["quote"]: sorted(one["found_by"]) for one in logged} == readers and all(one["repeats_judged"] is True for one in logged)
+
+
+@pytest.mark.parametrize("finds", [True, False], ids=["defect_hunt finds something", "nobody finds anything"])
+@pytest.mark.parametrize(
+    ("reader", "record"),
+    [(MISUSED, FAILED), (PARAPHRASED, answered() | {"answer": {"output_state": "answered", "findings": "none"}})],
+    ids=["error", "unusable findings"],
+)
+def test_a_read_counts_without_a_reader_for_glossary_terms(tool, reader, record, finds):
+    tool.names_a_reader, tool.expects_warnings = False, True
+    tool.snapshots.mkdir()
+    hunts = answered(*[finding("Kappa lambda", "kept")] * finds)
+    code, result = tool.doc(*WITH_TERM_CHECKERS, records={reader: record, "defect_hunt": hunts})
+    assert code == int(finds) and shown_problems(tool) == ["kept"] * finds and tool.snapshot.exists()
+    assert any(names(reader, warning) for warning in result["warnings"]) and not names(reader, tool.err)
+    assert [one["repeats_judged"] for one in tool.run_line()["findings"]] == [False] * finds  # that reader could have named it too
+
+
 # Files of messages
 
 ABOVE = "Walrus notes are for whoever edits this."
@@ -1736,6 +1781,7 @@ ALL = ["ask", "stop", "wait"]
         pytest.param(["--full"], {"text": without_marks(NOW), "full_read_text": OLD}, NOW, ["stop"], id="full, and only a fast read has seen the change"),
         pytest.param(["--full"], {"text": without_marks(MOVED)}, MOVED, ALL, id="full, and there was no full read"),
         pytest.param([], None, MOVED, ALL, id="the first read"),
+        pytest.param([*WITH_TERM_CHECKERS], None, MOVED, ALL, id="with the readers for glossary terms"),
         pytest.param(["--reader", "defect_hunt"], {"text": without_marks(MOVED)}, MOVED, ALL, id="a reader is named"),
         pytest.param([], {"text": without_marks(message_file(ASK, WAIT, STOP))}, MOVED, [], id="only moved"),
         pytest.param([], {"text": OLD}, message_file(ASK, WAIT, STOP), [], id="only the first one deleted"),
@@ -1755,6 +1801,7 @@ def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, monkeyp
     code, result = tool.doc(*argv)
     assert code == 0 and result["sections_read"] == len(read) and tool.rounds.exists() == bool(read)
     readers = FULL_AND_GENERAL if "--full" in argv else ["defect_hunt"] if "--reader" in argv else ["defect_hunt", GENERAL]
+    readers = [*readers, *(name for name in (MISUSED, PARAPHRASED) if name in argv)]
     given = [(reader, re.sub(r"^\[s\d+\] ", "", brief, flags=re.MULTILINE)) for reader, brief in tool.given]
     assert sorted((sections_in(brief), reader) for reader, brief in given) == sorted(([name], reader.removesuffix("_2")) for name in read for reader in readers)
     assert all("No message\ncrab --off\nThen it turns.\nIt stops at a wall." in brief for _, brief in given if "crab --on" in brief)
