@@ -178,8 +178,10 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     assert all(meaning in given for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(given) == [] and "glossary" not in ran.err.lower()
     assert ran.code == 1 and set(ran.result) == FIELDS and ran["title"] == "new" and ran.counts == (1, 1, 1)
     assert ran["new_names"] == ["walrus_tusk"] and len(ran.name_calls) == 1
-    assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
-    assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
+    assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True, "found_by": ["place_reader"]}]
+    assert set(planned.result) == PLAN_FIELDS | {"dry_run"}
+    assert all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state", "general_prompt_readers"})
+    assert planned["general_prompt_readers"]["started"] == ran["general_prompt_readers"]["started"] == 1
     [log] = ran.logs
     log["findings"] = [{field: value for field, value in found.items() if field != "id"} for found in log["findings"]]
     assert {field: log[field] for field in FIELDS} == ran.result and set(log) - {"review_run_id"} == FIELDS | {"time_utc", "place_texts"}
