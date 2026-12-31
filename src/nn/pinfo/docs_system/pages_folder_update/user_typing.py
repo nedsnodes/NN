@@ -11,7 +11,11 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from nn.common.prompt_file__common import read_prompt_file
+
+WHAT_TO_DO_FILE = Path(__file__).with_name("user_typing_message__prompt.md")
 QUIET_TIME = timedelta(minutes=2)
 MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
@@ -63,7 +67,7 @@ def list_passages(before: str, after: str) -> list[str]:
     return passages
 
 
-def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str) -> str:
+def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str, show_versions: str) -> str:
     shown, length = [], 0
     for passage in passages:
         length += len(passage)
@@ -79,23 +83,15 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], watched: 
         *(
             [
                 (
-                    "Some of these words can be an agent's, because it changed the page at the same time. So first find out which are the user's, from the agent that works on the page "
-                    "or else by a question to the user in a comment, and carry only those on."
+                    "Some of these words can be an agent's, also your own, because the page changed in other ways at the same time. So first find out which are the user's, and "
+                    "carry only those on. If the versions below don't show it, ask the agent that works on the page or else, in a comment, the user."
                 )
             ]
             if watched.may_hold_agents_words
             else []
         ),
-        (
-            "What to do, within minutes, because the user may still be in the page:\n"
-            "- Take each change as the user's decision, and carry it on where it follows: the same thing elsewhere in this page or in others, a contradiction that it makes, a "
-            "spelling mistake. A suggestion that the user rejected can be among the changes; then only leave it out.\n"
-            "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. On a #suggest page, only its header and PAC are changed directly (in AGENTS not even these). Don't ask first whether "
-            "you should. Change the user's own words only by a suggestion. Other pages you change as their #edit or #suggest tag says.\n"
-            "- Few and good suggestions, the most important first.\n"
-            "- Read the page right before you suggest. If a passage has changed again since this message, leave it alone: somebody is still at it.\n"
-            "- Write a comment only for a real question, or for a reason in one sentence. If nothing needs saying, do nothing: no Done, no thanks."
-        ),
+        *([f"The page's versions since the text before, one by one:\n{show_versions}"] if watched.may_hold_agents_words or left_out else []),
+        read_prompt_file(WHAT_TO_DO_FILE),
     ]
     return "\n\n".join(parts)
 

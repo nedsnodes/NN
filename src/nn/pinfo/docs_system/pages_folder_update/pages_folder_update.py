@@ -8,6 +8,7 @@ question it compares the whole Drive folder instead, so that nothing missed stay
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -532,7 +533,12 @@ class PagesFolderUpdate:
             recipient = self._find_recipient(owner) if passages else ""
             may_read = bool(recipient) and (not page.title.endswith("__test_plan") or may_read_test_plans(recipient))
             if page and may_read:
-                if not self._send(build_typing_message(page.title, doc_id, passages, watched, owner=owner, recipient=recipient), recipient=recipient):
+                if not self._send(
+                    build_typing_message(
+                        page.title, doc_id, passages, watched, owner=owner, recipient=recipient, show_versions=self._build_versions_command(page, watched)
+                    ),
+                    recipient=recipient,
+                ):
                     watched.not_before = format_time(now + RETRY_MESSAGE_AFTER)
                     self.save()
                     continue
@@ -550,6 +556,14 @@ class PagesFolderUpdate:
             else:
                 del self._state.watched_pages[doc_id]
             self.save()  # after each message, because the next can take long, and a stop would send this one again
+
+    def _build_versions_command(self, page: Page, watched: WatchedPage) -> str:
+        """Each round's versions are a commit of their own."""
+        known_at = datetime.fromtimestamp(watched.known_at, UTC) if watched.known_at else datetime.fromisoformat(watched.started_at) - REPORT_COMES_WITHIN
+        path = self.path_of(page.title)
+        return shlex.join(
+            ["git", "-C", str(path.parent), "log", f"--since={format_time(known_at)}", "--reverse", "--patch", "--unified=0", "--word-diff", "--", path.name]
+        )
 
     def _export(self, doc_id: str) -> dict[str, Any] | str:
         """What nn-gdocs gave, with the text of every tab in markdown, or why it failed."""
