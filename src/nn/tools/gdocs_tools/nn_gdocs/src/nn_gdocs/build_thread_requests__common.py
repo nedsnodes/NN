@@ -82,7 +82,7 @@ def reply_refusal_reason(text: str) -> str | None:
             "The reply starts with Suggested or holds a suggestion's ID, so it wasn't posted: the user sees the suggestion in the text. "
             "If a suggestion of yours answers this thread, send no reply; nothing more is to do. If the reply says something else too, "
             "send only that, without the suggestion's ID, starting with Question, Deferred or Answered, or with Done, but only if no suggestion of yours "
-            "for this thread still waits for the user: two days after a Done, a program closes the thread."
+            "for this thread still waits for the user: after a Done, a program closes the thread by itself."
         )
     if re.match(r"\s*Deferred\b", text) and not _TRACKED_WORK_RE.search(text):
         return (
