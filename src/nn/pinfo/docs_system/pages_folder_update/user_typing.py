@@ -10,7 +10,7 @@ import difflib
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +67,10 @@ class UserRewrite:
 
     def leave_out_reviewed(self, last_review: str) -> None:
         if last_review:
-            self.changes = [change for change in self.changes if datetime.fromisoformat(change[0]) > datetime.fromisoformat(last_review)]
+            reviewed_at = datetime.fromisoformat(last_review)
+            if reviewed_at.tzinfo is None:  # Drive can have only the day; the changes of that day count, because they may have come after the review
+                reviewed_at = reviewed_at.replace(tzinfo=UTC)
+            self.changes = [change for change in self.changes if datetime.fromisoformat(change[0]) > reviewed_at]
 
     def count_words(self) -> int:
         return sum(words for _, words in self.changes)

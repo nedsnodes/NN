@@ -574,9 +574,7 @@ class PagesFolderUpdate:
             page = self._state.pages.get(doc_id)
             if page and self._is_left_out(page):
                 page = None
-            is_out_of_date = page and (
-                page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before or not self.path_of(page.title).is_file()
-            )
+            is_out_of_date = page and self._is_out_of_date(doc_id, page)
             has_old_owner = self._state.full_look_at < watched.changed_at  # the next question to Google looks at the whole folder
             if page and (is_out_of_date or has_old_owner or not is_quiet(watched, now) or watched.not_before > format_time(now)):
                 continue
@@ -613,6 +611,11 @@ class PagesFolderUpdate:
             self._state.versions_in_doubt.pop(doc_id, None)  # the message had them
             self.save()  # after each message, because the next can take long, and a stop would send this one again
 
+    def _is_out_of_date(self, doc_id: str, page: Page) -> bool:
+        """Whether the page can have a text, an owner or a title that the program hasn't seen yet."""
+        is_unread = page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before
+        return is_unread or doc_id in self._state.waiting_for_author or not self.path_of(page.title).is_file()
+
     def _is_review_due(self, doc_id: str) -> bool:
         """Whether the user changed much in the page, and then nothing for 10 minutes."""
         due, watched = self._state.user_rewrites[doc_id].find_due_time(), self._state.watched_pages.get(doc_id)
@@ -634,7 +637,7 @@ class PagesFolderUpdate:
             if not page or self._is_left_out(page) or not rewrite.changes:
                 del self._state.user_rewrites[doc_id]
                 continue
-            if not self._is_review_due(doc_id) or not self._has_looked_since_due(doc_id):
+            if not self._is_review_due(doc_id) or not self._has_looked_since_due(doc_id) or self._is_out_of_date(doc_id, page):
                 continue
             owner = normalize_agent_name(page.owner or "")
             recipient, words = self._find_recipient(owner), rewrite.count_words()
