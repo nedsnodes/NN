@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from nn.pinfo.user_decision_ask.user_decision_ask import main
 
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.tests.talk_records__common import PACIFIC, Record, agent, never_read, user
+from nn.pinfo.user_decision_ask.user_decision_ask import main
 
 NOW = datetime(2027, 1, 13, 9, 0, tzinfo=PACIFIC)
 LEADERS_FOLDER = "-Users-someone-NN-worktrees-nn-leader"
