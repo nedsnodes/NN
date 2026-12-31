@@ -51,6 +51,7 @@ class LastCalls:
 
     def __init__(self, box):
         self.box = box
+        box.worktree.mkdir(parents=True, exist_ok=True)
         box.start_session(status="busy", sessionId=SESSION_ID)
         box.write_record(SESSION_ID)
         self.environment = {"NN_AGENT_NAME": NAME}
