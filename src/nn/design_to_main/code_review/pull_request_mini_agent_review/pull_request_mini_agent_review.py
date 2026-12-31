@@ -21,16 +21,19 @@ except the review itself:
      The first pass gets no context pack, and the find prompt in place of the brief's reporting rules, so it reports
      every problem it suspects. The second gets the pack and the brief in pull_request_mini_agent_review__prompt.md,
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
+     If the PR changes texts for agents together with code, a second review of those texts, also of two passes, runs beside
+     it (TEXT_BESIDE_CODE_FOCUS), unless an earlier one passed the same changes to them. Both must approve.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
      or REQUEST_CHANGES. pull_request_merge merges no PR without nn-review1[bot]'s approval of the head commit (the user,
      2026-12-10). Its body's last line is a marker naming the
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
-     findings suspected by the first pass, kept and dropped, cost, time and tokens. A second line goes to the log of all
-     kinds of reviews, in the folder review_results beside it (review_run_line__common).
+     findings suspected by the first pass, kept and dropped, cost, time and tokens. A second line, or one for each
+     of the two reviews, goes to the log of all kinds of reviews, in the folder review_results beside it (review_run_line__common).
 
---review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
+--review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4
+without the second review of texts for agents (pull_request_review_replay run --text_beside_code replays that one), with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
 if there is no usable answer).
@@ -51,10 +54,11 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
@@ -69,19 +73,23 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_pull_request_mini_agent_review_body,
     find_pull_request_mini_agent_review_verdict,
+    have_agent_texts_passed,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
     REVIEW_FINDING_KEYS,
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import TEXT_BESIDE_CODE_FOCUS, read_agent_texts_beside_code
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PASS_TOTAL_KEYS,
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,
+    ReviewJob,
     Runner,
+    build_review_briefs,
     build_review_job,
     read_pull_request_diff,
     run_command,
@@ -193,6 +201,20 @@ def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> st
     return None
 
 
+def run_side_by_side(run_review: Callable[[ReviewJob], Any], job: ReviewJob, text_job: ReviewJob | None, *, runner: Runner) -> tuple[Any, Any]:
+    """What run_review returns for each of the two jobs, run at the same time. Without a text_job, its part is None."""
+    if text_job is None:
+        return run_review(job), None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        text_review = pool.submit(run_review, text_job)
+        try:
+            return run_review(job), text_review.result()
+        except BaseException:
+            # SIGTERM stops only the main thread's claude, and leaving the pool waits for the other one: stop that too.
+            runner(["pkill", "-P", str(os.getpid())], capture_output=True, text=True, check=False, timeout=60)
+            raise
+
+
 def review_pull_request_with_mini_agent(
     repo: str,
     number: int,
@@ -225,7 +247,8 @@ def review_pull_request_with_mini_agent(
         return result
     description = pr.get("body")
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"{pr_api_path}/reviews"], env=github_env).stdout)
-    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref, description)
+    reviews = [review for page in pages for review in page]
+    prior = find_pull_request_mini_agent_review_verdict(reviews, head_sha, base_ref, description)
     if prior and not past_commit:
         result.output_state = prior
         result.reasons.append(
@@ -263,17 +286,27 @@ def review_pull_request_with_mini_agent(
     small_pack = number % 2 == 0 and not past_commit
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
         job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir, small_pack=small_pack)
-        setup, pack, find_brief, brief, head_dir = job.setup, job.pack, job.find_brief, job.brief, job.head_dir
+        setup, pack, brief, head_dir = job.setup, job.pack, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
 
-        pass_records: list[dict] = []
+        agent_texts = read_agent_texts_beside_code(diff)
+        text_job = None
+        if agent_texts and not past_commit and not have_agent_texts_passed(reviews, agent_texts):
+            text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS)
+            text_job = replace(job, focus=TEXT_BESIDE_CODE_FOCUS, find_brief=text_find_brief, brief=text_brief)
 
-        def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
-            pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner))
-            return pass_records[-1]
+        def run_review(job: ReviewJob) -> tuple[dict, list[dict]]:
+            """The review's record, and one record for each of its passes."""
+            pass_records: list[dict] = []
 
-        def log_run_line(findings: list[dict] | None) -> None:
+            def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
+                pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner))
+                return pass_records[-1]
+
+            return run_two_pass_review(run_pass, job.pack, job.find_brief, job.brief, job.focus), pass_records
+
+        def log_run_line(job: ReviewJob, record: dict, pass_records: list[dict], findings: list[dict] | None) -> None:
             """findings: those that the review reports, or None if it gave no usable answer."""
             found = [record.get("candidates"), None if findings is None else len(findings)]  # by the first pass, and by the second
             log_code_review_run(
@@ -308,8 +341,10 @@ def review_pull_request_with_mini_agent(
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"append a cost line to {log_path}, and a line for the review to the log in {log_path.parent / REVIEW_RESULTS_FOLDER}",
             ]
+            if text_job:
+                result.planned_actions.insert(1, "run the same mini-agent beside it, to find what agents will do wrong with the changed texts for agents")
             return result
-        record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
+        (record, pass_records), text_review = run_side_by_side(run_review, job, text_job, runner=runner)
         state, answer = record["output_state"], record.get("answer")
         problems = validate_pull_request_mini_agent_review_answer(answer) if state == "answered" else record.get("reasons", [])
         if past_commit:
@@ -320,7 +355,15 @@ def review_pull_request_with_mini_agent(
             if result.output_state == "replayed":
                 result.replay["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description)
             return result
-        result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
+        text_record, text_pass_records = text_review or ({}, [])
+        costs = [one["cost_usd"] for one in (record, text_record) if one.get("cost_usd") is not None]
+        result.cost_usd = sum(costs) if costs else None
+        result.wall_s = max((one["wall_s"] for one in (record, text_record) if one.get("wall_s") is not None), default=None)
+        text_problems = []
+        if text_review:
+            text_answer = text_record.get("answer")
+            answered = text_record["output_state"] == "answered"
+            text_problems = validate_pull_request_mini_agent_review_answer(text_answer) if answered else text_record.get("reasons", [])
         log_entry = {
             "time": now().isoformat(timespec="seconds"),
             "repo": repo,
@@ -337,6 +380,11 @@ def review_pull_request_with_mini_agent(
             "mini_agent_output_state": state,
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
         }
+        if text_review:
+            log_entry["text_beside_code"] = {"verdict": None, **{k: text_record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")}}
+        if text_problems and not problems:
+            state, problems = text_record["output_state"], text_problems
+            log_entry["mini_agent_output_state"] = state
         if problems:
             log_entry["verdict"] = None
             what_failed = "; ".join(problems)[:500]
@@ -345,7 +393,9 @@ def review_pull_request_with_mini_agent(
                 log_entry["usage_limit"] = limit[0]  # claude_limit_alert reads it
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
             result.warnings += [warning] if warning else []
-            log_run_line(None)
+            log_run_line(job, record, pass_records, None)
+            if text_review:
+                log_run_line(text_job, text_record, text_pass_records, None)
             if limit:
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
@@ -362,18 +412,41 @@ def review_pull_request_with_mini_agent(
                 f"the mini-agent's answer ({state}) can't be used, so nothing was posted: {what_failed}. "
                 "Run this again once; if it fails the same way, tell code_review_system_manager"
             )
-        dropped = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description)
-        log_entry |= {
-            "dropped": dropped,
-            "verdict": answer["output_state"],
-            "findings": {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES},
-            "kept": [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]],
-        }
+
+        def keep_proven_findings(job: ReviewJob, answer: dict) -> dict:
+            """Take the findings without evidence out of answer, and return what the log says of the review."""
+            label = job.focus.failure_quote_label
+            dropped = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description, failure_label=label)
+            return {
+                "dropped": dropped,
+                "verdict": answer["output_state"],
+                "findings": {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES},
+                "kept": [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]],
+            }
+
+        log_entry |= keep_proven_findings(job, answer)
+        log_run_line(job, record, pass_records, answer["findings"])
+        passed_agent_texts = ""
+        if text_review:
+            log_entry["text_beside_code"] |= keep_proven_findings(text_job, text_answer)
+            log_run_line(text_job, text_record, text_pass_records, text_answer["findings"])
+            passed_agent_texts = agent_texts if text_answer["output_state"] == "approve" else ""
+            answer = {
+                "output_state": "approve" if answer["output_state"] == text_answer["output_state"] == "approve" else "request_changes",
+                "summary": f"{answer['summary']} The texts for agents: {text_answer['summary']}",
+                "findings": answer["findings"] + text_answer["findings"],
+            }
+            log_entry["verdict"] = answer["output_state"]
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
-        log_run_line(answer["findings"])
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, base_ref, description, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer,
+            head_sha,
+            base_ref,
+            description,
+            model=setup.model,
+            scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())],
+            passed_agent_texts=passed_agent_texts,
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review

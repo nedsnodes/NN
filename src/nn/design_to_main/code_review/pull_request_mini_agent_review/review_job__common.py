@@ -185,8 +185,9 @@ def build_review_job(
     rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     small_pack: bool = False,
+    focus: ReviewFocus | None = None,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit and prompts."""
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit, prompts and focus."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
@@ -200,7 +201,7 @@ def build_review_job(
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
         raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
-    focus = choose_review_focus(diff, "claude")
+    focus = focus or choose_review_focus(diff, "claude")
     find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, focus, prompts)
     return ReviewJob(focus, setup, pack, find_brief, brief, head_dir)
 

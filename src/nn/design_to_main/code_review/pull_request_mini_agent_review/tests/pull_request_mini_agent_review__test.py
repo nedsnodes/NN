@@ -321,13 +321,15 @@ FOCUSES = {
 def test_the_changed_files_decide_the_focus_and_docs_without_private_data_are_approved_after_one_run(world, case):
     focus, files = FOCUSES[case]
     world.replace_pr(files)
-    world.claude = answer("request_changes", summary="Found nothing.")
+    world.claude = world.text_claude = answer("request_changes", summary="Found nothing.")
     code, result = world.run()
-    assert (code, result["output_state"], result["summary"]) == (0, "approve", "Found nothing.")
+    assert (code, result["output_state"]) == (0, "approve") and "Found nothing." in result["summary"]
     assert [post["event"] for post in world.github.posts] == ["APPROVE"]
     (line,) = world.logged()
     assert (line["focus"], line["verdict"], line["suspected"]) == (focus, "approve", [])
     assert len(world.reviews) == (1 if focus == "private_data" else 2)
+    beside = case == "an agent text and code"  # the only case in which the agent texts get a review of their own, of one run if it finds nothing
+    assert (len(world.text_reviews), "text_beside_code" in line) == (int(beside), beside)
 
 
 def test_private_data_found_in_a_doc_is_checked_by_the_second_run_and_posted(world):
@@ -337,6 +339,114 @@ def test_private_data_found_in_a_doc_is_checked_by_the_second_run_and_posted(wor
     code, result = world.run()
     assert (code, result["output_state"], result["summary"], result["findings"]) == (1, "request_changes", "It is real.", [suspect])
     assert "A home address." in world.reviews[1].request and world.github.posts[0]["event"] == "REQUEST_CHANGES"
+
+
+# The second review, of the agent texts beside code
+
+SKILL = "skills/some-skill/SKILL.md"
+TEXT_FINDINGS = {severity: finding(severity, SKILL, 1, "Agents will skip the check.") for severity in ("minor", "important")}
+# Two serious findings that count only with evidence: the quote of the first stands in the skill, that of the second nowhere
+TEXT_FAILURE, TEXT_GUESS = (
+    finding("important", SKILL, 1, "Agents will skip the check.", kind="failure", evidence_file=SKILL, evidence_quote=quote) for quote in ("Do it.", "Skip it.")
+)
+
+
+@pytest.fixture
+def mixed(world) -> World:
+    """A world whose PR changes code and an agent text."""
+    world.push_to_pr({SKILL: "Do it.\n"})
+    return world
+
+
+@pytest.mark.parametrize(("in_code", "in_text"), [("minor", "minor"), ("minor", "important"), ("important", "minor")])
+def test_the_reviews_of_code_and_agent_texts_are_posted_as_one_and_both_must_approve(mixed, in_code, in_text):
+    code_finding, text_finding = finding(in_code, "x.py", 1, "x must stay 0."), TEXT_FINDINGS[in_text]
+    mixed.claude, mixed.text_claude = answer("approve", code_finding, summary="Code read."), answer("approve", text_finding, summary="Skill read.")
+    code, result = mixed.run()
+    verdict = "request_changes" if "important" in (in_code, in_text) else "approve"
+    assert (code, result["output_state"], result["findings"]) == (int(verdict == "request_changes"), verdict, [code_finding, text_finding])
+    assert result["cost_usd"] == 0.72
+    assert (len(mixed.reviews), len(mixed.text_reviews)) == (2, 2)
+    (post,) = mixed.github.posts
+    assert post["event"] == {"approve": "APPROVE", "request_changes": "REQUEST_CHANGES"}[verdict]
+    assert post["body"].splitlines()[-1] == marker(mixed.head, verdict=verdict)
+    for summary in ("Code read.", "Skill read."):
+        assert summary in result["summary"]
+        assert_posted_review_holds(post["body"], verdict, summary, [code_finding, text_finding])
+    (line,) = mixed.logged()
+    beside = line["text_beside_code"]
+    assert (line["verdict"], line["focus"], line["kept"], beside["kept"]) == (verdict, "code", [code_finding], [text_finding])
+    assert beside["verdict"] == ("request_changes" if in_text == "important" else "approve")
+    assert (line["suspected"], beside["suspected"]) == (as_the_second_run_gets(code_finding), as_the_second_run_gets(text_finding))
+    assert (line["cost_usd"], beside["cost_usd"], line["output_tokens"], beside["output_tokens"]) == (0.36, 0.36, 100, 100)
+    runs = read_run_lines(mixed.log)
+    assert len({run["run_id"] for run in runs}) == 2
+    assert sorted([found["quote"] for found in run["findings"]] for run in runs) == [["Do it."], ["x = 1"]]
+
+
+@pytest.mark.parametrize(
+    ("in_code", "in_text"),
+    [
+        (Raw("words"), None),
+        (None, Raw("words")),
+        (None, [answer("approve", TEXT_FINDINGS["minor"]), Raw("words")]),
+        (None, ClaudeError(USAGE_LIMIT)),
+        (None, ClaudeError("Not logged in · Please run /login")),
+    ],
+    ids=["code", "agent texts, first run", "agent texts, second run", "usage limit", "sign-in"],
+)
+def test_when_either_of_the_two_reviews_gives_no_answer_nothing_is_posted(mixed, in_code, in_text):
+    mixed.claude, mixed.text_claude = in_code, in_text
+    code, result = mixed.run()
+    assert (code, result["output_state"], result["changed"], mixed.github.posts) == (2, "error", False, [])
+    (line,) = mixed.logged()
+    assert line["verdict"] is None
+    if in_text == ClaudeError(USAGE_LIMIT):
+        assert line["usage_limit"] == USAGE_LIMIT  # claude_limit_alert reads it and tells nn-leader
+        assert_reasons_say(result, USAGE_LIMIT, "nobody needs to be told")
+    elif isinstance(in_text, ClaudeError):
+        assert_reasons_say(result, "isn't signed in to Claude", "tell nn-leader now")
+    else:
+        assert_reasons_say(result, "run this again once")
+
+
+@pytest.mark.parametrize(
+    ("state", "found"),
+    [("APPROVED", TEXT_FINDINGS["minor"]), ("APPROVED", TEXT_GUESS), ("CHANGES_REQUESTED", TEXT_FINDINGS["minor"]), ("DISMISSED", TEXT_FINDINGS["minor"])],
+    ids=["approved", "approved, with a failure without evidence", "changes requested in the code", "dismissed"],
+)
+def test_agent_texts_that_passed_are_not_reviewed_again_when_only_code_changes(mixed, state, found):
+    mixed.claude = SERIOUS if state == "CHANGES_REQUESTED" else answer()
+    mixed.text_claude = answer("request_changes", found)
+    assert mixed.run()[1]["output_state"] == ("request_changes" if state == "CHANGES_REQUESTED" else "approve")
+    beside = mixed.logged()[0]["text_beside_code"]
+    assert (len(beside["kept"]), len(beside["dropped"])) == ((0, 1) if found is TEXT_GUESS else (1, 0))
+    mixed.github.reviews[0]["state"] = state
+    mixed.claude, mixed.text_claude, mixed.text_reviews = answer(), Raw("never asked"), []
+    for value in (2, 3):  # the second time, the review that passed the texts isn't the latest
+        mixed.push_to_pr({"x.py": f"x = {value}\n"})
+        code, result = mixed.run()
+        assert (code, result["output_state"], mixed.text_reviews) == (0, "approve", [])
+        assert "text_beside_code" not in mixed.logged()[-1]
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["they had a serious finding", "they had a failure with evidence", "a text changed", "another text came", "another account's review", "a person's review"],
+)
+def test_agent_texts_are_reviewed_again_unless_nn_review1_passed_the_same_changes(mixed, why):
+    found = {"they had a serious finding": [TEXT_FINDINGS["important"]], "they had a failure with evidence": [TEXT_FAILURE]}.get(why, [])
+    mixed.text_claude = answer("approve", *found)
+    assert mixed.run()[1]["output_state"] == ("request_changes" if found else "approve")
+    if why == "another account's review":
+        mixed.github.reviews[0]["user"]["login"] = "someone-else[bot]"
+    elif why == "a person's review":
+        mixed.github.reviews[0]["user"]["type"] = "User"
+    more = {"a text changed": {SKILL: "Do it!\n"}, "another text came": {"AGENTS.md": "Do it.\n"}}.get(why, {})
+    mixed.push_to_pr({"x.py": "x = 2\n"} | more)
+    mixed.text_claude, mixed.text_reviews = answer("request_changes", TEXT_FINDINGS["important"]), []
+    code, result = mixed.run()
+    assert (code, result["output_state"], len(mixed.text_reviews)) == (1, "request_changes", 2)
 
 
 # Findings without evidence
@@ -588,14 +698,16 @@ def test_the_review_holds_no_email_address(world):
     assert "example.com" not in body and "a.person" not in body and "Signed in as" in body
 
 
-def test_the_review_holds_no_path_of_the_temporary_folder(world):
+def test_the_review_holds_no_path_of_the_temporary_folder(mixed):
     def quote_paths(call):
-        world.claude = answer("approve", finding(summary=f"See {call.cwd}/x.py."), summary=f"Read {call.cwd}/docs/a.md in {call.cwd.parent}.")
+        said = answer("approve", finding(summary=f"See {call.cwd}/x.py."), summary=f"Read {call.cwd}/docs/a.md in {call.cwd.parent}.")
+        setattr(mixed, "text_claude" if call.is_text_review else "claude", said)
 
-    world.during = quote_paths
-    assert world.run()[0] == 0
-    body, folder = world.github.posts[0]["body"], world.reviews[0].cwd
-    assert str(folder) not in body and str(folder.parent) not in body and folder.parent.name not in body and "docs/a.md" in body
+    mixed.during = quote_paths
+    assert mixed.run()[0] == 0
+    body = mixed.github.posts[0]["body"]
+    for folder in (mixed.reviews[0].cwd, mixed.text_reviews[0].cwd):
+        assert str(folder) not in body and str(folder.parent) not in body and folder.parent.name not in body and "docs/a.md" in body
 
 
 def test_a_marker_in_the_reviewers_text_is_never_the_last_line(world):
@@ -638,7 +750,8 @@ def test_github_gets_only_the_one_review(world):
     assert not any("push" in cmd for cmd, _ in world.calls)
 
 
-def test_sigterm_stops_claude_deletes_the_temporary_folder_and_prints_an_error(tmp_path):
+@pytest.mark.parametrize("reviews", [["code"], ["code", "text"]], ids=" and ".join)
+def test_sigterm_stops_claude_deletes_the_temporary_folder_and_prints_an_error(tmp_path, reviews):
     """Runs the package as python -m does, in a process of its own, because only the program handles the signal, not the function."""
     program = """
 import runpy
@@ -647,14 +760,20 @@ import sys
 from pathlib import Path
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review as tool
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World
-folder = Path(sys.argv[1])
+folder, reviews = Path(sys.argv[1]), sys.argv[2:]
 def send_sigterm_and_go_on(call):
-    (folder / "cwd").write_text(str(call.cwd))
+    review = "text" if call.is_text_review else "code"
+    (folder / f"{review}_cwd").write_text(str(call.cwd))
+    # The child of the code review sends the signal, once the children of all reviews run.
+    all_run = " && ".join(f"[ -s '{folder}/{name}_pid' ]" for name in reviews)
+    send = f"until {all_run}; do sleep 0.05; done; sleep 0.2; kill -TERM $PPID;" if review == "code" else ""
     # The script waits for the input, which subprocess.run writes only once it can stop the child. An earlier signal would leave the child running.
     # The sleep lets subprocess.run get into its wait. A signal just as the wait begins can leave Popen's lock taken, and then run never ends.
-    script = f"echo $$ > '{folder}/pid'; read -r ready; sleep 0.2; kill -TERM $PPID; exec sleep 50"
+    script = f"echo $$ > '{folder}/{review}_pid'; read -r ready; {send} exec sleep 50"
     subprocess.run(["sh", "-c", script], input=b"\\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 world = World(folder / "world", None, during=send_sigterm_and_go_on)
+if "text" in reviews:
+    world.push_to_pr({"AGENTS.md": "Do it.\\n"})
 real_cli = tool.run_pull_request_mini_agent_review_cli
 def cli_with_fakes(argv=None):
     code = real_cli(argv, **world.fakes())
@@ -667,15 +786,17 @@ runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review",
     temporary = tmp_path / "temporary"
     temporary.mkdir()
     (tmp_path / "world").mkdir()
-    argv = [sys.executable, "-P", "-c", program, str(tmp_path)]
+    argv = [sys.executable, "-P", "-c", program, str(tmp_path), *reviews]
     done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=40, env={**os.environ, "TMPDIR": str(temporary)})
     assert done.returncode == 2, done.stdout
     result = json.loads(done.stdout)
     assert (result["output_state"], result["changed"]) == ("error", None) and result["reasons"]
     assert (tmp_path / "posted_and_logged").read_text() == "0 0"
-    assert Path((tmp_path / "cwd").read_text()).is_relative_to(temporary) and list(temporary.iterdir()) == []
-    with pytest.raises(ProcessLookupError):
-        os.kill(int((tmp_path / "pid").read_text()), 0)
+    assert list(temporary.iterdir()) == []
+    for review in reviews:
+        assert Path((tmp_path / f"{review}_cwd").read_text()).is_relative_to(temporary)
+        with pytest.raises(ProcessLookupError):
+            os.kill(int((tmp_path / f"{review}_pid").read_text()), 0)
 
 
 # The log
@@ -750,17 +871,18 @@ sys.exit(run_pull_request_mini_agent_review_cli(world.argv(), **fakes))
 # The reviewer can only read, and the App's token
 
 
-def test_the_reviewer_can_only_read_and_starts_in_the_heads_files(world):
-    world.run()
-    assert len(world.reviews) == 2
-    for call in world.reviews:
+def test_the_reviewer_can_only_read_and_starts_in_the_heads_files(mixed):
+    mixed.text_claude = answer("approve", TEXT_FINDINGS["minor"])
+    mixed.run()
+    assert (len(mixed.reviews), len(mixed.text_reviews)) == (2, 2)
+    for call in (*mixed.reviews, *mixed.text_reviews):
         assert {"-p", "--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(call.argv) and "--effort" not in call.argv
         assert (call.value("--tools"), call.value("--allowedTools")) == ("Read,Grep,Glob", "Read,Grep,Glob")
         assert (call.value("--output-format"), call.value("--permission-mode"), call.value("--model")) == ("json", "dontAsk", "some-model")
         paths = ["~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**"]
         paths += ["//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**"]
         assert {f"{tool}({path})" for tool in ("Read", "Grep", "Glob") for path in paths} <= set(call.value("--disallowedTools").split(","))
-        assert call.files == {"x.py": b"x = 1\n", "docs/a.md": b"A.\n"} and not call.cwd.is_relative_to(world.clone)
+        assert call.files == {"x.py": b"x = 1\n", "docs/a.md": b"A.\n", SKILL: b"Do it.\n"} and not call.cwd.is_relative_to(mixed.clone)
 
 
 def test_the_setup_decides_the_tools_effort_and_time_limit(tmp_path, capsys):
@@ -776,11 +898,11 @@ def test_each_run_of_the_reviewer_has_900_seconds(world):
     assert [call.timeout_s for call in world.reviews] == [900, 900]
 
 
-def test_the_reviewer_gets_no_github_token(world, monkeypatch):
+def test_the_reviewer_gets_no_github_token(mixed, monkeypatch):
     for name in GITHUB_TOKEN_NAMES:
         monkeypatch.setenv(name, "the-callers-token")
-    assert world.run()[0] == 0 and len(world.reviews) == 2
-    for call in world.reviews:
+    assert mixed.run()[0] == 0 and (len(mixed.reviews), len(mixed.text_reviews)) == (2, 1)
+    for call in (*mixed.reviews, *mixed.text_reviews):
         assert not set(GITHUB_TOKEN_NAMES) & set(call.env) and not {APP_TOKEN, "the-callers-token"} & {*call.env.values(), *call.argv}
 
 

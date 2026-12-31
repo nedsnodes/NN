@@ -47,6 +47,18 @@ def parse_description_line(body: str | None) -> str | None:
     return match[1] if match else None
 
 
+def build_passed_agent_texts_line(agent_texts: str) -> str:
+    """The line of a posted review whose reviewer found nothing in these changes to agent texts that stops the merge."""
+    return f"<!-- agent_texts_passed {hashlib.sha256(agent_texts.encode()).hexdigest()[:16]} -->"
+
+
+def have_agent_texts_passed(reviews: list[dict], agent_texts: str) -> bool:
+    """Whether an earlier review by this tool, dismissed or not, passed exactly these changes to agent texts."""
+    line, account = build_passed_agent_texts_line(agent_texts), (f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]", "Bot")
+    own = [review for review in reviews if ((user := review.get("user") or {}).get("login"), user.get("type")) == account]
+    return any(line in (review.get("body") or "").splitlines() for review in own)
+
+
 def find_standing_verdict(
     reviews: list[dict],
     head_sha: str,
@@ -114,7 +126,9 @@ def build_severity_heading(severity: str, output_state: str) -> list[str]:
     return lines
 
 
-def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str]) -> str:
+def build_pull_request_mini_agent_review_body(
+    answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str], passed_agent_texts: str = ""
+) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
     email address removed."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
@@ -139,6 +153,8 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
         f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
     )
+    if passed_agent_texts:
+        lines.append(build_passed_agent_texts_line(passed_agent_texts))
     lines.append(build_description_line(description))
     lines.append(f"{PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)

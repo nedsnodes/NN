@@ -28,7 +28,21 @@ APP_TOKEN = "token-of-nn-review1"
 CLAUDE_VERSION = "2.1.400 (Claude Code)"
 FIELDS = {"output_state", "changed", "repo", "number", "head_sha", "review_url", "summary", "findings", "cost_usd", "wall_s", "reasons", "warnings", "replay"}
 DRY_RUN_FIELDS = {"dry_run", "planned_actions"}
+PROMPTS = Path(__file__).parents[1]
 USAGE = {"input_tokens": 10, "output_tokens": 50, "output_tokens_details": {"thinking_tokens": 30}}
+
+
+def _read_prompt_lines(*names: str) -> set[str]:
+    texts = [(PROMPTS / f"pull_request_mini_agent_review_{name}__prompt.md").read_text() for name in names]
+    return {line.strip() for text in texts for line in text.splitlines() if len(line.strip()) > 20 and not {"{", "}"} & set(line)}
+
+
+# Lines that only the second review, of the agent texts beside code, is given: the first set in its first run, the other in its second
+TEXT_REVIEW_LINES = [
+    _read_prompt_lines(f"text_beside_code_{name}") - _read_prompt_lines("find", "check", "check_role", "agent_text_find", "agent_text_check_role")
+    for name in ("find", "check_role")
+]
+assert all(TEXT_REVIEW_LINES)
 
 
 @dataclass
@@ -48,6 +62,12 @@ class ClaudeCall:
     timeout_s: float
     files: dict[str, bytes]  # the files in the folder it starts in, and below
 
+    @property
+    def is_text_review(self) -> bool:
+        """Whether this run belongs to the second review, of the agent texts beside code."""
+        given = f"{self.request}\n{self.rules}\n{' '.join(self.argv)}"
+        return any(all(line in given for line in lines) for lines in TEXT_REVIEW_LINES)
+
     def value(self, option: str) -> str:
         return self.argv[self.argv.index(option) + 1]
 
@@ -60,6 +80,7 @@ class World:
     capsys: object
     setup: dict = field(default_factory=dict)
     claude: object = None  # an answer for both runs, or a list with one for each: an answer, Raw or ClaudeError
+    text_claude: object = None  # the same for the review of the agent texts beside code, which runs at the same time
     claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
     mint_problem: Exception | None = None
@@ -75,6 +96,7 @@ class World:
         self.github = FakeGitHub(login="nn-review1[bot]", user_type="Bot", head=self.head)
         self.calls: list[tuple[list[str], dict]] = []
         self.reviews: list[ClaudeCall] = []
+        self.text_reviews: list[ClaudeCall] = []  # the runs of the review of the agent texts beside code; the others are in reviews
         self.minted: list[tuple] = []
 
     def make_repositories(self) -> None:
@@ -162,7 +184,9 @@ class World:
                 return self.done(cmd, kwargs, 1, b"", str(problem).encode())
         if name == "claude":
             return self.run_claude(cmd, kwargs)
-        raise AssertionError(f"the review tool runs only git, gh and claude, not {cmd}")
+        if name == "pkill":  # after a SIGTERM: stops the children of the review tool's own process
+            return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
+        raise AssertionError(f"the review tool runs only git, gh, claude and pkill, not {cmd}")
 
     @staticmethod
     def done(cmd, kwargs, code: int, out: bytes, err: bytes = b"") -> subprocess.CompletedProcess:
@@ -178,10 +202,12 @@ class World:
         rules = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text()
         request = request if isinstance(request, str) else request.decode()
         call = ClaudeCall(list(cmd), request, rules, dict(kwargs["env"]), cwd, kwargs["timeout"], files)
-        self.reviews.append(call)
+        runs = self.text_reviews if call.is_text_review else self.reviews
+        runs.append(call)
         if self.during:
             self.during(call)
-        given = self.claude[len(self.reviews) - 1] if isinstance(self.claude, list) else self.claude
+        answers = self.text_claude if call.is_text_review else self.claude
+        given = answers[len(runs) - 1] if isinstance(answers, list) else answers
         given = answer() if given is None else given
         result = given.text if isinstance(given, Raw | ClaudeError) else json.dumps(given)
         failed = isinstance(given, ClaudeError)
@@ -205,7 +231,7 @@ class World:
         return code, result
 
     def assert_nothing_ran_or_was_posted(self) -> None:
-        assert (self.reviews, self.github.posts, self.logged(), read_run_lines(self.log)) == ([], [], [], [])
+        assert (self.reviews, self.text_reviews, self.github.posts, self.logged(), read_run_lines(self.log)) == ([], [], [], [], [])
 
     def logged(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []

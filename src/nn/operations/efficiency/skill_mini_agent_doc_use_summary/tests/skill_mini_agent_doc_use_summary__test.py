@@ -348,9 +348,20 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
         "output_tokens": 100,
         "thinking_tokens": 60,
     }
+    text_review = {
+        "verdict": "approve",
+        "cost_usd": 0.75,
+        "wall_s": 40.0,
+        "input_tokens": 30,
+        "cache_read_input_tokens": 6_000,
+        "cache_creation_input_tokens": 900,
+        "output_tokens": 3_000,
+        "thinking_tokens": 1_200,
+    }
     machine.write_log(
         machine.gate_logs / "pull_request_mini_agent_review.jsonl",
-        {**claude_review, "cost_usd": 1.5, "verdict": "approve"},
+        # A second review, of the agent texts beside the code, is part of the same use.
+        {**claude_review, "cost_usd": 1.5, "verdict": "request_changes", "text_beside_code": text_review},
         {**claude_review, "cost_usd": 1.0, "verdict": None, "mini_agent_output_state": "error"},
         {**claude_review, "time": "2026-12-16T03:00:00+00:00", "cost_usd": 0.25, "verdict": None},
     )
@@ -402,8 +413,8 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     entries = machine.summary()["mini_agent"]
     found = [(name, entry["uses"], entry["tokens_each"], entry["price"], entry["states"]) for name, entry in entries.items()]
     assert found == [
+        ("code-review by claude", 3, 3924, 3.5, {"request_changes": 1, "error": 1, "unusable answer": 1}),
         ("code-review by gpt", 3, 1_010_000, 3.16, {"request_changes": 3}),
-        ("code-review by claude", 3, 614, 2.75, {"approve": 1, "error": 1, "unusable answer": 1}),
         ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
         ("documentation_expert", 1, 4000, 0.5, {"answered": 1}),
     ]
