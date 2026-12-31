@@ -97,10 +97,10 @@ def build_find_command(folder: str, target: Path) -> str:
     if compressed_archives:
         since = datetime.strptime(compressed_archives[-1].name.removesuffix(".tar.zst"), COMPRESSED_ARCHIVE_TIME).replace(tzinfo=UTC) - OVERLAP
         changed = f" -newerct @{int(since.timestamp())}"
-    left_out = " -o ".join(f"-path {shlex.quote(f'./{name}')}" for name in CHANGING_FOLDERS[folder])
-    prune = f"\\( {left_out} \\) -prune -o " if left_out else ""
+    # An overlay mount leaves an empty folder without any permission behind, which find can't list.
+    left_out = " -o ".join(["-type d -perm 0", *(f"-path {shlex.quote(f'./{name}')}" for name in CHANGING_FOLDERS[folder])])
     # Agents work there all night, so files may vanish while find runs.
-    return f"cd {folder} && find . -ignore_readdir_race {prune}-type f -not -name {SIGN_IN_FILE}{changed}"
+    return f"cd {folder} && find . -ignore_readdir_race \\( {left_out} \\) -prune -o -type f -not -name {SIGN_IN_FILE}{changed}"
 
 
 def save_changed_files(folder: str, target: Path, run: Runner, now: datetime) -> int:

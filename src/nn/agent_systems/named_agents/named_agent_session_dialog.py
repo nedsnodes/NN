@@ -26,8 +26,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from heapq import merge
-from itertools import pairwise
-from operator import attrgetter
+from itertools import accumulate, pairwise
+from operator import attrgetter, itemgetter
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -233,6 +233,15 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 for read in delivered:
                     dialog.unread = [queued for queued in dialog.unread if queued is not read]  # two may be equal
     return dialog
+
+
+def list_turns_by_time(dialog: SessionDialog) -> list[tuple[str, Turn]]:
+    """Every turn with the time when it was sent, also those that the session never read."""
+    # A message that the user sends while the agent works stands in the transcript after texts that the agent wrote later, so
+    # go by the time. A turn without one gets the time of the turn before it.
+    times = accumulate((turn.timestamp for turn in dialog.turns), lambda before, time: time or before)
+    timed = [*zip(times, dialog.turns, strict=True), *((turn.timestamp, turn) for turn in dialog.unread)]
+    return sorted(timed, key=itemgetter(0))
 
 
 def add_agent_turns(dialog: SessionDialog, content: object, timestamp: str, peer_names: dict[str, str], agent_turn: int) -> None:

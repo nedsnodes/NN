@@ -23,7 +23,6 @@ from statistics import median
 from typing import Any
 
 import nn
-from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import THROWAWAY_DOC_PREFIXES
 from nn.agent_systems.mini_agents.mini_agent_run_log__common import MINI_AGENT_RUNS_FOLDER
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
@@ -51,6 +50,7 @@ LISTED = 12
 MOST_COMMON = 5
 EXIT_CODES = {"summed_up": 0, "not_sent": 1, "send_unknown": 2}
 RETIRED_FOLDERS = ("archived", "temp")
+THROWAWAY_DOC_PREFIXES = ("NN Test", "trial_", "[EXP COPY]")
 MASTERS = ("__prompt", "__instructions")  # programs load their exported text, which isn't a read of the doc
 
 Runner = Callable[..., subprocess.CompletedProcess]

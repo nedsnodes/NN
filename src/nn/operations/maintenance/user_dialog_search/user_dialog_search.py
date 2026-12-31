@@ -15,8 +15,14 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import list_turns_by_time
-from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, QUESTION_PATTERN, SessionDialog, read_session_dialog, read_typed_text
+from nn.agent_systems.named_agents.named_agent_session_dialog import (
+    PACIFIC,
+    QUESTION_PATTERN,
+    SessionDialog,
+    list_turns_by_time,
+    read_session_dialog,
+    read_typed_text,
+)
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.docs_system.citation_check.citation_check__common import Findings
