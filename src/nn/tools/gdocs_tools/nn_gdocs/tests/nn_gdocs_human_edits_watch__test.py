@@ -459,6 +459,8 @@ def test_what_a_person_does_beside_an_agents_edit_is_listed(world, name, while_r
     (events,) = _watch(world, [steps], while_running=while_running)
     assert [[line for line in lines if line not in may_be_listed] for lines in events] == [sorted(listed)], events
     authors = [event["author"] for event in world.events if event["kind"] == "text"]
+    if name == "a_line_while_the_command_runs" and set(events[0]) & set(may_be_listed):
+        assert authors == ["unknown"], authors  # so that the agent's words don't stand under the person's name, though Drive names the person
     assert authors == [AUTHORS.get((name, while_running), *authors)], authors
 
 
@@ -473,17 +475,26 @@ def test_a_persons_line_comes_before_the_agents_new_lines_when_an_event_is_full(
     assert not [line for line in lines[: lines.index("- A new line.")] if line.startswith("+")], lines
 
 
-def test_an_agents_suggestion_after_a_persons_edit_delays_no_event_and_changes_no_author(world) -> None:
+@pytest.mark.parametrize(
+    "agent_writes",
+    [
+        [_agent("suggest-replace", "--find", "four", "--replace", "4")],
+        [_agent_replaces("four", "4"), _agent("suggest-replace", "--find", "five", "--replace", "5")],
+    ],
+    ids=["suggestion", "direct_edit_and_suggestion"],
+)
+def test_an_agents_writes_after_a_persons_edit_delay_no_event_and_change_no_author(world, agent_writes) -> None:
     typed_at = []
 
-    def person_types_and_agent_suggests(world: SimpleNamespace) -> Iterator[str]:
+    def person_types_and_agent_writes(world: SimpleNamespace) -> Iterator[str]:
         ADDED(world)
         typed_at.append(world.clock)
         while world.clock < typed_at[0] + 30:
             yield ROUND
-        _agent("suggest-replace", "--find", "four", "--replace", "4")(world)
+        for write in agent_writes:  # the watcher has no round between them
+            write(world)
 
-    _watch(world, [[person_types_and_agent_suggests]], while_running=True)
+    _watch(world, [[person_types_and_agent_writes]], while_running=True)
     (event,) = [event for event in world.events if event["kind"] == "text"]
     assert (event["changed_lines"], event["author"]) == ([NEW], PERSON), event
-    assert 60 <= event["at"] - typed_at[0] < 75, event  # the agent's suggestion came after 30 seconds, and there is a round every 15
+    assert 60 <= event["at"] - typed_at[0] < 75, event  # the agent wrote after 30 seconds, and there is a round every 15

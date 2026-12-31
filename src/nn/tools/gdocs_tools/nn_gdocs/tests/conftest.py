@@ -351,9 +351,22 @@ def table(*rows: list[str], inserted_by: str | None = None, header_rows: int = 0
 
 
 def _whole_change(token: Token) -> dict[str, Any]:
-    """The pending change of a paragraph's style and bullet: the one that isn't only a named style apart, if there is one."""
+    """The pending change of a paragraph's style and bullet: what all suggestions give together, except for a named style apart, if there is another change."""
     changes = list(token["paragraph_changes"].values())
-    return next((change for change in changes if not change.get("is_apart")), changes[0])
+    result = {"bullet": token["bullet"], "paragraph_style": token["paragraph_style"]}
+    for change in [change for change in changes if not change.get("is_apart")] or changes[:1]:
+        result = _changed_only(result, change)
+    return result
+
+
+def _changed_only(now: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
+    """The bullet and style of a paragraph after a pending change, which leaves alone what it doesn't change, such as a heading that another suggestion made."""
+    was, old, new = change.get("was"), now["paragraph_style"], change["paragraph_style"]
+    if not was:
+        return {"bullet": change["bullet"], "paragraph_style": new}
+    changed = {name for name in {*was["paragraph_style"], *new} if was["paragraph_style"].get(name) != new.get(name)}
+    style = {name: value for name, value in old.items() if name not in changed} | {name: value for name, value in new.items() if name in changed}
+    return {"bullet": change["bullet"] if change["bullet"] != was["bullet"] else now["bullet"], "paragraph_style": style}
 
 
 def _fields(arguments: dict[str, Any]) -> set[str]:
@@ -727,6 +740,7 @@ class FakeDoc:
         before = copy.deepcopy((self.tabs, self.comments, self.suggestions))
         self.just_deleted: tuple[FakeTab, int, Token] | None = None  # where the last text change of this batch deleted text, and its first character
         self.items_ended = {}  # the line breaks of paragraphs whose bullet this batch has taken off, by id()
+        self.joined: tuple[FakeTab, str, str | None] | None = None  # see _join_the_end
         suggestion = self.new_id("suggest") if control.get("writeMode") == "SUGGEST" else None
         try:
             for request in body["requests"]:
@@ -742,6 +756,7 @@ class FakeDoc:
             self._split_suggestion(suggestion)
             self._split_suggestion(suggestion + REST_OF_LINK)
             self._split_suggestion(suggestion + STYLE_APART)
+            self._make_one_suggestion_at_the_end(old_threads=len(before[2]))
         self.revision += 1
         return {
             "documentId": self.doc_id,
@@ -749,6 +764,33 @@ class FakeDoc:
             "writeControl": {} if self.hides_revision else {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
+
+    def _join_the_end(self, tab: FakeTab, index: int, suggestion: str | None) -> None:
+        """As the real Google does it: text that an account suggests at the end of a tab, directly after text there that it has suggested before,
+        makes one suggestion with that text. Kept until the end of the batch: the tab, and the older IDs of the text and of the last paragraph's look."""
+        text_ids = tab.tokens[index - 1].get("inserted_by", [])
+        if not suggestion or self.joined or index != len(tab.tokens) - 1 or len(text_ids) != 1 or text_ids == [suggestion]:
+            return
+        mine = {thread["suggestionId"] for thread in self.suggestions if thread["headPost"]["author"]["me"]}
+        if text_ids[0] in mine:
+            look_ids = [name for name in tab.tokens[-1]["paragraph_changes"] if name in mine]
+            self.joined = (tab, text_ids[0], look_ids[-1] if look_ids else None)
+
+    def _make_one_suggestion_at_the_end(self, old_threads: int) -> None:
+        if not self.joined:
+            return
+        tab, text_id, look_id = self.joined
+        new = {thread["suggestionId"] for thread in self.suggestions[old_threads:]}
+        gone, position = set(), len(tab.tokens) - 2
+        while position > 0 and new & set(tab.tokens[position].get("inserted_by", [])):
+            gone |= set(tab.tokens[position]["inserted_by"])
+            tab.tokens[position]["inserted_by"] = [text_id]
+            position -= 1
+        changes = tab.tokens[-1]["paragraph_changes"]
+        for name in [name for name in changes if look_id and name in new and not changes[name].get("is_apart")]:
+            gone.add(name)
+            changes[look_id] = {**changes.pop(name), "was": changes[look_id].get("was")}
+        self.suggestions = [thread for thread in self.suggestions if thread["suggestionId"] not in gone]
 
     def _reset_deleted_words(self, suggestion: str) -> None:
         """Where a write suggests normal text for a heading and deletes words of it, Google adds a suggestion of its own that resets the text style of those words."""
@@ -823,6 +865,7 @@ class FakeDoc:
             tab, index = self._tab(arguments["location"]), arguments["location"]["index"]
         if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "chip", "picture"):
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
+        self._join_the_end(tab, index, suggestion)
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
         style = dict(neighbor.get("style_changes", {}).get(suggestion) or neighbor.get("text_style") or {}) | {
@@ -849,7 +892,19 @@ class FakeDoc:
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
             if token["unit"] == "\n" and id(paragraph_end) in self.items_ended:
                 self.items_ended[id(token)] = token
+        if look := self._older_look(paragraph_end, suggestion):
+            for token in new:
+                if token["unit"] == "\n":
+                    token["bullet"], token["paragraph_style"] = look["bullet"], dict(look["paragraph_style"])
         tab.tokens[index:index] = new
+
+    def _older_look(self, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
+        """The pending look that an older suggestion gives a tab's last paragraph. As the real Google does it, a new suggestion there starts from that look:
+        a line break that it puts in gets it at once, and what it asks for the paragraph is a change of it."""
+        if not suggestion or all(paragraph_end is not tab.tokens[-1] for tab in self.tabs):
+            return None
+        older = [change for name, change in paragraph_end["paragraph_changes"].items() if not name.startswith(suggestion) and not change.get("is_apart")]
+        return older[-1] if older else None
 
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
@@ -950,14 +1005,15 @@ class FakeDoc:
     def _change_paragraph(self, token: Token, suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Change a paragraph's style or bullet. A suggestion changes its own new paragraphs at once, and is pending on the others."""
         is_pending = suggestion and suggestion not in token["inserted_by"]
-        now = token["paragraph_changes"].get(suggestion, token) if is_pending else token
+        now = token["paragraph_changes"].get(suggestion) or self._older_look(token, suggestion) or token if is_pending else token
         old = {"paragraph_style": now["paragraph_style"], "bullet": now["bullet"]}
         new = old | change(old)
         if not is_pending:
             token.update(new)
         elif new != old:
             marks = {name: value for name, value in now.items() if name == "is_lost_after_break"}
-            token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: marks | new}
+            was = token["paragraph_changes"].get(suggestion, {}).get("was") or old
+            token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: marks | new | {"was": was}}
 
     def _suggest_named_style(self, tab: FakeTab, token: Token, suggestion: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """As the real Google does it. A named style is a suggestion of its own, with the indents of the same request, when the same write has changed the
@@ -1181,7 +1237,7 @@ class FakeDoc:
             kept = {name: value for name, value in token["paragraph_style"].items() if not name.startswith("indent")}
             token |= {"bullet": change["bullet"], "paragraph_style": kept | ({"indentStart": start} if start["magnitude"] else {})}
         else:
-            token |= {"bullet": change["bullet"], "paragraph_style": change["paragraph_style"]}
+            token |= _changed_only(token, change)
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:

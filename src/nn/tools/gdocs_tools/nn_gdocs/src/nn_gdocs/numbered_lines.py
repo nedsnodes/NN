@@ -16,7 +16,7 @@ from typing import Any
 from nn_gdocs.doc_body_elements__common import TextRange, _has_deletion_marker, _has_insertion_marker, select_tab
 from nn_gdocs.doc_paragraph_marks__common import _HEADING_LINE_RE, _LIST_LINE_RE, fence_after, has_plain_numbers, numbered_items
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at
-from nn_gdocs.doc_text_index import is_item_with_mark, split_at_line_breaks
+from nn_gdocs.doc_text_index import is_found_by_mark, split_at_line_breaks
 
 NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=\S)")
 ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
@@ -215,18 +215,18 @@ def settle_replacement(
     if any(place.in_table or place.in_code_block for place in (first, last)):
         return SettledText(text)
     count, old = text.count("\n") + 1, len(words)
-    is_item = [is_item_with_mark(line, there.text) for line, there in zip(find.split("\n"), words, strict=True)]
-    starts = first.at_start or is_item[0]  # an item's first words can be pending deletion
+    has_mark = [is_found_by_mark(line, there.text) for line, there in zip(find.split("\n"), words, strict=True)]
+    starts = first.at_start or has_mark[0]  # an item's first words can be pending deletion
 
     def has_typed_number(n: int) -> bool:
-        return bool(_NUMBER_IN_FRONT_RE.match(words[n].text)) and not is_item[n]
+        return bool(_NUMBER_IN_FRONT_RE.match(words[n].text)) and not has_mark[n]
 
     def slot(n: int) -> _Slot:
         return _Slot(
             words[n].start_index,
             starts=n > 0 or starts,
             is_whole=(n > 0 or starts) and (n < old - 1 or old == 1 < count or last.at_text_end),
-            is_item=is_item[n],
+            is_item=has_mark[n],
             has_typed_number=has_typed_number(n),
         )
 

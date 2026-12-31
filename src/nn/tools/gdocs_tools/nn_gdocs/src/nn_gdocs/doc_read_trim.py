@@ -24,6 +24,7 @@ from typing import Any
 from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
+from nn_gdocs.parse_new_text__common import parse_inline_links
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
 
@@ -209,13 +210,16 @@ def lines_with_words(text: str, words: Sequence[str], *, section: str | None = N
 
 
 def _section_of(marked: list[tuple[str, bool]], section: str) -> list[tuple[str, bool]]:
-    """The lines of the first section whose heading contains `section`, as _lines_with_headings gives them."""
+    """The lines of the first section whose heading contains `section`, as _lines_with_headings gives them.
+
+    Links count as their words, so that the same heading is found whether the text has their addresses or not.
+    """
     if not section.strip():
         raise ValueError("section must be non-empty.")
-    wanted = short_links_as_words(section).strip().lower()
+    wanted = _links_as_words(section).strip().lower()
     for start, (line, is_heading) in enumerate(marked):
         heading = HEADING.match(line) if is_heading else None
-        if heading and wanted in short_links_as_words(heading.group("title")).lower():
+        if heading and wanted in _links_as_words(heading.group("title")).lower():
             level = len(heading.group("marks"))
             end = len(marked)
             for later in range(start + 1, len(marked)):
@@ -226,6 +230,10 @@ def _section_of(marked: list[tuple[str, bool]], section: str) -> list[tuple[str,
             return marked[start:end]
     titles = [HEADING.match(line).group("title") for line, is_heading in marked if is_heading]
     raise TargetNotFoundError(f"No heading contains {section!r}. Headings: {titles}")
+
+
+def _links_as_words(text: str) -> str:
+    return short_links_as_words(parse_inline_links(text)[0])
 
 
 def _lines_with_headings(text: str, code_blocks: Sequence[Sequence[int]]) -> list[tuple[str, bool]]:

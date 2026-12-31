@@ -1370,6 +1370,74 @@ def test_a_change_that_makes_a_heading_in_the_header_of_a_suggest_doc_is_a_sugge
     assert doc.lines() == [before[0], ("h1", "Related: other"), before[2]]
 
 
+# Section 2: text to find that starts with the # marks of a heading.
+
+
+def _replace_by_marks(find: str, new: str, *more: str, command: str = "edit-replace") -> list[str]:
+    return [command, "--find", find, "--replace", new, *more]
+
+
+PLANS = [("h2", "Plan"), ("text", "Text one."), ("h3", "Plan"), ("text", "Text two.")]
+GOAL_3 = [*PLANS[:2], ("h3", "Goal"), PLANS[3]]
+TYPED = [("text", "## Plan"), ("text", "Text."), ("h2", "Plan")]
+UNCHANGED = "ok"
+# The change (a command, or one change of a doc_change_list), the doc's lines, and what comes of it: its lines afterwards, its view, or a state that leaves it alone.
+FOUND_BY_MARKS = {
+    "edit": (_replace_by_marks("### Plan", "### Goal"), PLANS, GOAL_3),
+    "suggest": (_replace_by_marks("### Plan", "### Goal", command="suggest-replace"), PLANS, GOAL_3),
+    "change_list": ({"op": "replace", "find": "### Plan", "text": "### Goal"}, PLANS, GOAL_3),
+    "in_a_doc_that_holds_a_files_source": (_replace_by_marks("### Plan", "### Goal"), PLANS, GOAL_3),
+    "a_level_that_is_not_there": (_replace_by_marks("# Plan", "# Goal"), PLANS, "not_found"),
+    "another_level": (_replace_by_marks("## Plan", "# Goal", command="suggest-replace"), PLANS, [("h1", "Goal"), *PLANS[1:]]),
+    "no_marks": ({"op": "replace", "find": "## Plan", "text": "Goal"}, PLANS, [("h2", "Goal"), *PLANS[1:]]),
+    "the_same_words_without_marks": (_replace_by_marks("## Plan", "Plan"), PLANS, UNCHANGED),
+    "the_beginning_of_a_heading": (
+        _replace_by_marks("## Plans", "## Aims", command="suggest-replace"),
+        [("h2", "Plans for May"), *PLANS[1:]],
+        [("h2", "Aims for May"), *PLANS[1:]],
+    ),
+    "title_style": ({"op": "replace", "find": "# Report", "text": "# Review"}, [("TITLE", "Report"), *PLANS], [("TITLE", "Review"), *PLANS]),
+    "with_the_line_below": (_replace_by_marks("## Plan\nText one.", "## Goal\nText 1."), PLANS, [("h2", "Goal"), ("text", "Text 1."), *PLANS[2:]]),
+    "with_the_line_below_in_place_of_more": (
+        _replace_by_marks("## Plan\nText one.", "## Goal\nText 1.\nMore.", command="suggest-replace"),
+        PLANS,
+        [("h2", "Goal"), ("any", "Text 1."), ("any", "More."), *PLANS[2:]],
+    ),
+    "with_the_line_above": (
+        {"op": "replace", "find": "Text one.\n### Plan", "text": "Text 1.\n### Goal"},
+        PLANS,
+        [PLANS[0], ("text", "Text 1."), ("h3", "Goal"), PLANS[3]],
+    ),
+    "beside_typed_marks": (_replace_by_marks("## Plan", "## Goal"), TYPED, "refused"),
+    "beside_typed_marks_by_occurrence": (_replace_by_marks("## Plan", "## Goal", "--occurrence", "2"), TYPED, [*TYPED[:2], ("h2", "Goal")]),
+    "insert": (["edit-insert", "--after", "### Plan", "--text", "\nNew line."], PLANS, [*PLANS[:3], ("text", "New line."), PLANS[3]]),
+    "comment": (["comment", "--quote", "### Plan", "--text", "Why?"], PLANS, "Plan\nText one.\n{Plan: Why?}Plan\nText two.\n"),
+    "link": (["edit-link", "--text", "### Plan", "--url", URL], PLANS, f"Plan\nText one.\n[Plan]({URL})\nText two.\n"),
+}
+
+
+@pytest.mark.parametrize("case", FOUND_BY_MARKS)
+def test_marks_find_the_heading_of_that_level_and_never_go_in_as_typed(google, run_command, apply, case) -> None:
+    change, before, after = FOUND_BY_MARKS[case]
+    title = "NN merge SKILL.md__instructions" if case == "in_a_doc_that_holds_a_files_source" else "Test doc"
+    doc = google.add(*(google.text("Report\n", style="TITLE") if kind == "TITLE" else paragraph(google, kind, words) for kind, words in before), title=title)
+    snapshot = doc.snapshot()
+    if isinstance(change, dict):
+        out = apply(change)
+    else:
+        result = run_command(change[0], google.doc_id, *change[1:])
+        assert result.state == (after if after in ("not_found", "refused") else "ok"), result
+        out = result.out
+    if after in ("not_found", "refused", UNCHANGED):
+        assert not out.get("changed") and google.writes_received == 0 and doc.snapshot() == snapshot, out
+    elif isinstance(after, str):
+        assert doc.view() == after and doc.lines() == before, (doc.view(), out)
+    else:
+        assert bool(doc.suggestions) == (change[0] == "suggest-replace" if isinstance(change, list) else False), out
+        _assert_lines(doc, after, before)
+        assert doc.text(accepted=True).count("#") == sum(words.count("#") for _, words in after), doc.lines()
+
+
 # Section 4: typed marks replaced with the same text.
 
 

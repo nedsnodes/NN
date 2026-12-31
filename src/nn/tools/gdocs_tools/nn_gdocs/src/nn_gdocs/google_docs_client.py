@@ -1075,7 +1075,8 @@ class GoogleDocsClient:
             )
         resp_wc = resp.get("writeControl")
         rev_id = resp_wc.get("requiredRevisionId") if isinstance(resp_wc, dict) else None
-        keep_agent_edit(read_doc, doc_id, before, rev_id)
+        if write_mode == "EDIT":
+            keep_agent_edit(read_doc, doc_id, before, rev_id)
         return WriteResult(
             document_id=doc_id,
             url=doc_url(doc_id),
@@ -1286,7 +1287,12 @@ class GoogleDocsClient:
         )
         names_found = find_names(new.plain, new.links, in_headings)
         base_pinned = bool(
-            at_item_above or new.links or names_found or trailing_link or new.marked_lines or ((ends_in_list_item or place.in_heading) and "\n" in new.plain)
+            at_item_above
+            or new.links
+            or names_found
+            or trailing_link
+            or new.marked_lines
+            or ((ends_in_list_item or place.in_heading or place.has_pending_kind or place.is_only_suggested) and "\n" in new.plain)
         )
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)

@@ -1375,11 +1375,17 @@ def test_link_addresses_changes_nothing_else_in_the_output(google, titles, run_c
     assert "text" in changed
 
 
-def test_a_section_is_found_by_its_heading_as_a_read_shows_it(google, titles, read) -> None:
+@pytest.mark.parametrize("how", ["short_links", "--link_addresses", "--include-links", "mcp_include_links"])
+def test_a_section_is_found_by_its_heading_as_a_read_shows_it(google, titles, run_command, run_mcp_tool, how) -> None:
     heading = google.text("About ") + google.text("tools__contract", link=CONTRACT_URL) + google.text(" here\n", style="HEADING_1")
     google.add(google.text("First.\n"), heading, google.text("Last.\n"))
-    out = read(section="About [[tools__contract]] here")
-    assert out.get("output_state") == "ok" and out["text"].rstrip("\n") == "# About [[tools__contract]] here\nLast.", out
+    section = "About [[tools__contract]] here"
+    if how == "mcp_include_links":
+        out = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, section=section, include_links=True)
+    else:
+        out = run_command("read", google.doc_id, "--section", section, *([how] if how.startswith("--") else [])).out
+    shown = section if how == "short_links" else f"About [tools__contract]({CONTRACT_URL}) here"
+    assert out.get("output_state") == "ok" and out["text"].rstrip("\n") == f"# {shown}\nLast.", out
 
 
 def test_code_blocks_and_the_header_fit_a_text_with_short_links(google, titles, run_command, run_mcp_tool) -> None:

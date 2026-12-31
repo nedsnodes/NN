@@ -9,7 +9,7 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _iter_paragraph_elements, select_tab, utf16_len
 from nn_gdocs.doc_header_lines__common import find_header_lines
-from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, fence_after
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, fence_after, suggested_kind
 from nn_gdocs.doc_text_index import _all_positions, build_char_index_map
 from nn_gdocs.doc_text_styles__common import _is_monospace_font, is_green_term_style
 
@@ -32,6 +32,9 @@ class ParagraphPlace:
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
+    pending_named_style: str = ""  # the same once its pending suggestions are accepted
+    has_pending_kind: bool = False  # a pending suggestion changes its style or its bullet
+    is_only_suggested: bool = False  # all its words are pending insertions
     indents: dict[str, Any] = field(default_factory=dict, hash=False)  # the paragraph's own indentStart and indentFirstLine, if it has any
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
@@ -83,6 +86,8 @@ def paragraph_at(
             is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
             if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
                 below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
+            runs = [run for pe in el["paragraph"].get("elements") or [] if (run := pe.get("textRun") or {}).get("content", "").strip()]
+            new_kind = suggested_kind(el["paragraph"])
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
@@ -95,6 +100,9 @@ def paragraph_at(
                 paragraph_start=start,
                 paragraph_end=end,
                 named_style=named_style,
+                has_pending_kind=bool(new_kind),
+                is_only_suggested=bool(runs) and all(run.get("suggestedInsertionIds") for run in runs),
+                pending_named_style=str(new_kind.get("paragraphStyle", style).get("namedStyleType") or ""),
                 indents={name: style[name] for name in ("indentStart", "indentFirstLine") if name in style},
                 in_table=in_table,
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),

@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from nn_gdocs.doc_body_elements__common import _has_deletion_marker, select_tab
 from nn_gdocs.doc_header_lines__common import _first_horizontal_rule_index, has_header_line
+from nn_gdocs.doc_paragraph_marks__common import suggested_kind
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, short_links_as_words
 from nn_gdocs.parse_new_text__common import parse_inline_links
 from nn_gdocs.render_doc_read__common import render_document_markdown
@@ -73,20 +74,8 @@ def _accepted(node: Any) -> Any:
         return [_accepted(part) for part in _join_lines(node) if not _is_going(part)]
     if not isinstance(node, dict):
         return node
-    changed = {**node, **_new_kind(node)}
+    changed = {**node, **suggested_kind(node)}
     return {key: _accepted(value) for key, value in changed.items() if not key.startswith("suggested")}
-
-
-def _new_kind(paragraph: dict[str, Any]) -> dict[str, Any]:
-    """The style and the bullet that suggestions give a paragraph, because a read shows a heading and a list item with a mark."""
-    new: dict[str, Any] = {}
-    for change in (paragraph.get("suggestedParagraphStyleChanges") or {}).values():
-        if (change.get("paragraphStyleSuggestionState") or {}).get("namedStyleTypeSuggested"):
-            new["paragraphStyle"] = change.get("paragraphStyle") or {}
-    for change in (paragraph.get("suggestedBulletChanges") or {}).values():
-        if (change.get("bulletSuggestionState") or {}).get("listIdSuggested"):
-            new["bullet"] = change.get("bullet") or None
-    return new
 
 
 def _join_lines(parts: list[Any]) -> list[Any]:

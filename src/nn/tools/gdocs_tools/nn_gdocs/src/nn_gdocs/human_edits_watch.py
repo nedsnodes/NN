@@ -29,7 +29,14 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.agent_written_lines__common import forget_agent_edits, last_agent_write_time, load_agent_edits, take_over_agent_lines, take_over_changes_between
+from nn_gdocs.agent_written_lines__common import (
+    forget_agent_edits,
+    has_edit_with_unknown_lines,
+    last_agent_write_time,
+    load_agent_edits,
+    take_over_agent_lines,
+    take_over_changes_between,
+)
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _author_label,
@@ -88,6 +95,17 @@ def print_first_human_edits_read_error(exc: Exception, out: TextIO, err: TextIO)
 def _list_persons_suggestions(current: DocSnapshot, known: dict[str, SuggestionSnapshot], ignored_accounts: IgnoredAccounts) -> list[SuggestionSnapshot]:
     """The suggestions that are new or changed since ``known`` and that no ignored account made. One without an author may be a person's."""
     return [sug for sid, sug in current.suggestions_by_id.items() if not ignored_accounts.matches(sug.author) and sug != known.get(sid)]
+
+
+def _has_persons_text(before: DocSnapshot, current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None) -> bool:
+    """Whether text changed from ``before`` to ``current`` that the kept edits don't account for.
+
+    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out.
+    """
+    return not (
+        take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) == (current.non_answer_lines, [])
+        and {a.key: a.text for a in before.answers if a.text} == {a.key: a.text for a in current.answers if a.text}
+    )
 
 
 def watch_human_edits(
@@ -172,6 +190,8 @@ def watch_human_edits(
     prose_dirty = False
     last_human_change_at = float("inf")  # none yet
     last_human_author: str | None = None
+    # A read can come between a write of nn-gdocs and the note of which lines it changed: the read before that one, and what was known then of a person's change.
+    before_agent_write: tuple[DocSnapshot, float, str | None, bool] | None = None
     agent_write_time = last_agent_write_time(state_file)
     agent_write_seen_at = float("-inf")
     if agent_write_time and time.time() - agent_write_time <= DRIVE_MERGES_EDITS_S:
@@ -441,6 +461,7 @@ def watch_human_edits(
                 # and blank Answer: lines, but NEVER swallow a new or changed non-empty Answer: line
                 # into emitted_answers (live Drive coalesces rapid human+agent edits within ~15-30s
                 # into a single +1 version bump attributed to the agent).
+                before_agent_write = None
                 if not agent_edits:  # with kept edits, the lines are taken over already
                     known_lines, overwritten = take_over_changes_between(known_lines, last_read.non_answer_lines, current.non_answer_lines)
                     overwritten_lines += overwritten
@@ -452,11 +473,22 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                if agent_edits or current.text_sha != last_read.text_sha or new_suggestions:
+                has_persons_text = _has_persons_text(last_read, current, agent_edits, watched_tab_id)
+                if before_agent_write and agent_edits and has_persons_text and not (overwritten or new_suggestions):
+                    before, *known_before = before_agent_write
+                    has_persons_text = _has_persons_text(before, current, agent_edits, watched_tab_id)
+                    if not has_persons_text:
+                        last_human_change_at, last_human_author, prose_dirty = known_before
+                has_unkept_write = is_agents_version and is_near_agent_write and not agent_edits and not new_suggestions
+                if not has_unkept_write:
+                    before_agent_write = None
+                elif not before_agent_write:
+                    before_agent_write = (last_read, last_human_change_at, last_human_author, prose_dirty)
+                if has_persons_text or new_suggestions:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
                 # claims no other lines, and lines an agent may have written have no known author.
-                if current.non_answer_lines != last_read.non_answer_lines or new_suggestions:
+                if (current.non_answer_lines != last_read.non_answer_lines and has_persons_text) or new_suggestions:
                     label = None if is_mixed_agent_modifier else _author_label(modifier)
                     last_human_author = label if not prose_dirty or label == last_human_author else None
 
@@ -464,6 +496,8 @@ def watch_human_edits(
                 if current.non_answer_lines != known_lines or _list_persons_suggestions(current, known_suggestions, ignored_accounts):
                     prose_dirty = True
 
+            if has_edit_with_unknown_lines(agent_edits):
+                last_human_author = None
             last_read = current
             last_version = curr_version
             state_changed = True
@@ -497,6 +531,7 @@ def watch_human_edits(
             known_suggestions = last_read.suggestions_by_id
             overwritten_lines = []
             prose_dirty = False
+            before_agent_write = None
             # The next window names its own editor; never carry this one's over.
             last_human_author = None
             state_changed = True
