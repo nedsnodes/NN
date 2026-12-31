@@ -613,6 +613,7 @@ NOTED = (
 )
 OLD_DONE, YOUNG_DONE = post(CLAUDE, "Done.", 70, "last"), post(CLAUDE, "Done.", 1, "last")
 USERS_LAST = (post(CLAUDE, "Question: which one?", 80, "r1"), post(HUMAN, "The first. Can you?", 70, "last"))
+ASKED, ANSWERED_BY_AGY = post(CLAUDE, "Question: keep the rest", 80, "r1"), post(AGY, "Answered: see the glossary.", 70, "last")
 ANSWERED = {
     "the user has the last word": (answered("accepted", *USERS_LAST, by=("suggest.49",)), "accepted_answer"),
     "nobody has replied": (answered("accepted", by=("suggest.49",)), "accepted_answer"),
@@ -630,6 +631,9 @@ ANSWERED = {
     "the user reopened it": (answered("accepted", OLD_DONE, post(HUMAN, "", 65, "r2", commentAction="REOPEN")), "accepted_answer"),
     "an agent's Question": (answered("accepted", post(CLAUDE, "Question: keep the rest", 70, "last")), None),
     "an agent's Deferred": (answered("accepted", post(AGY, "Deferred: waits for a pull request.", 70, "last")), None),
+    "a Question before another agent's words": (answered("accepted", ASKED, ANSWERED_BY_AGY), None),
+    "a Deferred before another agent's words": (answered("accepted", {**ASKED, "content": "Deferred: waits for a yes."}, ANSWERED_BY_AGY), None),
+    "a Question, the user's words, an agent's words": (answered("accepted", ASKED, post(HUMAN, "Yes.", 75, "r2"), ANSWERED_BY_AGY), "accepted_answer"),
     "an agent's question mark": (answered("accepted", post(CLAUDE, "I cut it. Is that right?", 70, "last")), None),
     "the last post is deleted": (answered("accepted", OLD_DONE, DELETED_REPLY), None),
     "started by an agent": (answered("accepted", headPost=post(AGY, "Fix this.", 100, "head")), None),
