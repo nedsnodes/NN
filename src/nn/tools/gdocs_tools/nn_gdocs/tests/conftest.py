@@ -892,20 +892,19 @@ class FakeDoc:
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
             if token["unit"] == "\n" and id(paragraph_end) in self.items_ended:
                 self.items_ended[id(token)] = token
-        older = [change for name, change in paragraph_end["paragraph_changes"].items() if not name.startswith(str(suggestion)) and not change.get("is_apart")]
-        if suggestion and older and paragraph_end is tab.tokens[-1]:
-            self._give_the_pending_look([token for token in new if token["unit"] == "\n"], paragraph_end, older[-1])
+        if look := self._older_look(paragraph_end, suggestion):
+            for token in new:
+                if token["unit"] == "\n":
+                    token["bullet"], token["paragraph_style"] = look["bullet"], dict(look["paragraph_style"])
         tab.tokens[index:index] = new
 
-    def _give_the_pending_look(self, breaks: list[Token], paragraph_end: Token, pending: dict[str, Any]) -> None:
-        """As the real Google does it at the end of a tab whose last paragraph has a pending change of its look: a line break that is suggested in it gets that look
-        at once. But a heading that the pending change makes normal text stays one above the line break, and asking for normal text there changes nothing."""
-        for number, token in enumerate(breaks):
-            token["bullet"], token["paragraph_style"] = pending["bullet"], dict(pending["paragraph_style"])
-            old, shown = paragraph_end["paragraph_style"]["namedStyleType"], pending["paragraph_style"]["namedStyleType"]
-            if number == 0 and shown == "NORMAL_TEXT" != old:
-                token["paragraph_style"]["namedStyleType"] = old
-                token["shows_normal_text"] = True
+    def _older_look(self, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
+        """The pending look that an older suggestion gives a tab's last paragraph. As the real Google does it, a new suggestion there starts from that look:
+        a line break that it puts in gets it at once, and what it asks for the paragraph is a change of it."""
+        if not suggestion or all(paragraph_end is not tab.tokens[-1] for tab in self.tabs):
+            return None
+        older = [change for name, change in paragraph_end["paragraph_changes"].items() if not name.startswith(suggestion) and not change.get("is_apart")]
+        return older[-1] if older else None
 
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
@@ -1006,15 +1005,14 @@ class FakeDoc:
     def _change_paragraph(self, token: Token, suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Change a paragraph's style or bullet. A suggestion changes its own new paragraphs at once, and is pending on the others."""
         is_pending = suggestion and suggestion not in token["inserted_by"]
-        joined_look = self.joined[2] if self.joined and token is self.joined[0].tokens[-1] else None
-        now = token["paragraph_changes"].get(suggestion) or token["paragraph_changes"].get(joined_look) or token if is_pending else token
+        now = token["paragraph_changes"].get(suggestion) or self._older_look(token, suggestion) or token if is_pending else token
         old = {"paragraph_style": now["paragraph_style"], "bullet": now["bullet"]}
         new = old | change(old)
         if not is_pending:
             token.update(new)
         elif new != old:
             marks = {name: value for name, value in now.items() if name == "is_lost_after_break"}
-            was = now.get("was") or {"paragraph_style": token["paragraph_style"], "bullet": token["bullet"]}
+            was = token["paragraph_changes"].get(suggestion, {}).get("was") or old
             token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: marks | new | {"was": was}}
 
     def _suggest_named_style(self, tab: FakeTab, token: Token, suggestion: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
@@ -1053,8 +1051,6 @@ class FakeDoc:
             return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
 
         for token in self._paragraph_ends(arguments["range"]):
-            if suggestion and token.get("shows_normal_text") and new.get("namedStyleType") == "NORMAL_TEXT":
-                continue
             if fields & {"namedStyleType", "*"}:
                 self._clear_shared_formats(self._tab(arguments["range"]), token, suggestion)
             if suggestion and suggestion not in token["inserted_by"] and fields & {"namedStyleType", "*"}:
