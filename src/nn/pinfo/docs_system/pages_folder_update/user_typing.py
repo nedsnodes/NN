@@ -42,7 +42,7 @@ class AgentsVersion:
 
     text_before: str  # without the user's typing that the owner hasn't heard of
     file_before: str  # with it
-    mark: int
+    previous_read_at: float  # when the page was read before it, 0.0 if that isn't known: an earlier change of the user's was in that version already
     read_at: float  # a later change of the user's isn't in it
 
 
@@ -118,8 +118,7 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
             "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. On a #suggest page, only its header and PAC are changed directly (in AGENTS not even these). Don't ask first whether "
             "you should. Change the user's own words only by a suggestion. Other pages you change as their #edit or #suggest tag says.\n"
             "- Few and good suggestions, the most important first.\n"
-            "- Read the page right before you suggest. If the paragraph in which the user typed last has changed again since this message, leave it alone: another "
-            "message comes when they have been quiet for 2 minutes.\n"
+            "- Read the page right before you suggest. If a passage has changed again since this message, leave it alone: somebody is still at it.\n"
             "- Write a comment only for a real question, or for a reason in one sentence. If nothing needs saying, do nothing: no Done, no thanks."
         ),
     ]
