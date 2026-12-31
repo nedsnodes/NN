@@ -2,7 +2,6 @@
 
 - mini_agent_run_log__common's log has the mini-agents that run_mini_agent_job, run_codex_reader and run_agy_reader ran.
 - The merge gate's review logs have the code reviewers of all three companies.
-- documentation_expert's asks.jsonl has the questions to it.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from nn.agent_systems.mini_agents.mini_agent_run_log__common import MINI_AGENT_R
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import Use
 
 GATE_LOGS = Path("/var/lib/nn-merge-gate/code-review")
-EXPERT_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
 TEST_PROGRAMS = ("agent_eval_run", "pull_request_review_replay")  # their runs try a prompt out
 TIMER_KINDS = "tool-message-"  # in ordinary use only a timer runs these; an agent does to try a prompt out
 # $ per 1M tokens: input, input from the cache, output. From third-party price lists, 2026-12-28; NN pays a flat rate for both.
@@ -121,20 +119,6 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 seconds=max((seconds for part in (review, parts[1]) if (seconds := part.get("wall_s")) is not None), default=None),
                 state=str(review.get("verdict") or review.get("output_state") or _name_failed_review(review)),
             )
-    for number, ask in enumerate(read_log(home / EXPERT_LOG)):
-        yield Use(
-            kind="mini_agent",
-            name="documentation_expert",
-            id=f"ask/{number}",
-            at=str(ask.get("time")),
-            agent=str(ask.get("asker") or ""),
-            session="",
-            led_by="program documentation_expert_ask",
-            tokens=ask.get("context_tokens") or 0,  # nearly all that it reads; older lines lack it
-            price=ask.get("cost_usd") or 0.0,
-            seconds=ask.get("seconds"),
-            state=str(ask.get("output_state") or ""),
-        )
 
 
 # cached_input_tokens is left out, because codex counts it in input_tokens too

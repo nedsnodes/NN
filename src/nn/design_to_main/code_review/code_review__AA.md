@@ -12,7 +12,7 @@ To change how code\_review itself works (its rules, code or tests), also read: [
 
 Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: once one passes review and CI, its author merges it with the merge skill, without asking the user. The review system doesn't merge PRs or cold-read docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)).
 
-Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the same time, and the Claude reviewer (`nn-review1`) once codex has approved the commit, or at once if codex wrote the PR or can't review. codex doesn't review a PR that codex wrote, nor agy one that agy wrote. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's, and every request for changes must be settled, as step 6 of the runbook says. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
+Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the same time, and the Claude reviewer (`nn-review1`) once codex has approved the commit, or at once if codex wrote the PR or can't review. codex doesn't review a PR that codex wrote, nor agy one that agy wrote. Until 2027-01-06 01:48 UTC, codex also doesn't review a PR that changes only plain pages of docs. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's, and every request for changes must be settled, as step 6 of the runbook says. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
 
 ## What You Do
 
@@ -34,3 +34,9 @@ Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the sam
 - An approval counts for one commit only. The latest commit needs its own. Before the sixth reviewed commit of a PR, and every third one after it, your manager decides how the PR goes on, if a request for changes is still open: next\_step says so, and how to ask.
 - The merge tool, which the merge skill runs, doesn't stop a merge while codex or agy requests changes. You must check that yourself: run\_reviews exits 0 only if no request is open, and a later one by agy comes as a message.
 - The reviewers only read. They never run the code or edit your branch.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [code\_review\_\_runbook](./docs/code_review__runbook.md): how to get a pull request reviewed, and how to review one

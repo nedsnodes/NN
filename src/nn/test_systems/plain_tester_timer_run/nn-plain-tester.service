@@ -10,3 +10,6 @@ ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.test_systems.plain_t
 # The testers run side by side for up to 40 minutes, and the proofs of each may take as long again.
 TimeoutStartSec=3h
 Nice=10
+# A nice value counts only among the programs of the same slice. Timers' jobs are in another one than the agents and the merge gate, so without this
+# they would take half of a full machine, and merges would run out of time.
+CPUQuota=300%

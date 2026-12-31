@@ -13,7 +13,7 @@ nn-merge, with a token minted for this run), once a PR is ready:
   - an agent of another model family than nn-review1's (OTHER_FAMILY_APPROVERS)
     has approved the head commit too.
     nn-agy's counts only when pull_request_second_family_review posted it: its marker names the head,
-    the base and the pinned Gemini model (the user, 2026-12-22);
+    the base and one of agy's models (AGY_MODELS in agy_medium_trial__common);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if the tests pass: for NN, those
@@ -58,6 +58,7 @@ from types import FrameType
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.design_to_main.code_review.agy_medium_trial__common import AGY_MODELS
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_TOOLS,
@@ -68,6 +69,7 @@ from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMM
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes import (
     WaitingNote,
+    find_first_alone_number,
     find_waiting_notes,
     hold_waiting_note,
     is_waiting_note_held,
@@ -301,10 +303,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             other_family_approvers.remove(codex.github_login)
             unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again, on a new commit if it already reviewed this one against {base}"
     if agy.github_login in other_family_approvers:
-        pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
-        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
+        pinned = [SecondFamilyReviewMarker(head, base, "approve", model) for model in AGY_MODELS]
+        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) not in pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and one of its models ({', '.join(AGY_MODELS)}), so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if not other_family_approvers:
         blockers.append(
             f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "
@@ -334,7 +336,7 @@ def merge_pull_request(
             result.output_state = "blocked"
             return result
         if dry_run:
-            with hold_merge_lock(repo, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
+            with hold_merge_lock(repo, number, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
                 if is_held:
                     return merge_tested_pull_request(result, pr, env, gh)
             result.output_state = "blocked"
@@ -361,10 +363,14 @@ def get_merge_state_folder() -> Path:
     return Path.home() / ".local" / "state" / PULL_REQUEST_MERGE_TOOL_NAME
 
 
+def get_waiting_notes_folder(repo: str) -> Path:
+    return get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
+
+
 def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> None:
     """Wait for the merge lock, then merge this PR and the others that wait; or, if another run merged it meanwhile, report that."""
     repo, number = result.repo, result.number
-    folder = get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
+    folder = get_waiting_notes_folder(repo)
     note = WaitingNote(number, pr["head"]["sha"], pr["base"]["ref"])
     started = time.monotonic()
     result.changed = None  # while this run waits, another one can merge the PR
@@ -375,7 +381,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
         return note.state in ("merged", "unknown")
 
     try:
-        with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
+        with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, number, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
             result.wait_s = round(time.monotonic() - started, 1)
             if is_held and not (has_note and is_settled()):
                 result.changed = False
@@ -547,13 +553,18 @@ def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> 
 
 
 @contextmanager
-def hold_merge_lock(repo: str, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
-    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need."""
+def hold_merge_lock(repo: str, number: int, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
+    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need.
+
+    PRs whose group didn't merge go first, one after another: no group takes them, so they could otherwise wait to the end of their time.
+    """
     folder = get_merge_state_folder()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / f"{repo.replace('/', '-')}.lock").open("w") as lock:
         while True:
             try:
+                if find_first_alone_number(get_waiting_notes_folder(repo)) not in (None, number):
+                    raise BlockingIOError
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:

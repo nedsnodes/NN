@@ -246,20 +246,6 @@
     "fix_cost": 5
   },
   {
-    "id": "ask_docs_exit_1",
-    "problem": "documentation_expert_ask exits 1 when it has passed a question on, so a successful hand-off comes back as a failed call.",
-    "report": "failed_calls_digest",
-    "owner": "docs_manager",
-    "fixed": null,
-    "kinds": [
-      "FAIL"
-    ],
-    "pattern": "\"output_state\": \"(not_in_docs|docs_conflict)\", \\\\n \"passed_on\": true",
-    "but_not": "",
-    "known_case": "2026-12-25T22:28:50",
-    "fix_cost": 5
-  },
-  {
     "id": "guessed_path",
     "problem": "Agents read or list file paths that they guessed and that don't exist, so the command fails.",
     "report": "failed_calls_digest",

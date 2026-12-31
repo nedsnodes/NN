@@ -34,7 +34,7 @@ What to do depends on where the cause is. You don't need to say which of these r
 
 ## 3. How to Find a Root Cause
 
-1. Collect evidence: reproduce the failure if you can, and cite what you saw (log line, command output, file and section) using an `NN_citation`. For prose, quote the passage and say what a reader would wrongly do or believe. A reviewer's report is evidence, not the diagnosis: whoever wrote the code or the prose finds the cause. If the writer is gone, the owner of the code or prose finds it.
+1. Collect evidence: reproduce the failure if you can, in a case as small and quick as you can make it. If something works in one place and fails in another, make the working case like the failing one, one difference at a time and keeping each change, until it fails too: the last change is the cause, or leads to it. If the result varies, run each case several times. (A 3-file test found in half an hour why reviews were shallow, after days of guessing.) If an outside program or service misbehaves, search its maker's issues, open and closed, before you test much or change our side. Cite what you saw (log line, command output, file and section) using an `NN_citation`. For prose, quote the passage and say what a reader would wrongly do or believe. A reviewer's report is evidence, not the diagnosis: whoever wrote the code or the prose finds the cause. If the writer is gone, the owner of the code or prose finds it.
 2. Name the violated expectation, and the doc, contract or test that defines it. If nothing defines it, or two places disagree, the missing decision may be the cause.
 3. Walk the chain backwards. For each cause ask "why could this happen?" until you reach the earliest unsupported assumption, missing rule, or missing check.
 4. Before you decide on the fix, search for the other places where the same cause acts, such as every caller of the code or every copy of the text. A root-cause fix covers them too.
@@ -46,7 +46,7 @@ What to do depends on where the cause is. You don't need to say which of these r
 
 A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it, if any; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where else the same thing happens, how you searched, and whether the fix covers it; where the fix belongs; the sign you added, or why there is none; and what the user must decide, if anything.
 
-A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is (or say that you haven't found it), with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading and a short exact quote, not by line number ([citations\_\_best\_practices](../../pinfo/docs_system/docs/citations__best_practices.md)).
+A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is (or say that you haven't found it), with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading (if it has any) and a short exact quote, not by line number ([citations\_\_best\_practices](../../pinfo/docs_system/docs/citations__best_practices.md)).
 
 ## 5. Asking the User for a Decision
 
@@ -62,11 +62,11 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why ([pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change whatever the answer affects, such as text, code or settings, so that it says how things work now and why ([pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 
-- Inventing a cause. A plain slip, such as a typo or a wrong number, may have no deeper one: correct it, check for copies, and stop.
+- Inventing a cause. A plain slip, such as a typo or a wrong number, may have no deeper one: correct it and its copies, and stop.
 - Waiting for a pattern, or stacking point fixes. Look for the cause at the first failure. If 3 fixes haven't worked, the diagnosis is probably wrong: stop, and look for another cause with new evidence.
 
 Reference (obsolete v1, for history only): [nedsnodes SDLC terms](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-sdlc-terms.md) · [AI-native objective: review and root-cause routing](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-ai-native-software-development-objective.md)

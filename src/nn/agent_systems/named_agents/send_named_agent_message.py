@@ -160,7 +160,10 @@ def find_reason_to_refuse(name: str, agents: Container[str], platform: str) -> s
     if name in agents:
         return None
     if name == NN_LEADER:
-        return "nn-leader runs on the Mac, where this tool can't send. Run it again with --can_wait: nn-leader then gets the message at its next prompt."
+        return (
+            "nn-leader runs on the Mac, where this tool can't send. If nobody is held up by the message, run this again with --can_wait: nn-leader then "
+            "gets it at its next prompt. Otherwise send it to coordination_manager, and ask it to pass the message on."
+        )
     return "It isn't a named agent on ned-box. Correct the name."
 
 
