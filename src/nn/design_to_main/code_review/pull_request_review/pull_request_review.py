@@ -544,10 +544,12 @@ def run_reviewers_in_parallel(
         outcome.findings = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         return True
 
-    def drop_unproven(outcome: ReviewerOutcome, review_dir: Path, pack: str) -> None:
+    def drop_unproven(outcome: ReviewerOutcome, review_dir: Path, pack: str, focus: ReviewFocus) -> None:
         """Take out the findings whose evidence isn't there, and set the verdict by those that are left."""
         answer = {"findings": outcome.findings}
-        outcome.dropped = drop_findings_without_evidence(answer, head_dir=review_dir / "tree", pack_text=pack, description=description)
+        outcome.dropped = drop_findings_without_evidence(
+            answer, head_dir=review_dir / "tree", pack_text=pack, description=description, failure_label=focus.failure_quote_label
+        )
         outcome.findings = answer["findings"]
         outcome.output_state = answer["output_state"]
 
@@ -565,7 +567,7 @@ def run_reviewers_in_parallel(
         if not has_answer:
             return outcome
         if outcome.short_repeat_since:  # its only pass has already judged
-            drop_unproven(outcome, review_dir, pack)
+            drop_unproven(outcome, review_dir, pack, focus)
             return outcome
         if not outcome.findings:
             outcome.output_state = "approve"
@@ -583,7 +585,7 @@ def run_reviewers_in_parallel(
             stdin_text = build_codex_request(pack, check_brief)
         argv = [reviewer.model if arg == find_model else arg for arg in argv]
         if run_pass((reviewer, review_dir, argv, stdin_text, env), outcome, max(timeout_s - outcome.wall_s, 1)):
-            drop_unproven(outcome, review_dir, pack)
+            drop_unproven(outcome, review_dir, pack, focus)
         return outcome
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:

@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 SETUP_FILE = Path(__file__).parent.parent / "code_review__mini_agent_setup.json"
@@ -29,6 +30,7 @@ class ReviewFocus:
     check_role_prompt: str  # the Claude reviewer's part in the second pass; codex and agy have their own
     rules_prompt: str | None = None
     ends_if_nothing_found: bool = False  # the Claude reviewer then has no second pass; codex and agy never have one
+    failure_quote_label: str = "Real case"  # what stands before the quote of a failure in the posted review
 
 
 CODE_FOCUS = ReviewFocus(
@@ -43,6 +45,17 @@ AGENT_TEXT_FOCUS = ReviewFocus(
     "pull_request_mini_agent_review_agent_text_check__prompt.md",
     "pull_request_mini_agent_review_agent_text_check_role__prompt.md",
     "pull_request_mini_agent_review_agent_text_rules__prompt.md",
+    failure_quote_label="Quote",
+)
+# Claude's second review of a pull request that changes agent texts and code together. The review with CODE_FOCUS looks for all the rest.
+TEXT_BESIDE_CODE_FOCUS = ReviewFocus(
+    "text_beside_code",
+    "pull_request_mini_agent_review_text_beside_code_find__prompt.md",
+    "pull_request_mini_agent_review_agent_text_check__prompt.md",
+    "pull_request_mini_agent_review_text_beside_code_check_role__prompt.md",
+    "pull_request_mini_agent_review_agent_text_rules__prompt.md",
+    ends_if_nothing_found=True,
+    failure_quote_label="Quote",
 )
 PRIVATE_DATA_FOCUS = ReviewFocus(
     "private_data",
@@ -79,6 +92,15 @@ def changes_only_pages(paths: list[str]) -> bool:
 def changes_only_plain_pages(paths: list[str]) -> bool:
     """Whether only pages of docs change, and no agent text."""
     return changes_only_pages(paths) and not any(is_agent_text(path) for path in paths)
+
+
+def read_agent_texts_beside_code(diff: str) -> str:
+    """The parts of the diff that change agent texts, or "" if there are none or if only prose changes."""
+    if changes_only_pages(read_changed_paths(diff) or []):
+        return ""
+    starts = [*(match.start() for match in DIFF_FILE_LINE.finditer(diff)), len(diff)]
+    parts = [diff[start:end] for start, end in pairwise(starts)]
+    return "".join(part for part in parts if any(is_agent_text(path) for path in read_changed_paths(part) or []))
 
 
 def choose_review_focus(diff: str, family: str) -> ReviewFocus:

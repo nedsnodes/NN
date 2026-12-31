@@ -139,6 +139,7 @@ def replay_review(
     effort: str | None,
     find_only: bool,
     candidates: list[dict] | None,
+    text_beside_code: bool = False,
 ) -> None:
     """Fill in result as it goes, so that a failure in the second pass still shows the first one."""
     base, head_sha = f"origin/{case['base_ref']}", case["head_sha"]
@@ -178,6 +179,12 @@ def replay_review(
             rules_commit=rules_commit,
             prompts=prompts,
         )
+        if text_beside_code:
+            if job.text_beside_code is None:
+                raise PullRequestMiniAgentReviewError(
+                    "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
+                )
+            job = job.text_beside_code
         setup = replace(job.setup, effort=effort or job.setup.effort)
         result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(run_claude)}
 
@@ -195,7 +202,9 @@ def replay_review(
         answered = last["output_state"] == "answered"
         result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
         if "check" in result and not result["reasons"]:
-            result["dropped"] = drop_findings_without_evidence(last["answer"], head_dir=job.head_dir, pack_text=job.pack.text, description=case["body"])
+            result["dropped"] = drop_findings_without_evidence(
+                last["answer"], head_dir=job.head_dir, pack_text=job.pack.text, description=case["body"], failure_label=job.focus.failure_quote_label
+            )
     result["output_state"] = "error" if result["reasons"] else "replayed"
 
 
@@ -237,6 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
     passes = run.add_mutually_exclusive_group()
     passes.add_argument("--find_only", action="store_true", help="only the first pass")
     passes.add_argument("--candidates", metavar="FIND.json", help="only the second pass, on the findings of that run's first pass, or - for stdin")
+    run.add_argument(
+        "--text_beside_code", action="store_true", help="for a PR that changes agent texts and code: its second review, of those texts, not the one of the code"
+    )
     for command in (case, run):
         command.add_argument("--repo_dir", type=Path, default=Path.cwd(), help="a clone of the PR's repository (default: current folder)")
     return parser
@@ -275,6 +287,7 @@ def run_pull_request_review_replay_cli(
                 effort=args.effort,
                 find_only=args.find_only,
                 candidates=candidates,
+                text_beside_code=args.text_beside_code,
             )
     except PullRequestMiniAgentReviewError as exc:
         result["reasons"].append(str(exc))

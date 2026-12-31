@@ -62,7 +62,7 @@ def find_quoted_text(quote: str, file: str, *, head_dir: Path, pack_text: str, d
     return next((place for place, text in places if wanted and wanted in simplify_quoted_text(text)), None)
 
 
-def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: str, description: str | None) -> list[dict]:
+def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: str, description: str | None, failure_label: str = "Real case") -> list[dict]:
     """Keep in answer only the findings whose evidence is there, set its verdict from those, and return the dropped ones.
 
     A failure must quote the real case that triggers it, and a broken rule the rule's words (REVIEW_KINDS_WITH_EVIDENCE). The
@@ -75,7 +75,7 @@ def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: s
             if place is None:
                 dropped.append(finding)
                 continue
-            label, ticks = "Real case" if finding["kind"] == "failure" else "Rule", build_code_fence(quote)
+            label, ticks = failure_label if finding["kind"] == "failure" else "Rule", build_code_fence(quote)
             finding = {**finding, "summary": f"{finding['summary'].rstrip()} {label} ({place}): {ticks} {quote} {ticks}"}
         kept.append(finding)
     answer["findings"] = kept
