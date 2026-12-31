@@ -134,6 +134,10 @@ def _pos_after(plan: ChangesPlan, pos: int) -> int:
     return pos + sum(len(o.new_text) - o.old_len for o in plan.located if o.text_pos is not None and o.text_pos + o.old_len <= pos)
 
 
+def _reason(result: dict[str, Any]) -> str:
+    return f"change {result['index']} ({result['op']}): {result['status']}: {result['reason']}"
+
+
 def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list[str]]:
     """Return the output_state for these per-change results, and why any were refused."""
     refused = [r for r in results if r["status"] not in ("applied", "would_apply", "unverified")]
@@ -141,7 +145,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
         state = "applied"
     else:
         state = "refused" if len(refused) == len(results) else "partly_applied"
-    reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
+    reasons = [_reason(r) for r in refused]
     if refused and (written or not any(r["status"] == "not_written" for r in refused)):  # a note that Drive didn't confirm may be there
         reasons.append(AFTER_REFUSALS if written else "Nothing was written.")
     return state, reasons
@@ -207,7 +211,12 @@ def _with_answers_noted(
     ops = {res["op"] for res in results}
     if ops == {NOTE_ANSWER}:
         result |= {"write_mode": "COMMENT", "mode_reason": "note_answer changes nothing in the doc"}
-    if NOTE_ANSWER in ops and not header_failed:  # else the state and the reasons say already what to do about the header
+    if header_failed:  # the state and the reasons say already what to do about the header
+        result["reasons"] = [
+            *result["reasons"],
+            *(_reason(r) for r in results if r["op"] == NOTE_ANSWER and "reason" in r and _reason(r) not in result["reasons"]),
+        ]
+    elif NOTE_ANSWER in ops:
         result["output_state"], result["reasons"] = _outcome(results, written=result["changed"] and not dry_run)
     return result
 
