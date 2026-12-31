@@ -207,8 +207,13 @@ class QueuePlan:
         return QueuedDoc(doc, read, min(since[kind] for kind in since if kind in doc.due)) if read else None
 
     def choose_next(self, records: Records, now: datetime) -> DueDoc | None:
-        """The first doc in the queue that can be read now, with the read that it gets."""
-        return next((read for queued in self.build(records, now).docs if (read := self._choose_read(queued, records, now))), None)
+        """The first doc in the queue that can be read now, with the read that it gets.
+
+        While reads fail in a row, one that hasn't failed in it goes first. Else a doc that always fails would get the only try after each pause.
+        """
+        reads = [read for queued in self.build(records, now).docs if (read := self._choose_read(queued, records, now))]
+        failed = {failed.doc_id for failed in records.failed_reads} if records.failures_in_a_row >= FAILURES_TO_PAUSE else set()
+        return next((read for read in reads if read.doc_id not in failed), reads[0] if reads else None)
 
     def _choose_read(self, queued: QueuedDoc, records: Records, now: datetime) -> DueDoc | None:
         doc, both_failed_at = queued.checked, records.both_defect_hunts_failed_at

@@ -436,7 +436,8 @@ def note_read(records: Records, doc: DueDoc, read: DocRead) -> None:
 
 
 def note_failed_read(records: Records, doc: DueDoc, now: datetime, both_defect_hunts_failed: bool) -> None:
-    records.failed_reads = [failed for failed in records.failed_reads if now - datetime.fromisoformat(failed.at) < RETRY_AFTER]
+    if records.failures_in_a_row == 0:
+        records.failed_reads = [failed for failed in records.failed_reads if now - datetime.fromisoformat(failed.at) < RETRY_AFTER]
     records.failed_reads.append(FailedRead(doc.doc_id, now.isoformat(), both_defect_hunts_failed))
     records.failures_in_a_row += 1
     if both_defect_hunts_failed:

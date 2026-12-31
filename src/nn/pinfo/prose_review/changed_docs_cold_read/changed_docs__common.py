@@ -113,7 +113,7 @@ class Records:
     due_since: dict[str, dict[str, DueSince]] = field(default_factory=dict)  # by doc and kind of read
     queue_began_at: str | None = None  # the first run that kept due_since for each kind of read
     reads: list[DocRead] = field(default_factory=list)
-    failed_reads: list[FailedRead] = field(default_factory=list)  # those of the last hours
+    failed_reads: list[FailedRead] = field(default_factory=list)  # those of the last hours, and all of the present row
     failures_in_a_row: int = 0  # of fast and full reads, whichever docs they were of
     failures_reported_at: dict[str, str] = field(default_factory=dict)  # when a failure that lasts, such as that of a doc's check, last made a run fail
     both_defect_hunts_failed_at: str | None = None  # in the last full read in which they did: codex was probably out of credits
