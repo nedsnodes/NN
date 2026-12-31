@@ -85,6 +85,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_readers_run im
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
+from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common import read_judge_prompt
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
 from nn.pinfo.prose_review.cold_read.run_cold_read.reader_jobs import usable_findings
@@ -587,6 +588,8 @@ def read_change(
         "new_names": new_names,
         "glossary_conflict_check": to_compare is not None,
     }
+    if args.no_hurry and shares:
+        read_judge_prompt()  # so that a missing file stops the read before a reader costs anything
     if args.dry_run:
         return {"output_state": "clean", "dry_run": True, **output}
 
