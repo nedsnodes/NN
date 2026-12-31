@@ -10,7 +10,7 @@ Read to change: tools\_\_contract (Drive only) · [doc\_change\_watcher\_\_HLD](
 
 How to work in NN's Google Docs: the steps and rules for agents
 
-Use nn-gdocs for everything except what section 5 names. This page has only what it can't decide for you. nn-gdocs COMMAND --help gives each command's form. Agents that have the MCP server find the commands for reading and changing a page as tools, with gdocs\_ in front and \_ for -, but auth whoami is gdocs\_whoami, export is gdocs\_export\_md, and edit-replace-all is gdocs\_overwrite\_body\_below\_rule. Run any other command in the shell. gdocs\_read doesn't give how\_to\_change: there, the server's instructions say what each tag allows.
+Use nn-gdocs for everything except what section 5 names. This page has only what it can't decide for you. nn-gdocs COMMAND --help gives each command's form. Agents that have the MCP server find the commands for reading and changing a page as tools, with gdocs\_ in front and \_ for -, but auth whoami is gdocs\_whoami, export is gdocs\_export\_md, and edit-replace-all is gdocs\_overwrite\_body\_below\_rule. Run any command that isn't among your MCP tools in the shell. gdocs\_read doesn't give how\_to\_change: there, the server's instructions say what each tag allows.
 
 ## 1. Change a page
 
@@ -34,7 +34,7 @@ What nn-gdocs can't decide for you:
 - A suggestion that you no longer want: withdraw it with delete-suggestion. Reject another agent's only if that agent agrees.
 - Links: a reader sees a page's title, never a bare address. Only a command that the reader is to copy keeps its raw URL. nn-gdocs makes the names of `NN` docs into links by itself.
 - Private content: most pages are copied to a public repo. So write no personal email address, no path that shows a `user`'s name or computer, such as that of a home folder, and no secret. A Google Doc's ID may be there, except that of a doc that anyone with its link can open: don't write it in the text. A link to that doc is fine, because the export takes the ID out.
-- Tables: sort a table that people look things up in by its first column, and keep the steps of a procedure in their order. After you add or change a table, run nn-gdocs format-tables DOC, on a `#suggest` page with --mode edit.
+- Tables: sort a table that people look things up in by its first column, and keep the steps of a procedure in their order. After you add or change a table, run nn-gdocs format-tables DOC, on a `#suggest` page with --mode edit. Don't run it on What is NedsNodes (`NN`), whose layout stays as it is.
 - Your own items on user\_tasks\_\_list (Drive only): [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) says how to write them.
 
 A script that reads or changes many docs makes at most two reads at once, and stays well below 60 writes a minute: that is the quota of all agents of an account together. When Google refuses a call for the quota, nn-gdocs tries again by itself for up to 51 seconds. If it still fails, wait a minute and send once more only what wasn't made. If that fails too, stop, and report which docs are left.
