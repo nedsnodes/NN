@@ -568,16 +568,20 @@ def test_while_codex_is_spared_a_small_change_after_two_whole_reviews_gets_a_sho
 
 @pytest.mark.parametrize("last_verdict", ["request_changes", "approve"])
 def test_a_short_review_gets_agys_latest_review_only_if_that_requests_changes(codex, last_verdict):
-    """codex approved the head and agy requested changes. Then the author declined agy's finding in the description, and agy reviewed again."""
+    """codex approved the head in its only review, and agy requested changes. Then the author declined agy's finding in the description, and agy reviewed again."""
     codex.now = while_codex_is_spared
     before = {"sha": HEAD, "description": "Another text."}
     agys_first = earlier(**before, tool=AGY, verdict="request_changes", said="agy's first request.", at="2026-12-11T11:00:00Z")
     agys_last = earlier(HEAD, tool=AGY, verdict=last_verdict, said="agy's last word.", at="2026-12-11T12:00:00Z")
-    call = assert_reviewed_since(codex, codex.github(reviews=[earlier(OLDER), earlier(**before), agys_first, agys_last]), HEAD)
+    github = codex.github(reviews=[earlier(**before), agys_first, agys_last])
+    call = assert_reviewed_since(codex, github, HEAD)
     if last_verdict == "request_changes":
         assert "agy's last word." in call.request
     else:
         assert "agy's first request." not in call.request
+    # Another commit needs two whole reviews, and there has been only one
+    vars(github).update(head=OTHER_SHA, changes_since={HEAD: change((1, 0))})
+    assert_reviewed_whole(codex, github)
 
 
 def test_a_short_review_never_counts_as_the_last_whole_one(codex):
