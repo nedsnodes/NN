@@ -465,8 +465,10 @@ def earlier(sha: str = OTHER_SHA, short_since: str | None = None, tool: Tool = C
     """A review of an earlier commit. The one of OLDER came before that of OTHER_SHA."""
     read = build_description_line(more.pop("description", FakeGitHub().body))
     line = f"{short_of(short_since)}\n" if short_since else ""
-    body = f"Said about {sha}.\n\n{line}{read}\n{tool.marker(sha, base=more.pop('base', 'main'))}"
-    return github_review(more.pop("login", tool.login), "User", more.pop("state", "COMMENTED"), body, f"2026-12-{10 if sha == OLDER else 11}T10:00:00Z")
+    marker = tool.marker(sha, base=more.pop("base", "main"), verdict=more.pop("verdict", "approve"))
+    body = f"{more.pop('said', f'Said about {sha}.')}\n\n{line}{read}\n{marker}"
+    at = more.pop("at", f"2026-12-{10 if sha == OLDER else 11}T10:00:00Z")
+    return github_review(more.pop("login", tool.login), "User", more.pop("state", "COMMENTED"), body, at)
 
 
 def change(*lines: tuple[int, int], status: str = "ahead") -> tuple[str, list[tuple[int, int]], bytes]:
@@ -540,6 +542,20 @@ def test_while_codex_is_spared_a_small_change_since_its_last_whole_review_gets_a
     assert ("only_the_new_line" in call.request) is (since in changes)
     since_then = reviews if since == OLDER else reviews[-1:]
     assert all(review["body"].splitlines()[0] in call.request for review in since_then)
+
+
+@pytest.mark.parametrize("last_verdict", ["request_changes", "approve"])
+def test_a_short_review_gets_agys_latest_review_only_if_that_requests_changes(codex, last_verdict):
+    """codex approved the head and agy requested changes. Then the author declined agy's finding in the description, and agy reviewed again."""
+    codex.now = while_codex_is_spared
+    before = {"sha": HEAD, "description": "Another text."}
+    agys_first = earlier(**before, tool=AGY, verdict="request_changes", said="agy's first request.", at="2026-12-11T11:00:00Z")
+    agys_last = earlier(HEAD, tool=AGY, verdict=last_verdict, said="agy's last word.", at="2026-12-11T12:00:00Z")
+    call = assert_reviewed_since(codex, codex.github(reviews=[earlier(**before), agys_first, agys_last]), HEAD)
+    if last_verdict == "request_changes":
+        assert "agy's last word." in call.request
+    else:
+        assert "agy's first request." not in call.request
 
 
 def test_a_short_review_never_counts_as_the_last_whole_one(codex):
