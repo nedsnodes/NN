@@ -12,7 +12,6 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -31,10 +30,11 @@ LOG = ".local/state/NN_logs/operations/cost_per_merged_lines/days.jsonl"
 ZONE = ZoneInfo("America/Los_Angeles")
 MOST_DAYS = 7  # that one run catches up on
 STUDY_AGENTS = ("efficiency", "benchmark-systems", "external-benchmarks")
-NOT_WRITTEN = ("package-lock.json", "uv.lock")
+NOT_WRITTEN = ("package-lock.json", "uv.lock", "docs_export_manifest.json")
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 EXIT_CODES = {"logged": 0, "nothing_due": 0}
 _AGENT_FOLDER = re.compile(r"-NN-worktrees-(.+)")
+_RETIRED_DOC = re.compile(r'^-\s+"(.+\.md)": \{', re.MULTILINE)  # a line that a change took out of the manifest
 
 
 def find_day(at: str) -> date:
@@ -61,16 +61,19 @@ def read_transcript(path: Path) -> tuple[bool, dict[str, tuple[date, float]]]:
 def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     begin = datetime.combine(days[0], time(), ZONE).timestamp()
     root = home / ".claude/projects"
-    # a session's own file before its subagents', and older files first: a request copied into a later file counts where it was made
-    files = sorted(
-        (path for path in root.rglob("*.jsonl") if path.stat().st_mtime >= begin), key=lambda path: ("subagents" in path.parts, path.stat().st_mtime)
-    )
+
+    def rank(path: Path) -> tuple[bool, bool, float]:
+        return "subagents" in path.parts, _find_agent(root, path) is None, path.stat().st_mtime
+
+    # A request that stands in several files counts for the first: a session's own file goes before its subagents', a named agent's
+    # before the copy that a fork leaves in another folder, and then the older one, from which a resumed session copied.
+    files = sorted((path for path in root.rglob("*.jsonl") if path.stat().st_mtime >= begin), key=rank)
     costs: dict[date, Counter[str]] = defaultdict(Counter)
     seen: set[str] = set()
     with ProcessPoolExecutor(4) as pool:
         for path, (is_headless, requests) in zip(files, pool.map(read_transcript, files, chunksize=16), strict=True):
-            agent = _AGENT_FOLDER.search(path.relative_to(root).parts[0])
-            is_study = is_headless or agent is None or agent[1].startswith(STUDY_AGENTS)
+            agent = _find_agent(root, path)
+            is_study = is_headless or agent is None or agent.startswith(STUDY_AGENTS)
             for request, (day, price) in requests.items():
                 if request not in seen:
                     costs[day]["studies" if is_study else "sessions"] += price
@@ -78,12 +81,25 @@ def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     return costs
 
 
-def count_merges(checkout: Path, days: list[date], run: Runner) -> dict[date, list[Counter[str]]]:
+def _find_agent(root: Path, path: Path) -> str | None:
+    agent = _AGENT_FOLDER.search(path.relative_to(root).parts[0])
+    return agent[1] if agent else None
+
+
+def list_exported_docs(checkout: Path, since: str, run: Runner) -> set[str]:
+    """Those of now and those that left the manifest since then, because an export also deletes the files of retired pages."""
+    command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-p", "--format=", f"--since={since}", "--", EXPORT_MANIFEST]
+    changes = run(command, check=True, capture_output=True, text=True, timeout=120).stdout
+    return {*json.loads((checkout / EXPORT_MANIFEST).read_text(encoding="utf-8"))["files"], *_RETIRED_DOC.findall(changes)}
+
+
+def count_merges(checkout: Path, days: list[date], run: Runner, fetch: bool) -> dict[date, list[Counter[str]]]:
     """The changed lines, by kind, of each pull request merged into main on each day. Each is one commit. Lock files and exported docs don't count."""
-    exported = {entry for entry in _list_strings(json.loads((checkout / EXPORT_MANIFEST).read_text(encoding="utf-8"))) if entry.endswith(".md")}
     since = datetime.combine(days[0], time(), ZONE).isoformat()
     command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-M", "--numstat", "--format=commit %cI", f"--since={since}"]
-    run(["git", "-C", str(checkout), "fetch", "--quiet", "origin", "main"], check=True, capture_output=True, text=True, timeout=120)
+    if fetch:
+        run(["git", "-C", str(checkout), "fetch", "--quiet", "origin", "main"], check=True, capture_output=True, text=True, timeout=120)
+    exported = list_exported_docs(checkout, since, run)
     merges: dict[date, list[Counter[str]]] = defaultdict(list)
     lines: Counter[str] = Counter()
     for line in run(command, check=True, capture_output=True, text=True, timeout=120).stdout.splitlines():
@@ -98,16 +114,8 @@ def count_merges(checkout: Path, days: list[date], run: Runner) -> dict[date, li
     return merges
 
 
-def _list_strings(value: Any) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict | list):
-        for part in [*value, *value.values()] if isinstance(value, dict) else value:
-            yield from _list_strings(part)
-
-
-def measure_days(home: Path, checkout: Path, gate_logs: Path, days: list[date], run: Runner) -> list[dict[str, Any]]:
-    costs, merges = sum_claude_cost(home, days), count_merges(checkout, days, run)
+def measure_days(home: Path, checkout: Path, gate_logs: Path, days: list[date], run: Runner, fetch: bool) -> list[dict[str, Any]]:
+    costs, merges = sum_claude_cost(home, days), count_merges(checkout, days, run, fetch)
     for use in list_mini_agent_uses(home, gate_logs):
         if use.name.startswith("code-review by "):
             costs[find_day(use.at)]["reviews"] += use.price
@@ -150,14 +158,14 @@ def run_cost_per_merged_lines_cli(
         description=f"Log what NN cost for each 100 merged lines and for each merged pull request, without its studies, on each finished day (Pacific time) that "
         f"~/{LOG} doesn't have yet, at most the last {MOST_DAYS}. Exit 0 if that is done or nothing was due, 2 on an error.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="only show the days, and log nothing")
+    parser.add_argument("--dry-run", action="store_true", help="only show the days, by the merges that the checkout already knows, and log and fetch nothing")
     arguments = parser.parse_args(argv)
     home, checkout = home or Path.home(), checkout or Path(nn.__file__).parents[2]
     output: dict[str, Any] = {"output_state": "logged", "changed": False, "reasons": [], "days": []}
     try:
         log = home / LOG
         if days := list_due_days(log, today or datetime.now(UTC).astimezone(ZONE).date()):
-            output["days"] = measure_days(home, checkout, gate_logs, days, run)
+            output["days"] = measure_days(home, checkout, gate_logs, days, run, fetch=not arguments.dry_run)
             if not arguments.dry_run:
                 log.parent.mkdir(parents=True, exist_ok=True)
                 with log.open("a", encoding="utf-8") as lines:
