@@ -39,9 +39,6 @@ def select_files_to_keep(paths: list[str], max_bytes: int, changed_since: float)
             status = os.lstat(path)
         except FileNotFoundError:  # agents may be working in the folder
             continue
-        except PermissionError:  # its folder can be listed, but not entered
-            unreadable.append(path)
-            continue
         if not stat.S_ISREG(status.st_mode) or status.st_size > max_bytes or status.st_ctime < changed_since or _SIGN_IN_FILE.fullmatch(os.path.basename(path)):
             continue
         if os.access(path, os.R_OK):
@@ -58,16 +55,15 @@ def list_files_to_keep(folder: Path, max_bytes: int, changed_since: float = 0.0,
     unreadable: list[str] = []
 
     def note_unreadable_folder(error: OSError) -> None:
-        if not isinstance(error, PermissionError):  # it has gone since its parent was read
-            return
-        try:
-            is_closed = stat.S_IMODE(os.lstat(error.filename).st_mode) == 0  # an overlay mount leaves an empty folder like that
-        except PermissionError:  # its parent can be listed, but not entered
-            is_closed = False
-        if not is_closed:
+        # Not a folder that has gone since its parent was read, nor one without any permission: an overlay mount leaves an empty one like that.
+        if isinstance(error, PermissionError) and stat.S_IMODE(os.lstat(error.filename).st_mode):
             unreadable.append(error.filename)
 
     for parent, folders, files in os.walk(folder, onerror=note_unreadable_folder):
+        if not os.access(parent, os.X_OK) and os.path.lexists(parent):  # it can be listed, but not entered
+            unreadable.append(parent)
+            folders.clear()
+            continue
         if parent == str(folder):
             folders[:] = [name for name in folders if name not in left_out]
             files = [name for name in files if name not in left_out]
