@@ -273,7 +273,7 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
     trial.add_run(MONDAY + timedelta(days=3), "nn.tools.blue_van", started_by="nn-red-car.service")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", checkout="/home/x/NN-test")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", checkout="/home/x/NN-test")
-    for starter in ("nn-end-to-end-tests.service", "nn-lifecycle-trial"):
+    for starter in ("nn-standard-exercises.service", "nn-lifecycle-trial"):
         trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", started_by=starter)
         trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", started_by=starter)
     trial.run()
@@ -490,7 +490,7 @@ def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> 
     trial.add_module("nn/tools/project/.venv/lib/library.py")
     trial.add_module(f"{hooks}/gate_job.py")
     trial.add_module("nn/design_to_main/merge/merge_gate_launch.py", 'COMMANDS = ["nn.agent_systems.hooks.gate_job"]\n')
-    for name in ("end_to_end_test_timer_run", "named_agent_lifecycle_end_to_end_test"):
+    for name in ("standard_exercises_run", "named_agent_lifecycle_end_to_end_test"):
         trial.add_program(f"nn.test_systems.{name}")
     long_ago = TODAY - timedelta(days=70)
     for name in ("old_hook.py", "busy_hook.py", "del.py", "refuses.py"):  # run by path
