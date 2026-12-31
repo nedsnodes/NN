@@ -384,8 +384,8 @@ def _run(
             version=target.revision_id,
             words=sum({job.section: len(job.target.text.split()) for job in jobs}.values()),
         )
-        # Without a fingerprint, the cold_read_snapshot can be of a later revision than the one that the readers got.
-        has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"]
+        # Without a fingerprint or a revision_id, the cold_read_snapshot can be of a later revision than the one that the readers got.
+        has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"] and target.revision_id
         text, header = (cold_read_snapshot["text"], None) if has_same_text else (target.text, about.header)
         logged["review_run_id"] = log_without_fail(
             lambda: log_cold_read(records, kind, read, text=text, header=header, zero_context=args.zero_context, setup_files=setup_files, home=home)
