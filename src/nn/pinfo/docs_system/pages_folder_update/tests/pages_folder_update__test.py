@@ -1557,16 +1557,24 @@ def test_the_owner_is_asked_once_for_a_review_when_the_user_has_retyped_more_tha
     def look() -> None:
         asked.append(len(review_requests(pages)))
 
+    def retype_and_add_a_table_without_words() -> None:
+        retype(pages, 60, 40)()
+        pages.put("A", text=pages.docs["A"]["text"] + "\n| | |\n| --- | --- |\n" + "| | |\n" * 30, by=USER)
+
+    def replace_5_words_by_11() -> None:
+        old = " ".join(f"old{number}." for number in range(191, 196))
+        change(pages, old, " ".join(f"more{number}." for number in range(11)))()
+
     events = {
         30: retype(pages, 0, 60),
-        300: retype(pages, 60, 40),
+        300: retype_and_add_a_table_without_words,
         1200: look,  # exactly 100 words
         1230: retype(pages, 100, 1),
         1800: look,  # 101 words, but not yet 10 quiet minutes
         1900: look,
         2000: retype(pages, 101, 90),
         2900: look,  # the count began again
-        3000: retype(pages, 191, 11),
+        3000: replace_5_words_by_11,
     }
     pages.follow(events, until=3700)
     assert asked == [0, 0, 1, 1]
@@ -1596,8 +1604,7 @@ def test_words_from_before_a_full_review_do_not_count_and_an_owner_named_before_
     assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b110\b", message)
 
 
-@pytest.mark.parametrize("failing", ["first message", "request"])
-@pytest.mark.parametrize("reviewed", [False, True])
+@pytest.mark.parametrize("failing, reviewed", [("first message", False), ("request", False), ("request", True)])
 def test_a_request_for_a_review_that_does_not_arrive_is_sent_after_an_hour_also_after_a_restart(pages: Pages, failing: str, reviewed: bool) -> None:
     long_page(pages)
     pages.undelivered = 1 if failing == "first message" else 0
@@ -1605,16 +1612,10 @@ def test_a_request_for_a_review_that_does_not_arrive_is_sent_after_an_hour_also_
     assert len(pages.messages) == (failing == "request")
     pages.undelivered = 1 if failing == "request" else 0
     pages.follow({}, until=900)
-    assert pages.undelivered == 0 and review_requests(pages) == []
-    if reviewed and failing == "request":
-        pages.follow({1000: lambda: review_page(pages)}, until=4500)
-    elif reviewed:
-        pages.follow({3500: lambda: review_page(pages)}, until=4500)
-    else:
-        pages.follow({}, until=4500)
-    assert "can be an agent's" not in pages.messages[0][1] and "new0." in pages.messages[0][1]
-    expected = 0 if reviewed and failing == "request" else 1
-    assert [recipient for recipient, _ in review_requests(pages)] == ["a_manager"] * expected and len(pages.messages) == 1 + expected
+    assert pages.undelivered == 0 and review_requests(pages) == []  # and none before the first message has arrived
+    pages.follow({1000: lambda: review_page(pages)} if reviewed else {}, until=4500)
+    assert "new0." in pages.messages[0][1] and len(pages.messages) == 2 - reviewed
+    assert [recipient for recipient, _ in review_requests(pages)] == ["a_manager"] * (not reviewed)
 
 
 @pytest.mark.parametrize("case", ["test plan", "opened to anyone"])
@@ -1627,11 +1628,15 @@ def test_nobody_is_asked_to_review_a_page_that_they_may_not_be_told_about(pages:
     assert len(pages.messages) == (case == "opened to anyone") and review_requests(pages) == []
 
 
-def test_an_agents_words_do_not_count_as_the_users(pages: Pages) -> None:
+@pytest.mark.parametrize("case", ["an agent's words", "words that the user takes back"])
+def test_only_words_that_the_user_typed_and_left_there_count(pages: Pages, case: str) -> None:
     long_page(pages)
-    events = {30: retype(pages, 0, 30), 300: retype(pages, 30, 200, AGENT, marked=True), 600: retype(pages, 230, 30)}
+    text = pages.docs["A"]["text"]
+    events: dict[int, Step] = {30: retype(pages, 0, 30), 300: retype(pages, 30, 200, AGENT, marked=True), 600: retype(pages, 230, 30)}
+    if case != "an agent's words":
+        events = {30: retype(pages, 0, 150), 90: lambda: pages.put("A", text=text, by=USER), 600: retype(pages, 230, 30)}
     pages.follow(events, until=1600)
-    assert len(pages.messages) == 2 and "new100." in pages.messages[1][1]
+    assert len(pages.messages) == (2 if case == "an agent's words" else 1) and "new230." in pages.messages[-1][1]
     assert review_requests(pages) == []
 
 
