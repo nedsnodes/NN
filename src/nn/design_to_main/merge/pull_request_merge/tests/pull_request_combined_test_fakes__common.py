@@ -60,11 +60,13 @@ case "$*" in *--fake-exit=*) echo the-end-of-uv >&2; exit "${*##*--fake-exit=}";
 
 
 class StandInMachine:
-    """Runs everything for real but the user and the jail, as section 7.2 of the contract describes."""
+    """Runs everything for real but the user and the jail, as section 7.2 of the contract describes.
+    paths holds each path that a call names."""
 
     def __init__(self, origin, tmp_path):
         self.origin, self.home, self.bin = origin, tmp_path / "test-home", tmp_path / "bin"
         self.stop_once_there, self.stopped_at = None, None
+        self.paths: set[Path] = set()
         self.home.mkdir()
         self.bin.mkdir()
         bwrap = self.bin / "bwrap"
@@ -76,6 +78,7 @@ class StandInMachine:
 
     def __call__(self, cmd, **options):
         env, check = dict(options.pop("env", None) or {}), options.pop("check", False)
+        self.paths |= {Path(part) for part in map(str, [*cmd, options.get("cwd")]) if part.startswith("/") and "\n" not in part}
         if cmd[0] == "sudo":
             cmd = cmd[cmd.index("nn-merge-test") + 1 :]
             env |= {"HOME": str(self.home), "PATH": f"{self.bin}:{env.get('PATH', '/usr/bin:/bin')}"}
