@@ -1114,6 +1114,9 @@ def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(w
     def step(_number: int, when: str) -> None:
         if (world.calls[-1:], when) == (["doc_draft_apply"], "after"):
             world.step = lambda *_: None
+            if isinstance(stopped_by, NnGdocsError) and stopped_by.output.get("changed"):  # true versions, which are no proof with exit 1
+                doc = world.docs[f"ID_{PAGE}"]
+                stopped_by.output |= {"read_revision_id": revision_id(doc | {"version": doc["version"] - 1}), "revision_id": revision_id(doc)}
             raise stopped_by
 
     world.step = step
