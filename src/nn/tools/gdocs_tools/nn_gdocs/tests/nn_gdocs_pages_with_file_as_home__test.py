@@ -247,30 +247,43 @@ def test_a_running_server_refuses_a_page_as_soon_as_it_is_listed(google, run_mcp
 # Commands that write beside the text.
 
 
+SET_OWNER = ["doc_owner_set", "--owner", "other_manager"]
+APPROVE = ["doc_approval_record", "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z"]
+
+
 @pytest.mark.parametrize(
-    ("argv", "written", "old"),
+    ("argv", "written", "old", "has_list"),
     [
-        (["doc_owner_set", "--owner", "other_manager"], "nn_owner", "page_manager"),
-        (["doc_approval_record", "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z"], "nn_user_approval", "#not_user_approved"),
+        (SET_OWNER, "nn_owner", "page_manager", True),
+        (APPROVE, "nn_user_approval", "#not_user_approved", True),
+        (SET_OWNER, "nn_owner", "page_manager", False),
     ],
-    ids=["owner", "approval"],
+    ids=["owner", "approval", "owner_without_the_list"],
 )
-def test_a_value_goes_only_to_drive_and_a_warning_says_what_the_header_still_has(google, run_command, home_list, add, argv, written, old) -> None:
+def test_a_value_goes_only_to_drive_and_a_warning_says_what_the_header_still_has(google, run_command, home_list, add, argv, written, old, has_list) -> None:
     doc = add()
+    if not has_list:
+        home_list.unlink()  # then any doc may be one whose home is a file
     words = doc.text()
     result = run_command(argv[0], google.doc_id, *argv[1:])
     assert result.state == "ok" and result.exit_code == 0 and written in doc.drive["properties"] and doc.text() == words, result
     warnings = "\n".join(result.out["warnings"])
-    assert old in warnings and "nn.pinfo.docs_system.page_change" in warnings, result
+    assert old in warnings and ("nn.pinfo.docs_system.page_change" if has_list else home_list.name) in warnings, result
 
 
-def test_a_rename_leaves_the_links_in_a_listed_doc(google, run_command, home_list, add) -> None:
-    google.add(google.text("Text.\n"), doc_id=LINKED_ID, title="linked__page").drive = {"parents": [google.nn_folder_id]}
+@pytest.mark.parametrize("has_list", [True, False], ids=["listed_doc", "without_the_list"])
+def test_a_rename_leaves_the_links_in_a_listed_doc_and_without_the_list_in_every_doc(google, run_command, home_list, add, has_list) -> None:
+    renamed = google.add(google.text("Text.\n"), doc_id=LINKED_ID, title="linked__page")
+    renamed.drive = {"parents": [google.nn_folder_id]}
     doc, other = add(), add(doc_id=OTHER_ID)
     for page in (doc, other):
         for token in page.tokens[slice(*page.find("linked__page"))]:
             token["text_style"] = {"link": {"url": _address(LINKED_ID)}}
-    before = doc.snapshot()
+    if not has_list:
+        home_list.unlink()
+    before = doc.snapshot(), other.snapshot()
     result = run_command("rename", LINKED_ID, "--title", "renamed__page")
-    assert (result.state, result.exit_code) == ("renamed", 0) and doc.snapshot() == before, result
-    assert "renamed__page" in other.text() and [(left["document_id"], left["words"]) for left in result.out["links_left"]] == [(google.doc_id, "linked__page")]
+    assert (result.state, result.exit_code, renamed.title) == ("renamed", 0, "renamed__page") and doc.snapshot() == before[0], result
+    assert ("renamed__page" in other.text()) is has_list and (has_list or other.snapshot() == before[1])
+    left = {(link["document_id"], link["words"]) for link in result.out["links_left"]}
+    assert left == {(doc_id, "linked__page") for doc_id in ([google.doc_id] if has_list else [google.doc_id, OTHER_ID])}, result
