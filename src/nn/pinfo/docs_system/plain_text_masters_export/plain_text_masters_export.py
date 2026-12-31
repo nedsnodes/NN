@@ -62,7 +62,7 @@ class MastersPaths:
 
     @property
     def nn_gdocs(self) -> Path:
-        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+        return self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
 
 
 def run_masters_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
@@ -79,7 +79,8 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
             f"{title} has pending suggestions, and anyone with its link may be able to open it, so someone outside NN could have made them. "
             "Only the user may accept them or stop sharing the doc by link; an agent can reject its own. Then export again"
         )
-    header, text = doc.get("header_before_first_hr") or "", doc.get("text") or ""
+    header = doc.get("header_before_first_hr")
+    text = doc.get("text") or ""
     if not header or not text.startswith(header):
         raise PlainTextMastersError(f"{title} has no horizontal rule under its header line, so its body can't be found; add the rule")
     body = text[len(header) :]
@@ -88,7 +89,7 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
             raise PlainTextMastersError(f"{title} has a hyperlink in its body ({link.get('text')!r}); remove it, since the file is plain text")
     if not body.strip():
         raise PlainTextMastersError(f"{title} has an empty body, so its file was left as it was")
-    return body if body.endswith("\n") else body + "\n"
+    return body.removesuffix("\n") + "\n"
 
 
 def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN_TEXT_MASTERS) -> dict[str, str]:
@@ -96,10 +97,9 @@ def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN
     for file in files:
         if file.get("name") in masters:
             ids.setdefault(file["name"], []).append(file["id"])
-    missing = sorted(set(masters) - set(ids))
-    duplicated = sorted(title for title, found in ids.items() if len(found) > 1)
-    if missing or duplicated:
-        problems = [f"no doc titled {title!r}" for title in missing] + [f"{len(ids[t])} docs titled {t!r}" for t in duplicated]
+    problems = [f"no doc titled {title!r}" for title in sorted(masters.keys() - ids)]
+    problems += [f"{len(found)} docs titled {title!r}" for title, found in sorted(ids.items()) if len(found) > 1]
+    if problems:
         raise PlainTextMastersError(f"in the NN folder: {'; '.join(problems)}")
     return {title: found[0] for title, found in ids.items()}
 
@@ -122,7 +122,7 @@ def export_plain_text_masters(
     files = run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id, "--open_to_anyone"], run)["files"]
     ids = find_master_ids(files)
     closed_ids = {file["id"] for file in files if file.get("open_to_anyone") is False}  # null: Drive doesn't say
-    staged: dict[str, str] = {}
+    staged: dict[str, str] = {}  # the master's text for each file that differs, in the order of the paths
     for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
@@ -135,27 +135,24 @@ def export_plain_text_masters(
         expected = master_file_text(title, read)
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
-    differing = sorted(staged)
     changed_only_in_git = [
-        relative for relative in differing if relative not in (master_is_right or []) and is_earlier_version(repo_root, relative, staged[relative])
+        relative for relative, text in staged.items() if relative not in (master_is_right or []) and is_earlier_version(repo_root, relative, text)
     ]
-    to_write = [relative for relative in differing if relative not in changed_only_in_git]
+    to_write = [relative for relative in staged if relative not in changed_only_in_git]
     if not (check or dry_run):  # every master was read and checked before any file is written
-        written: list[str] = []
-        for relative in to_write:
+        for index, relative in enumerate(to_write):
             try:
                 target = repo_root / relative
                 write_file_atomically(target, staged[relative], target.stat().st_mode & 0o777)
             except OSError as error:
-                unwritten = [r for r in to_write if r not in written]
                 raise PlainTextMastersError(
-                    f"writing {relative} failed ({type(error).__name__}: {error}); already rewritten: {written or 'none'}; "
-                    f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
+                    f"writing {relative} failed ({type(error).__name__}: {error}); already rewritten: {to_write[:index] or 'none'}; "
+                    f"not rewritten: {to_write[index:]}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
-            written.append(relative)
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
+    reported = list(staged) if check else to_write
     titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
-    reasons = [f"{relative} {verb} its master" for relative in (differing if check else to_write)]
+    reasons = [f"{relative} {verb} its master" for relative in reported]
     reasons += [
         f"{relative} seems to have been changed only in Git: its master {titles[relative]} has the text of an earlier version. "
         + ("" if check else "So a real run would leave the file as it is. " if dry_run else "So the file was left as it is. ")
@@ -164,13 +161,13 @@ def export_plain_text_masters(
         for relative in changed_only_in_git
     ]
     return {
-        "output_state": ("differs" if differing else "clean") if check else "partly_exported" if changed_only_in_git else "exported",
+        "output_state": ("differs" if staged else "clean") if check else "partly_exported" if changed_only_in_git else "exported",
         "dry_run": check or dry_run,
         "changed": bool(to_write) and not check,
-        "files": differing if check else to_write,
+        "files": reported,
         "changed_only_in_git": changed_only_in_git,
         # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
-        "master_digests": {relative: hashlib.sha256(staged[relative].encode()).hexdigest()[:12] for relative in differing},
+        "master_digests": {relative: hashlib.sha256(text.encode()).hexdigest()[:12] for relative, text in staged.items()},
         "reasons": reasons,
     }
 
