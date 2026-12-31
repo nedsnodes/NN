@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import posixpath
 import re
 import subprocess
 import tarfile
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -29,6 +31,7 @@ DOCS_DIFF, PROMPT_DIFF = (SMALL_DIFF.replace(b"x.py", name) for name in (b"docs/
 SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
 RULES_PATH = "src/nn/rules.md"
 RULES = "Rule of this test: every name says what it holds.\n"
+SETTINGS_PATH = "project_settings.json"
 GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
 
 
@@ -62,6 +65,35 @@ def once_agy_is_not_spared() -> datetime:
 
 def while_agy_is_spared() -> datetime:
     return AGY_SPARED_UNTIL - timedelta(seconds=1)
+
+
+# The project's settings, which stand with the rules on the default branch of the PR's repo
+
+
+def files_on_the_default_branch(rules: dict[str, str] | None = None, **settings) -> dict[str, str]:
+    """project_settings.json and the rules that it names. NN's trials hold unless settings says otherwise."""
+    rules = {RULES_PATH: RULES} if rules is None else rules
+    return {SETTINGS_PATH: json.dumps({"review_rules": list(rules), "trials": True, **settings}), **rules}
+
+
+OWN_RULE = "In this project every number is written in words."
+OWN_WORDS_PATH = "docs/own_words.md"
+
+
+def files_with_own_words(words: str) -> dict[str, str]:
+    """The settings of a project that has words of its own for the reviewers' prompts."""
+    return files_on_the_default_branch(review_brief_parts=OWN_WORDS_PATH) | {OWN_WORDS_PATH: words}
+
+
+# The settings and rules with which nobody may review
+UNUSABLE_SETTINGS: dict[str, dict[str, str]] = {
+    "no settings": {RULES_PATH: RULES},
+    "settings without review_rules": {SETTINGS_PATH: '{"trials": true}', RULES_PATH: RULES},
+    "a rules path with two dots": files_on_the_default_branch(review_rules=[f"docs/../{RULES_PATH}"]),
+    "a missing rules file": files_on_the_default_branch(review_rules=[RULES_PATH, "missing.md"]),
+    "a missing file with the project's words": files_on_the_default_branch(review_brief_parts="missing.md"),
+    "a blank rules file": files_on_the_default_branch({RULES_PATH: " \n"}),
+}
 
 
 # Running a command
@@ -194,6 +226,9 @@ class FakeGitHub:
     number: int = NUMBER
     head: str = HEAD
     base: str = "main"
+    default_branch: str = "main"
+    default_files: dict[str, str] = field(default_factory=files_on_the_default_branch)
+    private: bool = False
     branch: str = "some_agent/a-task"
     opened_by: str = "nn-claude"
     state: str = "open"
@@ -223,6 +258,8 @@ class FakeGitHub:
         path = next(arg for arg in args if arg.startswith("repos/")).split("?")[0]
         if "POST" in args:
             return self.save_review(path, args)
+        if contents := re.fullmatch(r"repos/[^/]+/[^/]+/contents/(.+)", path):
+            return self.read_default_file(posixpath.normpath(unquote(contents[1])), args)
         if re.fullmatch(rf"repos/[^/]+/[^/]+/tarball/{self.head}", path):
             return tarball(self.tree, self.links)
         compared = re.fullmatch(rf"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\.\.\.{self.head}", path)
@@ -246,7 +283,16 @@ class FakeGitHub:
         pr |= {"merged": self.merged, "merged_at": "2026-12-20T11:00:00Z" if self.merged else None}
         pr["user"] = {"login": self.opened_by, "type": "User"}
         pr |= {"changed_files": len(self.files)} | {name: sum(file[name] for file in self.files) for name in ("additions", "deletions")}
-        return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": {"ref": self.base}}).encode()
+        base = {"ref": self.base, "repo": {"default_branch": self.default_branch, "private": self.private}}
+        return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": base}).encode()
+
+    def read_default_file(self, name: str, args: list[str]) -> bytes:
+        """A file as GitHub's contents API gives it, only from the default branch, and only if the address is encoded."""
+        address = next(arg for arg in args if arg.startswith("repos/"))
+        assert re.fullmatch(r"[\w./%~=?-]+", address) and any("application/vnd.github.raw+json" in arg for arg in args), args
+        if parse_qs(urlsplit(address).query) != {"ref": [self.default_branch]} or name not in self.default_files:
+            raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
+        return self.default_files[name].encode()
 
     def save_review(self, path: str, args: list[str]) -> bytes:
         assert re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}/reviews", path)
@@ -357,18 +403,6 @@ def make_codex_environ(tmp_path: Path) -> dict[str, str]:
     return {"CODEX_HOME": str(home), "HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"} | dict.fromkeys(GITHUB_TOKEN_NAMES, "a-github-token")
 
 
-# The NN checkout that holds the reviewers' rules
-
-
-def write_nn_files(folder: Path, setup: dict | None = None) -> Path:
-    """Put the setup file and the rules it names into folder."""
-    setup = {"kind": "code-review", "model": "some-model", "files": [RULES_PATH], "tools": ["Read", "Grep", "Glob"], **(setup or {})}
-    for name, text in {SETUP_PATH: json.dumps(setup), RULES_PATH: RULES}.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text)
-    return folder
-
-
 # Checks shared by the commands that review
 
 
@@ -412,12 +446,15 @@ def markdown_outside_code(body: str) -> str:
     return "\n\n".join(re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", "", paragraph, flags=re.DOTALL) for paragraph in paragraphs)
 
 
-# A real NN checkout, for the check that the code is main's
+# A real NN checkout, which holds the review tool's setup, for the check that the code is main's
 
 
 def make_nn_checkout(tmp_path: Path, setup: dict | None = None) -> Path:
     """A clone, on main, of a repository that holds a few files of NN. Its origin is beside it."""
-    source = write_nn_files(tmp_path / "nn-origin", setup)
+    source = tmp_path / "nn-origin"
+    setup = {"kind": "code-review", "model": "some-model", "tools": ["Read", "Grep", "Glob"], **(setup or {})}
+    (source / SETUP_PATH).parent.mkdir(parents=True)
+    (source / SETUP_PATH).write_text(json.dumps(setup))
     (source / "src/nn/code.py").write_text("x = 1\n")
     (source / "README.md").write_text("NN\n")
     (source / ".gitignore").write_text("*.log\n")

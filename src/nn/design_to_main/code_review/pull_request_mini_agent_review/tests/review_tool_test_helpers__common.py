@@ -17,6 +17,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     FakeGitHub,
     Raw,
     answer,
+    files_on_the_default_branch,
     git,
     make_nn_checkout,
     read_run_lines,
@@ -108,6 +109,7 @@ class World:
         git(self.origin, "update-ref", f"refs/pull/{NUMBER}/head", self.head)
         git(self.origin, "switch", "--quiet", "main")
         git(self.origin, "branch", "--quiet", "-D", "some_agent/a-task")
+        self.commit(files_on_the_default_branch(), "Settings and rules, which the PR's branch doesn't have")
         git(self.folder, "clone", "--quiet", str(self.origin), "clone")
         self.nn_dir = make_nn_checkout(self.folder, self.setup)
 
@@ -152,16 +154,6 @@ class World:
         """Give the PR another number."""
         self.github.number = number
         git(self.origin, "update-ref", f"refs/pull/{number}/head", self.head)
-
-    def add_to_nns_main(self, files: dict[str, str]) -> None:
-        """Commit files on NN's main, and bring the NN checkout up to date with it."""
-        source = self.folder / "nn-origin"
-        for name, text in files.items():
-            (source / name).parent.mkdir(parents=True, exist_ok=True)
-            (source / name).write_text(text)
-        git(source, "add", "--all")
-        git(source, "commit", "--quiet", "--message=More rules")
-        git(self.nn_dir, "pull", "--quiet", "--ff-only")
 
     # The fakes
 

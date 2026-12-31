@@ -35,6 +35,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_posted_review_holds,
     assert_reasons_say,
     failure,
+    files_on_the_default_branch,
     finding,
     github_review,
     make_codex_environ,
@@ -46,7 +47,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     run_command,
     while_agy_is_spared,
     while_codex_is_spared,
-    write_nn_files,
 )
 
 FIELDS = {"output_state", "repo", "number", "head_sha", "base_ref", "changed", "summary", "findings", "review_url", "body", "reasons", "dry_run"}
@@ -74,12 +74,16 @@ class Setting:
 
     def __init__(self, tool: Tool, tmp_path: Path, capsys) -> None:
         self.tool, self.capsys, self.log = tool, capsys, tmp_path / "logs" / "review.jsonl"
-        self.nn_dir, self.environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
+        self.environ, self.installation_settings = make_codex_environ(tmp_path), tmp_path / "installation_settings.json"
+        self.let_companies_read({REPO: ["openai", "google"], "someone/else": ["openai", "google"]})
         self.token_file = tmp_path / "github-token"
         self.token_file.write_text(f"{TOKEN}\n")
         self.token_argv = ["--reviewer", tool.login.removeprefix("nn-"), "--token-file", str(self.token_file)]
         self.now = once_codex_is_not_spared
         self.built: list[str] = []  # the token that each gh of the runs was made from
+
+    def let_companies_read(self, companies: dict[str, list[str]]) -> None:
+        self.installation_settings.write_text(json.dumps({"repos": {repo: {"companies": names} for repo, names in companies.items()}}))
 
     def github(self, **more) -> FakeGitHub:
         return FakeGitHub(**{"login": self.tool.login, **more})
@@ -91,7 +95,7 @@ class Setting:
         """The command's function and its fakes."""
 
         def review(repo, number, **asked):
-            fakes = {"nn_dir": self.nn_dir, "runner": reviewers, "environ": self.environ, "log_path": self.log}
+            fakes = {"runner": reviewers, "environ": self.environ, "log_path": self.log}
             fakes |= {"read_codex_version": read_fake_codex_version, "now": self.now}
             return review_pull_request(repo, number, **{**asked, **fakes})
 
@@ -99,7 +103,8 @@ class Setting:
             self.built.append(token)
             return github
 
-        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh, "now": self.now}
+        fakes = {"review": review, "build_gh": build_gh, "now": self.now, "installation_settings": self.installation_settings}
+        return run_pull_request_second_family_review_cli, fakes
 
     def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
         github = github or self.github()
@@ -270,6 +275,25 @@ def test_nothing_else_is_written_to_github(setting):
     assert len(github.posts) == 1
     github.calls = [call for call in github.calls if "POST" not in call]
     github.assert_only_read()
+
+
+COMPANIES = {"codex": "openai", "agy": "google"}
+
+
+@pytest.mark.parametrize("case", ["no file", "no entry", "only the other company", "no company"])
+def test_a_repo_that_its_company_may_not_read_is_never_read_or_reviewed(setting, case):
+    reviewer = setting.tool.login.removeprefix("nn-")
+    others = [company for name, company in COMPANIES.items() if name != reviewer]
+    entries = {"no entry": {}, "only the other company": {REPO: others}, "no company": {REPO: []}}
+    setting.let_companies_read({"someone/else": list(COMPANIES.values())} | entries.get(case, {}))
+    if case == "no file":
+        setting.installation_settings.unlink()
+    github = setting.github()
+    result = assert_posts_nothing(setting, github, 2, "error", reviewed=False)
+    assert_reasons_say(result, "may not read")
+    assert not [call for call in github.calls if call[:2] != ["api", "user"]]
+    setting.let_companies_read({REPO: [COMPANIES[reviewer]]})
+    assert setting.run(github)[0] == 0
 
 
 # Standing reviews
@@ -615,6 +639,13 @@ def test_there_is_no_other_short_review(tmp_path, capsys, tool, now):
     )
 
 
+def test_without_nns_trials_codex_reviews_the_whole_pr_with_high_effort(codex):
+    codex.now = while_codex_is_spared
+    reviews, changes, _ = REPEATS["40 lines"]
+    assert_reviewed_whole(codex, codex.github(reviews=reviews, changes_since=changes, default_files=files_on_the_default_branch(trials=False)))
+    assert read_run_lines(codex.log)[-1]["readers"][0]["effort"] == "high"
+
+
 # agy's model
 
 
@@ -630,20 +661,22 @@ def once_the_trial_has_ended() -> datetime:
 
 
 @pytest.mark.parametrize(
-    ("number", "now", "model"),
+    ("number", "now", "model", "trials"),
     [
-        (9, while_agy_is_spared, HIGH),
-        (8, once_agy_is_not_spared, HIGH),
-        (9, once_agy_is_not_spared, MEDIUM),
-        (10, in_the_last_second_of_the_trial, MEDIUM),
-        (11, in_the_last_second_of_the_trial, HIGH),
-        (10, once_the_trial_has_ended, HIGH),
+        (9, while_agy_is_spared, HIGH, True),
+        (8, once_agy_is_not_spared, HIGH, True),
+        (9, once_agy_is_not_spared, MEDIUM, True),
+        (9, once_agy_is_not_spared, HIGH, False),
+        (10, in_the_last_second_of_the_trial, MEDIUM, True),
+        (11, in_the_last_second_of_the_trial, HIGH, True),
+        (10, once_the_trial_has_ended, HIGH, True),
     ],
 )
-def test_during_the_trial_agys_model_depends_on_the_prs_number(tmp_path, capsys, number, now, model):
+def test_during_the_trial_agys_model_depends_on_the_prs_number(tmp_path, capsys, number, now, model, trials):
     setting = Setting(AGY, tmp_path, capsys)
     setting.now = now
-    github, reviewers = setting.github(number=number), setting.reviewers(answer("approve", finding()))
+    github = setting.github(number=number, default_files=files_on_the_default_branch(trials=trials))
+    reviewers = setting.reviewers(answer("approve", finding()))
     assert setting.run(github, reviewers)[0] == 0
     assert [call.argv[call.argv.index("--model") + 1] for call in reviewers.calls] == [model] * 2
     assert github.posts[0]["body"].splitlines()[-1] == replace(AGY, model=model).marker()

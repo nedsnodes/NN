@@ -23,7 +23,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     OTHER_SHA,
     REPO,
     RULES,
-    RULES_PATH,
+    SETTINGS_PATH,
     SETUP_PATH,
     FakeGitHub,
     Raw,
@@ -172,7 +172,7 @@ def test_a_case_holds_what_the_reviewer_could_know(world):
     code, result = world.build_case()
     assert (code, result["output_state"]) == (0, "built")
     wanted = {"repo": REPO, "number": NUMBER, "title": "Today's title", "body": DESCRIPTION, "branch": "some_agent/a-task", "base_ref": "main"}
-    assert result["case"] == wanted | {"head_sha": world.head}
+    assert result["case"] == wanted | {"is_private": False, "head_sha": world.head}
 
 
 @pytest.mark.parametrize(
@@ -243,8 +243,15 @@ def test_a_case_whose_base_branch_is_gone_is_an_error_that_says_what_to_do(world
 # run: the same review as the real one
 
 
-def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
+@pytest.mark.parametrize("private", [False, True])
+def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world, private):
     """The description was changed since, so today's would give another request."""
+    if private:
+        world.reviews, world.github.private = [], True
+        world.run()
+        assert [seen(call)[0] for call in world.reviews] != [seen(call)[0] for call in world.real_calls]
+        world.real_calls, world.github.reviews, world.github.calls = world.reviews, [], []
+        world.write_log(world.line)
     world.github.edits = [(world.began - timedelta(hours=1), DESCRIPTION), (world.began + timedelta(hours=1), "Now it tells the answer.")]
     world.github.body = "Now it tells the answer."
     _, case = world.build_case()
@@ -393,22 +400,32 @@ def test_effort_replaces_the_setups(tmp_path, capsys, argv, effort):
 
 
 def test_the_rules_and_the_setup_come_from_the_review_rules_commit_and_never_from_disk(world):
-    rules = world.nn_dir / RULES_PATH
+    """The settings and rules are those of the commit in DIR, and the setup that of the commit of the same name in the NN checkout."""
+    git(world.clone, "switch", "--quiet", "--create", "other")
+    git(world.clone, "merge", "--quiet", "--ff-only", "origin/main")
+    settings, rules = world.clone / SETTINGS_PATH, world.clone / "other_rules.md"
+    settings.write_text(json.dumps({"review_rules": [rules.name]}))
     rules.write_text("Rules of another commit.\n")
+    git(world.clone, "add", "--all")
+    git(world.clone, "commit", "--quiet", "--message=Other rules")
+    git(world.nn_dir, "switch", "--quiet", "--create", "other")
     setup = world.nn_dir / SETUP_PATH
     setup.write_text(json.dumps(json.loads(setup.read_text()) | {"model": "other-model", "effort": "high"}))
-    git(world.nn_dir, "commit", "--quiet", "--all", "--message=Other rules")
-    ref = git(world.nn_dir, "rev-parse", "HEAD")
+    git(world.nn_dir, "commit", "--quiet", "--all", "--message=Other setup")
     rules.write_text("Rules on disk.\n")
+    settings.write_text("Not settings.")
     setup.write_text("Not a setup.")
-    for argv, wanted, model in (([], RULES, "some-model"), (["--review_rules_commit", ref], "Rules of another commit.\n", "other-model")):
+    for argv, wanted, model in (([], RULES, "some-model"), (["--review_rules_commit", "other"], "Rules of another commit.\n", "other-model")):
         code, result = world.replay_case(case_of(world), *argv)
         assert (code, result["review_rules_commit"]) == (0, argv[-1] if argv else "origin/main")
         assert wanted.strip() in world.reviews[1].rules and "Rules on disk." not in world.reviews[1].rules
         assert result["model"] == model and [call.value("--model") for call in world.reviews] == [model] * 2
         efforts = [call.value("--effort") if "--effort" in call.argv else None for call in world.reviews]
         assert efforts == [result["effort"]] * 2 and (result["effort"] == "high") is bool(argv)
-    assert world.replay_case(case_of(world), "--review_rules_commit", "no-such-ref")[0] == 2 and world.reviews == []
+    git(world.clone, "branch", "older", "origin/main~")  # a commit from before there were settings
+    git(world.nn_dir, "branch", "older")
+    for ref in ("no-such-ref", "older"):
+        assert world.replay_case(case_of(world), "--review_rules_commit", ref)[0] == 2 and world.reviews == []
 
 
 # run: other prompts
