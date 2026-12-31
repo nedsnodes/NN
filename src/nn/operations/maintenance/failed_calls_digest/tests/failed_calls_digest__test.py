@@ -350,6 +350,24 @@ def test_what_a_message_says_of_a_mistake(tmp_path, capsys):
     assert token not in text + (tmp_path / STATE / RUNS).read_text() + json.dumps(output)
 
 
+def test_a_password_is_in_neither_the_message_nor_the_output_nor_the_run_log(tmp_path, capsys):
+    """It has no shape of its own, so only the name before it tells that it is one."""
+    paths, runner, secret = _with_a_first_count(tmp_path, capsys), _Runner(), "DB_PASSWORD=hunter2"
+    # The last 100 characters of the input, and the last 200 of the error, start in the middle of the second name.
+    cut_input = f"{secret} prog {'x' * 300} {secret} {'x' * 87}"
+    cut_error = f"Exit code 9\n{secret}\n{'y' * 400}\n{secret}\n{'y' * 187}"
+    assert cut_input[-100:].startswith("WORD=hunter2") and cut_error[-200:].startswith("WORD=hunter2")
+    in_key = (("WebFetch", {"url": "https://x.test"}), f"{secret} was refused")  # its key has the start of the error
+    _replace_failures(tmp_path, [(cut_input, cut_error)] * 10 + [in_key] * 10, NOW + WEEK)
+    _, planned = _run(paths, capsys, "--dry-run", now=NOW + WEEK)
+    _, output = _run(paths, capsys, now=NOW + WEEK, runner=runner)
+    ((*_, text),) = runner.calls
+    assert len(output["grown"]) == 2 and text.count("DB_PASSWORD=[REDACTED]") >= 3  # the parts that held it are shown
+    assert "entry" in planned
+    for shown in (text, json.dumps(planned), json.dumps(output), (tmp_path / STATE / RUNS).read_text()):
+        assert "hunter2" not in shown
+
+
 def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
     paths = _with_a_first_count(tmp_path, capsys)
     _replace_failures(tmp_path, [BOOM] * 10, NOW + WEEK)
