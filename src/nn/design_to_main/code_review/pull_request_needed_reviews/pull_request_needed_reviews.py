@@ -325,7 +325,7 @@ def find_reviews_before(posted: dict[str, list[PostedReview]], sha: str, on_comm
     return {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if is_before(name, r)])}
 
 
-def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, ...], head_sha: str, is_agy_left_out: bool) -> ReviewState | None:
+def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, ...], head_sha: str) -> ReviewState | None:
     """What the reviews said about the earlier commit that was reviewed last, dismissed reviews included. None if there is none."""
     earlier = {name: [r for r in all_ if r.head_sha != head_sha] for name, all_ in posted.items()}
     first_review = {r.head_sha: r.order for r in sorted((r for all_ in earlier.values() for r in all_), key=lambda r: r.order, reverse=True)}
@@ -333,9 +333,7 @@ def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, 
         return None
     last = max(first_review, key=first_review.__getitem__)  # not the latest review: agy may still answer on an older commit
     on_last = {name: found[-1] for name, all_ in earlier.items() if (found := [r for r in all_ if r.head_sha == last])}
-    return ReviewState(
-        seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last), is_agy_left_out=is_agy_left_out
-    )
+    return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last))
 
 
 def build_review_state(
@@ -358,7 +356,7 @@ def build_review_state(
     before = find_reviews_before(posted, head[0], on_head)
     left_out = find_author(pr) or ("codex" if without_codex and not posted["codex"] else None)
     seconds = tuple(n for n in SECOND_FAMILY_REVIEW_TOOLS if n != left_out)
-    last_round = build_last_round(posted, seconds, head[0], is_agy_left_out)
+    last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
     state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round, is_agy_left_out=is_agy_left_out)
