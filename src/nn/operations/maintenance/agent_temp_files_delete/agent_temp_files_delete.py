@@ -106,13 +106,23 @@ def find_last_change(folder: Path) -> datetime:
     return datetime.fromtimestamp(newest, UTC)
 
 
-def open_closed_folders(folder: Path) -> None:
-    """Let this program read and empty every folder in it. Tests leave folders without the permissions for that. Links aren't followed."""
-    for parent, folders, _ in os.walk(folder):
-        for path in (os.path.join(parent, name) for name in folders):
+def open_closed_folders(folder: Path, dry_run: bool) -> list[str]:
+    """Let this program read and empty every folder in it, and return those that weren't open. With dry_run, change nothing.
+
+    Tests leave folders without the permissions for that. Links aren't followed."""
+    opened: list[str] = []
+    for parent, names, _ in os.walk(folder):
+        for name in list(names):
+            path = os.path.join(parent, name)
             mode = stat.S_IMODE(os.lstat(path).st_mode)
-            if not os.path.islink(path) and mode & stat.S_IRWXU != stat.S_IRWXU:
+            if os.path.islink(path) or mode & stat.S_IRWXU == stat.S_IRWXU:
+                continue
+            opened.append(path)
+            if dry_run:
+                names.remove(name)  # what is in it can't be looked at yet
+            else:
                 os.chmod(path, mode | stat.S_IRWXU)
+    return opened
 
 
 def read_closed(path: Path) -> dict[str, datetime]:
@@ -157,6 +167,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     due: list[str] = []
     last_changes: dict[str, datetime] = {}
     running: list[str] = []
+    opened: list[str] = []
     reasons: list[str] = []
     entries = sorted(paths.claude_tmp.iterdir()) if paths.claude_tmp.is_dir() else []
     folders = [entry for entry in entries if entry.is_dir() and _AGENT_NAME.fullmatch(entry.name)]
@@ -175,8 +186,12 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             if session_runs(name, run):
                 running.append(name)
                 continue
-            if not dry_run:
-                open_closed_folders(folder)
+            newly_opened = open_closed_folders(folder, dry_run)
+            opened += newly_opened
+            if dry_run and newly_opened:
+                closed[name] = before.get(name, now)
+                waiting[name] = "a real run would first open closed folders in it, which counts as a change"
+                continue
             last_change = find_last_change(folder)
         except (OSError, subprocess.TimeoutExpired) as error:
             reasons.append(f"couldn't check {name} ({type(error).__name__}: {error}); its folder was left alone")
@@ -235,7 +250,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             del closed[name]  # else the agent's next session would count as closed since then
         if closed != before:
             write_closed(paths.closed_file, closed)
-    changed = bool(due or expired) or closed != before
+    changed = bool(due or expired or opened) or closed != before
 
     result: dict[str, Any] = {
         "output_state": "error" if reasons else "deleted" if deleted or expired else "nothing_due",
@@ -251,7 +266,8 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     if reasons:
         result["reasons"] = reasons
     if dry_run:
-        result["planned_actions"] = [f"delete {file}" for file in expired]
+        result["planned_actions"] = [f"give the owner all permissions on {path}" for path in opened]
+        result["planned_actions"] += [f"delete {file}" for file in expired]
         for name in due:
             if files_to_keep[name]:
                 result["planned_actions"].append(f"keep {len(files_to_keep[name])} files of {paths.claude_tmp / name} in {paths.kept / name}")
