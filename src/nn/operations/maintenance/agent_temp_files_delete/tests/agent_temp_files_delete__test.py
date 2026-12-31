@@ -404,6 +404,29 @@ def test_folder_is_left_alone_if_its_agent_comes_back_while_its_files_are_saved(
         assert box.deleted(due_again) == ["one"]
 
 
+def test_folder_whose_files_another_run_is_saving_is_left_alone(box: NedBox) -> None:
+    box.due("one")
+    folder = box.claude_tmp / "one"
+    (folder / "work/being saved").write_text("y")
+    _set_changed(folder, box.at(0))
+    before = _fingerprint(folder)
+    second: list[tuple[int, dict[str, Any], bool]] = []
+
+    def run_again() -> None:
+        code, output = box.check(101)
+        second.append((code, output, folder.exists() and _fingerprint(folder) == before))
+
+    with when_file_opened("being saved", run_again):
+        code, output = box.check(100)
+    ((second_code, second_output, is_whole),) = second
+    assert (second_code, second_output["output_state"], is_whole) == (0, "nothing_due", True)
+    assert (second_output["deleted"], second_output["kept"], list(second_output["waiting"])) == ([], [], ["one"])
+    assert (code, output["deleted"], box.left()) == (0, ["one"], [])
+    assert box.tar_files() == {str(box.tar_file("one", 100))}
+    files = box.unpack(box.tar_file("one", 100))
+    assert {name: content for name, (_, content) in files.items()} == {"work/file": b"x", "work/being saved": b"y"}
+
+
 # What is deleted with a folder, and what never is
 
 

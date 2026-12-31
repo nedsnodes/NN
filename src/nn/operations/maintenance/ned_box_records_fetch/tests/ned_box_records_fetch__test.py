@@ -301,21 +301,29 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
         assert records.unpack(folder, "second.log.tar.zst", "second.log") == records.on_box(f"{folder}/second.log")
 
 
-def test_second_run_at_the_same_time_leaves_the_file_of_the_first_alone(records: Records) -> None:
+def test_second_run_at_the_same_time_does_nothing(records: Records) -> None:
     second: list[tuple[int, dict[str, Any]]] = []
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(command)
+        raise OSError("no ssh")
 
     def run_again() -> None:
         later = records.clock + timedelta(seconds=1)
-        code = run_ned_box_records_fetch_cli(["--apply"], home=records.home, run=records._run, now=lambda: later, platform=lambda: "darwin")
+        before = _files(records.home)
+        code = run_ned_box_records_fetch_cli(["--apply"], home=records.home, run=run, now=lambda: later, platform=lambda: "darwin")
         second.append((code, read_command_output("ned_box_records_fetch", code, *records.capsys.readouterr())))
+        assert _files(records.home) == before
 
     records.meanwhile = run_again
     records.fetch()
     ((code, output),) = second
-    assert (code, output["output_state"]) == (2, "error") and SESSIONS in " ".join(output["reasons"])
+    assert (code, output["output_state"], commands) == (2, "error", []) and output["reasons"]
     name = _compressed_archive_name(records.clock)
-    assert records.compressed_archives(SESSIONS) == {name}
-    assert records.unpack(SESSIONS, name) == records.on_box(SESSIONS)
+    for folder in CHANGING:
+        assert records.compressed_archives(folder) == {name}
+        assert records.unpack(folder, name) == records.on_box(folder)
 
 
 def test_later_run_of_the_same_second_leaves_the_compressed_archive_as_it_is(records: Records) -> None:
