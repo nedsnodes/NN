@@ -254,6 +254,8 @@ def refresh_documentation_expert(
     would otherwise pay, and the new session holds no old versions of docs.
     """
     target = find_latest_commit(paths, run)
+    if not list_corpus_files(paths, config, target, run):  # as while pages_folder_update fills a new folder
+        raise DocumentationExpertError(f"{paths.pages} holds no pages yet. Try again in 10 minutes; if it still holds none, tell docs_manager.")
     try:
         state = read_state(paths, config)
     except DocumentationExpertError:
@@ -337,7 +339,8 @@ def renew_expert_cache(
     """Send the warm session one short prompt if its cache is about to expire and someone asked lately; output says what was done and why."""
     state = read_state(paths, config)
     last, started = read_last_use(paths), clock()
-    if state is None or state["fingerprint"] != fingerprint_expert(config, state["model"]):
+    has_right_build = state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"])
+    if not has_right_build or not is_commit_in_history(paths, state["corpus_commit"], run):
         why = "the next ask builds a new session anyway"
     elif started - last.asked_at > KEEP_WARM_AFTER_ASK_S:
         why = "nobody asked in the last two hours"
