@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -71,23 +72,22 @@ def save_compressed_archive(script: str, compressed_archive: Path, run: Runner) 
 
     The script ends with COMPRESS or prints nothing. ssh doesn't fail when the Mac's disk is full, so the size that ned-box sent is compared."""
     compressed_archive.parent.mkdir(parents=True, exist_ok=True)
-    with refuse_second_writer(compressed_archive.parent):
-        if compressed_archive.exists():
-            raise FileExistsError(f"another run that started in the same second has saved {compressed_archive.name}")
-        unfinished = compressed_archive.parent / "unfinished"
-        try:
-            with unfinished.open("wb") as file:
-                done = run_script_on_ned_box(script, run, stdout=file)
-            size = unfinished.stat().st_size
-            counts = [int(line) for line in done.stderr.splitlines() if line.strip().isdigit()]
-            sent = counts[-1] if counts else 0
-            if size != sent:
-                raise OSError(f"only {size} of {sent} bytes were saved, perhaps because the Mac's disk is full")
-            if size:
-                unfinished.rename(compressed_archive)
-            return size
-        finally:
-            unfinished.unlink(missing_ok=True)
+    if compressed_archive.exists():
+        raise FileExistsError(f"another run that started in the same second has saved {compressed_archive.name}")
+    unfinished = compressed_archive.parent / "unfinished"
+    try:
+        with unfinished.open("wb") as file:
+            done = run_script_on_ned_box(script, run, stdout=file)
+        size = unfinished.stat().st_size
+        counts = [int(line) for line in done.stderr.splitlines() if line.strip().isdigit()]
+        sent = counts[-1] if counts else 0
+        if size != sent:
+            raise OSError(f"only {size} of {sent} bytes were saved, perhaps because the Mac's disk is full")
+        if size:
+            unfinished.rename(compressed_archive)
+        return size
+    finally:
+        unfinished.unlink(missing_ok=True)
 
 
 def build_find_command(folder: str, target: Path) -> str:
@@ -187,7 +187,12 @@ def run_ned_box_records_fetch_cli(
     try:
         if platform() != "darwin":
             raise RuntimeError("this runs only on the Mac, which keeps the copy. Nothing was done")
-        result = run_ned_box_records_fetch(home or Path.home(), run, now(), args.apply)
+        home = home or Path.home()
+        target = home / "NN_records_from_ned-box"
+        if args.apply:
+            target.mkdir(parents=True, exist_ok=True)
+        with refuse_second_writer(target) if args.apply else nullcontext():
+            result = run_ned_box_records_fetch(home, run, now(), args.apply)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     return print_tool_output(_TOOL_NAME, result, {"fetched": 0}, one_line=args.apply)

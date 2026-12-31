@@ -200,6 +200,9 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
                 try:
                     save_kept_files(paths.claude_tmp / name, files_to_keep[name], target)
                     kept.append(str(target))
+                except BlockingIOError as error:  # the other run still reads the files, and deletes them itself
+                    waiting[name] = str(error)
+                    continue
                 except OSError as error:
                     reasons.append(describe_not_kept(name, error))
             try:
