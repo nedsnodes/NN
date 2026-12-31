@@ -43,7 +43,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, is_codex_spared
+from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, is_codex_at_medium_effort
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES, build_code_fence
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
@@ -72,7 +72,7 @@ PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / 
 PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
 CODEX_EFFORT = "high"
-CODEX_SPARED_EFFORT = "medium"  # while codex is spared (codex_sparing__common)
+CODEX_LOWER_EFFORT = "medium"  # until CODEX_MEDIUM_EFFORT_UNTIL (codex_sparing__common)
 ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -274,7 +274,7 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
 
 
 def choose_codex_effort(now: datetime) -> str:
-    return CODEX_SPARED_EFFORT if is_codex_spared(now) else CODEX_EFFORT
+    return CODEX_LOWER_EFFORT if is_codex_at_medium_effort(now) else CODEX_EFFORT
 
 
 def build_reviewer_command(
