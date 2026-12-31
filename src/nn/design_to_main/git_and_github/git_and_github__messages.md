@@ -233,6 +233,10 @@ PR {number} is open. The project's own rules, or its manager, say who reviews an
 
 {error}, so {branch} may or may not have moved. Check before running this again: git ls-remote {remote_url} refs/heads/{branch} prints {commit} if the push landed
 
+## no_project_settings_to_install_for
+
+{checkout} has no project_settings.json, which names the branch that the hook protects, so nothing was installed. Put the file on the project's main branch, push it, bring this checkout up to date, and run this again.
+
 ## hooks_path_is_set
 
 core.hooksPath is {path}, so git ignores .git/hooks. Find out who set it, and unset it before running this again.
