@@ -252,6 +252,9 @@ def test_the_findings_of_both_testers_go_out_in_one_message(world):
     assert -1 < text.find("fault-title") < text.find("slip-title") and "wrong-" not in text and "bad-" not in text
     folder = world.home / f".local/state/nn-agents/plain_tester/{FOR_BOTH}"
     assert all(str(folder / tester / "handin") in text for tester in ("codex", "claude"))
+    assert "finding_1__test.py" in text and "finding_2__test.py" in text
+    without_folders = text.replace(str(world.home), "").replace("/codex/", "").replace("/claude/", "").lower()
+    assert "codex" in without_folders and "claude" in without_folders, "each finding names its tester"
     lines = {line["tester"]: line for line in world.lines()}
     assert len(world.lines()) == 2 and lines.keys() == {"codex", "claude"}
     assert {name: [one["number"] for one in line["findings"]] for name, line in lines.items()} == {"codex": [1, None], "claude": [None, 2]}
@@ -360,6 +363,14 @@ def test_the_limit_holds_for_one_day_in_pacific_time(world, cost):
     assert len(world.tested) == len(world.lines()) == runs
     world.now += timedelta(minutes=2)
     assert world.states(2) == ["tested", "nothing_due"]
+
+
+def test_a_line_from_before_there_were_two_testers_counts(world):
+    world.start()
+    (line,) = world.lines()
+    del line["tester"]
+    (world.home / ".local/state/NN_logs/test_systems/plain_tester.jsonl").write_text(json.dumps(line) + "\n")
+    assert world.states(1) == ["nothing_due"]
 
 
 def test_a_dry_run_tests_sends_and_saves_nothing(world):
