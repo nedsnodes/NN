@@ -243,7 +243,10 @@ class World:
         self.while_reading.pop(name, lambda: None)()
         if name in self.failing_changed_paragraphs:
             return 2, {"output_state": "error", "reasons": ["a reader failed: it broke."], "findings": [], "cost_usd": 0.3}
-        state = self._nn_gdocs(["check_cold_read", f"ID-{name}"])[1]["output_state"]
+        check = self._nn_gdocs(["check_cold_read", f"ID-{name}"])[1]
+        state = check["output_state"]
+        if state == "changed" and name.endswith("__contract") and check["words_unread"] > 10:
+            state = "changed_a_little"  # the changed paragraphs of a contract are read in this case too
         if state in ("never", "changed"):
             return 1, {"output_state": "whole_read_due", "reasons": [f"run run_cold_read --doc ID-{name}"]}
         if state != "changed_a_little":
@@ -1528,6 +1531,28 @@ def test_which_docs_get_a_changed_paragraphs_cold_read(world):
     assert world.docs_read("changed_paragraphs") == read and len(world.reads) == len(read)
     assert world.run_changed_paragraphs_cold_reads(minutes_later=15)[0] == 0 and world.reads == [("busy__notes", "changed_paragraphs")]
     assert world.run_changed_paragraphs_cold_reads(minutes_later=46)[0] == 0 and ("edited_meanwhile__notes", "changed_paragraphs") in world.reads
+
+
+def test_the_changed_paragraphs_of_a_contract_are_read_after_20_quiet_minutes_also_if_over_100_words_changed(world):
+    """The whole read that is due after over 100 changed words is made as well, a day later."""
+    for name, new_words, quiet_for in (
+        ("little__contract", 48, 21),
+        ("much__contract", 120, 21),
+        ("busy__contract", 48, 19),
+        ("some__notes", 48, 21),
+        ("much__HLD", 120, 120),
+    ):
+        world.add_doc(name, new_words)
+        world.activity[name] = activity(quiet_for)
+    add_never_read(world, "never__contract")
+    world.activity["never__contract"] = activity(21)
+    world.save_drive("much__contract", FIRST_READ, world.texts["much__contract"])  # so that no full read is due
+    world.command("run")
+    assert world.run_changed_paragraphs_cold_reads()[0] == 0
+    assert sorted(world.reads) == [("little__contract", "changed_paragraphs"), ("much__contract", "changed_paragraphs")]
+    assert world.run_changed_paragraphs_cold_reads(minutes_later=15)[0] == 0 and world.reads == [("busy__contract", "changed_paragraphs")]
+    world.texts = {"much__contract": world.texts["much__contract"]}
+    assert world.run_next_day()[0] == 0 and world.reads == [("much__contract", "fast")]
 
 
 def test_after_a_changed_paragraphs_cold_read_with_findings_every_read_waits_for_record_findings_taken(world):
