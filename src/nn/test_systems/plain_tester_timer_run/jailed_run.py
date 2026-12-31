@@ -33,6 +33,7 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
 from nn.pinfo.prose_review.cold_read.codex_reader_run import find_codex_error, price_codex_usage
 
 CODEX_MODEL = "gpt-6.3-astra"
+CODEX_EFFORT = "high"
 CLAUDE_MODEL = "claude-opus-5-6"
 MODEL_HOSTS = {"codex": ("openai.com", "chatgpt.com"), "claude": ("anthropic.com",)}
 TESTER_LIMIT_S = 40 * 60
@@ -116,7 +117,18 @@ def run_codex(case: Path, handin: Path, brief: str, folder: Path) -> tuple[int |
     copy = model_home / "auth.json"
     copy.touch(mode=0o600)
     copy.write_bytes(login)
-    command = ["codex", "exec", "-m", CODEX_MODEL, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never", "-c", "project_doc_max_bytes=0"]
+    command = [
+        "codex",
+        "exec",
+        "-m",
+        CODEX_MODEL,
+        "-c",
+        f"model_reasoning_effort={CODEX_EFFORT}",
+        "-c",
+        "approval_policy=never",
+        "-c",
+        "project_doc_max_bytes=0",
+    ]
     # The login brings the account's connectors, such as Gmail, which no jail keeps out.
     command += ["--web-search", "disabled", "--ignore-user-config", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
     command += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "-"]
