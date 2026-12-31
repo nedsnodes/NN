@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import main
-from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, says_google_is_unavailable
 
 HEAD = "0123456789abcdef" * 2 + "01234567"
 ALL = list(range(24))
-THREE = "any three episodes"
+SIX = "any six episodes"
 DOWN = "Google said 503 in private words"
 REASON, STEP = "the doc says private words", "insert private words"
 
@@ -45,6 +45,7 @@ class FakeWorld:
         self.comments: list[list[str]] = []
         self.messages: list[list[str]] = []
         self.edit_runs: list[tuple[str, list[int]]] = []
+        self.limits: list[float] = []
         self.seeds: set[str] = set()
 
     def run(self, cmd, **kwargs):
@@ -71,7 +72,7 @@ class FakeWorld:
         [path] = nn_gdocs
         [commit] = [name for name, text in (("head", HEAD), ("main", "origin_main")) if text in path]
         self.edit_runs.append((commit, list(episodes)))
-        assert limit_s > 0
+        self.limits.append(limit_s)
         self.seeds.add(seed)
         outcome = self.outcomes[commit].pop(0) if self.outcomes[commit] else ()
         if outcome == DOWN:
@@ -109,9 +110,9 @@ def _episodes(failures: list[dict]) -> list[int]:
         pytest.param([{3}], [], "passed", ([], [], [3]), [("head", ALL), ("head", [3])], True, id="fails once"),
         pytest.param([DOWN], [], "passed", ([], [], []), [("head", ALL)] * 2, None, id="Google is back in the repetition"),
         pytest.param(
-            [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", THREE)], True, id="Google stays away, for main too"
+            [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", SIX)], True, id="Google stays away, for main too"
         ),
-        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", THREE)], None, id="only the head can't reach Google"),
+        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", SIX)], None, id="only the head can't reach Google"),
         pytest.param(
             [{3}, DOWN, {3}],
             [DOWN],
@@ -128,8 +129,10 @@ def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, list
     code, out = world.start(capsys)
     assert (code, out["output_state"]) == (int(state == "failed"), state), out
     assert (_episodes(out["failures"]), _episodes(out["also_on_main"]), _episodes(out["only_once"])) == lists
-    edit_runs = [(commit, THREE if (commit, len(episodes)) == ("main", 3) else episodes) for commit, episodes in world.edit_runs]
+    edit_runs = [(commit, SIX if (commit, len(episodes)) == ("main", 6) else episodes) for commit, episodes in world.edit_runs]
     assert edit_runs == runs and world.seeds == {HEAD[:12]}
+    if ("main", SIX) in edit_runs:
+        assert world.limits[-1] == world.limits[0] / 4
     [comment] = world.comments
     body = comment[comment.index("--body") + 1]
     assert comment[: comment.index("--body")][:4] == ["gh", "pr", "comment", "7"]
@@ -214,3 +217,32 @@ def test_main_that_cant_be_built_gives_no_result(tmp_path, capsys) -> None:
     code = main(["7"], home=tmp_path, run=run, edits=world.edits)
     out = json.loads(capsys.readouterr().out)
     assert (code, out["output_state"]) == (2, "error") and not world.comments, out
+
+
+def _google_error(details: str) -> str:
+    return f"Google API docs.documents.get failed ({details})."
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "reason", "expected"),
+    [
+        (2, _google_error("HTTP 429, status=RESOURCE_EXHAUSTED"), True),
+        (2, _google_error("HTTP 500, status=INTERNAL"), True),
+        (2, _google_error("HTTP 503, status=UNAVAILABLE"), True),
+        (2, _google_error("HTTP 403, status=PERMISSION_DENIED, reason=userRateLimitExceeded"), True),
+        (2, _google_error("HTTP 403, status=PERMISSION_DENIED, reason=rateLimitExceeded"), True),
+        (2, _google_error("HTTP 403, status=PERMISSION_DENIED, reason=RATE_LIMIT_EXCEEDED"), True),
+        (2, "The read operation timed out", True),
+        (2, "[Errno 104] Connection reset by peer", True),
+        (2, "[Errno -2] Name or service not known", True),
+        (2, _google_error("HTTP 403, status=PERMISSION_DENIED, reason=forbidden"), False),
+        (2, _google_error("HTTP 404, status=NOT_FOUND"), False),
+        (2, _google_error("HTTP 400, status=INVALID_ARGUMENT, index 503"), False),
+        (1, _google_error("HTTP 503, status=UNAVAILABLE"), False),
+        (0, _google_error("HTTP 429, status=RESOURCE_EXHAUSTED"), False),
+    ],
+)
+def test_which_answers_of_nn_gdocs_mean_that_google_is_unavailable(exit_code, reason, expected) -> None:
+    answer = json.dumps({"output_state": "error", "reasons": [reason]})
+    assert says_google_is_unavailable(exit_code, answer, "") is expected
+    assert says_google_is_unavailable(exit_code, "", f"nn-gdocs: {reason}") is expected
