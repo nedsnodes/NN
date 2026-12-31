@@ -39,6 +39,7 @@ LIST_COMMANDS = {
     "mac": [MAC_TMUX, "list-sessions", "-F", SESSION_FORMAT],
     "box": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "ned-box", f"tmux list-sessions -F '{SESSION_FORMAT}'"],
 }
+MACHINE_NAMES = {"mac": "the Mac", "box": "ned-box"}
 NO_TMUX_SERVER_EXIT_CODE = 1
 COMMAND_TIMEOUT_S = 20
 TAB_SCRIPT = """with timeout of 5 seconds
@@ -53,10 +54,6 @@ end timeout"""
 APPLE_EVENT_TIMED_OUT = "(-1712)"
 
 Runner = Callable[..., subprocess.CompletedProcess]
-
-
-class ListingError(Exception):
-    """A machine's sessions can't be listed."""
 
 
 @dataclass(frozen=True)
@@ -95,14 +92,13 @@ def is_screen_locked(run: Runner) -> bool:
 
 
 def list_session_starts(machine: str, run: Runner) -> list[SessionStart]:
-    try:
-        done = run_command(LIST_COMMANDS[machine], run)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ListingError(f"{type(error).__name__}: {error}") from error
-    if done.returncode not in (0, NO_TMUX_SERVER_EXIT_CODE):
-        raise ListingError(f"exit {done.returncode}: {done.stderr.strip()}")
-    lines = done.stdout.splitlines() if done.returncode == 0 else []
-    return [SessionStart(machine, name, created) for name, _, created in (line.rpartition(" ") for line in lines)]
+    """Raises OSError or SubprocessError if the machine's sessions can't be listed."""
+    done = run_command(LIST_COMMANDS[machine], run)
+    if done.returncode == NO_TMUX_SERVER_EXIT_CODE:
+        return []
+    if done.returncode != 0:
+        raise subprocess.SubprocessError(f"exit {done.returncode}: {done.stderr.strip()}")
+    return [SessionStart(machine, *line.rsplit(" ", 1)) for line in done.stdout.splitlines()]
 
 
 def ask_for_tab(start: SessionStart, run: Runner) -> tuple[str, str]:
@@ -130,9 +126,9 @@ def open_agent_tabs(file: Path, run: Runner, output: dict[str, Any]) -> None:
     for machine in LIST_COMMANDS:
         try:
             starts += list_session_starts(machine, run)
-        except ListingError as error:
+        except (OSError, subprocess.SubprocessError) as error:
             unlisted.append(machine)
-            output["warnings"].append(f"the sessions on {'the Mac' if machine == 'mac' else 'ned-box'} can't be listed: {error}")
+            output["warnings"].append(f"the sessions on {MACHINE_NAMES[machine]} can't be listed: {type(error).__name__}: {error}")
     listed = {start.line for start in starts}
     known = [line for line in saved if line in listed or line.partition(":")[0] in unlisted]
     due = [start for start in starts if start.line not in known and not NAMES_WITHOUT_TAB.fullmatch(start.name)]
@@ -146,17 +142,18 @@ def open_agent_tabs(file: Path, run: Runner, output: dict[str, Any]) -> None:
     for start in due:
         save_starts(file, [*known, start.line])
         try:
-            output["output_state"], problem = ask_for_tab(start, run)
+            state, problem = ask_for_tab(start, run)
             output["changed"] = True
         except OSError as error:
-            output["output_state"], problem = "error", f"{type(error).__name__}: {error}"
-        if output["output_state"] == "error":
+            state, problem = "error", f"{type(error).__name__}: {error}"
+        output["output_state"] = state
+        if state == "error":
             save_starts(file, known)
             output["reasons"].append(f"iTerm2 couldn't be asked for a tab for {start.name}, and the next run tries again: {problem}")
             return
         known.append(start.line)
-        output[output["output_state"]].append(start.name)
-        if output["output_state"] == "timed_out":
+        output[state].append(start.name)
+        if state == "timed_out":
             output["reasons"].append(
                 f"iTerm2 didn't answer the request for a tab for {start.name}. It may open the tab later, so it isn't asked again. "
                 "If no tab comes, open it by hand: " + start.attach_command
@@ -167,12 +164,11 @@ def open_agent_tabs(file: Path, run: Runner, output: dict[str, Any]) -> None:
 def log_problems(log_file: Path, problems: list[str]) -> None:
     """Add a run's problems to the log as one line, unless its last line says the same."""
     text = " ".join(" | ".join(problems).split())
-    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines() if log_file.exists() else []
-    time = f"{datetime.now(UTC).astimezone():%Y-%m-%d %H:%M:%S} "
-    if text and (not lines or lines[-1][len(time) :] != text):
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        with log_file.open("a", encoding="utf-8") as log:
-            log.write(f"{time}{text}\n")
+    if not text or (log_file.exists() and log_file.read_text(encoding="utf-8", errors="replace").endswith(f" {text}\n")):
+        return
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    with log_file.open("a", encoding="utf-8") as log:
+        log.write(f"{datetime.now(UTC).astimezone():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
 def main(arguments: Sequence[str] | None = None, paths: AgentTabsOpenPaths | None = None, run: Runner = subprocess.run) -> int:
