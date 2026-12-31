@@ -30,6 +30,8 @@ def test_without_the_option_nothing_changes(tmp_path, capsys):
 def test_a_number_below_1_is_refused(tmp_path, number):
     file = tmp_path / "text.txt"
     file.write_text("a", encoding="utf-8")
-    with pytest.raises(SystemExit) as stopped:
-        main([str(file), "--most_common", number])
-    assert stopped.value.code == 2
+    try:
+        exit_code = main([str(file), "--most_common", number])
+    except SystemExit as stopped:  # as argparse stops; the last line of the program makes a returned 2 the same exit code
+        exit_code = stopped.code
+    assert exit_code == 2
