@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
-        [--full | --reader sentence_restater | --reader defect_hunt | --reader writing_guide_checker] [--title TITLE] [--zero_context]
+        [--full | --reader sentence_restater | --reader defect_hunt | --reader general_prompt_reader | --reader writing_guide_checker] [--title TITLE] [--zero_context]
         [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
@@ -11,7 +11,8 @@ anchors against visible text. --file reviews a local text file as it stands. Eac
 the cold-read setup (src/nn/pinfo/prose_review/cold_read/), run in parallel. Their findings become
 {"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, the most harmful first, for nn-gdocs
 doc_change_list_apply. Each reader says how much harm a finding does and gives its findings worst first; the list goes by
-the harm, then by the place in the reader's own list. Findings whose spans overlap are merged into one comment, which
+the harm, then by the place in the reader's own list. Findings of several readers that are the same problem are joined into one first, by an AI judge
+(finding_joining.py). Findings whose spans overlap are merged into one comment, which
 stands where its worst finding would, and findings whose anchor is missing
 from the text, occurs more than once or touches a pending suggestion are listed under unplaced instead.
 
@@ -20,12 +21,14 @@ SUBTYPE_writing__runbook.md, and gets no context pack.
 
 Without --reader, the tool makes a fast cold read: defect_hunt runs. With --full it makes a full one: defect_hunt runs
 twice, the second time under the name defect_hunt_2, and sentence_restater once, so that models of two companies read the
-doc. In both, writing_guide_checker runs too if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
+doc. In both, general_prompt_reader runs too: an Opus model with the simplest prompt and none of our rules
+(general_prompt_reader__mini_agent_setup.json). So does writing_guide_checker if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
 model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide_checker on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
-place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect_hunt runs of a
+place, and stderr and the list warnings say so. No other read has a stand-in. If general_prompt_reader fails, the read counts
+without it, and only the list warnings say so, unless --reader asked for nobody else. If only one of the two defect_hunt runs of a
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
 
@@ -34,7 +37,7 @@ section goes to readers of its own, who see only that section, and a reader that
 read has already seen word for word is left out, unless --reader or --zero_context is given. sections_read says how many were read, and the names of the files beside OUT hold
 section_N. A full read of 40 messages takes about ten minutes and costs about $6.
 
-A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
+A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one. OUT-STEM__found_by.json and the reports show it.
 Only writing_guide_checker's comments name their reader, because they are checked against the guide: "Cold read (writing_guide_checker): ".
 With --zero_context, the brackets hold "zero-context" too.
 
@@ -61,8 +64,8 @@ Everything each reader was given (its context pack, then its brief) is written t
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
 For --doc, once every file is written, the tool saves a cold_read_snapshot if the read counts: every reader has
-answered, or the read can do without the one that failed. A read by writing_guide_checker alone saves none, because writing_guide_checker
-doesn't check whether the doc can be understood. The cold_read_snapshot is
+answered, or the read can do without the one that failed. A read by writing_guide_checker or general_prompt_reader alone, or by these two,
+saves none, because they don't check as the others do whether the doc can be understood. The cold_read_snapshot is
 COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pending suggestion applied and the header
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
 whether a new cold read is due. A doc it calls exempt gets no cold_read_snapshot. The cold_read_snapshot names the Claude session that ran
@@ -144,13 +147,18 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import (
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import is_test_plan, read_contract_of_test_plan
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
+    GENERAL_READER,
     REPEATED_MARK,
     WRITING_GUIDE_READER,
     ColdReadTarget,
     ReaderFindings,
     build_doc_change_list,
-    note_repeated_findings,
+    build_found_by,
+    note_repeated,
+    place_findings,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read.finding_joining import join_repeats
+from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common import read_judge_prompt
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import (
     NO_MESSAGES,
@@ -166,6 +174,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.reader_jobs import (
     cold_read_log_file,
     cold_read_report_file,
     describe_failures,
+    found_by_file,
     kept_findings,
     why_reader_failed,
 )
@@ -183,12 +192,15 @@ RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
+GENERAL_SETUP_FILE = COLD_READ_DIR / "general_prompt_reader__mini_agent_setup.json"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 READERS_AT_ONCE = 10  # only a file of messages has so many
 TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
 FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id", "full_read_check_version")
-FULL_READ_CHECK_VERSION = 1  # raise it when a full read's readers or prompts change so that they could find more: then changed_docs_cold_read makes all again
+# Raise it when a full read's readers or prompts change so that they could find more: then changed_docs_cold_read makes all again. general_prompt_reader is no
+# reason to: each doc gets it at its next read anyway.
+FULL_READ_CHECK_VERSION = 1
 
 
 def find_last_full_read(cold_read_snapshot: dict) -> dict:
@@ -234,14 +246,14 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     which.add_argument(
         "--full",
         action="store_true",
-        help="make a full cold read: defect_hunt twice (the second run is called defect_hunt_2) and sentence_restater, on models of two companies, and writing_guide_checker "
-        "as without this option. If only one of the two defect_hunt runs fails, the read still counts as full",
+        help="make a full cold read: defect_hunt twice (the second run is called defect_hunt_2) and sentence_restater, on models of two companies, and general_prompt_reader "
+        "and writing_guide_checker as without this option. If only one of the two defect_hunt runs fails, the read still counts as full",
     )
     which.add_argument(
         "--reader",
         action="append",
         choices=sorted(COLD_READ_READERS),
-        help="reader prompt; repeat for several (default: defect_hunt, and writing_guide_checker if the doc's kind has a writing guide and --zero_context isn't given)",
+        help="reader prompt; repeat for several (default: defect_hunt and general_prompt_reader, and writing_guide_checker if the doc's kind has a writing guide and --zero_context isn't given)",
     )
     p.add_argument(
         "--zero_context",
@@ -269,10 +281,11 @@ def _run(
 ) -> dict:
     """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     glossaries = read_all_glossaries(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, home=home, runner=runner, warnings=warnings)
-    setup, codex_setup = read_mini_agent_setup(COLD_READ_SETUP_FILE), read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
-    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE}
+    setup, codex_setup, general_setup = map(read_mini_agent_setup, (COLD_READ_SETUP_FILE, COLD_READ_CODEX_SETUP_FILE, GENERAL_SETUP_FILE))
+    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE, general_setup.kind: GENERAL_SETUP_FILE}
     if args.model:
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
+        general_setup = replace(general_setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     has_messages = is_file_of_messages(target.title)
@@ -281,7 +294,7 @@ def _run(
     if target.owner_problem and not target.owner and len(glossaries) > 1 and not args.zero_context:
         warn_of_unknown_owner(RUN_COLD_READ_TOOL_NAME, target.owner_problem, warnings)
     glossary = choose_reader_glossary(glossaries, target.owner)
-    pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
+    pack, general_pack = (no_context_pack if args.zero_context else build_glossary_pack(own, glossary) for own in (setup, general_setup))
     about = describe_cold_read_target(target, list_meanings(glossaries))
     readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
     has_stand_in = not (args.reader or args.full or args.model)
@@ -301,8 +314,8 @@ def _run(
         "full": args.full,
         "context": "zero" if args.zero_context else "minimal",
     }
-    # writing_guide_checker alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
-    is_cold_read = readers != [WRITING_GUIDE_READER]
+    # These two alone don't check as the others do whether the doc can be understood, so theirs doesn't count as a cold read.
+    is_cold_read = not {WRITING_GUIDE_READER, GENERAL_READER}.issuperset(readers)
     keeps_snapshot = target.doc and cold_read_snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the cold_read_snapshot holds the text they read, not the author's later fixes.
     cold_read_snapshot = (
@@ -319,13 +332,13 @@ def _run(
     def build_job(reader: str, section: MessageSection | None) -> ReaderJob:
         shown = replace(target, text=target.text[section.start : section.end]) if section else target
         shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
-        own_setup = codex_setup if reader in CODEX_READERS else setup
+        own_setup = codex_setup if reader in CODEX_READERS else general_setup if reader == GENERAL_READER else setup
         own_contract = contract if reader in CODEX_READERS else None
         prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, has_contract=own_contract is not None)
         return ReaderJob(
             reader=reader,
             setup=own_setup,
-            pack=no_context_pack if reader == WRITING_GUIDE_READER else pack,
+            pack=no_context_pack if reader == WRITING_GUIDE_READER else general_pack if reader == GENERAL_READER else pack,
             target=shown,
             brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None, contract=own_contract),
             section=section,
@@ -336,18 +349,22 @@ def _run(
     stand_ins = {section: build_job(FAST_READER_STAND_IN, section) for section in due} if has_stand_in else {}
     agent, session_id = os.environ.get("NN_AGENT_NAME"), os.environ.get("CLAUDE_CODE_SESSION_ID")
     counts_rounds = cold_read_snapshot_file and not args.zero_context and agent and session_id and jobs
+    if len(readers) > 1:
+        read_judge_prompt()  # so that a missing file stops the read before a reader costs anything
     if args.dry_run:
+        pack_sha256 = (general_pack if readers == [GENERAL_READER] else pack).sha256
         planned = [f"run {job.description} ({len(job.brief)} characters of brief)" for job in jobs]
         planned += [f"write the brief of {job.description} to {cold_read_brief_file(args.doc_change_list_file, job)}" for job in jobs]
         planned += [f"write the report of {job.description} to {cold_read_report_file(args.doc_change_list_file, job)}" for job in jobs]
         planned.append(f"write the doc_change_list to {args.doc_change_list_file}")
+        planned.append(f"write which readers named each finding to {found_by_file(args.doc_change_list_file)}")
         if cold_read_snapshots_dir.is_dir():
-            planned.append(f"save a copy of each report in {cold_read_snapshots_dir.with_name('cold_read_reports')}")
+            planned.append(f"save a copy of each report, and of which readers named each finding, in {cold_read_snapshots_dir.with_name('cold_read_reports')}")
         if cold_read_snapshot_file:
             planned.append(f"save what was read to {cold_read_snapshot_file}")
         if counts_rounds:
             planned.append(f"add a line for this read to {rounds_log}")
-        return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
+        return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack_sha256}
 
     def run_reader(job: ReaderJob) -> dict:
         tries: list[dict] = []
@@ -372,6 +389,33 @@ def _run(
             records |= zip(started, pool.map(run_reader, started), strict=True)
             why_it_counts = f"{FAST_READER_STAND_IN} read {'the messages there' if has_messages else 'the doc'} in its place, and finds fewer problems."
             excused[why_it_counts] = [job for job, stand_in in zip(replaced, started, strict=True) if why_reader_failed(records[stand_in]) is None]
+    if args.full:
+        failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
+        failed_in = [job.section for job in failed_runs]
+        excused["The other one of the two defect_hunt runs answered."] = [job for job in failed_runs if failed_in.count(job.section) == 1]
+    # Its findings are an extra, unless nobody else was asked. Only the warnings name it.
+    failed_general = [job for job in jobs if job.reader == GENERAL_READER and len(readers) > 1 and why_reader_failed(records[job])]
+    excused_jobs = {job for failed in [*excused.values(), failed_general] for job in failed}
+    excused_failures = [f"{failure} {why_it_counts}" for why_it_counts, failed in excused.items() for failure in describe_failures(failed, records)]
+    reasons = [
+        f"{failure} Run the tool again once, with another --doc_change_list_file, because a run replaces the files of the last one; "
+        "if it fails the same way, report it to prose_review_system_manager."
+        for failure in describe_failures([job for job in records if job not in excused_jobs], records)
+    ]
+    read_at = datetime.now(UTC)
+    in_order = sorted(records, key=lambda job: job.section.number if job.section else 0)
+    given = {job: None if why_reader_failed(records[job]) else kept_findings(records[job]["answer"]) for job in in_order}
+    answers = [ReaderFindings(job.reader, job.section, findings) for job, findings in given.items() if findings is not None]
+    joined = join_repeats(place_findings(answers, target), job_runner=job_runner, pack_dir=pack_dir)
+    # Read only now: another read of the doc may have ended while these readers ran.
+    # A read that saves none can repeat findings too.
+    last_snapshot_file = cold_read_snapshot_file or cold_read_snapshots_dir / f"{target.doc_id}.json"
+    last_snapshot = read_last_cold_read_snapshot(last_snapshot_file) if target.doc else {}
+    last_findings = last_snapshot.get("findings", [])
+    # Since the last read. An account that may only comment on the doc gets no revision_id, so then nobody can tell.
+    is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
+    listed = [note_repeated(finding, [] if is_unedited else last_findings) for finding in joined.findings]
+    changes, unplaced, listed = build_doc_change_list(listed, target, zero_context=args.zero_context)
     if jobs:
         kind = "reader_choice" if args.reader or args.model or args.zero_context else "full" if args.full else "fast"
         read = ReviewTarget(
@@ -385,24 +429,12 @@ def _run(
         # Without a fingerprint or a revision_id, the cold_read_snapshot can be of a later revision than the one that the readers got.
         has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"] and target.revision_id
         text, header = (cold_read_snapshot["text"], None) if has_same_text else (target.text, about.header)
-        logged["review_run_id"] = log_without_fail(lambda: log_cold_read(records, kind, read, text=text, header=header, home=home))
-    if args.full:
-        failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
-        failed_in = [job.section for job in failed_runs]
-        excused["The other one of the two defect_hunt runs answered."] = [job for job in failed_runs if failed_in.count(job.section) == 1]
-    excused_jobs = {job for failed in excused.values() for job in failed}
-    excused_failures = [f"{failure} {why_it_counts}" for why_it_counts, failed in excused.items() for failure in describe_failures(failed, records)]
-    reasons = [
-        f"{failure} Run the tool again once, with another --doc_change_list_file, because a run replaces the files of the last one; "
-        "if it fails the same way, report it to prose_review_system_manager."
-        for failure in describe_failures([job for job in records if job not in excused_jobs], records)
-    ]
-    answers: list[ReaderFindings] = []
+        logged["review_run_id"] = log_without_fail(
+            lambda: log_cold_read(records, given, listed, joined.cost_usd, kind, read, text=text, header=header, home=home)
+        )
     reader_rows, dropped = [], []
-    read_at = datetime.now(UTC)
-    for job, record in sorted(records.items(), key=lambda item: item[0].section.number if item[0].section else 0):
-        failure = why_reader_failed(record)
-        findings = None if failure else kept_findings(record["answer"])
+    for job, findings in given.items():
+        record, failure = records[job], why_reader_failed(records[job])
         brief_file, report_file = cold_read_brief_file(args.doc_change_list_file, job), cold_read_report_file(args.doc_change_list_file, job)
         row = {
             "reader": job.reader,
@@ -415,7 +447,7 @@ def _run(
             "brief_file": str(brief_file),
         }
         write_file_atomically(brief_file, f"{job.pack.text.rstrip()}\n\n{job.brief}", 0o600)
-        reply, log_file = record.get("result"), cold_read_log_file(cold_read_snapshots_dir, read_at, job)
+        reply, log_file = record.get("result"), cold_read_log_file(cold_read_snapshots_dir, read_at, job.target.title, f"{job.file_label}.md")
         if isinstance(reply, str) and reply.strip():
             report = build_cold_read_report(job, reply)
             write_file_atomically(report_file, report, 0o600)
@@ -423,32 +455,26 @@ def _run(
                 write_file_atomically(log_file, report, 0o600)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
-        if findings is None:
-            continue
-        answers.append(ReaderFindings(job.reader, job.section, findings))
-        if blank := len(record["answer"]["findings"]) - len(findings):
+        if findings is not None and (blank := len(record["answer"]["findings"]) - len(findings)):
             # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
             lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
             dropped.append(
                 f"{job.description} gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
                 f"look for them in its report, {report_file}{lasting_copy}."
             )
-    # Read only now: another read of the doc may have ended while these readers ran.
-    # writing_guide_checker alone saves none, but its findings can be repeated too
-    last_snapshot_file = cold_read_snapshot_file or cold_read_snapshots_dir / f"{target.doc_id}.json"
-    last_snapshot = read_last_cold_read_snapshot(last_snapshot_file) if target.doc else {}
-    last_findings = last_snapshot.get("findings", [])
-    # Since the last read. An account that may only comment on the doc gets no revision_id, so then nobody can tell.
-    is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
-    answers = [replace(answer, findings=note_repeated_findings(answer.findings, [] if is_unedited else last_findings)) for answer in answers]
-    changes, unplaced = build_doc_change_list(answers, target, zero_context=args.zero_context)
     write_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
+    found_by = json.dumps(build_found_by(listed), indent=1, ensure_ascii=False) + "\n"
+    write_file_atomically(found_by_file(args.doc_change_list_file), found_by, 0o600)
+    if cold_read_snapshots_dir.is_dir():
+        write_file_atomically(cold_read_log_file(cold_read_snapshots_dir, read_at, target.title, "found_by.json"), found_by, 0o600)
     result = {
         **base,
         "readers": reader_rows,
         "changes": len(changes),
         "unplaced": unplaced,
         "doc_change_list_file": str(args.doc_change_list_file.resolve()),
+        "found_by_file": str(found_by_file(args.doc_change_list_file)),
+        "repeats_judge_cost_usd": joined.cost_usd,
     }
     output_state = "findings_listed" if changes or unplaced else "clean"
     names_root_cause = False
@@ -490,12 +516,13 @@ def _run(
     if excused_failures:
         warnings += [failure + it_counts for failure in excused_failures]
         print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(f'{" ".join(excused_failures)}{it_counts}'.split())}", file=sys.stderr)
-    warnings += [warning + it_counts for warning in dropped]
+    warnings += [f"{failure} The read needs only the other readers.{it_counts}" for failure in describe_failures(failed_general, records)]
+    warnings += [warning + it_counts for warning in [*joined.warnings, *dropped]]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "" if due else "A reader has already seen every message as it is now, so no reader ran. "
     finish += "If the undefined_header_terms list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
-    if is_cold_read:
+    if set(readers) != {WRITING_GUIDE_READER}:
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
         if args.full and target.doc:
@@ -528,7 +555,7 @@ def _run(
             "If the file is exported from a Google Doc, change that doc instead."
         )
     pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
-    repeated = sum(f["repeated"] for answer in answers for f in answer.findings)
+    repeated = sum(finding.is_repeated for finding in listed)
     about_repeated = (
         f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the problem in one was left as it is on purpose, drop it without weighing it again. "
         if repeated

@@ -82,7 +82,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER, clean_anchor
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 from nn.pinfo.prose_review.job_pace__common import JobPace, start_round
@@ -199,8 +199,13 @@ def count_findings(changes: Sequence[dict[str, Any]]) -> int:
     return sum(len(split_comment(change["text"])) for change in changes)
 
 
-def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], header: str, doc: DueDoc) -> list[dict[str, Any]]:
-    """The findings to send: comments for a doc_change_list, then those whose quote has no single place in the doc, with why."""
+def choose_findings(
+    changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], joined_quotes: Mapping[str, Sequence[str]], header: str, doc: DueDoc
+) -> list[dict[str, Any]]:
+    """The findings to send: comments for a doc_change_list, then those whose quote has no single place in the doc, with why.
+
+    joined_quotes: by the text of a finding, the quotes of the findings that run_cold_read joined into it, such as the other side of a contradiction.
+    """
     old_lines = {_normalize(line) for line in doc.old_text.split("\n")}
     whole_text, changed_spans = "", []
     for line in filter(None, map(_normalize, doc.text.split("\n"))):
@@ -216,14 +221,16 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
         starts = [match.start() for match in re.finditer(re.escape(place), whole_text)] if place else []
         return not starts or any(start < span_end and span_start < start + len(place) for start in starts for span_start, span_end in changed_spans)
 
-    def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
+    def is_only_in_header(quote: str) -> bool:
         place = _normalize(quote)
+        return bool(place) and place not in whole_text and place in _normalize(header)
+
+    def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
         on_whole_page = from_writing_guide or finding.startswith("Bad name")  # old names must reach pinfo_manager's list too
-        if not on_whole_page and place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
-            return False
         if _MISSES_LINK.search(finding) and "__" in quote + finding:
             return False
-        return on_whole_page or is_on_changed_text(quote)
+        quotes = [quote, *joined_quotes.get(finding, [])]
+        return on_whole_page or any(is_on_changed_text(one) for one in quotes if not is_only_in_header(one))  # changes of the header don't make a doc due
 
     def is_wanted_comment(quote: str, comment: str) -> bool:
         start = COMMENT_START.match(comment)[0]
@@ -260,7 +267,9 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
             raise ChangedDocsColdReadError(message)
         output = json.loads(done.stdout)
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
-    findings = choose_findings(changes, output["unplaced"], output["header"] or "", doc)
+        found_by = json.loads(Path(output["found_by_file"]).read_text(encoding="utf-8")) if output.get("found_by_file") else []
+    joined_quotes = {finding["problem"]: [clean_anchor(other["anchor"]) for other in finding["joined"]] for finding in found_by}
+    findings = choose_findings(changes, output["unplaced"], joined_quotes, output["header"] or "", doc)
     now = outside.now()
     read = DocRead(
         doc_id=doc.doc_id,
@@ -270,7 +279,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         snapshot_read_at=outside.read_cold_read_snapshot(doc.doc_id)["read_at"],
         found=count_findings(changes) + len(output["unplaced"]),
         sent=count_findings(findings),
-        cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]), 4),
+        cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]) + (output.get("repeats_judge_cost_usd") or 0), 4),
         findings_file=save_findings(outside, findings, f"{now:%Y-%m-%dT%H%M}__{doc.name}__{doc.doc_id}.json"),
         readers=list(dict.fromkeys(reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered")),
         kind=doc.kind,

@@ -52,14 +52,14 @@ def add_up_reader(name: str, setup: MiniAgentSetup, prompt_files: Sequence[Path]
     )
 
 
-def build_finding(number: int, finding: Mapping[str, Any], reader: str, text_form: str, *, repeats_judged: bool) -> ReviewFinding:
+def build_finding(number: int, finding: Mapping[str, Any], found_by: list[str], text_form: str, *, repeats_judged: bool) -> ReviewFinding:
     anchor = finding.get("anchor")
     quote = SENTENCE_ID.sub("", anchor).strip() if isinstance(anchor, str) else ""
     harm = finding.get("harm")
     return ReviewFinding(
         id=f"f{number}",
         severity=harm if harm in HARM_LEVELS else None,
-        found_by=[reader],
+        found_by=found_by,
         quote=quote or None,
         quote_found=stands_in(quote, text_form),
         repeats_judged=repeats_judged,
