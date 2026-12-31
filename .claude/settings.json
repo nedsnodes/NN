@@ -70,6 +70,17 @@
         ]
       }
     ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=$(cat); case \"$input\" in *named_agent_turn_end*) printf '%s' \"$input\" | ~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_turn_end_hook.py 2>/dev/null || true;; esac",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "matcher": "Bash",
