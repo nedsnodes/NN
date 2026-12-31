@@ -258,7 +258,7 @@ class Episode:
             stays, goes = (one, two) if first_stays else (two, one)
             if goes.key in self.commented or not goes.is_uniform or goes.kind == "number" or goes.level or stays.kind == "number":
                 return False
-            return not goes.is_code or stays.kind == "normal"
+            return not goes.is_code or (stays.kind == "normal" and goes.kind == "normal")  # a heading or list item in the font of code keeps the font
 
         pair = self.free_pair(fits)
         if not pair:
