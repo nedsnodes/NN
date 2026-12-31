@@ -74,6 +74,7 @@ class DocRead:
     left_out: list[str] = field(default_factory=list)  # the ids of the findings that weren't sent
     review_run_id: str | None = None  # of the read's line in the log of reviews; None if it has none
     cost_usd_by_reader: dict[str, float] = field(default_factory=dict)
+    text_changed_at: str | None = None  # when the doc's text last changed before a read of its changed paragraphs; None if unknown, or for another read
 
     @property
     def team(self) -> str:

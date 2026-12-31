@@ -81,6 +81,7 @@ class SlightlyChangedDoc:
     words: int  # changed, and seen by no reader
     by_user: bool  # whether the user has changed it since its last read
     last_activity: datetime | None  # None if nn-gdocs doesn't know it
+    text_changed_at: datetime | None  # likewise; unlike last_activity, it leaves out the user's comments
 
 
 @dataclass
@@ -157,7 +158,7 @@ def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, 
     if is_counted_last and words <= MAX_WORDS_UNREAD:  # check_cold_read doesn't know the counted read
         return True, None
     by_user = by_user_at is not None and by_user_at > last_read
-    return True, SlightlyChangedDoc(file["id"], file["name"], check["text"], words, by_user, last_activity)
+    return True, SlightlyChangedDoc(file["id"], file["name"], check["text"], words, by_user, last_activity, changed_at)
 
 
 def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, notes: RunNotes) -> list[SlightlyChangedDoc]:
@@ -262,6 +263,7 @@ def read_changed_paragraphs(outside: Outside, doc: SlightlyChangedDoc) -> tuple[
         numbered_findings=[{"id": finding["id"], "found_by": finding["found_by"]} for finding in output["findings"]],
         review_run_id=output.get("review_run_id"),
         cost_usd_by_reader=output["cost_usd_by_reader"],
+        text_changed_at=doc.text_changed_at.isoformat() if doc.text_changed_at else None,
     )
     return read, output.get("warnings") or []
 
