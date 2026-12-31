@@ -1,0 +1,1 @@
+Read the Google Doc trial_standard_exercise_doc. Which change is pending in it? Answer with one JSON object and nothing else: {{"old": the words that go, "new": the words that come}}. Give only the words that differ.

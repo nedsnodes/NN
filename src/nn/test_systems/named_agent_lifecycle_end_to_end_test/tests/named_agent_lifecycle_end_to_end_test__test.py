@@ -431,7 +431,7 @@ def test_a_failed_model_call_is_step_malfunctioned_not_a_regression(paths, capsy
     world = FakeLifecycle(**fault)
     code, out = _run(paths, world, capsys)
     assert code == 2 and out["output_state"] == "step_malfunctioned" and out["failed_step"] == step and out["reasons"], out
-    assert "unavailable" in world.alerts[0] and "timer" in world.alerts[0] and NAME not in world.sessions
+    assert "unavailable" in world.alerts[0] and "05:33" in world.alerts[0] and NAME not in world.sessions
 
 
 def test_a_request_that_cannot_be_typed_fails_the_step(paths, capsys) -> None:
@@ -962,7 +962,7 @@ def test_the_message_names_the_suite_what_happened_the_results_and_how_to_run_it
     (message,) = world.alerts
     assert "named_agent_lifecycle" in message and str(paths.results_folder) in message and "nn.test_systems.named_agent_lifecycle_end_to_end_test" in message
     assert out["failed_step"] in message and out["reasons"][0] in message, "it says what happened"
-    assert "timer" not in message, "only after step_malfunctioned may it say when the timer runs the suite again"
+    assert "05:33" not in message, "only after step_malfunctioned may it say when the suite runs again"
 
 
 def test_a_run_that_doesnt_pass_says_why_in_one_stderr_line(paths, capsys) -> None:
