@@ -427,11 +427,11 @@ def test_folder_without_any_permission_is_left_out_and_other_closed_folders_are_
         path.chmod(0)
     try:
         assert len(records.plan()) == len(CHANGING) + 1 + 3 * len(OLD_LOGS)  # 1 for .local/state
-        closed = {SESSIONS: 0o300, ".claude/projects": 0o600}
-        for folder, mode in closed.items():
-            path = records.write(f"{folder}/closed/deep/a", "kept back")
-            expected[folder] |= {"closed/deep/a": _files(path)["."]}
-            path.parents[1].chmod(mode)
+        closed = {SESSIONS: (0o300, "deep/a"), ".claude/projects": (0o600, "deep/a"), "NN-pages": (0o600, "a")}
+        for folder, (mode, name) in closed.items():
+            path = records.write(f"{folder}/closed/{name}", "kept back")
+            expected[folder] |= {f"closed/{name}": _files(path)["."]}
+            (records.box / folder / "closed").chmod(mode)
         code, output = records.run("--apply")
         reasons = " ".join(output["reasons"])
         assert code == 2 and "work" not in reasons
