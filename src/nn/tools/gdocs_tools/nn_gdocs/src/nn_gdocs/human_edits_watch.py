@@ -459,6 +459,7 @@ def watch_human_edits(
                 # and blank Answer: lines, but NEVER swallow a new or changed non-empty Answer: line
                 # into emitted_answers (live Drive coalesces rapid human+agent edits within ~15-30s
                 # into a single +1 version bump attributed to the agent).
+                before_agent_write = None
                 if not agent_edits:  # with kept edits, the lines are taken over already
                     known_lines, overwritten = take_over_changes_between(known_lines, last_read.non_answer_lines, current.non_answer_lines)
                     overwritten_lines += overwritten

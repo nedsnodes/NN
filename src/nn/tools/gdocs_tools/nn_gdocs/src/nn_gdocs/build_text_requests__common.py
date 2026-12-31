@@ -170,8 +170,8 @@ def _build_text_requests(
     styles come first, or a link loses its blue if that one is accepted first. ``code_styles`` keep the font and color of code, which a named style
     would take away. They come before the links, because a color would also take a link's blue.
 
-    When the text breaks a heading in two, or with ``ends_pending_kind`` a paragraph that a suggestion may make one, the heading's old line break ends up behind the last new line, which is another kind. As a
-    suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
+    When the text breaks a heading in two, or with ``ends_pending_kind`` a paragraph that a suggestion may make one, the heading's old line break
+    ends up behind the last new line, which is another kind. As a suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
 
     - Below the whole heading, the new lines go in above the next paragraph instead (``place.below``). Every character is at the same index
       then, and text and style are one suggestion.
