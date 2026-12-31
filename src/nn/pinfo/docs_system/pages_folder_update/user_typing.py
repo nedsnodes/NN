@@ -43,7 +43,7 @@ class WatchedPage:
 
 @dataclass
 class VersionInDoubt:
-    """A version that wasn't taken for the user's, in a page that isn't watched. Google can still report a change of the user's that it holds."""
+    """A version that wasn't taken for the user's. Google can still report a change of the user's that it holds."""
 
     text_before: str
     previous_read_at: float  # when the page was read before it, 0.0 if that isn't known
@@ -90,7 +90,7 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], watched: 
             if watched.may_hold_agents_words
             else []
         ),
-        *([f"The page's versions since the text before, one by one:\n{show_versions}"] if watched.may_hold_agents_words or left_out else []),
+        *([f"The page's versions since the text before, one by one, on ned-box:\n{show_versions}"] if watched.may_hold_agents_words or left_out else []),
         read_prompt_file(WHAT_TO_DO_FILE),
     ]
     return "\n\n".join(parts)

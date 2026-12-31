@@ -6,5 +6,5 @@ What to do about the changes listed above, within minutes, because the user may 
 - In other pages, change directly or suggest, as their #edit or #suggest tag says.
 - In every page, change the words that the user has just typed only by a suggestion.
 - Start with the suggestions that matter most, and leave out matters of taste.
-- Read a page again right before you change it or suggest there. If somebody else has changed one of the listed passages again, leave it alone, and also what you would have changed elsewhere because of it. If it was the user, you get a new message: then deal with both changes. If it was an agent, ask that agent to carry the user's change on.
+- Read a page again right before you change it or suggest there. If somebody else has changed one of the listed passages again, wait with it, and with what you would change elsewhere because of it, until it has stayed the same for 3 minutes. Then go by what it says now.
 - Write a comment only to ask the user something that you must know, or to give the reason for a suggestion in one sentence. After a question, do what doesn't depend on the answer, and don't wait: the answer comes in a message. Don't write Done or thanks.

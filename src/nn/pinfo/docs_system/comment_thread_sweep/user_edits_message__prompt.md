@@ -1,4 +1,4 @@
-Who acts on each thread above: the agent whose question or suggestion the user's words are about. If they are about several agents', each does its own part. If they are about none, the agent named as the doc's Owner in this message, or you if it names none.
+Who acts on each thread above: the agent whose question or suggestion the user's words are about. If they are about several agents', each does its own part. If they are about none, the agent whose message says "because you own the doc, or because it has no live owner".
 What to do:
 - Do what the user asks, then answer in the thread. If you must know something first, only ask. Leave the thread open.
 - If the user gave you the exact change to make, make it directly, unless they asked for a suggestion. What you have to word or choose yourself, you suggest at its place right away, without asking first. In the Google Doc AGENTS, suggest both kinds.

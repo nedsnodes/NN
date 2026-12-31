@@ -43,6 +43,7 @@ RETRY_AFTER = timedelta(minutes=1)
 REPORT_COMES_WITHIN = timedelta(minutes=10)  # Google reports a change after up to 3 minutes
 TIME_BETWEEN_WATCHES = timedelta(seconds=10)  # each read counts for the quota of 60 a minute that all agents of the account share
 MARK_IS_LATE_S = 2.0
+CLOCKS_DIFFER_S = 2.0  # how much later than our own clock Google's can be
 BEHIND_FOR = timedelta(minutes=15)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 RETRY_MESSAGE_AFTER = timedelta(hours=1)
@@ -285,13 +286,17 @@ class PagesFolderUpdate:
             if watched and changed_at > watched.known_at:
                 watched.may_hold_agents_words = True
             state.versions_in_doubt[doc_id] = [version for version in in_doubt if version.previous_read_at >= changed_at]
-        elif watched:
-            if changed_at > watched.known_at and not watched.has_news:  # an agent's mark hid the user's change
-                watched.note_users_change(format_time(self._now()))
-        elif in_doubt and in_doubt[0].previous_read_at < changed_at:
-            now = format_time(self._now())
-            state.watched_pages[doc_id] = WatchedPage(in_doubt[0].text_before, in_doubt[0].previous_read_at, now, now, may_hold_agents_words=True)
-            del state.versions_in_doubt[doc_id]
+        elif any(version.previous_read_at < changed_at <= version.read_at + CLOCKS_DIFFER_S for version in in_doubt):
+            # Else no version hid the change: it comes with the next export, or it was only a comment, which moves Google's time too.
+            self._note_users_change(doc_id, in_doubt[0].text_before, in_doubt[0].previous_read_at).may_hold_agents_words = True
+
+    def _note_users_change(self, doc_id: str, text_before: str, previous_read_at: float) -> WatchedPage:
+        """text_before and previous_read_at count only if the page isn't watched yet."""
+        now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
+        watched = self._state.watched_pages.setdefault(doc_id, WatchedPage(text_before, previous_read_at, now, now))
+        watched.note_users_change(now)
+        self._state.versions_in_doubt.pop(doc_id, None)
+        return watched
 
     def _is_watched(self, doc_id: str) -> bool:
         watched = self._state.watched_pages.get(doc_id)
@@ -497,18 +502,14 @@ class PagesFolderUpdate:
         is_in_this_version = datetime.fromisoformat(page.changed_at).timestamp() > previous_read_at
         is_users_report = is_reported and page.is_changed_by_user and (not is_marked or is_in_this_version)
         is_users = is_users_report or (not is_marked and not is_only_rewritten and self._is_watched(doc_id))
-        now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
         before = remove_copy_notice(path.read_text(encoding="utf-8"))
-        watched = state.watched_pages.get(doc_id)
+        in_doubt = state.versions_in_doubt.setdefault(doc_id, [])
+        in_doubt.append(VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp()))
         if is_users:
-            watched = watched or WatchedPage(before, previous_read_at, now, now)
-            watched.note_users_change(now)
-            watched.may_hold_agents_words |= is_marked
-            state.watched_pages[doc_id] = watched
-        elif watched:
-            watched.may_hold_agents_words = True
-        else:
-            state.versions_in_doubt.setdefault(doc_id, []).append(VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp()))
+            has_other_words = is_marked or len(in_doubt) > 1
+            self._note_users_change(doc_id, in_doubt[0].text_before, in_doubt[0].previous_read_at).may_hold_agents_words |= has_other_words
+        elif doc_id in state.watched_pages:
+            state.watched_pages[doc_id].may_hold_agents_words = True
 
     def _tell_typing(self) -> None:
         """Tell the owner of each page in which the user has been quiet for a while. If the message fails, the next round tries again after an hour."""
@@ -555,6 +556,7 @@ class PagesFolderUpdate:
                 self._state.watched_pages[doc_id] = WatchedPage(text, known_at, watched.started_at, watched.changed_at, has_news=False)
             else:
                 del self._state.watched_pages[doc_id]
+            self._state.versions_in_doubt.pop(doc_id, None)  # the message had them
             self.save()  # after each message, because the next can take long, and a stop would send this one again
 
     def _build_versions_command(self, page: Page, watched: WatchedPage) -> str:
