@@ -1,1 +1,17 @@
-(The text comes from the Google Doc user_rewrite_review_message__prompt.)
+
+The user has changed many words of the page that the start of this message links since its last full review, and has been quiet for 10 minutes. So take its text as finished, and review it now, without being asked. If you have already made a full review of the text as it stands now, do only step 6, and not even that if you have already told nn-leader the result.
+
+1. Make a new folder with a copy of the page and of up to five pages that it links and that its readers need most. Then start these at the same time, in the background:
+   - a full cold read of the page, with the cold-read skill, unless the page's header says that it gets none;
+   - one fresh reader on Opus and one on gpt-6.3-astra, both with that folder and the brief below. ~/NN-pages/models__AA.md, section 3, has the commands. If one of the two fails, start it once more, and if it fails again, go on without it.
+2. When all have ended, choose the problems that would do the most harm to a reader, at most 15, and count a problem that several readers found once. Check each against the page, and against the code or page that it is about. Something that looks unfinished is a problem like any other. Leave out matters of taste, what you can't confirm, and what the user has rejected before, as far as you know.
+3. Read the page again, with its comments and pending suggestions. If the user is changing it again, wait until its text has stayed the same for 3 minutes, and read it once more. Drop each problem that is solved by now or that a suggestion or comment there already covers.
+4. Make a small suggestion for each problem, the worst first, also on an #edit page: nn-gdocs doc_change_list_apply PAGE --changes CHANGES.json --mode suggest, with CHANGES.json as in the cold-read skill. Keep the user's words and the order of the page, and change only what the problem needs. Write a comment only for a question that the user has to decide, or, in one sentence, for the reason of a suggestion that can't be understood without it.
+5. Record the full review, as step 5 of ~/NN-pages/prose_review__AA.md says, unless the user has changed more than 100 words since the readers got the page. Then another message like this one comes.
+6. Send nn-leader one line with SendMessage: the page's link, how many suggestions and questions you added, and what the most important one is, or that there are none. nn-leader tells the user.
+
+What the user's changes mean for other pages isn't part of this review: for that, do what the message on what the user typed says.
+
+The brief for the two readers. Fill in FILE, TITLE and PURPOSE, which is what the page's readers use it for, and leave out the sentence on links if you copied no other page:
+
+Read the file FILE whole. It is the page TITLE of the project NN (NedsNodes), in which AI agents work for one human, who has just rewritten parts of this page. A name in double square brackets is a link to another page, and some of those are in the same folder. What is wrong, unclear or missing for somebody who uses this page to PURPOSE? Give at most 20 points, the worst first, each with the page's exact words and, if you have one, a small change in the writer's own voice. Change nothing.
