@@ -20,6 +20,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common impo
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text
 from nn.pinfo.prose_review.glossary_read__common import find_text_owner
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -72,11 +73,11 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         sections = split_into_sections(text, find_message_headings(text)) if is_file_of_messages(title) else ()
         return ColdReadTarget(text=text, doc=None, title=title, revision_id=None, owner=find_text_owner(text, os.environ), sections=sections)
     data = _run_nn_gdocs(["read", args.doc, "--link_addresses", "--pending_suggestions", "mark"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    title = str(data.get("title") or args.doc)
+    title, suggestions = str(data.get("title") or args.doc), data.get("suggestions")
     if is_file_of_messages(title):
-        text, suggested, sections = split_google_doc(data["text"], data.get("suggestions"), data.get("code_blocks") or [])
+        text, suggested, sections = split_google_doc(data["text"], suggestions, data.get("code_blocks") or [])
     else:
-        (text, suggested), sections = accepted_visible_text(data["text"], data.get("suggestions")), ()
+        (text, suggested), sections = accepted_visible_text(data["text"], suggestions), ()
     return ColdReadTarget(
         text=text,
         doc=args.doc,
@@ -85,6 +86,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         doc_id=data.get("document_id"),
         tab_id=data.get("tab_id"),
         before_rule=data.get("header_before_first_hr") or None,
+        text_with_links=accept_suggestions(data["text"], None if suggestions is None else [suggestion["text"] for suggestion in suggestions]),
         suggested=suggested,
         owner=str(data.get("owner") or "") or None,
         owner_problem=str(data.get("drive_values_error") or "") or None,

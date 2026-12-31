@@ -15,7 +15,6 @@ from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_target_read import RunColdReadError
-from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import PROMPT_FILE as TEST_PLAN_CONTRACT_FILE
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import GENERAL_READER, WRITING_GUIDE_READER, ColdReadTarget
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import ONE_MESSAGE_FILE
@@ -118,7 +117,7 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
     return list(dict.fromkeys(asked))
 
 
-def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool, has_contract: bool) -> list[Path]:
+def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool, contract_file: Path | None) -> list[Path]:
     """Every file of ours that tells the reader what to do and how to answer, for the version of its prompt: whatever build_cold_read_brief adds belongs here too.
 
     The writing guide isn't among them, because it differs with the kind of page.
@@ -127,7 +126,7 @@ def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool, 
     no_context = [COLD_READ_ZERO_CONTEXT_READER_FILE] if zero_context or reader == WRITING_GUIDE_READER else []
     if reader == GENERAL_READER:
         return [*no_context, prompt, *([ONE_MESSAGE_FILE] if is_one_message else [])]
-    about = [COLD_READ_ABOUT_DOCUMENT_FILE, *([ONE_MESSAGE_FILE] if is_one_message else []), *([TEST_PLAN_CONTRACT_FILE] if has_contract else [])]
+    about = [COLD_READ_ABOUT_DOCUMENT_FILE, *([ONE_MESSAGE_FILE] if is_one_message else []), *([contract_file] if contract_file else [])]
     return [*no_context, prompt, *about, COLD_READ_ANSWER_FORMAT_FILE]
 
 
@@ -138,7 +137,7 @@ def _prompt_name(reader: str) -> str:
 def build_cold_read_brief(
     reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False, contract: str | None = None
 ) -> str:
-    """contract: what read_contract_of_test_plan gave, for a reader that gets it."""
+    """contract: what read_own_contract gave, for a reader that gets it."""
     if reader == GENERAL_READER:  # none of our rules, so nothing of what the others are told about the document or their answer
         parts = [read_reader_prompt(GENERAL_PROMPT_FILE), *([read_prompt_file(ONE_MESSAGE_FILE)] if is_one_message else [])]
         return "\n\n".join([*parts, f"===== TEXT: {target.title} =====\n{target.text.rstrip()}\n===== END OF TEXT ====="]) + "\n"

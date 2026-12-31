@@ -46,8 +46,8 @@ in the title means, its header line, and what each tag in that line means, both 
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
 For a doc whose title is SUBSYSTEM__test_plan, each defect_hunt also gets the Google Doc SUBSYSTEM__contract, after the doc's text, except with
---zero_context: without it, most findings ask for what the contract says. If it can't be read, stderr and the list warnings say so, and the read
-goes on without it.
+--zero_context: without it, most findings ask for what the contract says. For a design, SUBSYSTEM__HLD, it gets the first contract that the
+design's header links to, if there is one. If the contract can't be read, stderr and the list warnings say so, and the read goes on without it.
 
 By default each reader gets NN_glossary and the glossary of the subsystem of the doc's owner, if it has one (glossaries_list.json).
 A --file belongs to the owner in its header, or else to the named agent that runs the command. Both are read live from their Google Docs as --account when the run starts, as if every
@@ -145,7 +145,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import (
     describe_cold_read_target,
     list_prompt_files,
 )
-from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import is_test_plan, read_contract_of_test_plan
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import find_own_contract, read_own_contract
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
     GENERAL_READER,
     REPEATED_MARK,
@@ -305,9 +305,10 @@ def _run(
     if args.without_codex:
         warnings.append(f"codex was left out, as --without_codex asked, so {FAST_READER_STAND_IN} reads in place of {FAST_READER}, and finds fewer problems.")
     has_stand_in = not (args.reader or args.full or args.model or args.without_codex)
-    contract = None
-    if is_test_plan(target.title) and not args.zero_context and CODEX_READERS.intersection(readers):
-        contract = read_contract_of_test_plan(RUN_COLD_READ_TOOL_NAME, target.title, args.account, runner=runner, nn_gdocs_bin=nn_gdocs_bin, warnings=warnings)
+    contract, contract_file = None, None
+    if not args.zero_context and CODEX_READERS.intersection(readers) and (own := find_own_contract(target)):
+        contract = read_own_contract(RUN_COLD_READ_TOOL_NAME, own, args.account, runner=runner, nn_gdocs_bin=nn_gdocs_bin, warnings=warnings)
+        contract_file = own.prompt_file if contract else None
     base = {
         "doc": target.doc,
         "file": str(args.file) if args.file else None,
@@ -340,8 +341,8 @@ def _run(
         shown = replace(target, text=target.text[section.start : section.end]) if section else target
         shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
         own_setup = codex_setup if reader in CODEX_READERS else general_setup if reader == GENERAL_READER else setup
-        own_contract = contract if reader in CODEX_READERS else None
-        prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, has_contract=own_contract is not None)
+        own_contract, own_contract_file = (contract, contract_file) if reader in CODEX_READERS else (None, None)
+        prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, contract_file=own_contract_file)
         return ReaderJob(
             reader=reader,
             setup=own_setup,

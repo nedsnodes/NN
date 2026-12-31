@@ -32,6 +32,7 @@ class ColdReadTarget:
     doc_id: str | None = None  # the bare ID, when doc is a URL or a title
     tab_id: str | None = None  # the tab of the Google Doc that text is from
     before_rule: str | None = None  # what stands above a Google Doc's first horizontal rule, as nn-gdocs gave it. text has this part too, but not the rule
+    text_with_links: str | None = None  # a Google Doc's whole text with its links' addresses, and with every pending suggestion accepted
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
     owner: str | None = None  # whose glossary the readers get beside NN_glossary
     owner_problem: str | None = None  # why nn-gdocs couldn't tell the owner
