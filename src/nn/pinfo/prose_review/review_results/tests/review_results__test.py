@@ -12,7 +12,8 @@ from nn.pinfo.prose_review.review_results.review_results import main
 
 NOW = datetime(2026, 12, 30, 20, tzinfo=UTC)
 STATES = {0: ["settled", "reported"], 2: ["error"]}
-TEXT = "The seal sleeps, on the ROCK.\nIt eats\nfresh fish. See the pool rules first.\n"  # as check_cold_read gives it: a link is only its words
+# As check_cold_read gives it: a link is only its words, and a list item has no number
+TEXT = "The seal sleeps, on the ROCK.\nIt eats\nfresh fish. See the pool rules first.\nOpen the gate.\nCount the crabs.\n"
 STANDS, GONE = "It eats fresh fish", "The otter sings at noon"
 
 
@@ -100,6 +101,7 @@ def test_settle_says_which_quotes_are_gone_and_leaves_the_other_runs_alone(tool)
         "gone": ([finding(1, GONE)], ["quote_gone"]),
         "other_letters": ([finding(1, "the SEAL sleeps on\nthe rock")], ["quote_stands"]),
         "link": ([finding(1, "See [the pool rules](https://example.com/pool) first")], ["quote_stands"]),
+        "list_numbers": ([finding(1, "1. Open the gate.\n2. Count the crabs")], ["quote_stands"]),
         "not_found": ([finding(1, GONE, quote_found=False)], ["unknown"]),
         "no_quote": ([finding(1, None)], ["unknown"]),
         "three": ([finding(1, GONE), finding(2), finding(3, None)], ["quote_gone", "quote_stands", "unknown"]),
