@@ -131,6 +131,7 @@ def export_plain_text_masters(
     ids = find_master_ids(files)
     closed_ids = {file["id"] for file in files if file.get("open_to_anyone") is False}  # null: Drive doesn't say
     staged: dict[str, str] = {}  # the master's text for each file that differs, in the order of the paths
+    fully_read: set[str] = set()  # the files whose master's present text has a full read on record in Drive
     for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
@@ -143,12 +144,14 @@ def export_plain_text_masters(
         expected = master_file_text(title, read)
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
+        if (read.get("last_full_review") or {}).get("text_changed") is False:  # null: not known
+            fully_read.add(relative)
     exported_before = [relative for relative, text in staged.items() if is_earlier_version(repo_root, relative, text)]
     changed_only_in_git = [relative for relative in exported_before if relative not in (master_is_right or [])]
     titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
     needed_cold_reads: dict[str, str] = {}  # the command for the read, for each file that is held back
     warnings: list[str] = []
-    for relative in [] if check else [relative for relative in staged if relative not in exported_before]:
+    for relative in [] if check else [relative for relative in staged if relative not in exported_before and relative not in fully_read]:
         try:
             command = find_needed_cold_read(
                 ids[titles[relative]],
