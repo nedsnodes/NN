@@ -82,6 +82,13 @@ def test_a_run_starts_after_20_minutes_in_any_case(computer: Computer, held_up_b
                 assert LIMIT <= computer.waited() < LIMIT + 60
 
 
+def test_a_folder_that_cannot_be_used_stops_no_run(computer: Computer) -> None:
+    computer.folder /= "file"
+    computer.folder.write_text("")
+    with computer.turn():
+        assert computer.waited() == 0
+
+
 def test_a_killed_run_leaves_its_place_free(computer: Computer) -> None:
     code = (
         "import os, sys, time\nfrom pathlib import Path\nfrom nn.test_systems.affected_tests_run.test_run_turn import wait_for_turn\n"
