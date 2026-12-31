@@ -1,9 +1,9 @@
-"""Run transcript_sweep for the hourly timer: log each run, and hand new judge-worthy flags to maintenance_manager.
+"""Run transcript_sweep for the hourly timer: log each run, and hand new flags to maintenance_manager.
 
 Each hourly run sweeps the last 190 minutes, so the next two runs still see a flag whose message failed. It appends one line,
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
-reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
+reported twice. When a flag is new, it sends one message to maintenance_manager, which
 judges it (maintenance_manager__runbook, section 1). That message waits for its next prompt, because what it reports has
 already happened. It also messages the author of any open NN PR whose latest head has gone 30+ minutes
 after its last commit without a review from another account. Anything whose message failed stays unseen, so the next run
@@ -27,7 +27,7 @@ from nn.common.command_run__common import Runner, run_command
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
 from nn.operations.maintenance.reported_items__common import read_reported_items
-from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
+from nn.operations.maintenance.transcript_sweep.transcript_sweep import default_roots, sweep_transcripts
 
 _TOOL_NAME = "transcript_sweep_timer_run"
 SENDER = "transcript-sweep"
@@ -69,7 +69,7 @@ def flag_key(flag: dict[str, str]) -> str:
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path, logged_at: str) -> str:
     lines = [
-        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance_manager__runbook, section 1):"
+        f"New flags for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance_manager__runbook, section 1):"
     ]
     for flag in new_flags[:MAX_FLAGS_POSTED]:
         lines.append(f"- {flag['kind']}: {flag['agent']} at {flag['time']}, {flag['what']}: {flag['excerpt'][:160]}")
@@ -163,7 +163,6 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
     sweep = sweep_transcripts(default_roots(paths.home), WINDOW_MINUTES, now)
     seen = read_reported_items(paths.seen_file, now, SEEN_KEEP)
     new_flags = [flag for flag in sweep["flags"] if flag_key(flag) not in seen]
-    to_judge = [flag for flag in new_flags if flag["kind"] in JUDGE_KINDS]
     stuck, stuck_warnings = find_stuck_reviews(run, now)
     new_stuck = [pr for pr in stuck if stuck_review_key(pr) not in seen]
     stuck_by_author: dict[str, list[dict[str, Any]]] = {}
@@ -173,7 +172,7 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
     except (ValueError, KeyError) as error:
         failures.append(f"couldn't read the agents in {paths.config} ({type(error).__name__}: {error}), so no author was told; the next run will retry")
     result: dict[str, Any] = {
-        "output_state": "posted" if to_judge or new_stuck else "nothing_to_judge",
+        "output_state": "posted" if new_flags or new_stuck else "nothing_to_judge",
         "dry_run": dry_run,
         "window": sweep["window"],
         "total_cost_usd": sweep["total_cost_usd"],
@@ -186,15 +185,15 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
         if failures:
             result.update({"output_state": "error", "reasons": failures})
         result["planned"] = [f"append a run line to {paths.runs_log}", f"record {len(new_flags)} new flags in {paths.seen_file}"]
-        if to_judge:
-            result["planned"].append(f"post {len(to_judge)} new flags for denials or for actions that need the user's approval to {RECIPIENT}")
+        if new_flags:
+            result["planned"].append(f"post {len(new_flags)} new flags for actions that need the user's approval to {RECIPIENT}")
         if stuck_by_author:
             result["planned"].append(f"send {len(new_stuck)} stuck reviews to {', '.join(stuck_by_author)}")
         return result
     stamp = now.isoformat(timespec="seconds")
     posted_ok = True
-    if to_judge:
-        warning = send_message(build_judge_entry(to_judge, paths.runs_log, stamp), RECIPIENT, run, can_wait=True)
+    if new_flags:
+        warning = send_message(build_judge_entry(new_flags, paths.runs_log, stamp), RECIPIENT, run, can_wait=True)
         if warning:
             posted_ok = False
             failures.append(warning)
@@ -206,9 +205,8 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
             seen.update({stuck_review_key(pr): stamp for pr in prs})
     if failures:
         result.update({"output_state": "error", "reasons": failures})
-    for flag in new_flags:
-        if posted_ok or flag["kind"] not in JUDGE_KINDS:
-            seen[flag_key(flag)] = stamp
+    if posted_ok:
+        seen.update({flag_key(flag): stamp for flag in new_flags})
     logged = ("output_state", "window", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")
     append_json_line(paths.runs_log, {"time": stamp, **{k: result[k] for k in logged}})
     write_file_atomically(paths.seen_file, json.dumps(seen, indent=1), 0o600)
@@ -225,7 +223,7 @@ def run_transcript_sweep_timer_cli(
         tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.transcript_sweep_timer_run",
         description=(
-            f"Sweep the last {WINDOW_MINUTES} minutes of NN transcripts, log the run, and post any new flags for denials or for actions that need the user's approval to "
+            f"Sweep the last {WINDOW_MINUTES} minutes of NN transcripts, log the run, and post any new flags for actions that need the user's approval to "
             "maintenance_manager, and any PR stuck 30+ minutes without review to its author. "
             "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."
