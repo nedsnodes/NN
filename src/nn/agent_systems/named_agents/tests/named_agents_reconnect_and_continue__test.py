@@ -723,6 +723,7 @@ LEFT_ALONE = {
     "a record that isn't JSON": lambda each: each.session_record.write_text("{"),
     "a young session": lambda each: each.change(startedAt=each.trial.milliseconds(-119)),
     "a headless session": lambda each: each.change(entrypoint="sdk-cli"),
+    "a session outside tmux": lambda each: each.change(tmux=...),
     "it closes": lambda each: each.trial.parks.add("trial_manager-park"),
     "tmux can't say whether it closes": lambda each: setattr(each.trial, "park_look_up_error", subprocess.TimeoutExpired("tmux", 10)),
 }
@@ -736,7 +737,7 @@ def test_the_session_record_gets_the_id_of_the_live_session():
             if prepare:
                 prepare(session)
             planned = machine.check(dry_run=True)
-            assert planned["output_state"] == "would_act" and any(name in str(action) for action in planned["planned_actions"]), case
+            assert (planned["output_state"], planned["changed"]) == ("would_act", True) and any(name in str(each) for each in planned["planned_actions"]), case
             result = machine.check()
             assert (result["session_ids_corrected"], result["output_state"]) == ([name], "acted"), case
             assert json.loads(session.session_record.read_text()) == {"session_id": session.session_id, "resumed_at": None}, case
