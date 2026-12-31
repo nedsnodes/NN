@@ -276,9 +276,12 @@ def _with_cells(cells, **more) -> dict:
 
 
 ERROR_ROWS = [["error", "2", "slow"], ["error", "3", "slow"]]  # one in each table
+TYPED_LAST_CELLS = {"typed_brackets_around_the_last_cell": "[[slow]]", "typed_chip_mark_around_the_last_cell": "<chip: slow>"}
 BY_CELLS = {
     "one_cell_differs_from_the_other_tables_row": (_with_cells(ERROR_ROWS[1]), "applied"),
     "user_changed_the_last_cell_since_the_read": (_with_cells(ERROR_ROWS[0]), "not_found"),
+    "typed_brackets_around_the_last_cell": (_with_cells(ERROR_ROWS[0]), "not_found"),
+    "typed_chip_mark_around_the_last_cell": (_with_cells(ERROR_ROWS[0]), "not_found"),
     "both_tables_have_the_row": (_with_cells(ERROR_ROWS[0]), "ambiguous"),
     "too_few_cells": (_with_cells(["error", "2"]), "not_found"),
     "too_many_cells": (_with_cells([*ERROR_ROWS[0], ""]), "not_found"),
@@ -295,7 +298,8 @@ BY_CELLS = {
 def test_a_row_is_deleted_by_all_its_cells_only_if_exactly_one_reads_so(google, run_command, run_mcp_tool, tmp_path, case, through_mcp) -> None:
     change, status = BY_CELLS[case]
     second = ERROR_ROWS[0] if case == "both_tables_have_the_row" else ERROR_ROWS[1]
-    rows = [["Name", "State", "Note"], ERROR_ROWS[0], ["", "", ""], ["Key", "Value", "Note"], second, ["last", "", ""]]
+    first = [*ERROR_ROWS[0][:2], TYPED_LAST_CELLS.get(case, "slow")]
+    rows = [["Name", "State", "Note"], first, ["", "", ""], ["Key", "Value", "Note"], second, ["last", "", ""]]
     doc = google.add(google.text(HEADER), google.table(*rows[:3]), google.text("Between.\n"), google.table(*rows[3:]), google.text("End.\n"))
     if case == "user_changed_the_last_cell_since_the_read":
         doc.someone_inserts("slow", "very ")
@@ -1218,6 +1222,21 @@ def test_a_doc_needs_a_quick_or_a_full_cold_read_after_so_many_changed_words(fol
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, 0 if state == "current" else 1), result
     assert (result.out["words_changed"], result.out["words_unread"]) == numbers, result
+
+
+@pytest.mark.parametrize(("changed", "state"), [(11, "changed_a_little"), (101, "changed")])
+def test_a_changed_contract_gets_the_same_answer_as_any_other_doc(folder, run_command, changed, state) -> None:
+    """The jobs that read changed contracts go by this answer. Only line, the reminder for agents, may differ."""
+    doc = folder.add(folder.text(HEADER + " ".join(_replaced(WORDS, changed, "x")) + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, " ".join(WORDS) + "\n")
+    answers = []
+    for title in ("Page", "tools__contract"):
+        doc.title = title
+        result = run_command("check_cold_read", folder.doc_id)
+        assert (result.state, result.exit_code, result.out["title"]) == (state, 1, title), result
+        answers.append({name: value for name, value in result.out.items() if name not in ("title", "line")})
+    assert answers[0] == answers[1]
 
 
 @pytest.mark.parametrize(
