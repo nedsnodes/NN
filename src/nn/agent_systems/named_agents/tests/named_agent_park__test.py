@@ -8,7 +8,8 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -23,6 +24,7 @@ from nn.agent_systems.named_agents.named_agent_start import main as start_main
 from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
 from nn.agent_systems.named_agents.tests.park_and_hand_off_texts__common import advice_by_kind
 from nn.agent_systems.tests.claude_terminals__common import api_error
+from nn.common.trial_share__common import find_trial_number
 
 # --- The promises in section 3 of agent_systems__contract, through the functions that it names.
 
@@ -1783,3 +1785,325 @@ def test_an_automatic_park_that_cannot_ask_the_agent_to_park_leaves_it_running_a
     ready.answers.append(fail(lambda command: "nn.agent_systems.named_agents.send_named_agent_message" in command))
     assert automatic() == 2 and len(ready.alerts) == 1
     assert_goes_on(ready)
+
+
+# --- the trial long_park_wait, section 23 of agent_systems__contract: a longer quiet wait for managers
+
+LONG_WAIT, MANAGER = "long_park_wait", "trial_manager"
+A_MANAGER = pytest.mark.parametrize("agent_name", [MANAGER])
+ACCOUNT_A, ACCOUNT_B, ORGANIZATION = (f"{digit * 8}-1111-4111-8111-111111111111" for digit in "abc")
+WAIT_BEGINS = 5  # when the turn that ran the park ends
+LAST_REQUEST = WAIT_BEGINS - 100
+FIELDS_OF_A_WAIT = {"at", "agent", "session_id", "context_tokens", "last_request_at", "quiet_s", "is_in", "ended_by"}
+
+
+def written_at(moment):
+    """The timestamp of a record from this second of the test's clock."""
+    return datetime.fromtimestamp(EPOCH + moment, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class ParkOfAManager:
+    """The ordinary case. A test changes one thing in it."""
+
+    def __init__(self, box, session_id=OLD_ID):
+        self.box, self.session_id = box, session_id
+        box.start_session(status="busy", sessionId=session_id)
+        box.write_record(session_id)
+        self.log = box.park_paths.state_folder / f"{LONG_WAIT}.jsonl"
+        self.set_percentage(100)
+        self.sign_in(ACCOUNT_A)
+        owner = {"type": "session-owner", "accountUuid": ACCOUNT_A, "organizationUuid": ORGANIZATION, "via": "login"}
+        self.records = [owner, agent_wrote(130)]
+        self.write(self.request(LAST_REQUEST, 199_999))
+        busy(box, 0, WAIT_BEGINS)
+        self.closed_at = self.renamed_at = None
+        box.answers.append(self.watch)
+
+    def watch(self, command):
+        if command[:2] == ["tmux", "rename-session"] and command[-1] == f"{self.box.name}-park":
+            self.renamed_at = self.box.now
+        if command == ["tmux", "kill-session", "-t", f"={self.box.name}"] and self.closed_at is None:
+            self.closed_at = self.box.now
+
+    @staticmethod
+    def request(moment, tokens):
+        return said(tokens, timestamp=written_at(moment))
+
+    def write(self, *records):
+        """Adds these records to the transcript."""
+        self.records += records
+        self.transcript = write_entries(self.box, *self.records, session_id=self.session_id)
+
+    def answer_a_message(self, start, end, tokens):
+        """Another agent's message starts a turn, whose last request is a second before its end."""
+        busy(self.box, start, end)
+        self.box.at(end - 1, lambda: self.write(agent_wrote((WAIT_BEGINS - start) / 60), self.request(end - 1, tokens)))
+
+    def set_percentage(self, percentage):
+        """None leaves the trial out of the config."""
+        self.box.write_config(trial_percentages={"another_trial": 100} | ({} if percentage is None else {LONG_WAIT: percentage}))
+
+    def sign_in(self, account, **more):
+        self.box.claude_json.write_text(json.dumps({"oauthAccount": {"accountUuid": account, "organizationUuid": ORGANIZATION}, **more}))
+
+    def run(self, *, hand_off=False, quiet_wait_s=600):
+        """Runs the helper to its end. Returns its exit code."""
+        self.box.tmux.add(f"{self.box.name}-{'quiet-' if quiet_wait_s else ''}park")
+        return run_to_its_end(self.box, hand_off, quiet_wait_s, lambda line: None)
+
+    def lines(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.is_file() else []
+
+    def ends(self):
+        """How each wait that was logged ended, and whether it was the longer one."""
+        return [(line["ended_by"], line["is_in"]) for line in self.lines()]
+
+    def assert_closes_after_the_longer_wait(self, last_request=LAST_REQUEST):
+        assert self.run() == 0
+        self.assert_closed_between(last_request + 3_319, last_request + 3_330)
+
+    def assert_closes_after_the_usual_wait(self, began=WAIT_BEGINS, length=600):
+        assert self.run() == 0
+        self.assert_closed_between(began + length + 20, began + length + 40)
+
+    def assert_closed_between(self, earliest, latest):
+        assert self.closed_at is not None and earliest <= self.closed_at <= latest, self.closed_at
+        assert self.box.name not in self.box.tmux and self.box.alerts == []
+        assert "coder" in self.box.name or not self.box.record.exists()
+
+
+def find_session_id(is_in):
+    """A session ID that is in the trial at 50 percent, or one that isn't."""
+    return next(each for each in (str(uuid.UUID(int=number, version=4)) for number in range(10_000)) if (find_trial_number(LONG_WAIT, each) < 50) is is_in)
+
+
+def belongs_to_another_account(park):
+    park.sign_in(ACCOUNT_B)
+
+
+def requested_long_before(park):
+    """A background subagent kept the session busy after its last request."""
+    park.records.pop()
+    park.write(park.request(WAIT_BEGINS - 2_800, 199_999))
+
+
+def has_200_000_tokens(park):
+    park.records.pop()
+    park.write(park.request(LAST_REQUEST, 200_000))
+
+
+def names_no_owner(park):
+    park.records.pop(0)
+    park.write()
+
+
+def ended_before_the_wait(park):
+    park.box.events.clear()
+    park.box.at(3, park.box.end_session)
+
+
+def has_later_entries_that_do_not_count(park):
+    park.write(park.request(LAST_REQUEST + 40, 900_000) | {"isSidechain": True}, API_ERROR | {"timestamp": written_at(LAST_REQUEST + 60)})
+
+
+UNCHANGED = lambda park: None
+WAITS = {  # NAME, what is different, whether the wait is the longer one, and is_in of the line in the log, or None without a line
+    "a manager": (MANAGER, UNCHANGED, True, True),
+    "a test_manager": ("trial_test_manager", UNCHANGED, True, True),
+    "a second manager": ("trial_manager_2", UNCHANGED, True, True),
+    "later entries that don't count": (MANAGER, has_later_entries_that_do_not_count, True, True),
+    "a transcript without an owner": (MANAGER, names_no_owner, True, True),
+    "0 percent": (MANAGER, lambda park: park.set_percentage(0), False, False),
+    "50 percent, and in": (MANAGER, lambda park: park.set_percentage(50), True, True),
+    "50 percent, and out": (MANAGER, lambda park: park.set_percentage(50), False, False),
+    "another name": (NAME, UNCHANGED, False, None),
+    "a coder": (CODER, UNCHANGED, False, None),
+    "a test_coder": ("trial_test_coder", UNCHANGED, False, None),
+    "200,000 tokens": (MANAGER, has_200_000_tokens, False, None),
+    "a last request long before": (MANAGER, requested_long_before, False, None),
+    "another account": (MANAGER, belongs_to_another_account, False, None),
+    "a config without the trial": (MANAGER, lambda park: park.set_percentage(None), False, None),
+    "a text as the percentage": (MANAGER, lambda park: park.set_percentage("50"), False, None),
+    "no config": (MANAGER, lambda park: park.box.config.unlink(), False, None),
+}
+SESSION_IDS = {"50 percent, and in": True, "50 percent, and out": False}  # whether the live session is in. The one in the session record is on the other side.
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "case"),
+    [*((name, case) for case, (name, *_) in WAITS.items()), *((MANAGER, each) for each in ("the user wrote last", "it ended before", "no wait", "a hand-off"))],
+)
+def test_a_managers_park_waits_until_55_minutes_after_its_last_request_and_logs_the_wait(box, case):
+    park = ParkOfAManager(box, find_session_id(SESSION_IDS[case]) if case in SESSION_IDS else OLD_ID)
+    if case == "the user wrote last":
+        park.write(user_wrote(1))
+        park.assert_closes_after_the_usual_wait(length=3_600)
+        assert park.lines() == []
+        return
+    if case == "it ended before":
+        ended_before_the_wait(park)
+        assert park.run() == 0
+        assert 603 <= park.renamed_at <= 613 and not box.record.exists() and box.alerts == [] and park.lines() == []
+        return
+    if case in ("no wait", "a hand-off"):
+        assert park.run(hand_off=case == "a hand-off", quiet_wait_s=0) == 0
+        assert 20 <= park.closed_at <= 45 and park.lines() == [] and box.alerts == []
+        return
+
+    if case in SESSION_IDS:
+        box.write_record(find_session_id(not SESSION_IDS[case]))
+    _, change, is_longer, is_in = WAITS[case]
+    earlier = '{"agent": "an_earlier_wait"}\n' if box.name in ("trial_test_manager", "trial_manager_2") else ""
+    if earlier:
+        park.log.write_text(earlier)
+    change(park)
+    if is_longer:
+        park.assert_closes_after_the_longer_wait()
+    else:
+        park.assert_closes_after_the_usual_wait()
+    lines = park.lines()[bool(earlier) :]
+    assert not earlier or park.log.read_text().startswith(earlier)
+    if is_in is None:
+        assert lines == []
+        return
+    [line] = lines
+    assert line.keys() == FIELDS_OF_A_WAIT
+    assert (line["agent"], line["session_id"], line["context_tokens"]) == (box.name, park.session_id, 199_999)
+    assert (line["is_in"], line["ended_by"]) == (is_in, "closed")
+    at, last_request_at = (datetime.fromisoformat(line[field]) for field in ("at", "last_request_at"))
+    assert at.utcoffset() == last_request_at.utcoffset() == timedelta(0)
+    assert last_request_at.timestamp() == pytest.approx(EPOCH + LAST_REQUEST, abs=0.001) and at.timestamp() == pytest.approx(EPOCH + park.closed_at, abs=5)
+    assert park.closed_at - WAIT_BEGINS - 5 <= line["quiet_s"] <= park.closed_at - WAIT_BEGINS
+
+
+def assert_is_about_the_wait_before_the_message(line):
+    assert line["quiet_s"] == pytest.approx(1_800, abs=10) and line["context_tokens"] == 199_999
+    assert datetime.fromisoformat(line["last_request_at"]).timestamp() == pytest.approx(EPOCH + LAST_REQUEST, abs=0.001)
+
+
+def new_turn_with_150_000_tokens(park):
+    park.answer_a_message(1_805, 1_835, 150_000)
+    park.assert_closes_after_the_longer_wait(1_834)
+    assert_is_about_the_wait_before_the_message(park.lines()[0])
+
+
+def new_turn_with_200_000_tokens(park):
+    park.answer_a_message(1_805, 1_835, 200_000)
+    park.assert_closes_after_the_usual_wait(1_835)
+    assert_is_about_the_wait_before_the_message(park.lines()[0])
+
+
+def new_turn_in_the_last_20_seconds(park):
+    turns = []
+
+    def on_rename(command):
+        if command[:2] == ["tmux", "rename-session"] and not turns:
+            turns.append(park.box.now + 13)
+            park.answer_a_message(park.box.now + 10, turns[0], 150_000)
+
+    park.box.answers.append(on_rename)
+    assert park.run() == 0
+    assert LAST_REQUEST + 3_299 <= turns[0] - 13 <= LAST_REQUEST + 3_310
+    park.assert_closed_between(turns[0] - 1 + 3_319, turns[0] - 1 + 3_330)
+
+
+def new_turn_that_leaves_a_change(park):
+    park.answer_a_message(1_805, 1_835, 150_000)
+    park.box.at(1_810, lambda: (park.box.worktree / "new").write_text("new"))
+    assert park.run() == 0
+    assert park.closed_at is None and park.box.name in park.box.tmux and park.box.record.exists() and len(park.box.messages) == 1
+
+
+def ends_by_itself(park):
+    park.box.at(1_500, park.box.end_session)
+    assert park.run() == 0
+    assert park.box.name not in park.box.tmux and not park.box.record.exists() and park.box.alerts == []
+
+
+def new_account_before_the_usual_wait_is_over(park):
+    park.box.at(WAIT_BEGINS + 300, lambda: park.sign_in(ACCOUNT_B))
+    assert park.run() == 0
+    park.assert_closed_between(WAIT_BEGINS + 620, WAIT_BEGINS + 690)
+
+
+def new_account_after_the_usual_wait(park):
+    park.box.at(WAIT_BEGINS + 1_500, lambda: park.sign_in(ACCOUNT_B))
+    assert park.run() == 0
+    park.assert_closed_between(WAIT_BEGINS + 1_520, WAIT_BEGINS + 1_590)
+
+
+def new_account_at_0_percent(park):
+    park.set_percentage(0)
+    park.box.at(WAIT_BEGINS + 300, lambda: park.sign_in(ACCOUNT_B))
+    park.assert_closes_after_the_usual_wait()
+
+
+def new_account_that_the_user_approved(park):
+    move = f"login:{ACCOUNT_A}:{ORGANIZATION}>login:{ACCOUNT_B}:{ORGANIZATION}"
+    park.box.at(WAIT_BEGINS + 300, lambda: park.sign_in(ACCOUNT_B, approvedAccountMoves={move: True}))
+    park.assert_closes_after_the_longer_wait()
+
+
+def account_that_cannot_be_read(park):
+    park.box.at(WAIT_BEGINS + 300, lambda: park.box.claude_json.write_text("{"))
+    park.assert_closes_after_the_longer_wait()
+
+
+ENDS_OF_WAITS = {  # what happens during the wait and when the session then ends, and ended_by and is_in of each line in the log
+    "a new turn, with 150,000 tokens after it": (new_turn_with_150_000_tokens, [("new_turn", True), ("closed", True)]),
+    "a new turn, with 200,000 tokens after it": (new_turn_with_200_000_tokens, [("new_turn", True)]),
+    "a new turn in the last 20 seconds": (new_turn_in_the_last_20_seconds, [("new_turn", True), ("closed", True)]),
+    "a new turn that leaves a change": (new_turn_that_leaves_a_change, [("new_turn", True), ("cancelled", True)]),
+    "the session ends by itself": (ends_by_itself, [("session_ended", True)]),
+    "another account after 300 seconds": (new_account_before_the_usual_wait_is_over, [("account_changed", True)]),
+    "another account after 1,500 seconds": (new_account_after_the_usual_wait, [("account_changed", True)]),
+    "another account, at 0 percent": (new_account_at_0_percent, [("account_changed", False)]),
+    "another account that the user approved": (new_account_that_the_user_approved, [("closed", True)]),
+    "an account that can't be read": (account_that_cannot_be_read, [("closed", True)]),
+}
+
+
+@A_MANAGER
+@pytest.mark.parametrize(("check", "ends"), ENDS_OF_WAITS.values(), ids=ENDS_OF_WAITS)
+def test_the_log_says_how_each_wait_of_a_managers_park_ended(box, check, ends):
+    park = ParkOfAManager(box)
+    check(park)
+    assert park.ends() == ends
+    for line in park.lines():
+        if line["ended_by"] in ("session_ended", "account_changed"):  # the 20 seconds after the rename count too
+            assert park.renamed_at + 20 - WAIT_BEGINS - 5 <= line["quiet_s"] <= box.now - WAIT_BEGINS
+
+
+def has_no_request_that_counts(park):
+    park.records.pop()
+    park.write(API_ERROR | {"timestamp": written_at(LAST_REQUEST)})
+
+
+def has_a_last_request_from(timestamp):
+    def change(park):
+        park.records.pop()
+        park.write(said(199_999, **timestamp))
+
+    return change
+
+
+FAULTS = {
+    "no transcript": lambda park: park.transcript.unlink(),
+    "no assistant entry that counts": has_no_request_that_counts,
+    "a last request without a timestamp": has_a_last_request_from({}),
+    "a last request whose timestamp is no time": has_a_last_request_from({"timestamp": "this morning"}),
+    "a config that isn't JSON": lambda park: park.box.at(3, lambda: park.box.config.write_text("{")),
+    "a folder in place of the log": lambda park: park.log.mkdir(),
+}
+
+
+@A_MANAGER
+@pytest.mark.parametrize("case", FAULTS)
+def test_the_trial_of_a_longer_wait_never_stops_a_park(box, case):
+    park = ParkOfAManager(box)
+    FAULTS[case](park)
+    if case == "a folder in place of the log":
+        park.assert_closes_after_the_longer_wait()
+    else:
+        park.assert_closes_after_the_usual_wait()
+    assert park.lines() == []
