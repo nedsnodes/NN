@@ -56,18 +56,9 @@ from nn.test_systems.nn_gdocs_end_to_end_test.page_record__common import (
     swap_words,
 )
 
-GOOGLE_UNAVAILABLE = re.compile(
-    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error|rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED",
-    re.IGNORECASE,
-)
 COMMAND_LIMIT_S = 120
 STEPS_IN_AN_EPISODE = 6
 CONSONANTS, VOWELS = "bdfgklmnprstvz", "aiou"
-
-
-def says_google_is_unavailable(exit_code: int, stdout: str, stderr: str) -> bool:
-    """Whether nn-gdocs ended because of Google or the network. A 403 without permission or a 404 isn't that."""
-    return exit_code == 2 and GOOGLE_UNAVAILABLE.search(stdout + stderr) is not None
 
 
 def show_difference(expected: Sequence[str], found: Sequence[str]) -> str:
@@ -168,12 +159,11 @@ class Episode:
             done = subprocess.run([*self.nn_gdocs, *arguments], capture_output=True, text=True, timeout=COMMAND_LIMIT_S, check=False)
         except subprocess.TimeoutExpired:
             raise GoogleUnavailableError(f"nn-gdocs {arguments[0]} timed out after {COMMAND_LIMIT_S} seconds") from None
-        except OSError as error:  # says nothing about what nn-gdocs does; whether the pull request is at fault shows when main's is tried
+        except OSError as error:
             raise GoogleUnavailableError(f"nn-gdocs couldn't be started: {error}") from None
         answer = done.stdout.strip() or done.stderr.strip()
         if done.returncode not in exit_codes:
-            kind = GoogleUnavailableError if says_google_is_unavailable(done.returncode, done.stdout, done.stderr) else MismatchError
-            raise kind(f"nn-gdocs {arguments[0]} ended with exit {done.returncode}, expected {' or '.join(map(str, exit_codes))}: {answer[-700:]}")
+            raise MismatchError(f"nn-gdocs {arguments[0]} ended with exit {done.returncode}, expected {' or '.join(map(str, exit_codes))}: {answer[-700:]}")
         try:
             return json.loads(done.stdout)
         except ValueError:
@@ -202,7 +192,10 @@ class Episode:
             expected = describe_page(self.page(with_suggestions=with_suggestions), self.table)
             if found != expected:
                 raise MismatchError(f"the doc {name} isn't as it must be:\n{show_difference(expected, found)}")
-        self.check_comments(raw)
+        try:
+            self.check_comments(raw)
+        except MismatchError:  # right after a comment is made, Google can give it without its place
+            self.check_comments(self.google.read())
         check_no_stray_format(raw)
         return raw
 
@@ -468,7 +461,8 @@ class Episode:
         applies.append(put_in_place(deleted.key, []))
         draft.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.log.append(f"in the draft: {old!r} became {new_word!r}, {mark + added.words!r} was added above {deleted.words!r}, and that line was deleted")
-        if self.random.random() < 0.6:
+        # Google leaves an empty list item when a line right beside a suggestion is deleted, which has nothing to do with nn-gdocs.
+        if self.random.random() < 0.6 and not self.are_beside({others.key}, self.pending_keys()):
             self.delete_as_somebody_else(others)
             self.edits.append(Edit(put_in_place(others.key, []), set()))
         before = set(pending_suggestions(self.google.read()))
@@ -507,7 +501,8 @@ class Episode:
         self.check_read()
         while waiting := [edit for edit in self.edits if edit.pending]:
             self.settle(self.random.choice(waiting), accept=self.random.random() < 0.8)
-        self.check()
+        if left := pending_suggestions(self.check()):
+            raise MismatchError(f"all suggestions were accepted or rejected, and these are still there: {', '.join(left)}")
 
 
 @dataclass
@@ -515,9 +510,8 @@ class RandomEditsReport:
     seed: str
     episodes: int = 0
     seconds: float = 0
-    failures: list[dict] = field(default_factory=list)  # each has episode, reason and steps
-    interrupted: list[dict] = field(default_factory=list)  # like failures: the episodes that Google or the network, or a hanging nn-gdocs, cut short
-    unavailable: str = ""  # why the run wasn't done to its end, if so: then it says nothing about nn-gdocs
+    # Each has episode, reason, steps and no_answer: whether Google, the network or nn-gdocs gave no answer, or no time was left.
+    failures: list[dict] = field(default_factory=list)
 
 
 def run_random_edits(
@@ -529,44 +523,42 @@ def run_random_edits(
     open_doc: Callable[[str, str], GoogleDoc] = GoogleDoc,
     make_episode: Callable[[Sequence[str], GoogleDoc, str, Path], Episode] = Episode,
 ) -> RandomEditsReport:
-    """Run the episodes, on all lanes at the same time; none begins after limit_s seconds. A failure ends its episode, not the run.
+    """Run the episodes, on all lanes at the same time. A failure ends its episode, not the run. One that didn't begin within limit_s seconds has failed.
 
     A lane is a doc and the account that changes it. Google limits the requests of each account, so each lane has its own.
     """
-    report = RandomEditsReport(seed)
     began = time.monotonic()
-    waiting = queue.SimpleQueue()
+    report = RandomEditsReport(seed, episodes=len(episodes))
+    waiting: queue.SimpleQueue[int] = queue.SimpleQueue()
     for number in episodes:
         waiting.put(number)
 
     def work(doc_id: str, account: str) -> None:
-        google = open_doc(doc_id, account)
-        google.delete_comments()  # those of the run before
-        while time.monotonic() - began <= limit_s and not report.unavailable:
+        google = None
+        while True:
             try:
                 number = waiting.get_nowait()
             except queue.Empty:
                 return
-            with tempfile.TemporaryDirectory(prefix="nn-gdocs-random-edits-") as folder:
-                episode = make_episode(nn_gdocs, google, f"{seed}/{number}", Path(folder))
-                try:
+            steps: list[str] = []
+            try:
+                if time.monotonic() - began > limit_s:
+                    raise GoogleUnavailableError(f"no time was left to begin it: the limit is {limit_s} seconds")
+                if google is None:
+                    opened = open_doc(doc_id, account)
+                    opened.delete_comments()  # those of the run before
+                    google = opened
+                with tempfile.TemporaryDirectory(prefix="nn-gdocs-random-edits-") as folder:
+                    episode = make_episode(nn_gdocs, google, f"{seed}/{number}", Path(folder))
+                    steps = episode.log
                     episode.run()
-                except MismatchError as error:
-                    report.failures.append({"episode": number, "reason": str(error), "steps": episode.log})
-                except GoogleUnavailableError as error:
-                    report.interrupted.append({"episode": number, "reason": str(error), "steps": episode.log})
-                    report.unavailable = str(error)
-                    return
-            report.episodes += 1
+            except (MismatchError, GoogleUnavailableError) as error:
+                no_answer = isinstance(error, GoogleUnavailableError)
+                report.failures.append({"episode": number, "reason": str(error), "steps": steps, "no_answer": no_answer})
 
     with ThreadPoolExecutor(len(lanes)) as pool:
         for lane in [pool.submit(work, *lane) for lane in lanes]:
-            try:
-                lane.result()
-            except GoogleUnavailableError as error:
-                report.unavailable = str(error)
-    if report.episodes < len(episodes) and not report.unavailable:
-        report.unavailable = f"only {report.episodes} of {len(episodes)} episodes were done in {limit_s} seconds"
+            lane.result()
     report.failures.sort(key=lambda failure: failure["episode"])
     report.seconds = round(time.monotonic() - began, 1)
     return report

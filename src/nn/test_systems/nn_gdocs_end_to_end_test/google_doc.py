@@ -210,8 +210,8 @@ def text_at(raw: dict, start: int, end: int) -> str:
 
 
 def pending_suggestions(raw: dict) -> list[str]:
-    """The IDs in the order in which they stand in the doc. Google draws the IDs anew each time, so only their places are the same in a second run."""
-    return list(dict.fromkeys(re.findall(r'"(suggest\.[^"]+)"', json.dumps(tab_of(raw)["body"]))))
+    """The IDs in the order in which they stand in the doc, and then those that only its lists have. Google draws the IDs anew each time, so only their places are the same in a second run."""
+    return list(dict.fromkeys(re.findall(r'"(suggest\.[^"]+)"', json.dumps([tab_of(raw)["body"], tab_of(raw).get("lists")]))))
 
 
 def check_no_stray_format(raw: dict) -> None:

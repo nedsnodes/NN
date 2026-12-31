@@ -5,11 +5,12 @@ Usage, on ned-box, from an agent's own worktree and session:
 
 It takes the head of the pull request, does random reads, edits, suggestions, comments and table changes with its nn-gdocs on three
 fixed scratch docs, and compares after each step (random_edits). An episode that fails is run again, and then with main's nn-gdocs: only
-one that fails twice and passes on main counts against the pull request. If Google can't be reached, with main's nn-gdocs either, the
-result is a success too, so that an outage never holds up a merge. pull_request_merge lets a pull request that changes nn-gdocs merge only with a comment that says success.
+one that fails twice and passes on main right afterwards counts against the pull request, whatever the reason was. So an outage of Google
+that lasts holds up no merge; not_tried_on_main then says which episodes prove nothing. pull_request_merge lets a pull request that changes
+nn-gdocs merge only with a comment that says success.
 
-Output is one JSON object on stdout. output_state: "passed", "google_unavailable" (both post success), "failed" (posts failure), or "error"
-(posts nothing). Exit 0, 2, 1 and 2. Whatever isn't a plain pass is in the log with its steps: ~/.local/state/NN_logs/test_systems/.
+Output is one JSON object on stdout. output_state: "passed" (posts success), "failed" (posts failure), or "error" (posts nothing).
+Exit 0, 1 and 2. Whatever isn't a plain pass is in the log with its steps: ~/.local/state/NN_logs/test_systems/.
 """
 
 from __future__ import annotations
@@ -46,13 +47,12 @@ LANES = (
     ("1OCmgWyaDwPX-Y1PERRdcKFRhH1etp-lxzl1V4iNVVnE", "agy"),
 )
 EPISODES = 12
-EPISODES_TO_REACH_GOOGLE = 6  # more than there are lanes, so that a slow Google shows: the last ones begin only when others are done
 RUN_LIMIT_S = 240  # no episode begins after this; a run takes 1 to 3 minutes, by how busy ned-box and Google are
 LOCK_WAIT_S = 20 * 60
-EXIT_CODES = {"passed": 0, "failed": 1}  # google_unavailable gives 2: nothing is known about this nn-gdocs
+EXIT_CODES = {"passed": 0, "failed": 1}
+NOT_TRIED_ON_MAIN = "episodes {episodes} failed twice, and main's nn-gdocs got no answer on them either or ran out of time, so nothing is known about them"
 STATES_IN_WORDS = {
-    "passed": "The nn-gdocs of this pull request passed {episodes} random series of edits on real Google Docs.",
-    "google_unavailable": "Google couldn't be reached, so this pull request's nn-gdocs wasn't tried out to the end. That doesn't hold it up.",
+    "passed": "The nn-gdocs of this pull request did {done} of {episodes} random series of edits on real Google Docs without a mistake, and none of the others counts against it.",
     "failed": "The nn-gdocs of this pull request did something wrong on a real Google Doc that main's doesn't do. The author has the steps.",
 }
 
@@ -94,52 +94,34 @@ def install_nn_gdocs(commit: str, folder: Path, run: Runner) -> list[str]:
 
 
 def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list[str]], head: str) -> dict:
-    """Run the episodes on head, and those that fail again there and on main."""
+    """Run the episodes on head, and those that fail again there and then on main. Why one failed makes no difference."""
     seed = head[:12]
-
-    def try_twice(nn_gdocs: list[str], episodes: Sequence[int]) -> RandomEditsReport:
-        """A run that wasn't done to its end counts for nothing and is made once more."""
-        report = edits(nn_gdocs, LANES, seed, episodes, RUN_LIMIT_S)
-        return edits(nn_gdocs, LANES, seed, episodes, RUN_LIMIT_S) if report.unavailable else report
-
     nn_gdocs = install(head)
-    first = try_twice(nn_gdocs, range(EPISODES))
-    output = {
+    first = edits(nn_gdocs, LANES, seed, range(EPISODES), RUN_LIMIT_S)
+    failed = {failure["episode"]: failure for failure in first.failures}
+    second = edits(nn_gdocs, LANES, seed, sorted(failed), RUN_LIMIT_S).failures if failed else []
+    again = {failure["episode"] for failure in second}
+    third = edits(install(MAIN), LANES, seed, sorted(again), RUN_LIMIT_S).failures if again else []
+    on_main = {failure["episode"]: failure for failure in third}
+    failures = [failed[number] for number in sorted(again - set(on_main))]
+    not_tried = [number for number in sorted(on_main) if on_main[number]["no_answer"]]
+    return {
+        "output_state": "failed" if failures else "passed",
+        "reasons": [f"episode {failure['episode']}: {failure['reason']}" for failure in failures],
         "episodes": first.episodes,
         "seconds": first.seconds,
-        "failures": [],
-        "also_on_main": [],
-        "only_once": [],
-        "interrupted": first.interrupted,
-        "unchecked": [],
+        "failures": failures,
+        "also_on_main": [failed[number] | {"reason_on_main": on_main[number]["reason"]} for number in sorted(on_main)],
+        "only_once": [failed[number] for number in sorted(set(failed) - again)],
+        "not_tried_on_main": NOT_TRIED_ON_MAIN.format(episodes=", ".join(map(str, not_tried))) if not_tried else "",
     }
-    if first.unavailable:  # is it Google, or a head that hangs or sends what Google can't answer?
-        output["unchecked"] = first.failures
-        reasons = [first.unavailable]
-        if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S * EPISODES_TO_REACH_GOOGLE / EPISODES).unavailable:
-            return output | {"output_state": "google_unavailable", "reasons": reasons}
-        reasons.append("main's nn-gdocs reached Google right afterwards, so the cause is in this nn-gdocs")
-        return output | {"output_state": "failed", "reasons": reasons}
-    if not first.failures:
-        return output | {"output_state": "passed", "reasons": []}
-    failed = {failure["episode"]: failure for failure in first.failures}
-    second = try_twice(nn_gdocs, sorted(failed))
-    again = {failure["episode"] for failure in second.failures}
-    on_main = try_twice(install(MAIN), sorted(again)) if again and not second.unavailable else second
-    if unavailable := second.unavailable or on_main.unavailable:
-        raise EndToEndTestError(f"episodes {sorted(failed)} failed, and Google was unavailable when they were to be run again: {unavailable}. Run this again")
-    main_too = {failure["episode"] for failure in on_main.failures} & again
-    output["only_once"] = [failed[number] for number in sorted(set(failed) - again)]
-    output["also_on_main"] = [failed[number] for number in sorted(main_too)]
-    output["failures"] = [failed[number] for number in sorted(again - main_too)]
-    reasons = [f"episode {failure['episode']}: {failure['reason']}" for failure in output["failures"]]
-    return output | {"output_state": "failed" if reasons else "passed", "reasons": reasons}
 
 
 def post_result(number: int, head: str, output: dict, run: Runner) -> None:
     """The comment is public, so it holds no text of Google's or of the doc."""
     state = "failure" if output["output_state"] == "failed" else "success"
-    words = STATES_IN_WORDS[output["output_state"]].format(episodes=output["episodes"])
+    not_done = sum(len(output[name]) for name in ("failures", "also_on_main", "only_once"))
+    words = STATES_IN_WORDS[output["output_state"]].format(episodes=output["episodes"], done=output["episodes"] - not_done)
     body = f"{words}\n\n{build_result_line(state, head)}"
     run_command(["gh", "pr", "comment", str(number), "--repo", GITHUB_REPO, "--body", body], run, timeout=60, error=EndToEndTestError)
 
@@ -147,10 +129,8 @@ def post_result(number: int, head: str, output: dict, run: Runner) -> None:
 def tell_owner(number: int, output: dict, log: Path, run: Runner) -> str:
     """Report what is no fault of the pull request to the owner of this test. Returns a warning, or nothing."""
     notes = {
-        "Google was unavailable": output["output_state"] == "google_unavailable",
-        "a fault that main has too": bool(output["also_on_main"]),
+        "an episode that failed on main too": bool(output["also_on_main"]),
         "an episode that failed only once": bool(output["only_once"]),
-        "episodes that failed and couldn't be checked again": bool(output["unchecked"]),
     }
     seen = " and ".join(note for note, is_so in notes.items() if is_so)
     if not seen:
@@ -190,7 +170,7 @@ def main(
         description=(
             "Try the nn-gdocs of a pull request's head on real Google Docs, 1 to 4 minutes, and post the result on the pull request. "
             "pull_request_merge asks for it when a pull request changes nn-gdocs. Start it together with the reviews, and again after each new commit. "
-            "Runs take turns. Exit 0 if it passed, 1 if it failed (reasons and failures say on which steps), 2 if Google was unavailable, which doesn't hold up the merge, or on an error (output_state says which)."
+            "Runs take turns. Exit 0 if it passed, 1 if it failed (reasons and failures say on which steps), 2 on an error."
         ),
     )
     parser.add_argument("number", type=int, metavar="NUMBER", help="the pull request")
