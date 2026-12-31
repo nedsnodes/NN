@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -47,6 +48,7 @@ class Setup:
         self.docs = {path: doc(OLD.rstrip("\n")) for path in FILES}  # nn-gdocs drops a doc's last newline
         self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x", "open_to_anyone": False} for path in FILES]
         self.accepted: dict[str, dict[str, Any]] = {}  # by path, a doc as if its pending suggestions were accepted
+        self.cold_read_checks: dict[str, tuple[int, str]] = {}  # by path, the exit code and stdout of check_cold_read; without an entry, current
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
 
@@ -56,6 +58,9 @@ class Setup:
         if command in self.instead:
             return self.instead[command](argv)
         path = next((path for path in FILES if IDS[path] == argument), argument)
+        if command == "check_cold_read":
+            code, stdout = self.cold_read_checks.get(path, (0, '{"output_state": "current", "reasons": []}'))
+            return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
         output: dict[str, Any] = {"files": self.folder} if command == "list-folder" else self.docs[path]
         if command == "read" and argv[argv.index("--pending_suggestions") + 1] == "apply":
             ids = [i for suggestion in output["suggestions"] for i in suggestion["ids"]]
@@ -186,6 +191,120 @@ def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup
         (setup.repo / ONE).write_text("not committed\n")
         assert setup.run()[1]["changed_only_in_git"] == [ONE]
         assert (setup.repo / ONE).read_text() == "not committed\n"
+
+
+# A master with text that no cold read has covered
+
+
+def cold_read_state(state: str) -> tuple[int, str]:
+    return {"current": 0, "exempt": 0, "unknown": 2}.get(state, 1), json.dumps({"output_state": state, "reasons": ["no records"] if state == "unknown" else []})
+
+
+UNREAD = {"never": FILES[1], "changed": FILES[2], "changed_a_little": FILES[3]}
+READ = {"current": FILES[4], "exempt": FILES[5]}
+NO_ANSWER = {
+    FILES[6]: cold_read_state("unknown"),
+    FILES[7]: (1, '{"output_state": "error", "reasons": ["no such doc"]}'),
+    FILES[8]: (2, ""),
+    FILES[9]: (0, "oops"),
+    FILES[10]: (0, "[]"),
+}
+TOO_SLOW, IN_GIT = FILES[11], FILES[12]
+
+
+@pytest.mark.parametrize("arguments", [[], ["--dry-run"], ["--check"]])
+def test_a_file_whose_master_has_unread_text_is_held_back(setup: Setup, arguments: list[str]) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=setup.repo, check=True, capture_output=True)
+    commit_all(setup.repo, "Old text")
+    (setup.repo / IN_GIT).write_text("changed in Git\n")
+    commit_all(setup.repo, "A change in Git")
+    exported = [*READ.values(), *NO_ANSWER, TOO_SLOW]
+    for path in [*UNREAD.values(), *exported]:
+        setup.docs[path] = doc("new\n")
+    states = {**UNREAD, **READ}
+    setup.cold_read_checks = {**{path: cold_read_state(state) for state, path in states.items()}, IN_GIT: cold_read_state("never"), **NO_ANSWER}
+    before = setup.snapshot()
+
+    def nn_gdocs(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        assert setup.snapshot() == before  # every check comes before the first write
+        if argv[3:5] == ["check_cold_read", IDS[TOO_SLOW]]:
+            raise subprocess.TimeoutExpired(argv, 120)
+        return setup.nn_gdocs(argv, **options)
+
+    code, output = setup.run(*arguments, run=nn_gdocs)
+    assert output["changed_only_in_git"] == [IN_GIT]
+    if arguments == ["--check"]:
+        assert (code, output["output_state"], output["needs_cold_read"], output["warnings"]) == (1, "differs", [], [])
+        assert output["files"] == sorted([*UNREAD.values(), *exported, IN_GIT])
+        assert setup.snapshot() == before
+        return
+    assert (code, output["output_state"], output["changed"]) == (1, "partly_exported", True)
+    assert output["needs_cold_read"] == sorted(UNREAD.values())
+    assert output["files"] == sorted(exported)
+    for state, path in UNREAD.items():
+        (reason,) = [reason for reason in output["reasons"] if "no cold read has covered" in reason and path in reason]
+        assert TITLES[path] in reason
+        module, option, other = (
+            ("changed_paragraphs_cold_read", "--doc", "run_cold_read")
+            if state == "changed_a_little"
+            else ("run_cold_read", "--full", "changed_paragraphs_cold_read")
+        )
+        assert module in reason and option in reason and other not in reason
+        assert re.search(rf"\b{IDS[path]}\b", reason)
+        assert ("would leave the file as it is" in reason) is bool(arguments)
+    assert len(output["warnings"]) == len(NO_ANSWER) + 1
+    assert all(any(path in warning for warning in output["warnings"]) for path in [*NO_ANSWER, TOO_SLOW])
+    written = {} if arguments else dict.fromkeys(exported, b"new\n")
+    assert {path: text for path, text in setup.snapshot().items() if path in FILES} == {**{path: before[path] for path in FILES}, **written}
+    if not arguments:  # --master_is_right settles only the change in Git, not the missing cold read
+        held = [UNREAD["never"], IN_GIT]
+        code, output = setup.run(*[part for path in held for part in ("--master_is_right", path)])
+        assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", False, [])
+        assert output["needs_cold_read"] == sorted([*UNREAD.values(), IN_GIT])
+        assert all((setup.repo / path).read_bytes() == before[path] for path in held)
+
+
+ME, OTHER = "11111111-aaaa", "22222222-bbbb"
+PARAGRAPHS_BY, PARAGRAPHS_FIXED = "changed_paragraphs_cold_read_session_id", "changed_paragraphs_cold_read_fixes_included"
+MY_FIXES_MISSING: list[dict[str, Any]] = [
+    {"session_id": ME},
+    {"session_id": ME, "fixes_included": False},
+    {"session_id": OTHER, "fixes_included": True, PARAGRAPHS_BY: ME},
+    {"session_id": None, PARAGRAPHS_BY: ME, PARAGRAPHS_FIXED: False},
+]
+NOT_MINE_OR_FIXES_INCLUDED: list[Any] = [
+    {"session_id": ME, "fixes_included": True},
+    {"session_id": OTHER},
+    {"session_id": None, PARAGRAPHS_BY: None},
+    {},
+    {"session_id": OTHER, PARAGRAPHS_BY: ME, PARAGRAPHS_FIXED: True},
+    {"session_id": ME, "fixes_included": True, PARAGRAPHS_BY: OTHER},  # one read's fixes, the other read's session
+    [],
+    b'{"session_id": "' + ME.encode(),
+    b"caf\xe9",
+    None,  # no snapshot
+]
+
+
+@pytest.mark.parametrize("session", [ME, None])
+def test_an_agent_can_read_fix_and_export_in_one_turn(setup: Setup, monkeypatch: pytest.MonkeyPatch, session: str | None) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    if session:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    folder = setup.home / ".local/state/nn-agents/cold_reads"
+    folder.mkdir(parents=True)
+    snapshots = dict(zip(FILES, [*MY_FIXES_MISSING, *NOT_MINE_OR_FIXES_INCLUDED], strict=False))
+    for path, content in snapshots.items():
+        setup.docs[path], setup.cold_read_checks[path] = doc("new\n"), cold_read_state("changed")
+        if content is not None:
+            (folder / f"{IDS[path]}.json").write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+    before = {file.name: file.read_bytes() for file in folder.iterdir()}
+    code, output = setup.run()
+    exported = FILES[: len(MY_FIXES_MISSING)] if session else []
+    assert (code, output["output_state"], output["files"]) == (1, "partly_exported", exported)
+    assert output["needs_cold_read"] == [path for path in snapshots if path not in exported]
+    assert [path for path in snapshots if (setup.repo / path).read_text() == "new\n"] == exported
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
 
 
 # Titles
@@ -426,25 +545,26 @@ def test_a_digest_changes_when_and_only_when_the_text_does(setup: Setup) -> None
 
 
 @pytest.mark.parametrize("arguments, account", [([], "claude"), (["--docs-account", "agy"], "agy")])
-def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments: list[str], account: str) -> None:
+def test_it_only_lists_the_folder_reads_the_masters_and_checks_their_cold_reads(setup: Setup, arguments: list[str], account: str) -> None:
     setup.docs[ONE] = doc("new\n")
     setup.set_open_to_anyone(ONE, True)
     setup.set_open_to_anyone(TWO, None)
     setup.run(*arguments)
     start = [str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", account]
     assert setup.calls[0] == [*start, "list-folder", "FOLDER", "--open_to_anyone"]
-    assert all(call[:4] == [*start, "read"] for call in setup.calls[1:])
+    checks = [call for call in setup.calls if call[3] == "check_cold_read"]
+    assert checks == [[*start, "check_cold_read", IDS[ONE]]]  # only for the file that is about to be rewritten
+    reads = [call for call in setup.calls[1:] if call not in checks]
+    assert all(call[:4] == [*start, "read"] for call in reads)
     options = {path: ["--pending_suggestions", "mark" if path in (ONE, TWO) else "apply"] for path in FILES}
     # The contract gives no order for the options
-    assert sorted((call[4], sorted(call[5:])) for call in setup.calls[1:]) == sorted(
-        (IDS[path], sorted(["--link_addresses", *options[path]])) for path in FILES
-    )
+    assert sorted((call[4], sorted(call[5:])) for call in reads) == sorted((IDS[path], sorted(["--link_addresses", *options[path]])) for path in FILES)
 
 
 FAKE_NN_GDOCS = """#!{python}
 import json, sys
 command = sys.argv[3]
-print(json.dumps({{"files": {files!r}}} if command == "list-folder" else {doc!r}))
+print(json.dumps({{"files": {files!r}}} if command == "list-folder" else {{"output_state": "current"}} if command == "check_cold_read" else {doc!r}))
 """
 
 
