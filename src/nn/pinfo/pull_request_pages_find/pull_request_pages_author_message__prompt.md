@@ -1,5 +1,5 @@
 
-Your NN PR {number} ({title}) probably makes {count} sentences on our pages wrong or incomplete. No answer is needed, and nothing waits for this.
+Your NN PR {number} ({title}) probably makes sentences on our pages wrong or incomplete: {count}. No answer is needed, and nothing waits for this.
 
 An AI compared the change with all pages. About three in ten of its finds are wrong, so check each against the code first. If it holds:
 

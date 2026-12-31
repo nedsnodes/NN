@@ -86,9 +86,9 @@ class PagesFind:
         if not self.log.list_kind("started"):
             self._add_line("started")
             return
-        for searched in self.list_untold_authors():
-            self._tell_author(searched)
         ends = self.read_ends(writes=True)
+        for searched in self.list_untold_authors(ends):
+            self._tell_author(searched)
         for find, outcome in self.list_outcomes(ends):
             self._add_line("outcome", number=find[0]["number"], find_id=find[1]["id"], outcome=outcome)
         self._tell_owners(self.list_due_for_owners(ends))
@@ -101,7 +101,7 @@ class PagesFind:
         if self.log.list_kind("started"):
             to_search = [pull_request.number for pull_request in self.list_waiting()]
             ends = self.read_ends(writes=False)
-            finds = [(searched, find) for searched in self.list_untold_authors() for find in searched["finds"]]
+            finds = [(searched, find) for searched in self.list_untold_authors(ends) for find in searched["finds"]]
             with_outcome = {find[1]["id"] for find, _ in self.list_outcomes(ends)}
             finds += [find for find in self.list_due_for_owners(ends) if find[1]["id"] not in with_outcome]
             to_send = [{"number": searched["number"], "page": find["page"]} for searched, find in finds]
@@ -159,8 +159,8 @@ class PagesFind:
 
     # --- Messages ---
 
-    def list_untold_authors(self) -> list[dict[str, Any]]:
-        told, ends = self.log.read_told("author"), self.log.read_ends()
+    def list_untold_authors(self, ends: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+        told = self.log.read_told("author")
         return [
             searched
             for searched in self.log.list_kind("searched")
@@ -280,7 +280,7 @@ class PagesFind:
             finds=answer.finds,
         )
         self.searched.append(pull_request.number)
-        for searched in self.list_untold_authors():
+        for searched in self.list_untold_authors(self.log.read_ends()):
             if searched["number"] == pull_request.number:
                 self._tell_author(searched)
 
