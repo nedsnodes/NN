@@ -91,8 +91,9 @@ def is_code(path: str) -> bool:
 
 
 def reads_all_code(text: str) -> bool:
-    """Whether a test with this text goes through all of NN's code: from the folder of the package nn, it walks the folders below."""
-    return "nn.__file__" in text and re.search(r"\bos\.walk\(|\.r?glob\(", text) is not None
+    """Whether a function of this test file goes through all of NN's code: from the folder of the package nn, it walks the folders below."""
+    functions = re.split(r"^(?=\S)", text, flags=re.MULTILINE)
+    return any("nn.__file__" in function and re.search(r"\bos\.walk\(|\.r?glob\(", function) for function in functions)
 
 
 def is_setup_of_all_tests(path: str) -> bool:
