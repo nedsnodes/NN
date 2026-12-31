@@ -50,6 +50,11 @@ CHANGE_OPS = (
     "table_row_delete",
     "table_cell_set",
 )
+_OPS_BESIDE_TEXT = ("comment", "reply")
+
+
+def changes_text(change: dict[str, Any]) -> bool:
+    return change.get("op") not in _OPS_BESIDE_TEXT
 
 
 @dataclass
@@ -110,6 +115,7 @@ def plan_doc_changes(
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
     threads_of_people: Collection[str] = (),
+    why_text_stays: str | None = None,
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
@@ -118,6 +124,7 @@ def plan_doc_changes(
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
+    why_text_stays refuses every change of the text, because the page's home is a file.
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
@@ -148,6 +155,11 @@ def plan_doc_changes(
         if op not in CHANGE_OPS:
             plan.results.append(_refuse(i, op, "invalid", f"op must be one of {', '.join(CHANGE_OPS)}"))
             continue
+        if why_text_stays and changes_text(change):
+            first = next((r["index"] for r in plan.results if r["op"] not in _OPS_BESIDE_TEXT and r["status"] == "refused"), None)
+            reason = why_text_stays if first is None else f"the page's home is a file, as change {index_map[first] if index_map else first} says"
+            plan.results.append(_refuse(i, op, "refused", reason))
+            continue
         cells = change.get("cells")
         if not isinstance(change.get("ends_list", False), bool):
             plan.results.append(_refuse(i, op, "invalid", f"ends_list must be true or false, not {change['ends_list']!r}"))
@@ -157,8 +169,14 @@ def plan_doc_changes(
                 plan.results.append(_refuse(i, op, "invalid", "cells must be a non-empty list of strings, one per column"))
                 continue
         elif op == "table_row_delete":
-            if not isinstance(change.get("row_key"), str) or not change["row_key"].strip():
+            if ("row_key" in change) == ("cells" in change):
+                plan.results.append(_refuse(i, op, "invalid", "it needs either row_key, the row's first cell, or cells, the texts of the whole row"))
+                continue
+            if "row_key" in change and (not isinstance(change["row_key"], str) or not change["row_key"].strip()):
                 plan.results.append(_refuse(i, op, "invalid", "row_key must be a non-empty string"))
+                continue
+            if "cells" in change and (not isinstance(cells, list) or not all(isinstance(c, str) for c in cells) or not any(c.strip() for c in cells)):
+                plan.results.append(_refuse(i, op, "invalid", "cells must be a list of strings, one per column, and not all of them empty"))
                 continue
         elif op == "paragraph_kind_set":
             if change.get("kind") not in PARAGRAPH_KINDS:
@@ -219,8 +237,9 @@ def plan_doc_changes(
                     continue
                 loc, span = found, (found.start, found.end)
             elif op == "table_row_delete":
-                find = change["row_key"]
-                found = _plan_table_row_delete(raw, doc_tab, find, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts, names=names)
+                key = change["cells"] if "cells" in change else change["row_key"]
+                find = key if isinstance(key, str) else " | ".join(key)
+                found = _plan_table_row_delete(raw, doc_tab, key, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts, names=names)
                 if isinstance(found, dict):
                     plan.results.append(found)
                     continue
