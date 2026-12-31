@@ -55,17 +55,9 @@ def _name(finding: PlacedFinding) -> NamedFinding:
     return NamedFinding(finding.reader, str(finding.finding["anchor"] or ""), finding.finding["problem"])
 
 
-def _name_for_judge(findings: Sequence[PlacedFinding]) -> list[NamedFinding]:
-    """Each place_reader, and each general_prompt_reader, with a name of its own, because the prompt tells the judge to take only one finding of each reader."""
-    jobs: dict[str, list[int]] = {}
-    named = []
-    for finding in findings:
-        of_reader = jobs.setdefault(finding.reader, [])
-        if finding.job not in of_reader:
-            of_reader.append(finding.job)
-        number = of_reader.index(finding.job) + 1
-        named.append(replace(_name(finding), shown_reader=finding.reader if number == 1 else f"{finding.reader}_{number}"))
-    return named
+def _name_for_judge(finding: PlacedFinding) -> NamedFinding:
+    """Each place_reader, and each general_prompt_reader, has a name of its own there, because the prompt tells the judge to take only one finding of each reader."""
+    return replace(_name(finding), shown_reader=finding.reader if finding.job == 1 else f"{finding.reader}_{finding.job}")
 
 
 def _is_same(one: NamedFinding, other: NamedFinding) -> bool:
@@ -104,7 +96,7 @@ def join_by_judge(findings: Sequence[PlacedFinding], section_of: SectionOf, *, j
     to_judge = [found for found in _list_by_section(joinable, section_of) if len({finding.reader for finding in found}) > 1]
 
     def judge(found: Sequence[PlacedFinding]) -> Repeats:
-        return judge_repeats(_name_for_judge(found), _is_same, job_runner=job_runner, pack_dir=pack_dir, one_for_each_reader=False)
+        return judge_repeats([_name_for_judge(finding) for finding in found], _is_same, job_runner=job_runner, pack_dir=pack_dir, one_for_each_reader=False)
 
     with ThreadPoolExecutor(JUDGES_AT_ONCE) as pool:
         verdicts = list(pool.map(judge, to_judge))
