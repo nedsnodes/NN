@@ -285,7 +285,7 @@ def _evaluate_answered_thread(
     posts = _sorted_posts(comment)
     last = posts[-1]
     agent = config.agent_user_handles.get(_author_user_id(last))
-    if accepted_at is None or not may_close_after_acceptance(last, is_agents=agent is not None):
+    if accepted_at is None or not may_close_after_acceptance(posts, config.agent_user_ids):
         return None
     age_hours = (now - accepted_at).total_seconds() / 3600.0
     if age_hours < min_age_hours:

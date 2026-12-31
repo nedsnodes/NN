@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Container
 from datetime import datetime
+from itertools import takewhile
 from typing import Any
 
 _KEEPS_THREAD_OPEN_RE = re.compile(r"(?:Question|Deferred)\b|.*\?", re.DOTALL)
@@ -29,11 +31,13 @@ def find_acceptance_time(comment: dict[str, Any], suggestion_threads_by_id: dict
     return max(times)
 
 
-def may_close_after_acceptance(last_post: dict[str, Any], *, is_agents: bool) -> bool:
-    """Whether nobody waits for anything else in the thread: an agent's question or a part that it left for later keeps it open."""
-    if last_post.get("deleted") is True:
+def may_close_after_acceptance(posts: list[dict[str, Any]], agent_user_ids: Container[str]) -> bool:
+    """Whether nobody waits for anything else in the thread. An agent's question, or a part that it left for later, keeps it open, unless a person has
+    written since. posts: all of the thread's, in the order they were written."""
+    if posts[-1].get("deleted") is True:
         return False
-    return not (is_agents and _KEEPS_THREAD_OPEN_RE.match(str(last_post.get("content") or "").strip()))
+    by_agents = takewhile(lambda post: str((post.get("author") or {}).get("user") or "").strip() in agent_user_ids, reversed(posts))
+    return not any(post.get("deleted") is not True and _KEEPS_THREAD_OPEN_RE.match(str(post.get("content") or "").strip()) for post in by_agents)
 
 
 if __name__ == "__main__":
