@@ -1,7 +1,8 @@
 """Claude Code PostToolUse hook for Bash: end a named agent's turn as soon as it has parked, so that it sends no further request for a closing line.
 
-It ends the turn only after a park whose session handoff note is saved, and never when the user wrote to the agent lately, because the agent may
-still owe them an answer. The rules are in agent_systems__contract, section 21.
+It ends the turn only after a park whose session handoff note is saved. The turn goes on when the agent may still have something to do: when the
+user wrote to it lately, when another tool call stands beside the park, such as a message that may not have gone out, or when another
+command in the same shell call says that something failed. The rules are in agent_systems__contract, section 21.
 
 .claude/settings.json runs ~/NN's copy, and only if the hook's input holds the text named_agent_park, because the hook comes after every
 Bash call of every session. It isn't a command for agents.
@@ -37,12 +38,28 @@ def find_JSON_objects(text: str) -> Iterator[dict[str, Any]]:
 
 
 def has_parked(name: str, stdout: str) -> bool:
-    """Whether the last output of named_agent_park for NAME in stdout says that a park with a saved note has begun, with nothing left to do."""
-    outputs = [found for found in find_JSON_objects(stdout) if found.get("name") == name and "hand_off" in found]
-    if not outputs:
+    """Whether named_agent_park for NAME says in stdout that a park with a saved note has begun, and nothing in stdout gives reasons for a failure."""
+    outputs = list(find_JSON_objects(stdout))
+    parks = [output for output in outputs if output.get("name") == name and "hand_off" in output]
+    if not parks or any(output.get("reasons") for output in outputs):
         return False
-    park = outputs[-1]
+    park = parks[-1]
     return park.get("output_state") == "parking" and park.get("dry_run") is False and bool(park.get("note_file")) and park.get("warnings") == []
+
+
+def is_only_tool_call(tool_use_id: object, transcript: Path) -> bool:
+    """Whether the agent's message with this tool call holds no other one; False if the transcript doesn't have the call.
+
+    Each part of a message has a line of its own in the transcript, and other lines can stand between them."""
+    calls: dict[str, set[str]] = {}  # the IDs of the tool calls, by message ID
+    with transcript.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"tool_use"' not in line:
+                continue
+            message = json.loads(line).get("message") or {}
+            parts = message.get("content") if message.get("role") == "assistant" else None
+            calls.setdefault(message.get("id", ""), set()).update(part["id"] for part in parts or [] if part.get("type") == "tool_use")
+    return next((ids for ids in calls.values() if tool_use_id in ids), None) == {tool_use_id}
 
 
 def run_park_turn_end_hook(hook_input: Mapping[str, Any], environment: Mapping[str, str], paths: NamedAgentStartPaths, now: float | None = None) -> str | None:
@@ -52,10 +69,13 @@ def run_park_turn_end_hook(hook_input: Mapping[str, Any], environment: Mapping[s
         return None
     if NAMED_AGENT_PARK_TOOL_NAME not in hook_input["tool_input"]["command"] or not has_parked(name, hook_input["tool_response"]["stdout"]):
         return None
+    transcript = Path(hook_input["transcript_path"])
     try:
-        return None if did_user_write_lately(Path(hook_input["transcript_path"]), time.time() if now is None else now) else END_THE_TURN
+        if not is_only_tool_call(hook_input.get("tool_use_id"), transcript) or did_user_write_lately(transcript, time.time() if now is None else now):
+            return None
     except (OSError, ValueError):
         return None
+    return END_THE_TURN
 
 
 def main() -> int:
