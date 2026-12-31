@@ -33,6 +33,7 @@ class World:
 
     def __init__(self, google, run_command, run_mcp_tool, tmp_path) -> None:
         self.google, self.run_command, self.run_mcp_tool, self.file = google, run_command, run_mcp_tool, tmp_path / "changes.json"
+        self.written_at = _ago(100)  # when the user wrote each comment
         self.add_doc(SUGGEST_HEADER)
 
     def add_doc(self, header: str) -> None:
@@ -44,7 +45,7 @@ class World:
 
     def add_comment(self, comment: str, author: str = USER, status: str = "OPEN") -> None:
         self.doc.add_thread("comment", comment, author, words="Please say how much.", status=status)
-        self.doc.comments[-1]["headPost"]["createTime"] = _ago(100)
+        self.doc.comments[-1]["headPost"]["createTime"] = self.written_at
 
     def thread(self, comment: str = COMMENT) -> dict[str, Any]:
         return next(thread for thread in self.doc.comments if thread["commentId"] == comment)
