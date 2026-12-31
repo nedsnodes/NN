@@ -1,4 +1,4 @@
-"""Build the Docs API requests for comments, replies and closing suggestions, and say what a reply lacks."""
+"""Build the Docs API requests for comments, replies and closing suggestions, and say why a reply is refused."""
 
 from __future__ import annotations
 
@@ -75,13 +75,13 @@ _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.\w")
 _TRACKED_WORK_RE = re.compile(r"https?://|\[\[[^\[\]\n]+\]\]|#\d|\bagent_tasks__list\b")
 
 
-def what_reply_lacks(text: str) -> str | None:
-    """Return why a reply to the user can't be posted as it is: a Suggested without a suggestion's ID, or a Deferred without a link."""
-    if re.match(r"\s*Suggested\b", text) and not _SUGGESTION_ID_RE.search(text):
+def reply_refusal_reason(text: str) -> str | None:
+    """Return why a reply in a person's thread is refused, or None: it is about a suggestion, or it is a Deferred without a link."""
+    if re.match(r"\s*Suggested\b", text) or _SUGGESTION_ID_RE.search(text):
         return (
-            "The reply starts with Suggested but names no suggestion, so nobody can tell when the user has accepted it and the thread is settled. "
-            "Add the ID of each suggestion you made for this thread, such as suggest.abc123, and send the reply again. "
-            "doc_change_list_apply gives them as suggestion_ids with each change it has made, and nn-gdocs read DOC lists them under suggestion_threads. If you changed the text directly, start with Done instead."
+            "The reply starts with Suggested or holds a suggestion's ID, so it wasn't posted: the user sees the suggestion in the text. "
+            "If a suggestion of yours answers this thread, send no reply; nothing more is to do. If the reply says something else too, "
+            "send only that, without the suggestion's ID, starting with Done, Question, Deferred or Answered."
         )
     if re.match(r"\s*Deferred\b", text) and not _TRACKED_WORK_RE.search(text):
         return (

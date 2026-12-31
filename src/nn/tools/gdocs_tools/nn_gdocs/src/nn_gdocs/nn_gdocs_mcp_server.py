@@ -177,7 +177,7 @@ def gdocs_read(
     [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. include_suggestions alone means "mark", and doesn't go with the other two.
 
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
-    message is from a person: read it first, and reply on each thread you act on.
+    message is from a person: read it first, and reply on each thread you act on, unless a suggestion of yours answers it.
     owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether the text has changed since (null: not known).
     When a count is nonzero and you will act on the doc, read again with include_comments or
     include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
@@ -303,8 +303,8 @@ def gdocs_doc_change_list_apply(
     {"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table's first row or a row with a person's open comment or suggestion; returns its ``cells``), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
-    Each change made as a suggestion returns its ``suggestion_ids``. In a person's thread, a reply that starts with Suggested must
-    name them, so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked.
+    Each change made as a suggestion returns its ``suggestion_ids``. If a suggestion of yours answers a comment, don't reply there:
+    in a person's thread, a reply that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked.
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
     unless it touches the #edit or #suggest tag, and the rest, a paragraph_kind_set in the header too, are Suggested Edits.
     A list with both kinds takes two writes, and the result has write_mode "MIXED" plus a write_mode on each change.
@@ -424,8 +424,8 @@ def gdocs_reply(
     """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
     resolve is refused, and nothing is posted, unless an agent account started the thread: reply without it instead.
-    In a person's thread, a reply that starts with Suggested must name each suggestion's ID, and one that starts with Deferred must link
-    the agent_tasks__list row or GitHub issue that tracks the work; otherwise it is refused.
+    In a person's thread, a reply that starts with Suggested or holds a suggestion's ID is refused, because the user sees the suggestion in the text:
+    if yours answers the thread, don't reply. One that starts with Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.
     """
     with _client() as client:
         res = client.reply(
