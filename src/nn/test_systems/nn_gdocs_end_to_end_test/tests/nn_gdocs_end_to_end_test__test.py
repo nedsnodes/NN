@@ -113,7 +113,7 @@ def _episodes(failures: list[dict]) -> list[int]:
         pytest.param(
             [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", A_FEW)], True, id="Google stays away, for main too"
         ),
-        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", A_FEW)], None, id="only the head can't reach Google"),
+        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", A_FEW)], True, id="only the head can't reach Google"),
         pytest.param(
             [{3}, DOWN, {3}],
             [DOWN],
@@ -128,8 +128,9 @@ def _episodes(failures: list[dict]) -> list[int]:
 def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, lists, runs, is_told) -> None:
     world = FakeWorld(tmp_path, head=head, main=on_main)
     code, out = world.start(capsys)
-    assert (code, out["output_state"]) == (int(state == "failed"), state), out
+    assert (code, out["output_state"]) == ({"passed": 0, "failed": 1, "google_unavailable": 2}[state], state), out
     assert (_episodes(out["failures"]), _episodes(out["also_on_main"]), _episodes(out["only_once"])) == lists
+    assert _episodes(out["unchecked"]) == ([0] if head == [DOWN, DOWN] else [])
     edit_runs = [
         (commit, A_FEW if commit == "main" and head == [DOWN, DOWN] and len(episodes) < len(ALL) else episodes) for commit, episodes in world.edit_runs
     ]
@@ -143,7 +144,7 @@ def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, list
     assert "private words" not in body
     assert (out["pull_request"], out["head"], out["seed"], out["warnings"]) == (7, HEAD, HEAD[:12], [])
     [line] = (tmp_path / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl").read_text(encoding="utf-8").splitlines()
-    assert json.loads(line).items() >= {key: out[key] for key in ("output_state", "head", "failures", "also_on_main", "only_once")}.items()
+    assert json.loads(line).items() >= {key: out[key] for key in ("output_state", "head", "failures", "also_on_main", "only_once", "unchecked")}.items()
     if is_told is not None:
         assert len(world.messages) == int(is_told)
     for message in world.messages:
