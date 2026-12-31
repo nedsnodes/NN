@@ -76,12 +76,19 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     return ReaderAnswer(cost, seconds, items, sum(len(answer[name]) - len(items[name]) for name in FIELDS))
 
 
-def _read_object(text: str) -> Any:
-    """What stands from the first { to the last }, or None if that isn't JSON."""
-    try:
-        return json.loads(text[text.index("{") : text.rindex("}") + 1])
-    except ValueError:
-        return None
+def _read_object(text: str) -> dict[str, Any] | None:
+    """The last JSON object in the text that is an answer or says why there is none: sentences, also with braces, can stand around it."""
+    found, start = None, text.find("{")
+    while start != -1:
+        try:
+            value, end = json.JSONDecoder().raw_decode(text, start)
+        except ValueError:
+            end = start + 1
+        else:
+            if any(name in value for name in (*FIELDS, "problem")):
+                found = value
+        start = text.find("{", end)
+    return found
 
 
 def _describe_unusable_answer(answer: Any) -> str:

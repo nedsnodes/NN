@@ -23,7 +23,7 @@ from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, Co
 from nn.pinfo.session_end_page_corrections.propose import add_prices_of_day, count_price
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, TOOL_NAME, Settings, read_settings, refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.idea_reader import ReaderAnswer, ask_idea_reader
-from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, group_by_recipient, list_due_reports, send_reports
+from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, group_by_recipient, list_due_reports, may_tell_of_tests, send_reports
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
 
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1, "over_daily_limit": 1}
@@ -108,7 +108,7 @@ class IdeaCheck:
 
     def _read(self, agent: str, stretch: Stretch) -> bool:
         """Whether the run may go on with the agent's next stretch."""
-        answer = ask_idea_reader(agent, stretch, self._list_found(), self.home, self.run)
+        answer = ask_idea_reader(agent, stretch, self._list_found(agent), self.home, self.run)
         self.cost_usd += count_price(answer.cost_usd)
         self.claude_failures = self.claude_failures + 1 if answer.claude_failed else 0
         times = {"from": stretch.turns[0].time.isoformat(), "taken_until": stretch.turns[-1].time.isoformat()}
@@ -132,10 +132,17 @@ class IdeaCheck:
         self.stretches += 1
         return True
 
-    def _list_found(self) -> list[str]:
+    def _list_found(self, agent: str) -> list[str]:
+        """For an agent of the code side, without what may tell of tests: the reader could pass it on in a report to that side."""
+        sees_tests = may_tell_of_tests(agent, "")
         since = self.log.now() - KNOWN_FOR
         lines = [line for line in self.log.read() if line["kind"] == "stretch" and datetime.fromisoformat(line["at"]) >= since]
-        return [item["idea"] if "idea" in item else item["talk"] for line in lines for item in [*line["reports"], *line["agent_wrong"]]]
+        return [
+            item["idea"] if "idea" in item else item["talk"]
+            for line in lines
+            for item in [*line["reports"], *line["agent_wrong"]]
+            if sees_tests or not may_tell_of_tests(line["agent"], item["page"])
+        ]
 
     def _log_failure(self, agent: str, answer: ReaderAnswer, times: dict[str, str]) -> bool:
         is_skipped = self._is_last_try(agent, answer)

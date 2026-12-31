@@ -33,7 +33,7 @@ class RecipientFinder:
     _owners: dict[str, str | None] = field(default_factory=dict)
 
     def find(self, talking_agent: str, page: str) -> str | None:
-        if is_test_side(talking_agent) or talking_agent == TEST_SYSTEMS_MANAGER or page.endswith("__test_plan"):
+        if may_tell_of_tests(talking_agent, page):
             return TEST_SYSTEMS_MANAGER
         if page not in self._owners:
             self._owners[page] = self._find_owner(page)
@@ -48,6 +48,11 @@ class RecipientFinder:
         if page is None or page.title != title:
             return DEFAULT_OWNER
         return TEST_SYSTEMS_MANAGER if is_test_side(page.owner) else find_owner(page, self.agents)
+
+
+def may_tell_of_tests(talking_agent: str, page: str) -> bool:
+    """Whether what was found may hold what the code side must not see."""
+    return is_test_side(talking_agent) or talking_agent == TEST_SYSTEMS_MANAGER or page.endswith("__test_plan")
 
 
 def list_due_reports(lines: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
