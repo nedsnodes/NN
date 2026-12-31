@@ -136,7 +136,8 @@ def ask_agent(exercise: Exercise, prompt_file: str, clone: Path) -> str:
     environment = {name: value for name, value in os.environ.items() if not name.startswith(("CLAUDE", "NN_AGENT"))}
     environment |= {"PATH": f"{exercise.folder / 'bin'}:{os.environ['PATH']}", "NN_GDOCS_ACCOUNT": DOC[1]}
     session_id = str(uuid.uuid4())  # chosen here, so that the numbers of an agent that was stopped are known too
-    command += ["--session-id", session_id, "--effort", EFFORT, "--max-budget-usd", str(AGENT_LIMIT_USD)]
+    # Without the account's connectors: whether they answer in time changes the start of a session by 3,000 tokens.
+    command += ["--strict-mcp-config", "--session-id", session_id, "--effort", EFFORT, "--max-budget-usd", str(AGENT_LIMIT_USD)]
     exercise.cost_usd, known_cost = None, exercise.cost_usd
     try:
         done = exercise.run(command, input=prompt, cwd=clone, env=environment, capture_output=True, text=True, timeout=AGENT_LIMIT_S)
