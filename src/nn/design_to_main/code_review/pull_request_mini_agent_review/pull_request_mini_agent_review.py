@@ -204,7 +204,8 @@ def review_pull_request_with_mini_agent(
 
     With past_commit, review that commit instead and return before anything is posted or logged."""
     result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
-    pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"], env=github_env).stdout)
+    pr_api_path = f"repos/{repo}/pulls/{number}"
+    pr = json.loads(run_command(runner, ["gh", "api", pr_api_path], env=github_env).stdout)
     head_sha, base_ref = pr["head"]["sha"], pr["base"]["ref"]
     if past_commit:
         head_sha = past_commit
@@ -213,8 +214,9 @@ def review_pull_request_with_mini_agent(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
-    pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
-    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref, pr.get("body"))
+    description = pr.get("body")
+    pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"{pr_api_path}/reviews"], env=github_env).stdout)
+    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref, description)
     if prior and not past_commit:
         result.output_state = prior
         result.reasons.append(
@@ -231,10 +233,11 @@ def review_pull_request_with_mini_agent(
             f"PR {number}'s head {head_sha[:7]} is not in {repo_dir} after fetching; it was force-pushed while this ran, so run this again"
         ) from exc
     diff, diff_stat = read_pull_request_diff(runner, repo_dir, base, head_sha)
-    if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
+    diff_bytes = len(diff.encode("utf-8"))
+    if diff_bytes > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
         result.output_state = "too_large"
         result.reasons.append(
-            f"PR {number}'s diff is {len(diff.encode('utf-8'))} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap for a single "
+            f"PR {number}'s diff is {diff_bytes} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap for a single "
             "mini-agent pass; nothing was posted, and pull_request_merge needs this tool's approval. Split the PR into smaller ones"
         )
         return result
@@ -258,19 +261,7 @@ def review_pull_request_with_mini_agent(
         def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
             return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
 
-        if past_commit:
-            record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
-            result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
-            result.replay.pop("suspected", None)  # pull_request_review_replay prints the first pass
-            answered = record["output_state"] == "answered"
-            problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
-            result.output_state = "replayed" if answered and not problems else "error"
-            if result.output_state == "replayed":
-                dropped = drop_findings_without_evidence(record["answer"], head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
-                result.replay["dropped"] = dropped
-            result.reasons += problems
-            return result
-        if dry_run:
+        if dry_run and not past_commit:
             result.output_state = "planned"
             result.changed = True
             only_if = " if there are any" if job.focus.ends_if_nothing_found else ""
@@ -281,6 +272,16 @@ def review_pull_request_with_mini_agent(
             ]
             return result
         record = run_two_pass_review(run_pass, pack, find_brief, brief, job.focus)
+        state, answer = record["output_state"], record.get("answer")
+        problems = validate_pull_request_mini_agent_review_answer(answer) if state == "answered" else record.get("reasons", [])
+        if past_commit:
+            result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
+            result.replay.pop("suspected", None)  # pull_request_review_replay prints the first pass
+            result.reasons += problems
+            result.output_state = "replayed" if state == "answered" and not problems else "error"
+            if result.output_state == "replayed":
+                result.replay["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description)
+            return result
         result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
         log_entry = {
             "time": now().isoformat(timespec="seconds"),
@@ -289,24 +290,19 @@ def review_pull_request_with_mini_agent(
             "head_sha": head_sha,
             "additions": pr.get("additions"),
             "deletions": pr.get("deletions"),
-            "diff_bytes": len(diff.encode("utf-8")),
+            "diff_bytes": diff_bytes,
             "model": record.get("model"),
             "effort": setup.effort,
             "pack": "small" if small_pack else "full",
             "focus": job.focus.name,
             "claude_version": read_claude_version(runner),
-            "mini_agent_output_state": record["output_state"],
+            "mini_agent_output_state": state,
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates", "suspected")},
         }
-        answer = record.get("answer")
-        if record["output_state"] == "answered":
-            problems = validate_pull_request_mini_agent_review_answer(answer)
-        else:
-            problems = record.get("reasons", [])
         if problems:
             log_entry["verdict"] = None
             what_failed = "; ".join(problems)[:500]
-            limit = CLAUDE_USAGE_LIMIT_PATTERN.search(what_failed) if record["output_state"] == "error" else None
+            limit = CLAUDE_USAGE_LIMIT_PATTERN.search(what_failed) if state == "error" else None
             if limit:
                 log_entry["usage_limit"] = limit[0]  # claude_limit_alert reads it
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
@@ -317,24 +313,27 @@ def review_pull_request_with_mini_agent(
                     "Claude's words, at the end here, say when the limit resets: don't run it again before. If they name no time, run it again once an hour. "
                     f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because run_reviews passes these words on
                 )
-            if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
+            if state == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate isn't signed in to Claude, so nn-review1 can't review any PR until the user signs it in again: tell nn-leader now. "
                     "This is the gate's own sign-in, so signing in as yourself doesn't help; merge_gate_install.py says how it is made. "
                     f"Nothing was posted: {what_failed}"
                 )
             raise PullRequestMiniAgentReviewError(
-                f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {what_failed}. "
+                f"the mini-agent's answer ({state}) can't be used, so nothing was posted: {what_failed}. "
                 "Run this again once; if it fails the same way, tell code_review_system_manager"
             )
-        log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
-        log_entry["verdict"] = answer["output_state"]
-        log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
-        log_entry["kept"] = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
+        dropped = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description)
+        log_entry |= {
+            "dropped": dropped,
+            "verdict": answer["output_state"],
+            "findings": {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES},
+            "kept": [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]],
+        }
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, base_ref, pr.get("body"), model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer, head_sha, base_ref, description, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review
@@ -347,7 +346,7 @@ def review_pull_request_with_mini_agent(
                     "api",
                     "-X",
                     "POST",
-                    f"repos/{repo}/pulls/{number}/reviews",
+                    f"{pr_api_path}/reviews",
                     "-f",
                     f"commit_id={head_sha}",
                     "-f",

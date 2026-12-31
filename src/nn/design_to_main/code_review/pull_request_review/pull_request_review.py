@@ -169,8 +169,7 @@ def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Pat
             out, err = proc.communicate(stdin_text, timeout=max(timeout_s, 1))
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
-            out, err = proc.communicate()
-            return None, out, err
+            return None, *proc.communicate()
         return proc.returncode, out, err
 
 
@@ -265,15 +264,15 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     """Return (argv, stdin text, env) for one reviewer's first pass. review_dir holds tree/, pack.md, brief.md, find-brief.md and
     schema.json. The second pass has the same argv, but with reviewer.model:
     codex reads its brief on stdin, and agy from the files its prompt names."""
-    tree, schema = review_dir / "tree", review_dir / "schema.json"
+    schema = str(review_dir / "schema.json")
     env = build_mini_agent_env(environ)
     model = reviewer.find_model or reviewer.model
     if reviewer.family == "gpt":
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
-        jail = build_reviewer_jail(review_dir, tree, ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
-        argv = jail + ["codex", "exec", "-m", model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
+        argv = build_reviewer_jail(review_dir, review_dir / "tree", ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
+        argv += ["codex", "exec", "-m", model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]
@@ -281,17 +280,17 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         argv += ["--ignore-user-config"]
         # The login brings the ChatGPT account's connectors (Gmail, Google Drive, Wallet and more), which no jail keeps out.
         argv += ["--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
-        argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
+        argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", schema]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
         opening = read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH)
         # --clearenv leaves bwrap's own environment readable in the jail, at /proc/1/environ, so bwrap gets none of the caller's
         # variables but CODEX_HOME, which says where to save a refreshed login.
         bwrap_env = {"PATH": REVIEWER_JAIL_PATH, **{k: v for k, v in env.items() if k == "CODEX_HOME"}}
         return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", bwrap_env
-    allowed = str(review_dir)  # it covers the subfolders too; in agy 1.6.4 a rule ending in /** matches no file
+    # A rule for review_dir covers the subfolders too; in agy 1.6.4 a rule ending in /** matches no file.
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
-    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
+    settings = {"permissions": {"allow": [f"read_file({review_dir})", f"list_dir({review_dir})", f"grep_search({review_dir})"], "deny": list(AGY_DENIED_TOOLS)}}
     agy = shutil.which("agy", path=env.get("PATH")) or "agy"
     # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
     sign_in = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))
@@ -306,8 +305,11 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         "--sandbox",
         "--settings",
         json.dumps(settings),
+        "--output-format",
+        "json",
+        "--json-schema",
+        schema,
     ]
-    argv += ["--output-format", "json", "--json-schema", str(schema)]
     return argv, "", {"PATH": REVIEWER_JAIL_PATH}
 
 
@@ -317,7 +319,7 @@ def build_reviewer_check_brief(brief: str, findings: list[dict], focus: ReviewFo
 
 
 def write_agy_pass(review_dir: Path, pack: str, brief: str) -> None:
-    """Put one pass's pack and brief where agy's prompt tells it to read them."""
+    """Put a pack and a brief in review_dir, where agy's prompt tells it to read one pass's."""
     (review_dir / "pack.md").write_text(pack, encoding="utf-8")
     (review_dir / "brief.md").write_text(brief, encoding="utf-8")
 
@@ -341,9 +343,7 @@ def parse_codex_usage(stdout: str) -> dict | None:
         except json.JSONDecodeError:
             continue
         if isinstance(event, dict) and event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
-            for key, count in event["usage"].items():
-                if isinstance(count, int):
-                    usage[key] = usage.get(key, 0) + count
+            usage = add_usage(usage, {key: count for key, count in event["usage"].items() if isinstance(count, int)})
     return usage or None
 
 
@@ -362,19 +362,17 @@ def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> 
         answer = unwrap_json(text)
         return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), parse_codex_usage(stdout)
     lines = [line for line in stdout.splitlines() if line.startswith("{")]
-    if not lines:
-        return None, None
     try:
         envelope = json.loads(lines[-1])
-    except json.JSONDecodeError:
+    except (IndexError, json.JSONDecodeError):
         return None, None
-    usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else None
+    usage = envelope.get("usage")
     answer = unwrap_json(envelope.get("structured_output"))
     if isinstance(answer, dict) and "output_state" not in answer and len(answer) == 1:
         answer = unwrap_json(next(iter(answer.values())))
     if not isinstance(answer, dict):
         answer = parse_mini_agent_answer(str(envelope.get("response") or ""))
-    return answer, usage
+    return answer, usage if isinstance(usage, dict) else None
 
 
 def review_pull_request(
@@ -393,14 +391,15 @@ def review_pull_request(
 ) -> PullRequestReviewResult:
     """Run every reviewer on the PR's head commit in parallel and report what each found."""
     result = PullRequestReviewResult(output_state="error", repo=repo, number=number)
-    pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    pr_path = f"repos/{repo}/pulls/{number}"
+    pr = json.loads(gh(["api", pr_path]))
     head = result.head_sha = pr["head"]["sha"]
-    diff = gh(["api", f"repos/{repo}/pulls/{number}", "-H", "Accept: application/vnd.github.diff"]).decode("utf-8", "replace")
+    diff = gh(["api", pr_path, "-H", "Accept: application/vnd.github.diff"]).decode("utf-8", "replace")
     if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
         result.output_state = "too_large"
         result.reasons.append(f"the diff is over the brief's {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap; nothing was reviewed")
         return result
-    pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
+    pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"]))
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for page in pages for item in page)
     focuses = [choose_review_focus(diff, reviewer.family) for reviewer in reviewers]
     try:
@@ -420,8 +419,7 @@ def review_pull_request(
             review_dir = workspace / reviewer.family
             (review_dir / "tree").mkdir(parents=True)
             extract_tarball(tarball, review_dir / "tree")
-            (review_dir / "pack.md").write_text(pack.text, encoding="utf-8")
-            (review_dir / "brief.md").write_text(brief, encoding="utf-8")
+            write_agy_pass(review_dir, pack.text, brief)
             (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
@@ -431,9 +429,9 @@ def review_pull_request(
     for outcome, version in zip(outcomes, versions, strict=True):
         outcome.codex_version = version
     result.reviewers = outcomes
-    answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
-    result.output_state = "observed" if answered else "error"
-    if not answered:
+    if any(outcome.output_state in ("approve", "request_changes") for outcome in outcomes):
+        result.output_state = "observed"
+    else:
         result.reasons.append("no reviewer gave a usable answer; see each reviewer's problems")
     append_pull_request_review_log(log_path, result, started_at)
     return result
@@ -476,14 +474,15 @@ def run_reviewers_in_parallel(
             tail = (err or out).strip().splitlines()[-3:]
             outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
             return False
-        outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
+        outcome.output_state = answer["output_state"]
+        outcome.summary = answer["summary"]
         outcome.findings = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         return True
 
     def run_one(job: tuple, focus: ReviewFocus) -> ReviewerOutcome:
-        reviewer, review_dir, argv, _, env = job
+        reviewer, review_dir, argv, stdin_text, env = job
         find_model = reviewer.find_model or reviewer.model
-        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model, find_model=find_model, focus=focus.name)
+        outcome = ReviewerOutcome(reviewer.family, reviewer.model, find_model, focus.name)
         pack, brief, find_brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md", "find-brief.md"))
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
@@ -494,12 +493,14 @@ def run_reviewers_in_parallel(
         if not outcome.findings:
             outcome.output_state = "approve"
             return outcome
-        candidates, outcome.findings, outcome.summary = outcome.findings, [], None
-        outcome.candidates, outcome.suspected = len(candidates), build_candidates(candidates)
+        candidates = outcome.findings
+        outcome.findings = []
+        outcome.summary = None
+        outcome.candidates = len(candidates)
+        outcome.suspected = build_candidates(candidates)
         check_brief = build_reviewer_check_brief(brief, candidates, focus)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
-            stdin_text = ""
         else:
             (review_dir / "codex-home" / "answer.json").unlink()  # so a second pass that writes no answer can't pass off the first's
             stdin_text = "\n\n".join((read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH), pack, check_brief))
@@ -507,7 +508,8 @@ def run_reviewers_in_parallel(
         if run_pass((reviewer, review_dir, argv, stdin_text, env), outcome, max(timeout_s - outcome.wall_s, 1)):
             answer = {"findings": outcome.findings}
             outcome.dropped = drop_findings_without_evidence(answer, head_dir=review_dir / "tree", pack_text=pack, description=description)
-            outcome.findings, outcome.output_state = answer["findings"], answer["output_state"]
+            outcome.findings = answer["findings"]
+            outcome.output_state = answer["output_state"]
         return outcome
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:
