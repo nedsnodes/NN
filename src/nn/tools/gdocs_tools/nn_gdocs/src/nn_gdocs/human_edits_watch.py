@@ -184,7 +184,6 @@ def watch_human_edits(
             tags,
             item_title=pending.item_title,
             answer=pending.text,
-            settled=True,
             settle_reason=settle_reason,
             text_sha=last_read.text_sha,
         )
@@ -247,7 +246,6 @@ def watch_human_edits(
             if has_news and not ignored_accounts.matches(author):
                 _emit_change(
                     "comment",
-                    settled=True,
                     **({"updated": True} if known else {}),
                     comment_id=cid,
                     author=_author_label(author),
@@ -265,7 +263,6 @@ def watch_human_edits(
                     continue
                 _emit_change(
                     "reply",
-                    settled=True,
                     **({"updated": known_reply is not None} if known else {}),
                     comment_id=cid,
                     reply_id=reply.reply_id,
@@ -291,7 +288,6 @@ def watch_human_edits(
                 continue
             _emit_change(
                 "reply",
-                settled=True,
                 updated=known is not None,
                 suggestion_id=reply.suggestion_id,
                 reply_id=reply.reply_id,
@@ -535,7 +531,6 @@ def watch_human_edits(
             for sug in _list_persons_suggestions(last_read, known_suggestions, ignored_accounts):
                 _emit_change(
                     "suggestion",
-                    settled=True,
                     updated=sug.suggestion_id in known_suggestions,
                     suggestion_id=sug.suggestion_id,
                     author=_author_label(sug.author) or last_human_author,
@@ -550,7 +545,7 @@ def watch_human_edits(
                 author = last_human_author or "unknown"
                 if not agents_lines.isdisjoint(changed_lines):
                     author = "unknown"
-                _emit_change("text", settled=True, author=author, text_sha=last_read.text_sha, changed_lines=changed_lines)
+                _emit_change("text", author=author, text_sha=last_read.text_sha, changed_lines=changed_lines)
 
             known_lines = last_read.non_answer_lines
             known_suggestions = last_read.suggestions_by_id
