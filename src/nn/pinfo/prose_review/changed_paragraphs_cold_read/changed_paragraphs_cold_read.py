@@ -622,14 +622,14 @@ def read_change(
     ]
     conflicts_found = conflicts_job.result() if conflicts_job else ConflictsFound([])
 
-    def label(name: str, found: Sequence[tuple[tuple[int, float], dict[str, Any]]]) -> list[PlacedFinding]:
-        return [PlacedFinding(where, name, finding) for where, finding in found]
+    def label(name: str, found: Sequence[tuple[tuple[int, float], dict[str, Any]]], job: int = 1) -> list[PlacedFinding]:
+        return [PlacedFinding(where, name, finding, job) for where, finding in found]
 
     def place_all(name: str, given: Sequence[ReaderResult]) -> list[PlacedFinding]:
         placed = []
-        for share, result in zip(shares, given, strict=True):
+        for job, (share, result) in enumerate(zip(shares, given, strict=True), 1):
             shown_lines = [number for part in share for number in find_shown_lines(part, change)]
-            placed += label(name, place_findings(result.findings or [], shown_lines, find_first_heading(share[0], change), change))
+            placed += label(name, place_findings(result.findings or [], shown_lines, find_first_heading(share[0], change), change), job)
         return placed
 
     placed = place_all(PLACE_READER, results)
@@ -642,10 +642,14 @@ def read_change(
     if to_compare:
         for line, finding in list_conflict_findings(conflicts_found, to_compare):
             placed.append(PlacedFinding((line, math.inf), CONFLICT_CHECK, {"section": change.lines[line].heading, **finding}))
+
+    def section_of(finding: PlacedFinding) -> int | None:
+        return find_message(finding, change)
+
     if args.no_hurry:
-        joined = join_by_judge(placed, lambda finding: find_message(finding, change), job_runner=run_job, pack_dir=pack_dir)
+        joined = join_by_judge(placed, section_of, job_runner=run_job, pack_dir=pack_dir)
     else:
-        joined = JudgedFindings(join_by_rule(placed), 0.0, [])
+        joined = JudgedFindings(join_by_rule(placed, section_of), 0.0, [])
     warnings += joined.warnings
     list_order = {name: number for number, name in enumerate((PLACE_READER, PAGE_READER, GENERAL_READER, NAME_READER, CONFLICT_CHECK))}
     listed = sorted(joined.findings, key=lambda item: (item.where, list_order[item.reader]))
