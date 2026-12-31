@@ -68,7 +68,7 @@ Reviews and merges go through the `merge gate`'s launcher on ned-box. [git\_and\
 | `agy_review` | posts agy's review, as nn-agy |
 | `merge` | merges the PR |
 
-To measure the gate's reviewer on one commit, use the verb `review_replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log.
+To measure the gate's reviewer on one commit, use the verb `review_replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log. It leaves out the second review that Claude makes of texts for agents when a PR changes them together with code: pull\_request\_review\_replay run --text\_beside\_code replays that one.
 
 Every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-review, its merge log in /var/lib/nn-merge-gate/merge and its log of unusual events in /var/lib/nn-merge-gate/unusual\_events. Only the gate can write them.
 
@@ -100,7 +100,7 @@ If it fails:
 ## Mini-Agents and Read-Only Agents
 
 - **Mini-agents and subagents** never hold a GitHub token. They return their output, and whoever started them acts on it under its own identity. Inside a meta-tool, that is the tool's App. If a named agent started them directly, it is that agent's identity.
-- **Experts and other read-only agents** get no token. `NN`'s repositories are public, and experts read local clones.
+- **Experts and other read-only agents** get no token. `NN`'s repositories are public, and documentation-expert reads \~/NN-pages, a local copy of the pages that holds no login.
 
 ## Never Do This with Keys and Tokens
 

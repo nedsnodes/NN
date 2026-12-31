@@ -127,7 +127,7 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 - When Git takes longer than 3 seconds to list the files, the hook only logs it (git\_too\_slow), and the next call looks again. A message to the agent would be the other way, but the agent can do nothing about it, and nothing is lost. The hook doesn't wait longer, because every call of the agent waits for it.
 - What a rule set has judged is remembered for that rule set alone, so files that it skipped because the time was up are judged at the next call. A rule set that failed or was stopped isn't run again in that session: one that hangs would cost every call 4 seconds. The commit check still runs it.
 - The timer can't stop one long call into C code that never looks at signals. Then Claude Code stops the hook after 10 seconds, and the findings of that call are lost, but nothing has moved yet.
-- The budget is 60 ms for a call with nothing to judge. On ned-box such a call took about 56 ms when only new files were judged; finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
+- The budget is 60 ms for a call with nothing to judge. changed\_files\_check, when it judged only new files, measured on ned-box on 2026-12-26, takes about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
 
 ## 9. Counts
 

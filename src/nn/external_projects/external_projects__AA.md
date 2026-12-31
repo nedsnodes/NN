@@ -23,6 +23,18 @@ A doc about a project may be in `NN`'s Google Drive folder only if the project i
 
 Give no agent, app or person new access to the project without the user's yes.
 
+Work on `NN` itself goes first, because it helps every later project. While its jobs need the same usage limit, start no new project until nn-leader says so.
+
+## Contribute to Somebody Else's Open-Source Project
+
+Choose a project that `NN` itself uses and whose rules allow AI help.
+
+1. Read its open issues first, then the closed ones, open changes and the manual, so that you don't report what is known, declined or intended.
+2. For a fault that you suspect, have a second agent write a test that triggers it. No trigger, no report. Report only what someone would meet in ordinary use.
+3. Send one small thing at a time, with its test, and say that an AI helped.
+4. Explain it to the `user` so carefully that they can explain it themselves: what goes wrong, what each changed line does, and what the maintainer may ask.
+5. The `user` approves the exact text and sends it. What might be a security hole goes only to nn-leader, and from the `user` to the maintainer in private.
+
 ## What Applies Where
 
 |  | **In the project** | **In `NN`** |
@@ -55,7 +67,7 @@ To see whether the project's tests would notice a fault, use `mutation_testing` 
 
 `NN`'s repo is public. `NN` has a check for ned-box and the Mac that refuses a push or a gh call that holds a private project's names, copied text, map coordinates or copied files. It is off until external\_projects\_manager has it switched on for a project that must stay private, before anyone starts work there ([identity\_and\_security\_\_AA](../identity_and_security/identity_and_security__AA.md)). It can't recognize a private fact in your own words, and it doesn't cover Google Docs. So:
 
-- Keep all notes, designs, findings and reports that you write about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo.
+- Keep all notes, designs, findings and reports that you write about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo. Session transcripts and the cold read's log are saved elsewhere, outside every repo: copy nothing from them into `NN`.
 - Put nothing of it, not even its name, in `NN`'s repo, branches, commit messages, pull requests, issues or Google Docs.
 - An `NN` issue or pull request that the work leads to describes the general case only, with an example made up for it. Don't say that it came from a project.
 - The check knows only the folders on its list, which external\_projects\_manager keeps. Tell external\_projects\_manager of each new folder that holds anything of the project. Before you move or delete a listed folder, ask it to take the folder off, and wait until it has: while a listed folder is missing, every push from ned-box is refused.
