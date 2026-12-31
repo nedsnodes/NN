@@ -206,9 +206,13 @@ def test_a_worktree_may_be_given_instead_of_the_main_checkout(bare_machine, caps
     assert all((bare_machine.hooks / hook).exists() for hook in HOOKS)
 
 
-def test_the_install_does_not_need_the_check_file(bare_machine, capsys):
+def test_a_repo_with_neither_the_check_nor_project_settings_is_blocked_and_nothing_is_written(bare_machine, capsys):
     (bare_machine.nn / CHECK).unlink()
-    assert install(capsys, "--repo", bare_machine.nn)[0] == 0
+    (bare_machine.nn / "project_settings.json").unlink()
+    before = snapshot(bare_machine.home)
+    code, result = install(capsys, "--repo", bare_machine.worktree)  # the worktree has both files, but the main checkout decides
+    assert (code, result["output_state"], result["changed"], result["written"]) == (1, "blocked", False, [])
+    assert "project_settings.json" in " ".join(result["reasons"]) and snapshot(bare_machine.home) == before
 
 
 def test_not_a_git_checkout_is_an_error(tmp_path, capsys):
