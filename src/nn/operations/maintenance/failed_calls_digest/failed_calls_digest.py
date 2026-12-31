@@ -325,16 +325,17 @@ def build_entry(grown: list[GrownMistake], counts: dict[str, Any], total_calls: 
         agents = Counter(failure.agent for failure in mistake.failures).most_common(4)
         lines.append(
             f"- {mistake.key}: {len(mistake.failures)} calls ({mistake.count_before} before), most by {', '.join(f'{agent} {n}' for agent, n in agents)}. "
-            f"The last one, {_short_time(last.time)}: {last.tool_input[:200]} --> {last.error[:300]}"
+            f"The last one, {_short_time(last.time)}: {head_and_tail(last.tool_input, 100)} --> {head_and_tail(last.error, 200)}"
         )
     if len(grown) > MAX_MISTAKES_POSTED:
         lines.append(f"- … and {len(grown) - MAX_MISTAKES_POSTED} more")
     lines += [
         "One line can join calls that failed for different reasons. Many are no mistake, such as a search without a match.",
-        "To see more of its calls, search for words of the error:",
+        "To see more of its calls, search for words from one line of the error (without ⏎), or, if it says only an exit code, for the command with --kinds call:",
         f"    uv run --project ~/NN python -m nn.operations.maintenance.transcript_search TEXT --kinds failed --days {COUNT_WAIT.days + 1}",
         "Check whether a fix was merged after the last call (times are UTC). Otherwise fix the cause of each that costs agents something, or tell its owner.",
-        "For a denial, change what the agents try, never the permission rule, unless the user has approved that.",
+        "For a denial or a refusal by a hook, never loosen the rule or the hook, unless the user has approved that, and never have agents get the same done",
+        "in another way: have them do what the refusal says, or ask for approval.",
         f"All counts: {runs_log} (the line with time {logged_at}).",
     ]
     return "\n".join(lines)
