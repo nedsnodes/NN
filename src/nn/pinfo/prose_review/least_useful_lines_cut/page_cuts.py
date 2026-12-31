@@ -157,14 +157,16 @@ def cut_text(page: Page, cuts: Sequence[Cut]) -> str:
 
 def list_facts(text: str) -> set[str]:
     facts = {
-        match.strip(".,:;()\" '-") if not match.startswith("-") else match.rstrip(".,:;()\"'") for pattern in EXACT_FACTS for match in pattern.findall(text)
+        match.rstrip(".,:;()\" '-").lstrip(",:;()\" '-") if not match.startswith("-") else match.rstrip(".,:;()\"'")
+        for pattern in EXACT_FACTS
+        for match in pattern.findall(text)
     }
     return {" ".join(fact.split()) for fact in facts if len(fact) > 1}
 
 
 def _stands_in(fact: str, text: str) -> bool:
     """Whether the text has the whole fact, not only as a part of a longer name, number or path."""
-    return re.search(rf"(?<![\w/~])(?<!\w[.,-]){re.escape(fact)}(?![\w/]|[.,-]\w)", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![\w/~.])(?<!\w[.,-]){re.escape(fact)}(?![\w/]|[.,-]\w)", text, re.IGNORECASE) is not None
 
 
 def _has_quote(quote: str, text_form: str) -> bool:
