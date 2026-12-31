@@ -1345,6 +1345,24 @@ def test_the_users_first_words_in_an_agents_version_are_told_though_google_repor
     assert "a hammer" in message and "a saw" in message and "can be an agent's" in message
 
 
+def test_the_users_first_words_in_an_agents_version_are_told_when_google_reports_only_their_later_words(pages: Pages) -> None:
+    page(pages)
+
+    def both() -> None:
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("short words", "plain words")
+        pages.put("A", text=text, by=USER, named=False)
+        pages.mark("A")
+
+    def type_again() -> None:
+        assert "plain words" in pages.read("a__AA.md")
+        change(pages, "each rule", "every rule")()
+
+    pages.follow({90: both, 150: type_again}, until=600)
+    ((_, message),) = pages.messages
+    assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
+    assert "a saw" in message and "can be an agent's" in message
+
+
 def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages) -> None:
     page(pages)
     pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=True), 150: change(pages, "short words", "plain words")}, until=600)
