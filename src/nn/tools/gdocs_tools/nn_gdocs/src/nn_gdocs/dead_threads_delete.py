@@ -6,6 +6,7 @@ account started it, and an agent has the last word in it (in an open thread, a D
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 from collections.abc import Callable, Sequence
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.suggestion_answers__common import AnswerNotes
 
 _CLOSED = {"comment": ("RESOLVED",), "suggestion": ("ACCEPTED", "REJECTED")}
 
@@ -22,6 +24,8 @@ class DeadThreadsClient(Protocol):
     def get_raw_doc(self, doc_id_or_url: str, *, include_comments: bool = True) -> dict[str, Any]: ...
 
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> Any: ...
+
+    def get_answer_notes(self, doc_id: str) -> AnswerNotes: ...
 
 
 def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, Any]], bool], not_newer_than: datetime | None) -> str | None:
@@ -58,6 +62,15 @@ def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, An
     return None
 
 
+def _answer_refusal(raw: dict[str, Any], suggestion_id: str, notes: AnswerNotes | None) -> str | None:
+    """Why this accepted suggestion may not be deleted: without it, nobody could see any more that an open comment is answered."""
+    if notes is None:
+        return "Drive didn't say whether it answers a comment that is still open; run the command again for it"
+    still_open = {thread.get("commentId") for thread in raw.get("comments") or [] if thread.get("status") == "OPEN"}
+    answered = next((comment_id for comment_id, noted in notes.items() if suggestion_id in noted and comment_id in still_open), None)
+    return answered and f"it is noted as the answer to comment {answered}, which is still open"
+
+
 def _text(post: dict[str, Any]) -> str:
     return str(post.get("content") or "").strip()
 
@@ -89,6 +102,14 @@ def delete_dead_threads(
     raw = client.get_raw_doc(doc, include_comments=True) if dry_run else {}
     threads: list[dict[str, Any]] = []
     stopped = False
+
+    @functools.cache
+    def answer_notes() -> AnswerNotes | None:
+        try:
+            return client.get_answer_notes(raw["documentId"])
+        except Exception:  # noqa: BLE001 - whatever Drive's failure is, each accepted suggestion is then refused, and the reason says so
+            return None
+
     for kind, thread_id in wanted:
         result: dict[str, Any] = {"id": thread_id, "kind": kind}
         threads.append(result)
@@ -101,7 +122,11 @@ def delete_dead_threads(
             thread = _threads_by_id(raw).get((kind, thread_id))
             if thread is None:
                 result.update(status="not_found", reason=f"the doc has no {kind} thread with this ID; it may have been deleted before")
-            elif refusal := _refusal(thread, kind, is_agent, not_newer_than):
+            elif (
+                (refusal := _refusal(thread, kind, is_agent, not_newer_than))
+                or thread.get("status") == "ACCEPTED"
+                and (refusal := _answer_refusal(raw, thread_id, answer_notes()))
+            ):
                 result.update(status="refused", reason=refusal)
             elif dry_run:
                 result["status"] = "would_delete"

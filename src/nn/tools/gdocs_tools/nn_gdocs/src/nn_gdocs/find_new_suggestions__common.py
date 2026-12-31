@@ -20,6 +20,15 @@ def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *,
     return text
 
 
+def all_suggestion_ids(node: Any) -> set[str]:
+    """The IDs of all pending suggestions in this part of a doc, those of a link or a format included."""
+    if isinstance(node, list):
+        return {sid for item in node for sid in all_suggestion_ids(item)}
+    if not isinstance(node, dict):
+        return set()
+    return {sid for key, value in node.items() for sid in (value or () if key.startswith("suggested") else all_suggestion_ids(value))}
+
+
 def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
     """Return the [start, end) index span of each pending suggested insertion or deletion.
 

@@ -31,7 +31,7 @@ EDIT_MODE_HELP = (
 )
 
 _CHANGE_LIST_COMMAND = "doc_change_list_apply"
-_OPS_WITHOUT_COMMAND = ("table_row_insert", "table_row_delete", "table_cell_set", "insert_before", "paragraph_kind_set")
+_OPS_WITHOUT_COMMAND = ("table_row_insert", "table_row_delete", "table_cell_set", "insert_before", "paragraph_kind_set", "note_answer")
 _IN_ALL_DOCS = "read DOC --lines_with WORDS (one doc) or docs_text_find TEXT (all docs)"
 _READ_COMMENTS = "read DOC --include-comments"
 _FIXED_ANSWERS = {"list_comments": _READ_COMMENTS, "comments": _READ_COMMENTS, "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
@@ -147,7 +147,11 @@ def _example_change(op: str, help_text: str) -> dict[str, Any]:
     """A change with this op and each field that it needs, read off the op's form in the help of doc_change_list_apply. A form marks an optional value with ?."""
     form = re.search(rf'\{{"op": "{op}", (.*?)\}}', help_text)
     fields = re.findall(r'"(\w+)": (.*?)(?=, "\w+":|$)', form[1] if form else "")
-    return {"op": op} | {field: ["CELL", "CELL"] if value.startswith("[") else field.upper() for field, value in fields if not value.endswith("?")}
+    return {"op": op} | {
+        field: (["CELL", "CELL"] if field == "cells" else ["ID"]) if value.startswith("[") else field.upper()
+        for field, value in fields
+        if not value.endswith("?")
+    }
 
 
 @functools.cache  # tests run hundreds of commands in one process, and building it takes longer than most commands
@@ -651,8 +655,11 @@ def build_parser() -> argparse.ArgumentParser:
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
             "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt, __instructions or __messages. Exception there: where T names a heading by its # marks, the line in its place is a heading, of the level that its own # give. For a paragraph that is there already, use paragraph_kind_set. "
-            "Each change made as a suggestion returns its suggestion_ids. If a suggestion of yours answers a comment, don't reply there: in a person's thread, a reply "
-            "that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked."
+            "Each change made as a suggestion returns its suggestion_ids. If a suggestion of yours answers a person's comment, don't reply there, but name the comment, so that it no longer counts as unanswered: "
+            'give the change two more fields, "answers_comment": COMMENT_ID, "last_message_time": TIME. For suggestions that exist already, such as those of doc_draft_apply, send '
+            '{"op": "note_answer", "comment_id": ID, "last_message_time": TIME, "suggestion_ids": [ID, ...]} (it changes nothing in the doc). TIME is the time of the last message in the thread that you have read, '
+            "as threads_awaiting_agent in a read gives it; if the person has written since, the change is invalid, and the reason gives the new message. "
+            "In a person's thread, a reply that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked."
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID, URL or exact title for every change that has no "doc" field of its own.')

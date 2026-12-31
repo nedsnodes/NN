@@ -40,7 +40,8 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
     """List every open comment and suggestion thread whose last message is from a person, not an agent.
 
     A person's suggestion that nobody has answered counts too; its last_message is empty, because a
-    suggestion's first post has no text. "on" is the commented text or the suggested change.
+    suggestion's first post has no text. A comment that a pending or accepted suggestion answers is left out: its
+    answered_by says so (suggestion_answers__common). "on" is the commented text or the suggested change.
     """
     waiting: list[dict[str, str]] = []
     for kind, key, id_key, on_key in (
@@ -48,7 +49,7 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
         ("suggestion", "suggestion_threads", "suggestionId", "summaryText"),
     ):
         for thread in result.get(key) or []:
-            if not _is_open(thread):
+            if not _is_open(thread) or (thread.get("answered_by") or {}).get("state") in ("pending", "accepted"):
                 continue
             last = (thread.get("replies") or [thread.get("headPost") or {}])[-1]
             author = last.get("author") or {}
