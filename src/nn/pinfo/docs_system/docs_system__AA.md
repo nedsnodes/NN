@@ -4,7 +4,7 @@ Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
 To use or change docs\_system, read: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
-To change how docs\_system itself works (its rules, code or tests), also read: [docs\_system\_\_HLD](./docs/docs_system__HLD.md) · [docs\_manager\_\_runbook](./docs/docs_manager__runbook.md) · docs\_system\_\_contract (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md)
+To change how docs\_system itself works (its rules, code or tests), also read: [docs\_system\_\_HLD](./docs/docs_system__HLD.md) · [docs\_manager\_\_runbook](./docs/docs_manager__runbook.md) · docs\_system\_\_contract (Drive only)
 
 ---
 
