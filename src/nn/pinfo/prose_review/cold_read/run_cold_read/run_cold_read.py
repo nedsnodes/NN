@@ -354,9 +354,9 @@ def _run(
     if keeps_snapshot and are_promises_unchecked and not args.allow_unchecked_promises:
         reason = (
             f"no reader was started, because {about.title} is a contract with changed promises that contract_promise_checker hasn't seen, and after a read of "
-            "the whole page they would count as read. First run this, and settle its findings: "
+            "the whole page they would count as read. First run this, and change nothing in the doc yet, because your fixes would count as unchecked too: "
             f"uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {target.doc_id or target.doc} --account {args.account}\n"
-            "Then run this command again. Only if prose_review__AA, step 2, says that the checker is down, add --allow_unchecked_promises instead."
+            "Then run this command again at once, and settle the findings of both reads together. Only if prose_review__AA, step 2, says that the checker is down, add --allow_unchecked_promises instead."
         )
         return {"output_state": PROMISES_UNCHECKED, "reasons": [reason]}
     cold_read_snapshot_file = cold_read_snapshots_dir / f"{cold_read_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_snapshot else None
