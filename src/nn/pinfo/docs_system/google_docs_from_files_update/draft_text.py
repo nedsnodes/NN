@@ -12,6 +12,7 @@ import sys
 
 _OWNER_RE = re.compile(r"Owner: \S+\s*")
 _MAIL_LINK_RE = re.compile(r"\[([^\]]+)\]\(mailto:[^)\s]*\)")
+_DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https://docs\.google\.com/document/[^)\s]*\)")
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
 
 
@@ -27,7 +28,9 @@ def _list_lines(text: str) -> list[tuple[int, str]]:
 
 
 def _make_plain(line: str) -> str:
-    return _MAIL_LINK_RE.sub(r"\1", re.sub(r"\*\*|`", "", line)).replace("\\|", "|").strip()
+    unmarked = re.sub(r"\*\*|`", "", line)
+    # A draft has [[TITLE]] for a link to any Google Doc whose title is the link's words, and the file only for a page.
+    return _DOC_LINK_RE.sub(r"[[\1]]", _MAIL_LINK_RE.sub(r"\1", unmarked)).replace("\\|", "|").strip()
 
 
 def build_digest(text: str) -> str:
@@ -52,21 +55,23 @@ def bring_changes_into_draft(draft: str, page: str) -> str:
     return "\n".join(result).rstrip("\n") + "\n"
 
 
-def list_deleted_rows(draft: str, page: str) -> list[str]:
-    """The first cells of the table rows that the page no longer has. A draft can't delete a row, so doc_change_list_apply does it."""
+def list_deleted_rows(draft: str, page: str) -> list[list[str]]:
+    """The cells of each table row that the page no longer has, as the draft has them. A draft can't delete a row, so doc_change_list_apply does it."""
+    raw, new_raw = draft.splitlines(), page.splitlines()
     old, new = _list_lines(draft), _list_lines(page)
     deleted = []
     for kind, i1, i2, j1, j2 in _compare(old, new):
-        old_rows, new_rows = ([line for _, line in lines if line.startswith("|")] for lines in (old[i1:i2], new[j1:j2]))
+        old_rows = [read_cells(raw[place]) for place, line in old[i1:i2] if line.startswith("|")]
+        new_rows = [read_cells(new_raw[place]) for place, line in new[j1:j2] if line.startswith("|")]
         if kind == "equal" or len(old_rows) <= len(new_rows):
             continue
-        kept = {_read_first_cell(row) for row in new_rows}
-        deleted += [cell for row in old_rows if (cell := _read_first_cell(row)) not in kept]
+        kept = {_make_plain(row[0]) for row in new_rows}
+        deleted += [row for row in old_rows if _make_plain(row[0]) not in kept]
     return deleted
 
 
-def _read_first_cell(row: str) -> str:
-    return row.strip("|").partition(" | ")[0].strip()
+def read_cells(row: str) -> list[str]:
+    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", row.strip())[1:-1]]
 
 
 def _compare(old: list[tuple[int, str]], new: list[tuple[int, str]]) -> list[tuple[str, int, int, int, int]]:
