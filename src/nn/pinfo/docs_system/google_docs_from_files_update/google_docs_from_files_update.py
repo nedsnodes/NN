@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -44,7 +43,7 @@ from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     list_changed_files,
     read_pages_with_file_as_home,
 )
-from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_page_text, is_home_file, remove_copy_notice
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_page_text, is_home_file, list_linked_docs, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import RunGdocs, find_closed_kind, find_page_path
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import find_live_recipient, run_git, send_to_named_agent
 from nn.pinfo.docs_system.pages_folder_update.user_typing import list_passages
@@ -60,10 +59,8 @@ WHAT_TO_DO_WITH_A_NEW_PAGE = (
     "do that, and put the page back into the list"
 )
 # Out of the list, the other doc's text would be written over the file.
-WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file, and put its ID there"
+WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file without its first line, and put its ID there"
 QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
-
-_TITLE_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
@@ -93,7 +90,8 @@ class KnownPage:
     doc_id: str = ""  # of the Google Doc that the rest is about: a page can get another one
     commit: str = ""  # the file's commit that the doc had at the last update
     doc_changed_at: str = ""  # Drive's time of the doc's newest change, when the doc was last found to be up to date
-    titles_of_no_page: list[str] = field(default_factory=list)  # the [[TITLE]]s in the file at that time that no page had
+    linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the doc linked to at that time
+    linked_titles: str = ""  # digest of their titles then: a new title of one changes this page's text too
     our_texts: list[str] = field(default_factory=list)  # digests of the doc's texts that this program wrote, the last one and any that a stop can have left
     unlike_file: str = ""  # digest of a text of the doc that still differed from the file right after a write; docs_manager looks at it
     is_write_open: bool = False  # whether a write was begun whose end the program doesn't know, because it was stopped or got no answer
@@ -133,6 +131,7 @@ class GoogleDocsFromFiles:
         self._pages_folder, self._closed_folder = pages_folder, closed_folder
         self._run_gdocs, self._run_git, self._find_recipient, self._now, self._lock_wait_s = run_gdocs, run_git, find_recipient, now, lock_wait_s
         self._titles = titles
+        self._linked_docs: list[str] = []  # of the doc whose text was read last
         self.has_replaced_typed_text = False
 
     def update(self, title: str, doc_id: str, known: KnownPage, drive_page: dict[str, Any], keep: Callable[[], None], replaced_text: str) -> bool:
@@ -155,11 +154,12 @@ class GoogleDocsFromFiles:
         if moved_text:
             known.our_texts = [build_digest(moved_text)]
             if is_same_text(moved_text, page):
-                known.commit, known.doc_changed_at, known.titles_of_no_page = commit, doc_changed_at, self._list_titles_of_no_page(page)
+                known.commit, known.doc_changed_at = commit, doc_changed_at
+                self._remember_links(known)
                 return True
             known.commit = old_commit  # page_change was faster, as it can be when the page only gets another doc, so go on as with any change
-        titles_of_no_page = self._list_titles_of_no_page(page)  # a new one: a page that this one links has got a new title, which its doc shows already
-        if not replaced_text and (known.commit, known.doc_changed_at, known.titles_of_no_page) == (commit, doc_changed_at, titles_of_no_page):
+        links_are_same = known.linked_titles == self._build_titles_digest(known.linked_docs)
+        if not replaced_text and links_are_same and (known.commit, known.doc_changed_at) == (commit, doc_changed_at):
             return has_new_header
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:  # only this user can read it, as a test plan needs
             doc = self._read_doc(title, doc_id, Path(drafts) / "before")
@@ -184,11 +184,16 @@ class GoogleDocsFromFiles:
                         raise self._describe_unlike(title, doc_id, known.unlike_file)
         self.has_replaced_typed_text |= is_replaced_text
         known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(text)], ""
-        known.is_write_open, known.typed_text, known.titles_of_no_page = False, "", titles_of_no_page
+        known.is_write_open, known.typed_text = False, ""
+        self._remember_links(known)
         return has_new_header or was_written
 
-    def _list_titles_of_no_page(self, page: str) -> list[str]:
-        return sorted(set(_TITLE_RE.findall(page)) - set(self._titles.values()))
+    def _remember_links(self, known: KnownPage) -> None:
+        known.linked_docs = self._linked_docs
+        known.linked_titles = self._build_titles_digest(known.linked_docs)
+
+    def _build_titles_digest(self, linked_docs: list[str]) -> str:
+        return hashlib.sha256(json.dumps([self._titles.get(doc_id) for doc_id in linked_docs]).encode()).hexdigest()
 
     def _is_typing_over(self, known: KnownPage, digest: str, doc_changed_at: str) -> bool:
         """Whether the doc's text has been the same for 10 minutes, by Google's report or by what the program saw itself: Google reports a change up to
@@ -248,6 +253,7 @@ class GoogleDocsFromFiles:
         exported = self._run_gdocs(["export", doc_id, "--pending-suggestions", "exclude"])
         if exported.get("skipped_tabs"):
             raise NotUpToDate(f"the Google Doc {doc_id} of {title} has more than one tab, and this program writes only the first")
+        self._linked_docs = list_linked_docs(exported["markdown"])
         return remove_copy_notice(build_page_text(exported["markdown"], title, None, self._titles))
 
     def _read_version(self, doc_id: str) -> str:
@@ -459,7 +465,7 @@ def main(
             if args.replace_typed_text and not docs.has_replaced_typed_text:
                 output["reasons"].append(
                     f"it isn't certain that the typed text {args.replace_typed_text} was written over. If a reason above says that something failed, run the same command again in a few "
-                    "minutes: nothing is written twice. Otherwise no Google Doc of these pages has that text any more"
+                    "minutes: nothing is written twice. If it says that the doc couldn't be brought up to date from its file, put that right first. Otherwise no Google Doc of these pages has that text any more"
                 )
         if output["reasons"]:
             output["output_state"] = "incomplete"

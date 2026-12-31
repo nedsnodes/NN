@@ -210,6 +210,12 @@ class World:
         self.save(title, "Rules.\n")
         return ADDRESS.format(f"ID_{title}")
 
+    def give_new_title(self, old: str, new: str) -> None:
+        """A page that others link gets a new title."""
+        self.linked[f"ID_{old}"] = new
+        git(self.folder, "mv", f"{old}.md", f"{new}.md")
+        git(self.folder, "commit", "-q", "-m", "A new title")
+
     def add_moved(self, title: str = PAGE, owner: str | None = "a_manager") -> None:
         self.add(title, owner)
         assert self.run()[0] == 0
@@ -407,7 +413,8 @@ class World:
         assert (code, output["output_state"]) in ((0, "up_to_date"), (1, "incomplete"), (2, "error"))
         assert bool(output["reasons"]) == (code != 0) and output["changed"] == bool(output.get("updated")), output
         assert not any(draft.exists() for draft in self.drafts), "a draft of a page was left behind"
-        assert not self.state.exists() or "rule" not in self.state.read_text(encoding="utf-8")
+        kept = self.state.read_text(encoding="utf-8") if self.state.exists() else ""
+        assert not any(words in kept for words in ("rule", "secret", "no_such_page")), "the state has words of a page"
         return code, output
 
     def told(self) -> list[str]:
@@ -463,7 +470,11 @@ def test_a_page_moves_and_then_its_doc_gets_each_change_of_the_file(world: World
     [(PLAN, ["test_manager", "test_coder"]), ("a_risky_cases__list", ["test_manager"]), ("it's a page__contract", ["'it'\"'\"'s a page__contract'"])],
 )
 def test_the_first_line_names_the_readers_of_a_test_plan_and_quotes_the_title(world: World, title: str, words: list[str]) -> None:
-    world.add_moved(title)
+    secret = "Ask for [[some secret words]]."
+    world.add(title, doc_text=BODY.replace("Middle.", secret))
+    world.edit("Middle.", secret, title)
+    for _ in range(2):
+        assert world.run()[0] == 0  # which also checks that the state has none of these words
     first = world.path(title).read_text(encoding="utf-8").split("\n")[0]
     assert all(word in first for word in words) and "page_change" in first
 
@@ -535,9 +546,7 @@ def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: Worl
     world.run()
     world.calls.clear()
     assert world.run()[0] == 0 and world.calls == []
-    world.linked["ID_b__AA"] = "c__AA"
-    git(world.folder, "mv", "b__AA.md", "c__AA.md")
-    git(world.folder, "commit", "-q", "-m", "A new title")
+    world.give_new_title("b__AA", "c__AA")
     if file_changes_too:
         world.edit("Last rule.", "The very last rule.")
     before = world.doc()
@@ -1096,6 +1105,26 @@ def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after
     assert doc == before
     world.edit("Last rule.", "The very last rule.")
     assert world.run()[0] == 0 and "The very last rule." in world.doc() and shown in world.doc() and world.messages == []
+
+
+def test_the_owner_hears_of_the_new_title_of_a_page_that_the_file_names_without_brackets(world: World) -> None:
+    world.add_moved()
+    shown = change_in_another_form(world)
+    for _ in range(2):
+        assert world.run()[0] == 0
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
+    world.give_new_title("b__AA", "c__AA")
+    assert world.run()[0] == 1 and world.messages == []
+    for _ in range(2):
+        assert world.run(minutes_later=11)[0] == 1
+    ((recipient, message),) = world.messages
+    assert recipient == "a_manager" and "c__AA" in message
+    world.edit("See b__AA.", "See b__AA ([[c__AA]]).")
+    for _ in range(2):
+        assert world.run()[0] == 0
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == [] and shown in world.doc() and len(world.messages) == 1
 
 
 @pytest.mark.parametrize(
