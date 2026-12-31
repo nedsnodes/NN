@@ -185,7 +185,7 @@ class World:
             assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
             if self.drive_problem:
                 return 2, {"output_state": "error", "reasons": [self.drive_problem]}
-            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(options["--time"]):
+            if name not in self.drive or self.drive[name]["time"][:16] <= options["--time"][:16]:  # both in UTC, and an older one can be only a day
                 self.drive[name] = {"time": options["--time"], "fingerprint": options.get("--fingerprint")}
             return 0, {"output_state": "ok", "changed": True, "header_changes": []}
         if words[0] != "check_cold_read":
@@ -572,6 +572,7 @@ OTHER = "Another text."
         ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
         ("by_full__HLD", {"text": NEARLY, "readers": FULL}, OTHER, "full"),
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
+        ("day_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, OTHER, "full"),
         ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
         ("both_but_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, PRESENT, "fast"),
         ("not_in_drive__HLD", {"text": PRESENT}, None, "full"),
@@ -585,12 +586,13 @@ OTHER = "Another text."
     ],
 )
 def test_which_read_a_settled_doc_gets(world, title: str, snapshot: dict[str, Any] | None, text_in_drive: str | None, read: str | None):
+    """Drive can have only the day of the last full review."""
     world.texts[title] = PRESENT
     world.folders["archived__notes"], world.exempt_docs = "archived", {"exempt__notes"}
     if snapshot:
         world.save_snapshot(title, FIRST_READ, **snapshot)
     if text_in_drive:
-        world.save_drive(title, FIRST_READ, text_in_drive)
+        world.save_drive(title, "2026-11-20" if title == "day_in_drive__HLD" else FIRST_READ, text_in_drive)
     assert world.command("run")[0] == 0 and world.reads == []
     assert world.run_next_day()[0] == 0 and world.reads == ([(title, read)] if read else [])
 
@@ -1166,13 +1168,16 @@ def add_four_docs_of_which_some_fail(world: World, *failing: int) -> list[str]:
 
 
 def test_a_doc_whose_read_failed_is_tried_again_after_4_hours_and_the_others_go_on(world):
+    """While it goes on failing, it is an error at most once in 24 hours, and otherwise a warning."""
     names = add_four_docs_of_which_some_fail(world, 1)
     code, output = world.start()
     assert code == 2 and world.reads == [(names[0], "fast")] and names[0] in " ".join(output["reasons"])
     for name in names[1:]:
         assert world.start(1)[0] == 0 and world.reads == [(name, "fast")]
-    world.start(1)
-    assert world.reads == [(names[0], "fast")]
+    code, output = world.start(1)
+    assert code == 0 and world.reads == [(names[0], "fast")] and only_warned_about(output, names[0])
+    code, output = world.start(21)
+    assert code == 2 and world.reads == [(names[0], "fast")] and names[0] in " ".join(output["reasons"])
 
 
 def test_after_two_failed_reads_in_a_row_one_is_tried_every_4_hours_until_one_works(world):
