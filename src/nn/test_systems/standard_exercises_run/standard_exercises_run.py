@@ -278,7 +278,8 @@ def run_lifecycle_exercise(exercise: Exercise) -> None:
     finally:
         for name in LIFECYCLE_SESSION_FOLDERS:
             folder = find_claude_project_folder(exercise.home / ".claude/projects", exercise.home / name)
-            exercise.transcripts += (path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= began)
+            # A file's time can lag a little behind the clock. read_numbers leaves out a session that began before the exercise.
+            exercise.transcripts += (path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= began - 5)
     (exercise.folder / "output.json").write_text(done.stdout, encoding="utf-8")
     reasons = output.get("reasons") or [f"the lifecycle suite answered {output.get('output_state')}"]
     if output.get("output_state") == "fail":

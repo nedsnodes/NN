@@ -37,7 +37,10 @@ def build_table(lines: list[dict], days: int) -> str:
 
 
 def main(arguments: Sequence[str], home: Path | None = None) -> int:
-    parser = ToolArgumentParser(tool_name="standard_exercises_table", description="Print a Markdown table of the standard exercises, a row for each day.")
+    parser = ToolArgumentParser(
+        tool_name="standard_exercises_table",
+        description="Print a Markdown table of the standard exercises, a row for each day. Exit 0 if it is printed, and 2 if the log can't be read.",
+    )
     parser.add_argument("--days", type=int, default=20, help="how many days with a run to show, the newest last (default 20)")
     options = parser.parse_args(arguments)
     log = (home or Path.home()) / ".local/state/NN_logs/test_systems/standard_exercises.jsonl"
