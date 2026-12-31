@@ -1,7 +1,7 @@
 """When agy reviews, and with which model: spared until its weekly limit starts anew, then a trial of medium effort. Both end by themselves.
 
-Until AGY_TRIAL_START, agy doesn't review a pull request in its first round, unless codex doesn't review it or it changes a program that reviews,
-merges, or handles tokens and rights. It still stands in for codex and breaks ties. From then until AGY_TRIAL_END, half of the pull requests get
+Until AGY_TRIAL_START, agy doesn't review a pull request in its first round, unless codex doesn't review it or it changes something in
+RISKY_PATHS. It still stands in for codex and breaks ties. From then until AGY_TRIAL_END, half of the pull requests get
 its review at medium effort.
 """
 
@@ -15,7 +15,8 @@ AGY_TRIAL_END = datetime(2027, 1, 18, 21, 40, tzinfo=UTC)
 AGY_HIGH_MODEL = "gemini-4-neon-high"
 AGY_MEDIUM_MODEL = "gemini-4-neon-medium"
 AGY_MODELS = (AGY_HIGH_MODEL, AGY_MEDIUM_MODEL)
-RISKY_PATHS = (  # what a path starts with
+# What a path starts with. A choice of where agy's few reviews go, not all programs that touch a token: codex and Claude review those too.
+RISKY_PATHS = (
     ".github/",
     "src/nn/agent_systems/named_agents/named_agent_git",  # the agents' GitHub sign-in
     "src/nn/design_to_main/code_review/",

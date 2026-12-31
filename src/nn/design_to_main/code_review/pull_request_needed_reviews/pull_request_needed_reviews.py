@@ -28,7 +28,7 @@ in codex's place, as if codex had written the PR, and codex only if agy fails tw
 prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
 Until agy's weekly limit starts anew (AGY_TRIAL_START in agy_use__common), agy isn't among those who review in the first round, unless codex doesn't
-review the PR or the PR changes a program that reviews, merges, or handles tokens and rights. It still stands in for codex and breaks ties.
+review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
