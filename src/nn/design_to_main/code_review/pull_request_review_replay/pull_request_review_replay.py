@@ -52,6 +52,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import TEXT_BESIDE_CODE_FOCUS, read_agent_texts_beside_code
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
@@ -148,6 +149,10 @@ def replay_review(
         result["output_state"] = "too_large"
         result["reasons"].append(f"the diff is {size} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES} that a real review takes")
         return
+    if text_beside_code and not read_agent_texts_beside_code(diff):
+        raise PullRequestMiniAgentReviewError(
+            "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
+        )
     numstat = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--numstat", f"{base}...{head_sha}"]).stdout.splitlines()
     added, deleted = ([int(line.split("\t")[i]) for line in numstat if not line.startswith("-")] for i in (0, 1))
     pr = {
@@ -178,13 +183,8 @@ def replay_review(
             nn_dir=nn_dir,
             rules_commit=rules_commit,
             prompts=prompts,
+            focus=TEXT_BESIDE_CODE_FOCUS if text_beside_code else None,
         )
-        if text_beside_code:
-            if job.text_beside_code is None:
-                raise PullRequestMiniAgentReviewError(
-                    "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
-                )
-            job = job.text_beside_code
         setup = replace(job.setup, effort=effort or job.setup.effort)
         result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(run_claude)}
 
