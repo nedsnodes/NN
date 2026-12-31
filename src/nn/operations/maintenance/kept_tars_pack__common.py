@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import sys
 import tarfile
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -74,8 +75,11 @@ def pack_tars(tars: list[Path]) -> Path:
         with tarfile.open(unfinished, "w:zst", options=_ZSTD_OPTIONS) as packed:
             for tar in tars:
                 entry = tarfile.TarInfo(tar.name.removesuffix(".gz"))
-                with gzip.open(tar) as content:
-                    contents[entry.name] = _hash_content(content)
+                try:
+                    with gzip.open(tar) as content:
+                        contents[entry.name] = _hash_content(content)
+                except (OSError, EOFError, zlib.error) as error:
+                    raise OSError(f"{tar} can't be unpacked ({type(error).__name__}: {error})") from error
                 entry.size, entry.mtime, entry.mode = contents[entry.name][1], int(tar.stat().st_mtime), 0o600
                 with gzip.open(tar) as content:
                     packed.addfile(entry, content)
@@ -101,7 +105,7 @@ def pack_old_tars(kept: Path, now: datetime, is_time_left: Callable[[], bool]) -
         try:
             packs.append(str(pack_tars(tars)))
         except (OSError, EOFError, tarfile.TarError) as error:
-            problems.append(f"couldn't pack the {len(tars)} tar files from {tars[0]} on ({type(error).__name__}: {error}); they stay as they are")
+            problems.append(f"couldn't pack the {len(tars)} tar files from {tars[0]} on, so they stay as they are: {type(error).__name__}: {error}")
     return packs, problems
 
 
