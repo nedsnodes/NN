@@ -25,15 +25,22 @@ import pytest
 from nn.pinfo.docs_system.documentation_expert import documentation_expert_ask, documentation_expert_refresh
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import DOCUMENTATION_EXPERT_CONFIG, DocumentationExpertPaths
 
-MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+NOTICE = "(A copy of a Google Doc. Don't edit the copy.)"
 RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\nand it says \u201cwhy\u201d.\n"
+OLD_LINE = "o" * 100 + "CUT OFF"
+LONG_PAGE = "# Long page\n\n## First part\n\nStays as it is.\n" + "Filler.\n" * 100 + f"\n## Second part\n\n{OLD_LINE}\n\n## Third part\n\nStays too.\n"
 FILES = {
     "AGENTS.md": "# Agents\n",
-    ".agents/skills/merge/SKILL.md": "# Merge skill\n",
-    "docs/rules.md": RULES,
-    "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
+    "merge_skill__instructions.md": "# Merge skill\n",
+    "rules.md": RULES,
+    "glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
+    "long_page.md": LONG_PAGE,
 }
-OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n", "README.md": "# Never read by the expert\n"}
+LEFT_OUT = [
+    *(f"tools{ending}.md" for ending in ("__contract", "__prompt", "__instructions", "__candidate", "__notes")),
+    *("agent_tasks__list.md", "user_tasks__list.md", "agent_jobs__list.md", "What is NedsNodes (NN).md", "ned_lerner_biography.md"),
+]
+OUTSIDE = dict.fromkeys(LEFT_OUT, "# Never read by the expert\n")
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 CLOCK = 1_800_000_000.0
 CACHE_LASTS = 55 * 60
@@ -43,7 +50,7 @@ JOINED_ERRORS = "; ".join(ERRORS)  # exactly 300 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
-def cite(doc: str = "docs/rules.md", section: str = "3. Exit Codes", **quote: str) -> dict[str, str]:
+def cite(doc: str = "rules.md", section: str = "3. Exit Codes", **quote: str) -> dict[str, str]:
     return {"doc": doc, "section": section, **quote}
 
 
@@ -52,16 +59,14 @@ def answer(kind: str = "answered", *citations: dict[str, str], **more: str) -> d
 
 
 class World:
-    """A clone of NN, an expert's home, and claude's transcripts. run stands in for subprocess.run."""
+    """A folder of pages, an expert's home, and claude's transcripts. run stands in for subprocess.run. There is no clone of NN."""
 
     capsys: pytest.CaptureFixture[str]
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.repo, self.home, self.projects = folder / "NN", folder / "expert.home", folder / "projects"
-        self.paths = DocumentationExpertPaths(home=self.home, repo=self.repo, claude_projects=self.projects)
-        self.origin = folder / "origin.git"
-        self.files: dict[str, str] = {}
+        self.pages, self.home, self.projects = folder / "NN-pages", folder / "expert.home", folder / "projects"
+        self.paths = DocumentationExpertPaths(home=self.home, repo=folder / "NN", pages=self.pages, claude_projects=self.projects)
         self.answer: Any = answer()
         self.asker: str | None = None  # the agent in whose tmux session the question is asked
         self.agent_name: str | None = None  # NN_AGENT_NAME
@@ -79,40 +84,24 @@ class World:
         self.slow = False
         self.during_call: Callable[[], None] | None = None  # runs once, during the next call of claude
 
-    def build_repos(self) -> None:
-        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin)], check=True)
-        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(self.repo)], check=True)
+    def build_pages(self) -> None:
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(self.pages)], check=True)
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "test")
-        self.git("remote", "add", "origin", str(self.origin))
         self.commit({**FILES, **OUTSIDE})
 
-    def copy_repos(self, built: World) -> None:
-        shutil.copytree(built.origin, self.origin)
-        shutil.copytree(built.repo, self.repo)
-        config = self.repo / ".git/config"
-        config.write_text(config.read_text().replace(str(built.origin), str(self.origin)))
-        self.files = dict(built.files)
-
     def git(self, *arguments: str) -> str:
-        return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(self.pages), *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
-    def commit(self, files: dict[str, str | None]) -> str:
-        """Commits files (None deletes one) and a manifest of every file in docs/, and puts it all on origin/main."""
-        for path, text in files.items():
+    def commit(self, files: dict[str, str | None], notice: str = NOTICE) -> str:
+        """Commits files, each below its first line, notice. None deletes one."""
+        for name, text in files.items():
             if text is None:
-                (self.repo / path).unlink()
-                del self.files[path]
+                (self.pages / name).unlink()
             else:
-                (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-                (self.repo / path).write_text(text, encoding="utf-8")
-                self.files[path] = text
-        listed = {path: {"applied_suggestion_ids": []} for path in sorted(self.files) if path.startswith("docs/")}
-        (self.repo / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / MANIFEST).write_text(json.dumps({"files": listed}))
+                (self.pages / name).write_text(f"{notice}\n\n{text}", encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-qm", "x")
-        self.git("push", "-q", "origin", "main")
         return self.git("rev-parse", "HEAD")
 
     @property
@@ -208,9 +197,9 @@ class World:
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory: pytest.TempPathFactory) -> World:
-    """Its repos are built once and never changed: each test works on a copy of its own, because copying is faster."""
+    """Its pages are built once and never changed: each test works on a copy of its own, because copying is faster."""
     built = World(tmp_path_factory.mktemp("built"))
-    built.build_repos()
+    built.build_pages()
     return built
 
 
@@ -218,7 +207,7 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> World:
 def world(built: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
     world = World(tmp_path)
     world.capsys = capsys
-    world.copy_repos(built)
+    shutil.copytree(built.pages, world.pages)
     return world
 
 
@@ -239,32 +228,48 @@ def test_the_first_refresh_reads_every_file_and_the_next_finds_nothing_new(world
     assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "rebuild", world.git("rev-parse", "HEAD"))
     assert "no warm session exists" in output["why"]
     (prompt,) = world.prompts
-    assert all(text in prompt for text in FILES.values()) and "Never read by the expert" not in prompt
+    assert all(text in prompt for text in FILES.values()) and "Never read by the expert" not in prompt and NOTICE not in prompt
     code, output = world.refresh()
     assert (code, output["output_state"], output["action"], len(world.prompts)) == (0, "current", "current", 1)
 
 
-def test_a_change_outside_the_reading_list_is_not_news(expert: World) -> None:
-    read = expert.git("rev-parse", "HEAD")
-    expert.commit({"src/unlisted.md": "# Changed\n"})
-    _, output = expert.refresh()
-    assert (output["output_state"], output["corpus_commit"], expert.prompts) == ("current", read, [])
+def test_a_commit_of_only_first_lines_or_left_out_files_is_no_change(expert: World) -> None:
+    expert.commit({"rules.md": RULES}, notice="(Another first line.)")
+    expert.commit(dict.fromkeys(LEFT_OUT, "# Changed\n"))
+    (expert.pages / "glossary.md").write_text("Not committed.\n")
+    assert expert.ask("q")[1]["refresh_action"] is None
+    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == []
+    asked = len(expert.commands)
+    expert.clock += CACHE_LASTS  # for a refresh, even an expired cache is no reason for a call
+    code, output = expert.refresh()
+    assert (code, output["output_state"], output["action"], len(expert.commands)) == (0, "current", "current", asked)
 
 
-def test_a_diff_gives_the_new_text_of_changed_files_and_the_names_of_deleted_ones(expert: World) -> None:
-    renamed = {"docs/glossary.md": None, "docs/words.md": FILES["docs/glossary.md"]}
-    commit = expert.commit({**renamed, "docs/rules.md": RULES + "\nA new line.\n", "docs/new.md": "# A new page\n"})
+def test_a_diff_gives_changed_passages_new_files_and_the_names_of_deleted_ones(expert: World) -> None:
+    new_line = "n" * 150 + " is new."
+    commit = expert.commit(
+        {
+            "glossary.md": None,
+            "words.md": FILES["glossary.md"],
+            "long_page.md": LONG_PAGE.replace(OLD_LINE, new_line),
+            "rules.md": "# All new\n",
+            "Ned's caf\u00e9 page.md": "# A new page\n",
+        },
+        notice="(Another first line.)",
+    )
     code, output = expert.refresh()
     assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "diff", commit)
-    assert sorted(output["changed_files"]) == ["A docs/new.md", "A docs/words.md", "D docs/glossary.md", "M docs/rules.md"]
+    assert sorted(output["changed_files"]) == ["A Ned's caf\u00e9 page.md", "A words.md", "D glossary.md", "M long_page.md", "M rules.md"]
     assert expert.resumed() == "session-1"
     (prompt,) = expert.prompts
-    assert all(text in prompt for text in (RULES + "\nA new line.\n", "# A new page\n", FILES["docs/glossary.md"], "docs/glossary.md"))
-    assert "# Merge skill" not in prompt
+    kinds = {"long_page.md": "(changed passages)", "rules.md": "(whole)", "words.md": "(whole)", "Ned's caf\u00e9 page.md": "(whole)"}
+    assert all(any(name in line and kind in line for line in prompt.splitlines()) for name, kind in kinds.items())
+    assert all(text in prompt for text in (FILES["glossary.md"], "# All new\n", "# A new page\n", "Second part", "o" * 100, new_line, "glossary.md"))
+    assert not [text for text in ("CUT OFF", "Stays", "# Merge skill", "first line") if text in prompt]
 
 
 def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.commit({"rules.md": RULES + "More.\n"})
     expert.refresh()
     code, output = expert.ask("q")
     assert (code, output["stale_files"], expert.resumed()) == (0, [], "session-2")
@@ -272,39 +277,13 @@ def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
 
 
 def test_after_a_diff_citations_are_checked_against_the_new_files(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES.replace("above** 2", "above** 7") + "A newer line.\n", "docs/glossary.md": None, "docs/words.md": "# Words\n"})
+    expert.commit({"rules.md": RULES.replace("above** 2", "above** 7") + "A newer line.\n", "glossary.md": None, "words.md": "# Words\n"})
     expert.refresh()
-    new, moved = cite(quote="A newer line."), cite("docs/words.md", "Words")
-    replaced, deleted = cite(quote="No tool uses a code above 2"), cite("docs/glossary.md", "Terms", quote="A page is a page.")
+    new, moved = cite(quote="A newer line."), cite("words.md", "Words")
+    replaced, deleted = cite(quote="No tool uses a code above 2"), cite("glossary.md", "Terms", quote="A page is a page.")
     expert.answer = answer("answered", new, moved, replaced, deleted)
     _, output = expert.ask("q")
     assert [citation["verified"] for citation in output["citations"]] == [True, True, False, False]
-
-
-def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> None:
-    other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", str(expert.origin), str(other)], check=True)
-    (other / "AGENTS.md").write_text("# Agents, from elsewhere\n")
-    commit = ["git", "-C", str(other), "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
-    push = ["git", "-C", str(other), "push", "-q"]
-    subprocess.run(commit, check=True)
-    subprocess.run(push, check=True)
-    head, seen = expert.git("rev-parse", "HEAD"), expert.git("rev-parse", "origin/main")
-    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [] and expert.git("rev-parse", "origin/main") == seen
-    assert expert.refresh("--no-fetch")[1]["output_state"] == "current"
-    assert expert.refresh()[1]["changed_files"] == ["M AGENTS.md"]
-    (other / ".agents/skills/merge/SKILL.md").write_text("# Merge skill, from elsewhere\n")
-    subprocess.run(commit, check=True)
-    subprocess.run(push, check=True)
-    fetched = expert.git("rev-parse", "origin/main")
-    for arguments in (("--no-fetch",), ("--dry-run",)):
-        expert.refresh("--keep_warm", *arguments)
-        assert expert.git("rev-parse", "origin/main") == fetched
-    expert.refresh("--keep_warm")
-    assert expert.git("rev-parse", "origin/main") == expert.git("ls-remote", "origin", "refs/heads/main").split()[0] != fetched
-    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [".agents/skills/merge/SKILL.md"]
-    assert (expert.git("rev-parse", "HEAD"), expert.git("status", "--porcelain")) == (head, "")
-    assert (expert.repo / "AGENTS.md").read_text() == "# Agents\n"
 
 
 def other_model(world: World) -> tuple[str, ...]:
@@ -332,12 +311,12 @@ def compacted(world: World) -> tuple[str, ...]:
 
 def too_much_changed(world: World) -> tuple[str, ...]:
     """About 500,000 tokens, which pass the limit only together with the 200,000 that the session holds."""
-    world.commit({"docs/big.md": "word " * 250_000})
+    world.commit({"big.md": "word " * 250_000})
     return ()
 
 
 def expired_cache(world: World) -> tuple[str, ...]:
-    world.commit({"docs/rules.md": RULES + "More.\n"})
+    world.commit({"rules.md": RULES + "More.\n"})
     world.clock += CACHE_LASTS
     return ()
 
@@ -366,26 +345,6 @@ def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[s
     assert "--resume" not in command and "# Merge skill" in expert.prompts[0]
 
 
-@pytest.mark.parametrize("first", ["refresh", "ask"])
-def test_a_manifest_that_moved_rebuilds_once_and_stops_nothing(world: World, monkeypatch: pytest.MonkeyPatch, first: str) -> None:
-    """As when its folder is renamed: the commit that the session has read doesn't hold the manifest's new path."""
-    before = "old/docs_export_manifest.json"
-    (world.repo / before).parent.mkdir()
-    world.git("mv", MANIFEST, before)
-    world.git("commit", "-qm", "x")
-    world.git("push", "-q", "origin", "main")
-    with monkeypatch.context() as earlier:
-        earlier.setattr(documentation_expert_refresh, "DOCUMENTATION_EXPERT_CONFIG", replace(DOCUMENTATION_EXPERT_CONFIG, corpus_manifest=before))
-        assert world.refresh()[1]["output_state"] == "refreshed"
-    (world.repo / before).unlink()
-    commit = world.commit({})
-    code, output = world.refresh() if first == "refresh" else world.ask("q")
-    assert (code, output["output_state"]) == (0, "refreshed" if first == "refresh" else "answered")
-    code, output = world.refresh()
-    assert (code, output["output_state"], output["corpus_commit"]) == (0, "current", commit)
-    assert ["--resume" in command for command in world.commands].count(False) == 2
-
-
 def test_a_model_is_not_remembered_by_a_later_refresh_but_is_used_by_ask(expert: World) -> None:
     expert.refresh("--model", "claude-sonnet-5-6")
     assert expert.ask("q")[1]["model"] == "claude-sonnet-5-6"
@@ -398,7 +357,7 @@ def test_a_dry_run_of_a_diff_or_a_first_build_changes_nothing(world: World) -> N
     assert (code, output["output_state"], output["action"], output["changed"]) == (0, "refreshed", "rebuild", True)
     assert output["planned_actions"] and world.commands == [] and world.everything_in_home() == {}
     world.refresh()
-    world.commit({"docs/rules.md": RULES + "More.\n"})
+    world.commit({"rules.md": RULES + "More.\n"})
     before = world.everything_in_home()
     code, output = world.refresh("--dry-run")
     assert (code, output["output_state"], output["action"], output["changed"]) == (0, "refreshed", "diff", True)
@@ -407,14 +366,14 @@ def test_a_dry_run_of_a_diff_or_a_first_build_changes_nothing(world: World) -> N
 
 @pytest.mark.parametrize("arguments, fails", [((), "copy"), ((), "slow"), ((), "unusable"), (("--rebuild",), "build")])
 def test_when_a_refresh_fails_the_old_session_still_answers(expert: World, arguments: tuple[str, ...], fails: str) -> None:
-    expert.commit({"docs/rules.md": RULES.replace("above** 2", "above** 7")})
+    expert.commit({"rules.md": RULES.replace("above** 2", "above** 7")})
     expert.fails, expert.slow = fails, fails == "slow"
     if fails == "unusable":
         expert.answer = {}
     assert expert.refresh(*arguments)[0] == 2
     expert.fails, expert.slow, expert.answer = None, False, answer("answered", cite(quote="No tool uses a code above 2"))
     code, output = expert.ask("q", "--no-refresh")
-    assert (code, output["stale_files"], expert.resumed()) == (0, ["docs/rules.md"], "session-1")
+    assert (code, output["stale_files"], expert.resumed()) == (0, ["rules.md"], "session-1")
     assert output["citations"][0]["verified"] is True
     assert expert.refresh(*arguments)[1]["output_state"] == "refreshed"
 
@@ -426,9 +385,13 @@ def test_a_missing_program_is_an_error(world: World, program: str, command: str)
     assert (world.ask("q") if command == "ask" else world.refresh())[0] == 2
 
 
+@pytest.mark.parametrize("missing", ["folder", "commit"])
 @pytest.mark.parametrize("command", ["ask", "refresh"])
-def test_a_missing_clone_is_an_error(world: World, command: str) -> None:
-    world.repo.rename(world.folder / "moved")
+def test_pages_that_are_missing_or_have_no_commit_are_an_error(world: World, command: str, missing: str) -> None:
+    if missing == "folder":
+        world.pages.rename(world.folder / "moved")
+    else:
+        world.git("update-ref", "-d", "HEAD")
     assert (world.ask("q") if command == "ask" else world.refresh())[0] == 2
 
 
@@ -450,12 +413,12 @@ def test_a_compacted_build_is_not_built_again_until_the_files_change(world: Worl
     reasons = world.refresh()[1]["reasons"]
     assert world.refresh() == (2, {**world.refresh()[1], "reasons": reasons}) and len(world.commands) == 1
     world.compact = None
-    world.commit({"docs/glossary.md": None})
+    world.commit({"glossary.md": None})
     assert world.refresh()[1]["action"] == "rebuild" and world.ask("q")[0] == 0
 
 
 def test_when_the_copy_of_a_diff_is_compacted_the_same_refresh_rebuilds(expert: World) -> None:
-    commit = expert.commit({"docs/rules.md": RULES + "More.\n"})
+    commit = expert.commit({"rules.md": RULES + "More.\n"})
     expert.compact = "copy"
     code, output = expert.refresh()
     assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "rebuild", commit)
@@ -472,20 +435,8 @@ def test_a_build_over_the_limit_warns_and_is_not_repeated(world: World, tokens: 
     assert world.refresh()[1]["output_state"] == "current" and len(world.commands) == 1
 
 
-def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -> None:
-    manifest = json.loads((expert.repo / MANIFEST).read_text())
-    (expert.repo / MANIFEST).write_text(json.dumps({**manifest, "new_field": 1}))
-    expert.git("commit", "-qam", "x")
-    expert.git("push", "-q", "origin", "main")
-    expert.clock += CACHE_LASTS  # even an expired cache is no reason for a call
-    code, output = expert.refresh()
-    assert (code, output["output_state"], output["action"], output["changed_files"], expert.commands) == (0, "refreshed", "diff", [], [])
-    assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
-    assert expert.refresh()[1]["output_state"] == "current"
-
-
 def test_claude_never_compacts_by_itself_and_has_no_tools(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.commit({"rules.md": RULES + "More.\n"})
     expert.refresh()
     expert.ask("q")
     expert.clock += 45 * 60
@@ -520,50 +471,19 @@ def test_keep_warm_calls_claude_only_for_two_hours_after_an_ask_and_never_refres
     assert keep_warm(89) == ("none", False)
     assert keep_warm(90, "--dry-run") == ("keep_warm", False)
     expert.fails = "copy"
-    assert expert.refresh("--keep_warm")[0] == 2
+    code, output = expert.refresh("--keep_warm")
+    assert (code, output["changed"], "next ask rebuilds" in " ".join(output["reasons"])) == (2, False, True)
     expert.fails = None
     assert keep_warm(90) == ("keep_warm", True)
     assert expert.resumed() == "session-1" and [path.stem for path in expert.transcripts.iterdir()] == ["session-1"]
     assert keep_warm(130) == ("keep_warm", True)
     assert keep_warm(171) == ("none", False)  # the last question was at 50
     assert ask(184) is None  # the call at 130 renewed the cache
-    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.commit({"rules.md": RULES + "More.\n"})
     assert keep_warm(239) == ("none", False)  # too late: the cache has expired
     assert ask(239) == "rebuild"
-
-
-def test_keep_warm_fetches_after_any_error_and_a_failed_fetch_changes_nothing_else(expert: World) -> None:
-    newest = expert.commit({"src/unlisted.md": "# Changed\n"})
-
-    def keep_warm(fetch_works: bool) -> tuple[int, dict[str, Any], str]:
-        """The exit code, the output, and all reasons. The clone's origin/main starts one commit behind, and is newest if the fetch worked."""
-        expert.git("update-ref", "refs/remotes/origin/main", "HEAD~1")
-        expert.git("remote", "set-url", "origin", str(expert.origin if fetch_works else expert.folder / "nowhere"))
-        code, output = expert.refresh("--keep_warm")
-        assert (expert.git("rev-parse", "origin/main") == newest) is fetch_works
-        return code, output, " ".join(output["reasons"])
-
-    def result(output: dict[str, Any]) -> list[Any]:
-        return [output.get(field) for field in ("action", "why", "changed", "cost_usd")]
-
-    expert.ask("q")
-    expert.clock += 45 * 60
-    expert.fails = "copy"
-    for fetch_works in (True, False):
-        code, output, reasons = keep_warm(fetch_works)
-        assert (code, output["changed"], "next ask rebuilds" in reasons, "fetch" in reasons) == (2, False, True, not fetch_works)
-    expert.fails = None
-    code, renewed, reasons = keep_warm(fetch_works=False)
-    assert (code, renewed["action"], renewed["changed"], "fetch" in reasons) == (2, "keep_warm", True, True)
-    code, not_due, _ = keep_warm(fetch_works=False)
-    assert (code, not_due["action"]) == (2, "none")  # the call before renewed the cache, though its fetch failed
-    code, output, _ = keep_warm(fetch_works=True)
-    assert (code, result(output)) == (0, result(not_due))
-    expert.clock += 45 * 60
-    code, output, _ = keep_warm(fetch_works=True)
-    assert (code, output["action"], output["cost_usd"]) == (0, "keep_warm", renewed["cost_usd"])
     (expert.home / "state.json").write_text("{")
-    assert keep_warm(fetch_works=True)[0] == 2
+    assert expert.refresh("--keep_warm")[0] == 2
 
 
 @pytest.mark.parametrize("rebuild", [True, False])
@@ -579,34 +499,30 @@ def test_a_diff_or_a_rebuild_deletes_transcripts_over_an_hour_old_but_not_the_on
     if rebuild:
         expert.refresh("--rebuild")
     else:
-        expert.commit({"docs/rules.md": RULES + "More.\n"})
+        expert.commit({"rules.md": RULES + "More.\n"})
         expert.refresh()
     assert (old.exists(), young.exists(), elsewhere.exists()) == (False, True, True)
     assert expert.ask("q")[0] == 0 and expert.resumed() == "session-2"
 
 
-@pytest.mark.parametrize("manifest", ["{", "[]", "{}", '{"files": null}', None])
-def test_a_manifest_that_cannot_be_used_is_an_error(expert: World, manifest: str | None) -> None:
-    path = expert.repo / MANIFEST
-    path.write_text(manifest) if manifest else path.unlink()
-    expert.git("commit", "-qam", "x")
-    expert.git("push", "-q", "origin", "main")
-    code, output = expert.refresh()
-    assert (code, expert.commands) == (2, [])
-    assert manifest is None or "isn't a docs export manifest" in " ".join(output["reasons"])
-
-
-def test_a_failed_fetch_or_a_damaged_record_is_named(expert: World) -> None:
-    expert.git("remote", "set-url", "origin", str(expert.folder / "nowhere"))
-    assert "fetch" in " ".join(expert.refresh()[1]["reasons"])
-    expert.clock += CACHE_LASTS
-    code, output = expert.ask("q")  # goes on with the origin/main that the clone has
-    assert (code, output["refresh_action"]) == (0, "rebuild") and "fetch" in " ".join(output["warnings"])
+def test_a_damaged_record_is_named_and_a_rebuild_mends_it(expert: World) -> None:
     for damaged in ("{", "{}"):
         (expert.home / "state.json").write_text(damaged)
-        code, output = expert.refresh("--no-fetch")
+        code, output = expert.refresh()
         assert code == 2 and "--rebuild" in " ".join(output["reasons"])
-    assert expert.refresh("--no-fetch", "--rebuild")[1]["output_state"] == "refreshed"
+    assert expert.refresh("--rebuild")[1]["output_state"] == "refreshed"
+
+
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_a_session_from_another_repository_with_another_reading_list_is_rebuilt(expert: World, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """As at the change from the exports to the pages: the commit that the session has read is unknown in the pages."""
+    other_instructions(expert)
+    shutil.rmtree(expert.pages)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")  # else the same files can give the same commit
+    expert.build_pages()
+    commit = expert.commit({"rules.md": "# All new\n"})
+    code, output = expert.ask("q") if command == "ask" else expert.refresh()
+    assert (code, output["refresh_action" if command == "ask" else "action"], output["corpus_commit"]) == (0, "rebuild", commit)
 
 
 # ask (section 6)
@@ -657,7 +573,7 @@ def no_git(world: World) -> None:
 
 def failed_git(world: World) -> None:
     world.refresh()
-    world.git("update-ref", "-d", "refs/remotes/origin/main")
+    world.git("update-ref", "-d", "HEAD")
 
 
 @pytest.mark.parametrize(
@@ -681,7 +597,7 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
     assert code == 2
-    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
+    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' -e WORD ~/NN-pages" in reasons
     assert words in reasons
     assert f"{JOINED_ERRORS}C" not in reasons and f"{SAID}C" not in reasons  # not a character more than 300
 
@@ -727,13 +643,13 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(quote="No tool uses a cod"), "does not contain the quote"),
         (cite(quote="o tool uses a code..."), "does not contain the quote"),
         (cite(), None),
-        (cite("./docs/rules.md"), None),
-        (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
+        (cite("./rules.md"), None),
+        (cite("glossary.md", "Terms", quote="A new_page is a page"), None),
         (cite(section="4. Something Else"), "no quote to check"),
-        (cite("docs/missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
-        (cite("src/unlisted.md", quote="Never read by the expert"), "not in the corpus"),
-        (cite("src/unlisted.md", "Never read by the expert"), "not in the corpus"),
-        (cite("../NN/docs/rules.md", quote="No tool uses a code above 2"), "not in the corpus"),
+        (cite("missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
+        (cite("tools__contract.md", quote="Never read by the expert"), "not in the corpus"),
+        (cite("tools__contract.md", "Never read by the expert"), "not in the corpus"),
+        (cite("../NN-pages/rules.md", quote="No tool uses a code above 2"), "not in the corpus"),
     ],
 )
 def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, citation: dict[str, str], why_not: str | None) -> None:
@@ -750,33 +666,19 @@ def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, 
         assert why_not != "does not contain the quote" or "Look in that doc" in warning
 
 
-def test_a_citation_of_a_file_that_is_no_md_file_needs_its_exact_words(expert: World) -> None:
-    code_file = "docs/review.py"
-    expert.commit({code_file: "# MAX_ROUNDS\nMAX_ROUNDS = 3\nprint(args, 2 ** 3)\n"})
-    expert.refresh()
-    verified = {"MAX_ROUNDS = 3": True, "MAX_ROUNDS = 3.": True, "**": True, "...\targs\u00a0...": True}
-    verified |= dict.fromkeys(("max_rounds = 3", "`MAX_ROUNDS` = 3", "*args", "`args`"), False)
-    expert.answer = answer("answered", *(cite(code_file, "MAX_ROUNDS", quote=quote) for quote in verified))
-    assert {citation["quote"]: citation["verified"] for citation in expert.ask("q")[1]["citations"]} == verified
-    expert.answer = answer("answered", cite(code_file, "MAX_ROUNDS"))
-    output = expert.ask("q")[1]
-    (warning,) = output["warnings"]
-    assert output["citations"][0]["verified"] is False and "unverified citation" in warning and "no quote to check" in warning
-
-
 def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_text(expert: World) -> None:
     expert.answer = answer("answered", cite(quote="No tool uses a code above 2"))
-    expert.commit({"docs/rules.md": "# All new\n"})
+    expert.commit({"rules.md": "# All new\n"})
     assert expert.ask("--no-refresh", "q")[1]["citations"][0]["verified"] is True
 
 
 def test_an_ask_refreshes_first_and_if_that_fails_the_old_session_answers(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "docs/new.md": "# New\n", "src/unlisted.md": "x\n"})
+    expert.commit({"rules.md": RULES + "More.\n", "glossary.md": None, "new.md": "# New\n", "tools__contract.md": "x\n"})
     expert.clock += CACHE_LASTS  # so the refresh is a rebuild, which can fail without the question
     expert.fails = "build"
     for arguments, failed in (((), True), (("--no-refresh",), False)):
         code, output = expert.ask(*arguments, "q")
-        assert (code, sorted(output["stale_files"]), expert.resumed()) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], "session-1")
+        assert (code, sorted(output["stale_files"]), expert.resumed()) == (0, ["glossary.md", "new.md", "rules.md"], "session-1")
         assert output["refresh_action"] is None and "refresh_cost_usd" not in output
         assert any(JOINED_ERRORS in warning for warning in output["warnings"]) is failed
     expert.fails = None
@@ -792,7 +694,7 @@ def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_ses
     if cause != "no session":
         world.refresh()
     if cause == "changed files":
-        world.commit({"docs/rules.md": RULES + "More.\n"})
+        world.commit({"rules.md": RULES + "More.\n"})
     if cause == "expired cache":
         world.clock += CACHE_LASTS
     world.commands.clear()
@@ -843,7 +745,7 @@ def test_an_open_question_goes_to_the_manager_with_what_was_found(expert: World,
     assert (code, output["passed_on"], len(expert.spawned)) == (1, True, 1)
     _python, *options, message = expert.spawned[0]  # Python's path holds the worktree's name, which can be an agent's
     assert "docs_manager" in options
-    found = ["Only 0, 1 and 2.", "docs/rules.md", "3. Exit Codes", *(["One says 2."] if kind == "docs-conflict" else [])]
+    found = ["Only 0, 1 and 2.", "rules.md", "3. Exit Codes", *(["One says 2."] if kind == "docs-conflict" else [])]
     assert all(part in message for part in ("Where do logs go?", *found))
     will_come = asker in agents
     assert ("tools_manager" in message) is will_come
@@ -987,7 +889,7 @@ def test_the_cost_is_null_when_the_models_price_is_unknown(expert: World) -> Non
 
 
 def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> None:
-    both = (cite(), cite("docs/glossary.md", "Terms"))
+    both = (cite(), cite("glossary.md", "Terms"))
     for citations in (both, both, (cite(), cite("AGENTS.md", "Agents"))):
         expert.answer = answer("docs-conflict", *citations, conflict="They disagree.")
         expert.ask("q")
@@ -999,7 +901,7 @@ def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> N
     assert len((expert.home / "conflicts.jsonl").read_text().splitlines()) == 2
 
 
-def test_ask_changes_nothing_in_the_repo(expert: World) -> None:
+def test_ask_changes_nothing_in_the_pages(expert: World) -> None:
     before = (expert.git("status", "--porcelain", "--ignored"), expert.git("show-ref"))
     expert.ask("q")
     assert (expert.git("status", "--porcelain", "--ignored"), expert.git("show-ref")) == before
@@ -1059,7 +961,7 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
     home, programs = tmp_path / "user", tmp_path / "programs"
     home.mkdir()
     programs.mkdir()
-    (home / "NN").symlink_to(world.repo)
+    (home / "NN-pages").symlink_to(world.pages)
     (programs / "claude").write_text(FAKE_CLAUDE.format(python=sys.executable))
     (programs / "claude").chmod(0o755)
     environment = {name: value for name, value in os.environ.items() if name != "TMUX_PANE"}
@@ -1079,7 +981,3 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
     (log,) = (home / ".local/state/nn-agents").rglob("asks.jsonl")
     assert log.parent == expert_home
     assert [json.loads(line)["question"] for line in log.read_text(encoding="utf-8").splitlines()] == ["q", not_utf8]
-
-
-def test_the_files_that_the_expert_reads_by_name_are_in_the_repo() -> None:
-    assert all((REPO / path).is_file() for path in ("AGENTS.md", ".agents/skills/merge/SKILL.md", MANIFEST))
