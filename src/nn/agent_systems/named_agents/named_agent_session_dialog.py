@@ -25,6 +25,9 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from heapq import merge
+from itertools import pairwise
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -85,12 +88,22 @@ class SessionDialog:
     unreadable_lines: int = 0
 
 
+def dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def join_text(content: object) -> str:
     """The text of a message's content, which is a string or a list of blocks; an image becomes "[image]"."""
     if isinstance(content, str):
         return content.strip()
-    blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-    texts = [str(block.get("text") or "") if block.get("type") == "text" else "[image]" for block in blocks if block.get("type") in ("text", "image")]
+    if not isinstance(content, list):
+        return ""
+    texts = []
+    for block in map(dict_or_empty, content):
+        if block.get("type") == "text":
+            texts.append(str(block.get("text") or ""))
+        elif block.get("type") == "image":
+            texts.append("[image]")
     return "\n".join(texts).strip()
 
 
@@ -108,17 +121,20 @@ def read_incoming_turns(text: str, timestamp: str, agent_turn: int = 0, *, is_hu
     is_human: Claude Code recorded that the user typed it, so text they pasted from a program or an agent stays theirs.
     """
     may_be_from_agents = text.startswith(("<cross-session-message", "Another Claude session sent a message:")) and not is_human
-    peers = list(PEER_MESSAGE_PATTERN.finditer(text)) if may_be_from_agents else []  # Claude Code sometimes joins several
+    peers = PEER_MESSAGE_PATTERN.findall(text) if may_be_from_agents else []  # Claude Code sometimes joins several
     if peers:
         turns = []
-        for peer in peers:
-            attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', peer[1]))
+        for attributes_text, message in peers:
+            attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', attributes_text))
             sender = attributes.get("from-name") or attributes.get("from", "an agent")
-            turns.append(Turn(f"MESSAGE FROM {sender}", peer[2].strip(), timestamp, agent_turn))
+            turns.append(Turn(f"MESSAGE FROM {sender}", message.strip(), timestamp, agent_turn))
         return turns
     if text.startswith(("<command-name>", "<command-message>")):
-        name, arguments = SLASH_COMMAND_PATTERN.search(text), SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
-        text = f"{name.group(1).strip() if name else ''} {arguments.group(1).strip() if arguments else ''}".strip()
+        name = SLASH_COMMAND_PATTERN.search(text)
+        arguments = SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
+        text = name[1].strip() if name else ""
+        if arguments:
+            text = f"{text} {arguments[1].strip()}".strip()
     if not text or PROGRAM_TEXT_ENDING.search(text) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
         return []
     return [Turn("USER", text, timestamp, agent_turn)]
@@ -141,10 +157,15 @@ def read_sent_time(record: dict[str, Any]) -> str:
     return str(record.get("timestamp") or "")
 
 
+def find_user_parts(queued_turns: list[Turn], text: str) -> list[Turn]:
+    """The user's queued messages that are whole lines of this text."""
+    return [queued for queued in queued_turns if queued.speaker == "USER" and f"\n{queued.text}\n" in f"\n{text}\n"]
+
+
 def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
     peer_names: dict[str, str] = {}  # a reply goes to the sender's address, so this turns it back into a name
-    queued_since_user_turn: list[Turn] = []  # the user's messages whose next USER turn is still to come
+    queued_since_user_turn: list[Turn] = []  # the queued messages whose next USER turn is still to come
     agent_turn, stopped = 0, True  # stopped: the agent's turn is over, so what comes in next starts another
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -155,54 +176,59 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 continue
             if not isinstance(record, dict) or record.get("isSidechain") or record.get("isCompactSummary"):
                 continue
-            kind, timestamp = record.get("type"), read_sent_time(record)
+            kind = record.get("type")
+            timestamp = read_sent_time(record)
             message = record.get("message")
-            content = message.get("content") if isinstance(message, dict) else None
+            content = dict_or_empty(message).get("content")
             if kind == "assistant" and isinstance(message, dict):
                 if message.get("model") != "<synthetic>":  # Claude Code's own text, such as an API error
                     add_agent_turns(dialog, content, timestamp, peer_names, agent_turn)
                 stopped = message.get("stop_reason") != "tool_use"  # one reply may be several records, all with the reply's stop_reason
                 continue
             if kind == "queue-operation":
-                if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
+                operation = record.get("operation")
+                if operation == "popAll":  # the user took their queued messages back into the input box
                     dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
-                queued_turns = read_incoming_turns(join_text(record.get("content")), timestamp) if record.get("operation") == "enqueue" else []
-                dialog.unread += queued_turns
-                queued_since_user_turn += [turn for turn in queued_turns if turn.speaker == "USER"]
+                if operation == "enqueue":
+                    queued_turns = read_incoming_turns(join_text(record.get("content")), timestamp)
+                    dialog.unread += queued_turns
+                    queued_since_user_turn += queued_turns
                 continue
-            attachment = record.get("attachment")
-            if kind == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command":  # sent while the agent worked
-                content, origin = attachment.get("prompt"), attachment.get("origin")
+            attachment = dict_or_empty(record.get("attachment"))
+            if kind == "attachment" and attachment.get("type") == "queued_command":  # sent while the agent worked
+                content = attachment.get("prompt")
+                origin = dict_or_empty(attachment.get("origin"))
             elif kind == "user":
-                origin = record.get("origin")
+                origin = dict_or_empty(record.get("origin"))
             else:
                 continue
-            origin = origin if isinstance(origin, dict) else {}
             text = join_text(content)
             if text.startswith(INTERRUPTION_OPENING):  # the user stopped the agent, and may next answer what it last wrote
                 stopped = True
             elif stopped and text:  # also a program's text, such as a task notification, or what the agent then writes would pass for its answer to the user
-                agent_turn, stopped = agent_turn + 1, False
-            if origin.get("kind") != "peer" and was_put_in_by_app(record):
+                agent_turn += 1
+                stopped = False
+            is_peer = origin.get("kind") == "peer"
+            if is_peer and origin.get("name"):  # also from a subagent's report, which is no turn
+                peer_names[str(origin.get("from"))] = str(origin["name"])
+            if not is_peer and was_put_in_by_app(record):
                 # It was queued like a text of the user's, sometimes without the lines that the app put around it.
-                parts = [queued for queued in dialog.unread if queued.speaker == "USER" and f"\n{queued.text}\n" in f"\n{text}\n"]
+                parts = find_user_parts(dialog.unread, text)
                 app_text = max(parts, key=lambda queued: len(queued.text), default=None)
                 dialog.unread = [queued for queued in dialog.unread if queued is not app_text]
                 continue
-            if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
+            if not is_peer and record.get("isMeta"):  # a skill's text or a reminder
                 continue
-            turns = read_incoming_turns(text, timestamp, agent_turn, is_human=origin.get("kind") == "human")
-            if origin.get("kind") == "peer" and origin.get("name"):  # also from a subagent's report, which is no turn
-                peer_names[str(origin.get("from"))] = str(origin["name"])
-            for turn in turns:
+            for turn in read_incoming_turns(text, timestamp, agent_turn, is_human=origin.get("kind") == "human"):
                 dialog.turns.append(turn)
                 delivered = [queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)][:1]
                 if turn.speaker == "USER":
                     # Claude Code may join several queued messages into one turn, or queue a message twice for one turn. Only the
                     # next turn counts for this, so that a much later one doesn't hide a short message that was never read.
-                    delivered += [queued for queued in queued_since_user_turn if f"\n{queued.text}\n" in f"\n{turn.text}\n"]
+                    delivered += find_user_parts(queued_since_user_turn, turn.text)
                     queued_since_user_turn = []
-                dialog.unread = [queued for queued in dialog.unread if not any(queued is read for read in delivered)]  # two may be equal
+                for read in delivered:
+                    dialog.unread = [queued for queued in dialog.unread if queued is not read]  # two may be equal
     return dialog
 
 
@@ -210,47 +236,46 @@ def add_agent_turns(dialog: SessionDialog, content: object, timestamp: str, peer
     text = join_text(content)
     if text:
         dialog.turns.append(Turn("AGENT", text, timestamp, agent_turn))
-    for block in content if isinstance(content, list) else []:
-        if not isinstance(block, dict) or block.get("type") != "tool_use":
+    if not isinstance(content, list):
+        return
+    for block in map(dict_or_empty, content):
+        if block.get("type") != "tool_use":
             continue
-        dialog.subagent_calls += block.get("name") in ("Agent", "Workflow")
-        tool_input = block.get("input")
-        if block.get("name") == "SendMessage" and isinstance(tool_input, dict) and tool_input.get("message"):
+        name = block.get("name")
+        dialog.subagent_calls += name in ("Agent", "Workflow")
+        tool_input = dict_or_empty(block.get("input"))
+        if name == "SendMessage" and tool_input.get("message"):
             to = str(tool_input.get("to"))
             dialog.turns.append(Turn(f"AGENT TO {peer_names.get(to, to)}", str(tool_input["message"]).strip(), timestamp, agent_turn))
 
 
 def insert_by_time(dialog: SessionDialog, added: Iterable[Turn]) -> SessionDialog:
     """The dialog with each added turn before the first turn that is later than it."""
-    turns = list(dialog.turns)
-    for new in sorted(added, key=lambda turn: turn.timestamp):
-        turns.insert(next((index for index, turn in enumerate(turns) if turn.timestamp > new.timestamp), len(turns)), new)
-    return replace(dialog, turns=turns)
+    by_time = attrgetter("timestamp")
+    turns = merge(dialog.turns, sorted(added, key=by_time), key=by_time)  # keeps the order of dialog.turns, even where their times are not in order
+    return replace(dialog, turns=list(turns))
 
 
 def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
     """The dialog with only what the user typed, the agent's answers, what the user may be answering, and the messages that were never read."""
     closing_texts = {turn.agent_turn: index for index, turn in enumerate(dialog.turns) if turn.speaker == "AGENT"}  # the last text of each turn
-
-    def find_what_user_may_answer(after: int, before: float) -> list[int]:
-        """Of the turns between two, the newest closing text and, if that one asks nothing, also the newest that asks something."""
-        newest_first = [index for agent_turn, index in reversed(closing_texts.items()) if after < agent_turn < before]
-        asking = [index for index in newest_first if QUESTION_PATTERN.search(dialog.turns[index].text)]
-        return newest_first[:1] + asking[:1]
-
-    kept: dict[int, Turn] = {}
-    typed_in = -1  # the agent's turn in which it got the user's last message
+    kept: dict[int, Turn] = {}  # by index in dialog.turns
+    typed_in: list[float] = [-1]  # the agent's turns in which it got what the user typed, after a start before all turns
     for index, turn in enumerate(dialog.turns):
         typed = read_typed_text(turn.text) if turn.speaker == "USER" else ""
-        if not typed:
-            continue
-        answer = [closing_texts[turn.agent_turn]] if turn.agent_turn in closing_texts else []
-        kept |= {found: dialog.turns[found] for found in answer + find_what_user_may_answer(typed_in, turn.agent_turn)}
-        kept[index] = replace(turn, text=typed)
-        typed_in = turn.agent_turn
+        if typed:
+            kept[index] = replace(turn, text=typed)
+            typed_in.append(turn.agent_turn)
+    agent_texts = [closing_texts[agent_turn] for agent_turn in typed_in if agent_turn in closing_texts]  # the answers
     if kept or any(turn.speaker == "USER" and read_typed_text(turn.text) for turn in dialog.unread):
         # The user may answer the newest texts in a message that was never read, or in the next session.
-        kept |= {found: dialog.turns[found] for found in find_what_user_may_answer(typed_in, math.inf)}
+        typed_in.append(math.inf)
+    for after, before in pairwise(typed_in):
+        # The user may be answering the newest closing text in between and, if that one asks nothing, also the newest that asks something.
+        newest_first = [index for agent_turn, index in reversed(closing_texts.items()) if after < agent_turn < before]
+        asking = [index for index in newest_first if QUESTION_PATTERN.search(dialog.turns[index].text)]
+        agent_texts += newest_first[:1] + asking[:1]
+    kept |= {index: dialog.turns[index] for index in agent_texts}
     return replace(dialog, turns=[kept[index] for index in sorted(kept)])
 
 
@@ -268,19 +293,18 @@ def format_session_dialog(dialog: SessionDialog, transcript: Path, header: str) 
     unread = [format_turn(turn) for turn in dialog.unread]
     if unread:
         unread.insert(0, "=== NEVER READ: queued messages that no record shows the old session reading ===\n")
-    characters = sum(len(text) + 1 for text in turns + unread)
+    excess = sum(len(text) + 1 for text in turns + unread) - PREVIOUS_DIALOG_MAX_CHARACTERS
     first_kept = left_out = 0
-    while characters - left_out > PREVIOUS_DIALOG_MAX_CHARACTERS and first_kept < len(turns) - 1:
+    while left_out < excess and first_kept < len(turns) - 1:
         left_out += len(turns[first_kept]) + 1
         first_kept += 1
-    first_lines = (
-        header.format(session=transcript.stem, transcript=transcript, subagent_calls=dialog.subagent_calls)
-        + "The user's answers to the question tool, and their reasons for rejecting a tool call, are only in the transcript."
-        + (f" {dialog.unreadable_lines} transcript lines could not be read." if dialog.unreadable_lines else "")
-        + (f" The dialog is long, so its oldest {left_out:,} characters are left out too: they are only in the transcript." if left_out else "")
-        + "\n"
-    )
-    return "\n".join([first_lines, *turns[first_kept:], *unread])
+    first_lines = header.format(session=transcript.stem, transcript=transcript, subagent_calls=dialog.subagent_calls)
+    first_lines += "The user's answers to the question tool, and their reasons for rejecting a tool call, are only in the transcript."
+    if dialog.unreadable_lines:
+        first_lines += f" {dialog.unreadable_lines} transcript lines could not be read."
+    if left_out:
+        first_lines += f" The dialog is long, so its oldest {left_out:,} characters are left out too: they are only in the transcript."
+    return "\n".join([first_lines + "\n", *turns[first_kept:], *unread])
 
 
 def format_previous_dialog(dialog: SessionDialog, transcript: Path, *, has_note: bool) -> str:

@@ -46,7 +46,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,13 +107,26 @@ class NamedAgentNotInRosterError(Exception):
 
 @dataclass
 class NamedAgentCreateProgress:
-    """What the run did, skipped and (with dry_run) would do, kept up to date so a failure can report it."""
+    """What the run did, skipped and (with dry_run) would do, kept up to date so a failure can report it.
+
+    The JSON output ends with these fields, in this order.
+    """
 
     done: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     planned: list[str] = field(default_factory=list)
     instructions_doc_id: str | None = None
+    reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+@contextmanager
+def reraise_as_create_error(error_type: type[Exception]) -> Iterator[None]:
+    """Turn a called tool's own error type into a NamedAgentCreateError with the same message."""
+    try:
+        yield
+    except error_type as error:
+        raise NamedAgentCreateError(str(error)) from error
 
 
 def check_named_agent_name(name: str, *, trial: bool) -> None:
@@ -130,19 +144,13 @@ def check_named_agent_name(name: str, *, trial: bool) -> None:
 
 
 def run_named_agent_create_command(command: list[str], run: Runner, *, cwd: Path | None = None, timeout: float = GIT_COMMAND_TIMEOUT_S) -> None:
+    shown = " ".join(command)
     try:
         done = run(command, capture_output=True, text=True, cwd=cwd, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise NamedAgentCreateError(f"{' '.join(command)} failed to run: {error}") from error
+        raise NamedAgentCreateError(f"{shown} failed to run: {error}") from error
     if done.returncode != 0:
-        raise NamedAgentCreateError(f"{' '.join(command)} exited {done.returncode}: {done.stderr.strip()[-300:]}")
-
-
-def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[str], run: Runner) -> dict:
-    try:
-        return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
-    except NnGdocsError as error:
-        raise NamedAgentCreateError(str(error)) from error
+        raise NamedAgentCreateError(f"{shown} exited {done.returncode}: {done.stderr.strip()[-300:]}")
 
 
 def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | None:
@@ -155,21 +163,32 @@ def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | N
 
 
 def roster_has_row(roster_text: str, name: str) -> bool:
-    return any(re.match(rf"\|\s*{re.escape(name)}\s*\|", line.strip()) for line in roster_text.splitlines())
+    return any(re.match(rf"\s*\|\s*{re.escape(name)}\s*\|", line) for line in roster_text.splitlines())
 
 
-def read_folder_id(config: dict, key: str, use: str, paths: NamedAgentCreatePaths) -> str:
-    folder_id = config.get(key)
-    if not isinstance(folder_id, str) or not folder_id.strip():
-        raise NamedAgentCreateError(f"{paths.config} lacks {key!r}, the ID of the Drive folder {use}; add it, then run this again")
-    return folder_id.strip()
+def read_config_id(config: dict, key: str, explanation: str, paths: NamedAgentCreatePaths) -> str:
+    """Return the Drive ID that the config has for key; explanation ends the error message if it has none."""
+    drive_id = config.get(key)
+    if not isinstance(drive_id, str) or not drive_id.strip():
+        raise NamedAgentCreateError(f"{paths.config} lacks {key!r}, {explanation}")
+    return drive_id.strip()
 
 
-def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: NamedAgentCreatePaths, docs_account: str, run: Runner) -> str:
+def read_instructions_markdown(instructions_md: Path) -> str:
+    try:
+        text = instructions_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise NamedAgentCreateError(f"can't read --instructions-md {instructions_md}: {error}") from error
+    if not text.strip():
+        raise NamedAgentCreateError(f"--instructions-md {instructions_md} is blank")
+    return text
+
+
+def create_doc_from_markdown(title: str, markdown: str, folder_id: str, call_nn_gdocs: Callable[[list[str]], dict]) -> str:
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "doc.md"
         source.write_text(markdown, encoding="utf-8")
-        created = nn_gdocs(paths, docs_account, ["create", "--title", title, "--folder", folder_id, "--from-md", str(source)], run)
+        created = call_nn_gdocs(["create", "--title", title, "--folder", folder_id, "--from-md", str(source)])
     document_id = created.get("document_id")
     if not isinstance(document_id, str) or not document_id:
         raise NamedAgentCreateError(f"nn-gdocs create printed no document_id for {title!r}; check the folder for it before running this again")
@@ -179,18 +198,21 @@ def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: N
 def create_named_agent(
     name: str,
     account: str,
-    instructions_markdown: Callable[[], str | None],
+    instructions_md: Path | None,
     paths: NamedAgentCreatePaths,
     progress: NamedAgentCreateProgress,
     *,
     docs_account: str,
     trial: bool,
-    instructions_given: bool = True,
     start: bool,
     dry_run: bool,
     run: Runner = subprocess.run,
 ) -> None:
     """Run every creation step not yet done, recording each in progress."""
+
+    def call_nn_gdocs(arguments: list[str]) -> dict:
+        with reraise_as_create_error(NnGdocsError):
+            return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
 
     def step(label: str, needed: bool, action: Callable[[], None]) -> None:
         if not needed:
@@ -202,37 +224,34 @@ def create_named_agent(
             progress.done.append(label)
 
     token_file = paths.github_token(account)
-    if not token_file.is_file() or not token_file.read_text(encoding="utf-8").strip():
+    token = token_file.read_text(encoding="utf-8").strip() if token_file.is_file() else ""
+    if not token:
         raise NamedAgentCreateError(f"no token file {token_file}, or it is blank. Tokens are the user's to add; ask nn-leader.")
-    try:
-        fetch_github_account_id(account, token_file.read_text(encoding="utf-8").strip(), run, os.environ)
-    except NamedAgentWorktreeGitAuthorError as error:
-        raise NamedAgentCreateError(str(error)) from error
-    try:
+    with reraise_as_create_error(NamedAgentWorktreeGitAuthorError):
+        fetch_github_account_id(account, token, run, os.environ)
+    with reraise_as_create_error(NamedAgentParkError):
         config = read_named_agent_park_config(paths.config)
-    except NamedAgentParkError as error:
-        raise NamedAgentCreateError(str(error)) from error
-    folder_id = read_folder_id(config, "folder_id", "that holds NN's docs", paths)
-    files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
+    folder_id = read_config_id(config, "folder_id", "the ID of the Drive folder that holds NN's docs; add it, then run this again", paths)
+    files = call_nn_gdocs(["list-folder", folder_id]).get("files", [])
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     progress.instructions_doc_id = check_at_most_one_doc(find_instructions_doc_ids(files, name, trial=trial), instructions_title, folder_id)
     # Read what the new doc needs before any write, so a missing folder ID or a bad file fails cleanly.
-    instructions_folder_id = ""
-    markdown = None
+    instructions_folder_id = markdown = ""
     if progress.instructions_doc_id is None:
-        instructions_folder_id = read_folder_id(config, INSTRUCTIONS_FOLDER_CONFIG_KEY, f"for {instructions_title!r}", paths)
-        markdown = instructions_markdown()
-        if markdown is None:
+        instructions_folder_id = read_config_id(
+            config, INSTRUCTIONS_FOLDER_CONFIG_KEY, f"the ID of the Drive folder for {instructions_title!r}; add it, then run this again", paths
+        )
+        if instructions_md is None:
             raise NamedAgentCreateError(
                 f"no doc titled {instructions_title!r} yet, so --instructions-md FILE is needed to create it: "
                 "write the agent's instructions (at most a page) and run this again with it"
             )
+        markdown = read_instructions_markdown(instructions_md)
 
     if not trial:
-        roster_id = config.get(AGENTS_ROSTER_CONFIG_KEY)
-        if not isinstance(roster_id, str) or not roster_id.strip():
-            raise NamedAgentCreateError(f"{paths.config} lacks {AGENTS_ROSTER_CONFIG_KEY!r}, the doc ID of agents_roster, so the roster row can't be checked")
-        if not roster_has_row(nn_gdocs(paths, docs_account, ["read", roster_id.strip(), "--pending_suggestions", "mark"], run).get("text", ""), name):
+        roster_id = read_config_id(config, AGENTS_ROSTER_CONFIG_KEY, "the doc ID of agents_roster, so the roster row can't be checked", paths)
+        roster = call_nn_gdocs(["read", roster_id, "--pending_suggestions", "mark"])
+        if not roster_has_row(roster.get("text", ""), name):
             raise NamedAgentNotInRosterError(
                 f"{name} has no row in agents_roster, so nothing was created. The Roster takes Suggested Edits: suggest the row "
                 f"(| {name} | AREA OF RESPONSIBILITY |), get it accepted, then run this again."
@@ -241,8 +260,9 @@ def create_named_agent(
     worktree = paths.worktree(name)
 
     def add_worktree() -> None:
-        run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
-        run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
+        git = ["git", "-C", str(paths.repo)]
+        run_named_agent_create_command([*git, "fetch", "origin"], run)
+        run_named_agent_create_command([*git, "worktree", "add", "--detach", str(worktree), "origin/main"], run)
         # A new agent never resumes an earlier one of the same name, nor gets its session handoff note.
         paths.session_record(name).unlink(missing_ok=True)
         paths.session_list(name).unlink(missing_ok=True)
@@ -255,24 +275,23 @@ def create_named_agent(
     )
 
     def create_instructions_doc() -> None:
-        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, markdown or "", instructions_folder_id, paths, docs_account, run)
+        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, markdown, instructions_folder_id, call_nn_gdocs)
 
-    if progress.instructions_doc_id is not None and instructions_given:
+    if progress.instructions_doc_id is not None and instructions_md is not None:
         progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit that doc to change the instructions")
     step(f"create {instructions_title!r} from --instructions-md", progress.instructions_doc_id is None, create_instructions_doc)
 
     target = paths.instructions(name)
+    export_label = f"export the instructions doc to {target}"
     if dry_run:
-        progress.planned.append(f"export the instructions doc to {target}")
+        progress.planned.append(export_label)
     else:
-        try:
-            changed = export_instructions(progress.instructions_doc_id or "", target, lambda arguments: nn_gdocs(paths, docs_account, arguments, run))
-        except InstructionsExportError as error:
-            raise NamedAgentCreateError(str(error)) from error
+        with reraise_as_create_error(InstructionsExportError):
+            changed = export_instructions(progress.instructions_doc_id or "", target, call_nn_gdocs)
         if changed:
-            progress.done.append(f"export the instructions doc to {target}")
+            progress.done.append(export_label)
         else:
-            progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
+            progress.skipped.append(f"{export_label} (unchanged)")
 
     if not start:
         progress.skipped.append(f"start {name} (--no-start)")
@@ -330,30 +349,16 @@ def main(
     paths = with_config(paths, args.config)
     progress = NamedAgentCreateProgress()
 
-    def read_instructions_markdown() -> str | None:
-        if args.instructions_md is None:
-            return None
-        try:
-            text = args.instructions_md.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as error:
-            raise NamedAgentCreateError(f"can't read --instructions-md {args.instructions_md}: {error}") from error
-        if not text.strip():
-            raise NamedAgentCreateError(f"--instructions-md {args.instructions_md} is blank")
-        return text
-
-    output: dict = {"output_state": "error", "name": args.name, "account": args.account, "dry_run": args.dry_run}
-
-    def finish(state: str, reasons: list[str]) -> int:
-        output.update(
-            output_state=state,
-            changed=bool(progress.done or progress.planned),
-            done=progress.done,
-            skipped=progress.skipped,
-            planned=progress.planned,
-            instructions_doc_id=progress.instructions_doc_id,
-            reasons=reasons,
-            warnings=progress.warnings,
-        )
+    def finish(state: str, *reasons: str) -> int:
+        progress.reasons = list(reasons)
+        output = {
+            "output_state": state,
+            "name": args.name,
+            "account": args.account,
+            "dry_run": args.dry_run,
+            "changed": bool(progress.done or progress.planned),
+            **vars(progress),
+        }
         return print_tool_output(NAMED_AGENT_CREATE_TOOL_NAME, output, NAMED_AGENT_CREATE_EXIT_CODES)
 
     try:
@@ -361,33 +366,34 @@ def main(
             check_named_agent_name(args.name, trial=args.trial)
             check_named_agent_start_argument(args.account)
         except ValueError as error:
-            return finish("error", [str(error)])
+            return finish("error", str(error))
         try:
             create_named_agent(
                 args.name,
                 args.account,
-                read_instructions_markdown,
+                args.instructions_md,
                 paths,
                 progress,
                 docs_account=args.docs_account,
                 trial=args.trial,
-                instructions_given=args.instructions_md is not None,
                 start=not args.no_start,
                 dry_run=args.dry_run,
                 run=run,
             )
         except NamedAgentNotInRosterError as error:
-            return finish("not_in_roster", [str(error)])
+            return finish("not_in_roster", str(error))
         except NamedAgentCreateError as error:
-            reason = f"{error}. Done so far: {progress.done or 'nothing'}. Fix the cause and run the same command again; it skips what is done."
-            return finish("error", [reason])
-        return finish("created", [])
+            return finish(
+                "error",
+                f"{error}. Done so far: {progress.done or 'nothing'}. Fix the cause and run the same command again; it skips what is done.",
+            )
+        return finish("created")
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = (
+        return finish(
+            "error",
             f"unexpected {type(error).__name__}: {error}. Done so far: {progress.done or 'nothing'}; "
-            "run the same command again with --dry-run to see what is left."
+            "run the same command again with --dry-run to see what is left.",
         )
-        return finish("error", [reason])
 
 
 if __name__ == "__main__":
