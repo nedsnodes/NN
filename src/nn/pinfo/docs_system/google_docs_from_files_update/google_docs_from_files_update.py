@@ -177,10 +177,10 @@ class GoogleDocsFromFiles:
         try:
             self._apply_draft(draft_path, draft, page)
         except NnGdocsError as error:
-            if error.exit_code != 1:  # Google failed, and nn-gdocs refused nothing
+            if not (error.output or {}).get("not_made"):  # Google failed, or somebody changed the doc in just that moment: the next run tries again
                 raise
             rows = list_deleted_rows(draft, page)
-            if not (error.output or {}).get("not_made") or not rows:
+            if not rows:
                 raise self._describe_not_made(title, doc_id, error) from error
             expected = self._delete_rows(doc_id, draft_path.with_name("row.json"), draft, rows, known, keep)
             new_path, new_draft = self._save_draft(doc_id, draft_path.parent / "without_rows")
@@ -190,7 +190,7 @@ class GoogleDocsFromFiles:
             try:
                 self._apply_draft(new_path, new_draft, page)
             except NnGdocsError as error_without_rows:
-                if error_without_rows.exit_code != 1:
+                if not (error_without_rows.output or {}).get("not_made"):
                     raise
                 raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
 
@@ -216,8 +216,7 @@ class GoogleDocsFromFiles:
         return "\n".join(lines)
 
     def _describe_not_made(self, title: str, doc_id: str, error: NnGdocsError) -> NotUpToDate:
-        not_made = (error.output or {}).get("not_made")
-        why = json.dumps(not_made, ensure_ascii=False) if not_made else str(error)
+        why = json.dumps((error.output or {}).get("not_made"), ensure_ascii=False)
         if find_closed_kind(title):  # nn-gdocs quotes the page, and docs_manager may not read this one
             why = "nn-gdocs refused some lines, which this message may not show. Ask the test_manager who owns the page"
         return NotUpToDate(f"the Google Doc {doc_id} of {title} couldn't be brought up to date from its file: {why}")

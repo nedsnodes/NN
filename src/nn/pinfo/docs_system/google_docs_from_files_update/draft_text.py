@@ -16,6 +16,7 @@ _MAIL_LINK_RE = re.compile(r"\[([^\]]+)\]\(mailto:[^)\s]*\)")
 _LINK_AFTER_WORDS_RE = re.compile(r" \(\[\[[^\[\]]+\]\]\)")
 _DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https://docs\.google\.com/document/[^)\s]*\)|\[\[([^\[\]]+)\]\]")
 _INDENTED_ITEM_RE = re.compile(r"^\s+(?:[-*]|\w+[.)]) ")  # a draft shows it without its mark, like a line of ordinary text
+_SEPARATOR_RE = re.compile(r"\|(?:\s*:?-+:?\s*\|)+\s*")
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
 
 
@@ -54,22 +55,32 @@ def bring_changes_into_draft(draft: str, page: str) -> str:
             if place and not new_raw[place - 1].strip():
                 result.append("")
             result.append(_BOLD_RE.sub(lambda part: part["code"] or part["bold"], _INDENTED_ITEM_RE.sub("", new_raw[place])))  # nn-gdocs can't make bold
-        result.append("")
+        if j2 < len(new) and new[j2][0] and not new_raw[new[j2][0] - 1].strip():
+            result.append("")
     return "\n".join(result).rstrip("\n") + "\n"
 
 
 def list_deleted_rows(draft: str, page: str) -> list[tuple[int, list[str]]]:
-    """The line and the cells of each row in the draft that the page no longer has. It can also be typed text that only looks like a row."""
+    """The line and the cells of each row in the draft that the page no longer has. It can also be typed text that only looks like a row.
+    None if a table's first row went, because then the whole table has to go, and nn-gdocs can't do that."""
     raw, new_raw = draft.splitlines(), page.splitlines()
     old, new = _list_lines(draft), _list_lines(page)
-    deleted = []
+    deleted: list[tuple[int, list[str]]] = []
     for kind, i1, i2, j1, j2 in _compare(old, new):
-        old_rows = [(place, read_cells(raw[place])) for place, line in old[i1:i2] if line.startswith("|")]
-        new_rows = [read_cells(new_raw[place]) for place, line in new[j1:j2] if line.startswith("|")]
-        if kind == "equal" or len(old_rows) <= len(new_rows):
+        old_rows = [place for place, line in old[i1:i2] if line.startswith("|")]
+        new_rows = [_make_plain(new_raw[place]) for place, line in new[j1:j2] if line.startswith("|")]
+        excess = len(old_rows) - len(new_rows)
+        if kind == "equal" or excess <= 0:
             continue
-        kept = {_make_plain(row[0]) for row in new_rows}
-        deleted += [(place, cells) for place, cells in old_rows if _make_plain(cells[0]) not in kept]
+        if any(_SEPARATOR_RE.fullmatch(line) for place in old_rows for line in raw[place : place + 2]):
+            return []
+
+        def find_likeness(place: int, new_rows: list[str] = new_rows) -> float:
+            """How much the most similar row of the page has in common with this one: a row with a new text isn't a deleted one."""
+            row = _make_plain(raw[place])
+            return max((difflib.SequenceMatcher(None, row, new_row, autojunk=False).ratio() for new_row in new_rows), default=0.0)
+
+        deleted += [(place, read_cells(raw[place])) for place in sorted(sorted(old_rows, key=find_likeness)[:excess])]
     return deleted
 
 
