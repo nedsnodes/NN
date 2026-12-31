@@ -35,7 +35,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
-from nn.common.json_file__common import append_json_line, read_JSON_lines
+from nn.common.json_file__common import append_json_line, read_JSON_file, read_JSON_lines
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
@@ -147,10 +147,8 @@ class Outside:
     def read_user_edits(self) -> dict[str, Json]:
         """What check_cold_read said of who changed each doc, by the doc's ID: modified_time, the doc's own when the job last asked, and user_changed_at."""
         file = self.user_edited_docs_file
-        try:
-            return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
-        except ValueError as error:
-            raise PageFailedError(f"{file} isn't valid JSON, so which pages the user has edited isn't known, and nothing was cut: {error}") from error
+        what_to_do = "mend it by hand, because Drive may no longer show the user's edits that it names. Until then nothing is cut."
+        return read_JSON_file(file, dict, what_to_do) if file.exists() else {}
 
     def read_failed_pages(self) -> dict[str, str]:
         """When each page failed that failed in the last 20 hours, by the doc's ID."""
@@ -656,14 +654,14 @@ def build_parser() -> ToolArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         description="Cut the least useful lines of long NN pages in their Google Docs. Fresh AI readers name them, and code and a second reader check each cut. "
-        "Exit 0 if the command did its work, 1 if --page names a page that is never cut or isn't there, 2 if something failed.",
+        "Exit 0 if the command did its work, 1 if --page names a page that is never cut, isn't there or still has open suggestions of this job, 2 if something failed.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
         "run",
         help="cut the pages that are due, and tell their owners",
-        description=f"Exit 0 if it ran, whether or not there was something to cut, 1 if --page names a page that is never cut or isn't there, 2 if something failed. "
-        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or at least {MIN_NEW_SHARE:.0%} of its words are new since its last one, and has been quiet for an hour. "
+        description=f"Exit 0 if it ran, whether or not there was something to cut, 1 if --page names a page that is never cut, isn't there or still has open suggestions of this job, 2 if something failed. "
+        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or at least {MIN_NEW_SHARE:.0%} of its words are new since its last one (none need be new if the last one left cuts over), and has been quiet for an hour. "
         f"At most {MAX_PASSES} pages in 20 hours, those that agents open most first.",
     )
     run.add_argument("--page", metavar="TITLE", help="cut only the page with this title, whether or not it is due, and also if today's limit is used up")
