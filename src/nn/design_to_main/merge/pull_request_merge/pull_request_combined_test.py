@@ -103,7 +103,9 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
     that the base's settings require, or a PR could pass with no tests run."""
 
     def read(revision: str, whose: str) -> ProjectSettings:
-        what = f"read {PROJECT_SETTINGS_FILE_NAME} at the top of {whose}, which every repo needs"
+        what = f"read {PROJECT_SETTINGS_FILE_NAME} of {whose}"
+        if not run_step(runner, [*git, "ls-tree", "--name-only", revision, "--", PROJECT_SETTINGS_FILE_NAME], what, COMBINED_TEST_GIT_TIMEOUT_S):
+            raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; put it there in the PR")
         text = run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S)
         try:
             return parse_project_settings(text.decode("utf-8", "replace"))
