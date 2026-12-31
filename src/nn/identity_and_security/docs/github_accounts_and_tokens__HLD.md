@@ -71,6 +71,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 - nn-codex's token has less than its role in the table: Pull requests write, but Contents only read, because nn-codex only posts reviews.
 - One App per named agent lets GitHub show which agent acted. Not built yet: Apps for named Codex and Antigravity agents.
 - Tools without an App of their own share nn-tools, so each tool writes its own name in what it posts, for example "Filed by failed\_calls\_digest".
+- Two programs that timers start, transcript\_sweep\_timer\_run and plain\_tester\_timer\_run, run gh with its saved sign-in on ned-box (nn-claude), and only to read. That sign-in can also write, so this is no model for new programs: whoever builds one asks identity\_and\_security\_manager which identity it should use.
 - Mini-agents hold no GitHub token. So none is in the sandboxes they run in. The common case is a mini-agent inside a meta-tool, for example those inside the Claude reviewer.
 - Read-only agents: if one ever needs the API, one shared read-only App, not built yet, is to cover all of them.
 - When Claude is down (steps in claude\_down\_\_runbook (Drive only)): this exception is for nedsnodes/NN only. It starts when the `user` has said that our Claude agents can't work, and lasts until one works again. agy and Codex may then push, open PRs and comment from ned-box as nn-claude, with gh's saved sign-in there. They never approve or merge.
