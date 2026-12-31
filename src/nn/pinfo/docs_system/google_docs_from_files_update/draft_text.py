@@ -55,18 +55,18 @@ def bring_changes_into_draft(draft: str, page: str) -> str:
     return "\n".join(result).rstrip("\n") + "\n"
 
 
-def list_deleted_rows(draft: str, page: str) -> list[list[str]]:
-    """The cells of each table row that the page no longer has, as the draft has them. A draft can't delete a row, so doc_change_list_apply does it."""
+def list_deleted_rows(draft: str, page: str) -> list[tuple[int, list[str]]]:
+    """The line and the cells of each row in the draft that the page no longer has. It can also be typed text that only looks like a row."""
     raw, new_raw = draft.splitlines(), page.splitlines()
     old, new = _list_lines(draft), _list_lines(page)
     deleted = []
     for kind, i1, i2, j1, j2 in _compare(old, new):
-        old_rows = [read_cells(raw[place]) for place, line in old[i1:i2] if line.startswith("|")]
+        old_rows = [(place, read_cells(raw[place])) for place, line in old[i1:i2] if line.startswith("|")]
         new_rows = [read_cells(new_raw[place]) for place, line in new[j1:j2] if line.startswith("|")]
         if kind == "equal" or len(old_rows) <= len(new_rows):
             continue
         kept = {_make_plain(row[0]) for row in new_rows}
-        deleted += [row for row in old_rows if _make_plain(row[0]) not in kept]
+        deleted += [(place, cells) for place, cells in old_rows if _make_plain(cells[0]) not in kept]
     return deleted
 
 
