@@ -45,7 +45,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -71,8 +71,10 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     describe_failed_command,
     find_doc_owner,
     list_docs,
+    log_nothing_sent,
     log_outcome,
     number_finding,
+    read_failed_output,
     save_findings,
     send_notices,
 )
@@ -299,7 +301,10 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else [])]
         done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
-            readers = json.loads(done.stdout or "{}").get("readers", [])
+            output = read_failed_output(done)
+            readers, found_by_file = output.get("readers", []), output.get("found_by_file")
+            found_by = json.loads(Path(found_by_file).read_text(encoding="utf-8")) if found_by_file else []  # none if it failed before its readers ended
+            log_nothing_sent(outside, output.get("review_run_id"), [finding["id"] for finding in found_by])
             failed = {reader["reader"] for reader in readers if reader["output_state"] != "answered"}
             message = describe_failed_command("run_cold_read", done)
             if {FAST_READER, SECOND_FAST_READER} <= failed:
@@ -457,7 +462,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
 
         output["changed"] |= outside.change_records(add)
         if not read.sent:
-            log_outcome(outside, read)
+            log_nothing_sent(outside, read.review_run_id, read.left_out)
         output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
         output["docs_read"].append({"doc": read.name, "read": read.kind, "found": read.found, "to_send": read.sent})
         output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
@@ -585,7 +590,8 @@ def record_findings_taken(outside: Outside, doc_id: str, given: Taken) -> dict[s
     # Without fixes, the text that was read still counts. A later call only corrects the numbers: the doc may have changed again since the fixes.
     if read.taken is None and taken:
         move_texts_on(outside, read)
-    changed = outside.change_read(read, taken=taken, real_faults=real_faults)
+    numbers = asdict(given) if isinstance(given, TakenNumbers) else {}
+    changed = outside.change_read(read, **{"taken": taken, "real_faults": real_faults, **numbers})
     if isinstance(given, TakenNumbers):
         log_outcome(outside, read, given.taken_numbers, given.real_fault_numbers)
     try:

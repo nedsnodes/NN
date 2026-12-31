@@ -57,6 +57,8 @@ class DocRead:
     notice_sent: bool = False  # a read without findings to send needs no notice
     taken: int | None = None  # null until the owner records it
     real_faults: int | None = None
+    taken_numbers: list[int] | None = None  # which ones; None too if the findings have no numbers
+    real_fault_numbers: list[int] | None = None
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
     kind: str = "fast"  # one of READ_KINDS
     is_in_drive: bool = False  # whether a full read needs no record in Drive any more
@@ -215,10 +217,7 @@ def find_doc_owner(doc: dict[str, Any]) -> str:
 
 def describe_failed_command(name: str, done: subprocess.CompletedProcess) -> str:
     """The reasons that the command gave in its JSON, or else the end of its stderr."""
-    try:
-        reasons = "; ".join(json.loads(done.stdout)["reasons"])
-    except (ValueError, LookupError, TypeError):
-        reasons = ""
+    reasons = "; ".join(read_failed_output(done).get("reasons") or [])
     return f"{name} exited {done.returncode}: {reasons or done.stderr.strip()[-300:]}"
 
 
@@ -227,19 +226,32 @@ def number_finding(number: int, text: str) -> str:
     return f"[{number}] {text}"
 
 
-def log_outcome(outside: Outside, read: DocRead, taken: Collection[int] = (), real_faults: Collection[int] | None = None) -> None:
+def log_outcome(outside: Outside, read: DocRead, taken: Collection[int], real_faults: Collection[int]) -> None:
     """Write in the log of reviews what became of the read's findings. taken and real_faults: their numbers."""
-    if read.review_run_id is None or read.numbered_findings is None:
+    ids = {number: finding["id"] for number, finding in enumerate(read.numbered_findings or [], 1)}
+    decided = {id_: "taken" if number in taken else "declined" for number, id_ in ids.items()}
+    _write_outcome(outside, read.review_run_id, decided | dict.fromkeys(read.left_out, "not_sent"), [ids[number] for number in sorted(real_faults)])
+
+
+def log_nothing_sent(outside: Outside, review_run_id: str | None, findings: Collection[str]) -> None:
+    """The same for a read of which the owner gets nothing, such as one that failed. findings: their ids."""
+    _write_outcome(outside, review_run_id, dict.fromkeys(findings, "not_sent"), None)
+
+
+def _write_outcome(outside: Outside, review_run_id: str | None, results: dict[str, str], real_faults: list[str] | None) -> None:
+    if review_run_id is None:
         return
-    ids = {number: finding["id"] for number, finding in enumerate(read.numbered_findings, 1)}
-    outcome = ReviewOutcome(
-        run_id=read.review_run_id,
-        at=outside.now().isoformat(timespec="seconds"),
-        source="owner",
-        results={id_: "taken" if number in taken else "declined" for number, id_ in ids.items()} | dict.fromkeys(read.left_out, "not_sent"),
-        real_faults=None if real_faults is None else [ids[number] for number in sorted(real_faults)],
-    )
-    log_review_outcome(outcome, home=outside.home)
+    at = outside.now().isoformat(timespec="seconds")
+    log_review_outcome(ReviewOutcome(run_id=review_run_id, at=at, source="owner", results=results, real_faults=real_faults), home=outside.home)
+
+
+def read_failed_output(done: subprocess.CompletedProcess) -> dict[str, Any]:
+    """What a reader command that failed printed, or an empty object if that is no JSON object."""
+    try:
+        output = json.loads(done.stdout)
+    except ValueError:
+        return {}
+    return output if isinstance(output, dict) else {}
 
 
 def save_findings(outside: Outside, changes: Sequence[dict[str, Any]], file_name: str) -> str | None:

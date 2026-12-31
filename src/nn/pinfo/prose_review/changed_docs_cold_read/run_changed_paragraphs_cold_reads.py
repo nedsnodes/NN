@@ -44,8 +44,9 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     describe_failed_command,
     find_doc_owner,
     list_docs,
-    log_outcome,
+    log_nothing_sent,
     number_finding,
+    read_failed_output,
     save_findings,
     send_notices,
 )
@@ -234,6 +235,8 @@ def read_changed_paragraphs(outside: Outside, doc: SlightlyChangedDoc) -> tuple[
     command = [sys.executable, "-m", "nn.pinfo.prose_review.changed_paragraphs_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT, "--no_hurry"]
     done = outside.run_reader_command(command, READ_TIMEOUT_S)
     if done.returncode not in (0, 1):
+        failed = read_failed_output(done)
+        log_nothing_sent(outside, failed.get("review_run_id"), [finding["id"] for finding in failed.get("findings", [])])
         raise ChangedDocsColdReadError(describe_failed_command(READER, done))
     output = json.loads(done.stdout)
     if output["output_state"] in ("current", "exempt", "whole_read_due"):
@@ -331,7 +334,7 @@ def run_changed_paragraphs_cold_reads(outside: Outside) -> dict[str, Any]:
                     continue
                 output["changed"] |= outside.change_records(lambda records, read=read: records.reads.append(read))
                 if not read.sent:
-                    log_outcome(outside, read)
+                    log_nothing_sent(outside, read.review_run_id, read.left_out)
                 output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
                 output["docs_read"].append({"doc": doc.name, "read": read.kind, "found": read.found, "to_send": read.sent})
                 output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
