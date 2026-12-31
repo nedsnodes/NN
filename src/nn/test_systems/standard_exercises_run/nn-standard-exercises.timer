@@ -2,7 +2,8 @@
 Description=Once a day, run the standard exercises
 
 [Timer]
-OnCalendar=*-*-* 05:30
+# Not on a minute that ends in 0 or 5: then the plain tester starts, which fetches in ~/NN too, and two fetches at once can fail.
+OnCalendar=*-*-* 05:33
 Persistent=true
 
 [Install]
