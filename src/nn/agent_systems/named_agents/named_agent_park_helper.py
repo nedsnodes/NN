@@ -318,7 +318,7 @@ def wait_until_ready_to_close(
                 return False
         return True
 
-    while automatic and find_live_session(name, paths.sessions_folder) is None:  # named_agent_start has only just started it
+    while automatic and find_live_session(name, paths.sessions_folder, paths.worktrees_folder) is None:  # named_agent_start has only just started it
         stop_if_session_is_gone(name, run, log)
         sleep(1)
     while True:
@@ -416,7 +416,7 @@ def find_running_session_id(name: str, paths: NamedAgentParkPaths) -> str:
 
     Claude Code's own record comes first, because a /clear gives the session an ID that named_agent_start never recorded.
     """
-    live = find_live_session(name, paths.sessions_folder)
+    live = find_live_session(name, paths.sessions_folder, paths.worktrees_folder)
     session_id = live.get("sessionId") if live else None
     return str(uuid.UUID(str(session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"])))
 
@@ -463,7 +463,7 @@ def is_in_middle_of_job(name: str, run: Runner, log: Callable[[str], None]) -> b
 
 def read_session_status(name: str, paths: NamedAgentParkPaths) -> object:
     """Claude Code's status of NAME's live session, or None if it isn't live."""
-    session = find_live_session(name, paths.sessions_folder)
+    session = find_live_session(name, paths.sessions_folder, paths.worktrees_folder)
     return session.get("status") if session else None
 
 

@@ -22,12 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import read_assistant_entries_from_end
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import PROGRAM_ENTRYPOINT
 from nn.common.atomic_file_write__common import write_file_atomically
 
 # A resumed session that dies this soon would probably die again, so the next start is fresh.
 RESUME_MIN_LIFETIME_S = 600
-# What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
-PROGRAM_ENTRYPOINT = "sdk-cli"
 FIRST_TAIL_BYTES = 1 << 18  # of a transcript, which can have tens of megabytes: enough for the last answer, unless long lines follow it
 
 
