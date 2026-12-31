@@ -27,6 +27,7 @@ MAX_SHOWN_CHARACTERS = 6000
 LEFT_OUT_TITLES = ("user_tasks__list",)
 _HEADING_RE = re.compile(r"#{1,6} ")
 _FENCE_RE = re.compile(r"(`{3,})[^`]*$")
+_ITEM_NUMBER_RE = re.compile(r"^\s*\d+[.)]\s+")
 
 
 @dataclass
@@ -62,7 +63,7 @@ class VersionInDoubt:
 class UserRewrite:
     """What the owner has been told that the user changed in a page, for a review of the whole page once the user has finished."""
 
-    changes: list[list[Any]] = field(default_factory=list)  # [when the user stopped, the number of words] for each message
+    changes: list[list[Any]] = field(default_factory=list)  # [when the user stopped, how many words]; 0 for typing taken back
     not_before: str = ""  # after a message that failed
 
     def leave_out_reviewed(self, last_review: str) -> None:
@@ -130,18 +131,21 @@ def _list_headings_above(lines: list[str]) -> list[str]:
 
 
 def count_changed_words(before: str, after: str) -> int:
-    """The words that were put in, taken out or replaced; a replaced one counts once."""
+    """The words that were put in, taken out or replaced. In each run of changed lines, the larger of the numbers put in and taken out counts, because
+    a comparison finds common words such as "the" again by chance, also in a text that is all new."""
+    old, new = _list_lines_with_words(before), _list_lines_with_words(after)
     count = 0
-    old, new = before.splitlines(), after.splitlines()
     for _, i1, i2, j1, j2 in _list_changes(old, new):
-        old_words, new_words = _list_words(old[i1:i2]), _list_words(new[j1:j2])
-        count += sum(max(b - a, d - c) for _, a, b, c, d in _list_changes(old_words, new_words))
+        changes = _list_changes(" ".join(old[i1:i2]).split(), " ".join(new[j1:j2]).split())
+        count += max(sum(b - a for _, a, b, _, _ in changes), sum(d - c for _, _, _, c, d in changes))
     return count
 
 
-def _list_words(lines: list[str]) -> list[str]:
-    """Without the bars and dashes of tables and lists."""
-    return [word for word in " ".join(lines).split() if any(character.isalnum() for character in word)]
+def _list_lines_with_words(text: str) -> list[str]:
+    """Each line's words, without the bars and dashes of tables and lists, and without a list item's number, which Google Docs changes by itself.
+    Without the empty lines, because a paragraph that was split would be compared with only one of its halves."""
+    lines = (_ITEM_NUMBER_RE.sub("", line).split() for line in text.splitlines())
+    return [line for words in lines if (line := " ".join(word for word in words if any(character.isalnum() for character in word)))]
 
 
 def _list_changes(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:

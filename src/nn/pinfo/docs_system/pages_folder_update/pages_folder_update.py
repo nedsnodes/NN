@@ -603,6 +603,10 @@ class PagesFolderUpdate:
                 append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
                 rewrite = self._state.user_rewrites.setdefault(doc_id, UserRewrite())
                 rewrite.changes.append([watched.changed_at, watched.words])
+                # A message that was late can make a review due at once, so an older look at the folder isn't enough.
+                rewrite.not_before = max(rewrite.not_before, format_time(self._now()))
+            elif doc_id in self._state.user_rewrites:  # the user put everything back, so they are still at work there, and the 10 minutes start again
+                self._state.user_rewrites[doc_id].changes.append([watched.changed_at, 0])
             if page:
                 known_at = self._read_at.get(doc_id, now).timestamp()
                 self._state.watched_pages[doc_id] = WatchedPage(text, known_at, watched.started_at, watched.changed_at, has_news=False)
