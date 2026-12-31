@@ -1,0 +1,170 @@
+"""Log for each finished day what NN cost for each 100 merged lines and for each merged pull request, to show whether NN gets cheaper.
+
+The cost is the list price of the Claude sessions on this machine and of the code reviews. Studies are counted apart, as far as a rule can tell
+them: the sessions of STUDY_AGENTS and all runs outside a named agent's own session, such as claude -p. One day is noisy, so read three together.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import nn
+from nn.common.claude_api_price__common import price_turn
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.efficiency.skill_mini_agent_doc_use_summary.mini_agent_uses import GATE_LOGS, list_mini_agent_uses
+from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_doc_use_summary import Runner
+
+TOOL_NAME = "cost_per_merged_lines"
+LOG = ".local/state/NN_logs/operations/cost_per_merged_lines/days.jsonl"
+ZONE = ZoneInfo("America/Los_Angeles")
+MOST_DAYS = 7  # that one run catches up on
+STUDY_AGENTS = ("efficiency", "benchmark-systems", "external-benchmarks")
+NOT_WRITTEN = ("package-lock.json", "uv.lock")
+EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+EXIT_CODES = {"logged": 0, "nothing_due": 0}
+_AGENT_FOLDER = re.compile(r"-NN-worktrees-(.+)")
+
+
+def find_day(at: str) -> date:
+    return datetime.fromisoformat(at).astimezone(ZONE).date()
+
+
+def read_transcript(path: Path) -> tuple[bool, dict[str, tuple[date, float]]]:
+    """Whether claude -p wrote it, and the day and price of each request by its ID. A request has a line for each part of its answer."""
+    is_headless, requests = False, {}
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"usage"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+                message = record["message"]
+                requests[message["id"]] = (find_day(record["timestamp"]), price_turn(message["model"], message["usage"]))
+            except (ValueError, KeyError, TypeError):  # a line cut off by a crash, or one that is no answer
+                continue
+            is_headless = is_headless or record.get("entrypoint") == "sdk-cli"
+    return is_headless, requests
+
+
+def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
+    begin = datetime.combine(days[0], time(), ZONE).timestamp()
+    root = home / ".claude/projects"
+    # a session's own file before its subagents', and older files first: a request copied into a later file counts where it was made
+    files = sorted(
+        (path for path in root.rglob("*.jsonl") if path.stat().st_mtime >= begin), key=lambda path: ("subagents" in path.parts, path.stat().st_mtime)
+    )
+    costs: dict[date, Counter[str]] = defaultdict(Counter)
+    seen: set[str] = set()
+    with ProcessPoolExecutor(4) as pool:
+        for path, (is_headless, requests) in zip(files, pool.map(read_transcript, files, chunksize=16), strict=True):
+            agent = _AGENT_FOLDER.search(path.relative_to(root).parts[0])
+            is_study = is_headless or agent is None or agent[1].startswith(STUDY_AGENTS)
+            for request, (day, price) in requests.items():
+                if request not in seen:
+                    costs[day]["studies" if is_study else "sessions"] += price
+            seen |= requests.keys()
+    return costs
+
+
+def count_merges(checkout: Path, days: list[date], run: Runner) -> dict[date, Counter[str]]:
+    """The pull requests merged into main on each day, and their added and deleted lines. Each is one commit. Lock files and exported docs don't count."""
+    exported = {entry for entry in _list_strings(json.loads((checkout / EXPORT_MANIFEST).read_text(encoding="utf-8"))) if entry.endswith(".md")}
+    since = datetime.combine(days[0], time(), ZONE).isoformat()
+    command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-M", "--numstat", "--format=commit %cI", f"--since={since}"]
+    run(["git", "-C", str(checkout), "fetch", "--quiet", "origin", "main"], check=True, capture_output=True, text=True, timeout=120)
+    merges: dict[date, Counter[str]] = defaultdict(Counter)
+    day = days[0]
+    for line in run(command, check=True, capture_output=True, text=True, timeout=120).stdout.splitlines():
+        if line.startswith("commit "):
+            day = find_day(line.removeprefix("commit "))
+            merges[day]["pull_requests"] += 1
+        elif line:
+            added, deleted, name = line.split("\t")
+            if added != "-" and name not in exported and not name.endswith(NOT_WRITTEN):  # "-" stands for a binary file
+                merges[day]["lines"] += int(added) + int(deleted)
+    return merges
+
+
+def _list_strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for part in [*value, *value.values()] if isinstance(value, dict) else value:
+            yield from _list_strings(part)
+
+
+def measure_days(home: Path, checkout: Path, gate_logs: Path, days: list[date], run: Runner) -> list[dict[str, Any]]:
+    costs, merges = sum_claude_cost(home, days), count_merges(checkout, days, run)
+    for use in list_mini_agent_uses(home, gate_logs):
+        if use.name.startswith("code-review by "):
+            costs[find_day(use.at)]["reviews"] += use.price
+    rows = []
+    for day in days:
+        cost, merged = costs[day], merges[day]
+        dollars = cost["sessions"] + cost["reviews"]
+        rows.append(
+            {
+                "day": str(day),
+                "dollars_per_100_lines": round(100 * dollars / merged["lines"], 2) if merged["lines"] else None,
+                "dollars_per_pull_request": round(dollars / merged["pull_requests"], 2) if merged["pull_requests"] else None,
+                "lines": merged["lines"],
+                "pull_requests": merged["pull_requests"],
+                **{name: round(cost[name], 2) for name in ("sessions", "reviews", "studies")},
+            }
+        )
+    return rows
+
+
+def list_due_days(log: Path, today: date) -> list[date]:
+    logged = [json.loads(line)["day"] for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    first = max(date.fromisoformat(logged[-1]) + timedelta(days=1) if logged else date.min, today - timedelta(days=MOST_DAYS))
+    return [first + timedelta(days=number) for number in range((today - first).days)]
+
+
+def run_cost_per_merged_lines_cli(
+    argv: list[str] | None = None,
+    home: Path | None = None,
+    checkout: Path | None = None,
+    gate_logs: Path = GATE_LOGS,
+    run: Runner = subprocess.run,
+    today: date | None = None,
+) -> int:
+    parser = ToolArgumentParser(
+        prog=f"uv run python -m nn.operations.efficiency.{TOOL_NAME}",
+        tool_name=TOOL_NAME,
+        description=f"Log what NN cost for each 100 merged lines and for each merged pull request, without its studies, on each finished day (Pacific time) that "
+        f"~/{LOG} doesn't have yet, at most the last {MOST_DAYS}. Exit 0 if that is done or nothing was due, 2 on an error.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="only show the days, and log nothing")
+    arguments = parser.parse_args(argv)
+    home, checkout = home or Path.home(), checkout or Path(nn.__file__).parents[2]
+    output: dict[str, Any] = {"output_state": "logged", "changed": False, "reasons": [], "days": []}
+    try:
+        log = home / LOG
+        if days := list_due_days(log, today or datetime.now(UTC).astimezone(ZONE).date()):
+            output["days"] = measure_days(home, checkout, gate_logs, days, run)
+            if not arguments.dry_run:
+                log.parent.mkdir(parents=True, exist_ok=True)
+                with log.open("a", encoding="utf-8") as lines:
+                    lines.write("".join(json.dumps(row) + "\n" for row in output["days"]))
+                output["changed"] = True
+        else:
+            output["output_state"] = "nothing_due"
+    except Exception as error:  # noqa: BLE001
+        output["output_state"] = "error"
+        output["reasons"].append(f"{type(error).__name__}: {error}")
+    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+
+
+if __name__ == "__main__":
+    sys.exit(run_cost_per_merged_lines_cli())
