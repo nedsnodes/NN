@@ -216,9 +216,10 @@ def test_a_reader_that_fails_gets_one_more_try(world: World, failure: Any, fails
         assert world.stretches() == [(30, 30)]
     else:
         good = {key: value for key, value in json.loads(reader_answer(contradictions=[contradiction("a")])).items() if key == "contradictions"}
-        assert state(world.start(45, answers=[f"Here it is: {json.dumps(good)} That's all."])) == (0, "checked")
+        in_a_block = f"I read {{both}} pages.\n\n```json\n{reader_answer(contradictions=[contradiction('b')])}\n```\n\nNothing {{else}} was open."
+        assert state(world.start(45, answers=[f"Here it is: {json.dumps(good)} That's all.", in_a_block])) == (0, "checked")
         assert world.stretches() == [(0, 0), (30, 30)]
-        assert "SETTLED a" in world.told("demo_manager")
+        assert "SETTLED a" in world.told("demo_manager") and "SETTLED b" in world.told("demo_manager")
     assert state(world.start(50)) == (0, "nothing_to_check")
     assert len(world.briefs) == 3
 
@@ -263,6 +264,16 @@ def test_a_failure_of_claude_itself_isnt_the_readers_first_try(world: World) -> 
         world.start(at, answers=[failure])
         skipped.append(world.log("read_failed")[-1]["skipped"])
     assert skipped == [False, False, True]
+
+
+def test_claudes_first_failure_after_a_slow_reader_skips_nothing(world: World) -> None:
+    world.talk(user("a", 0))
+    world.talk(user("b", 0), agent_name="other_manager")
+    world.start(10, answers=[TIME_OUT])
+    assert world.stretches("other_manager") == [(0, 0)]
+    assert state(world.start(11, answers=[CLAUDE_FAILURES["at its limit"]])) == (2, "error")
+    assert state(world.start(12)) == (0, "checked")
+    assert world.stretches() == [(0, 0)]
 
 
 def test_a_run_that_is_stopped_loses_and_repeats_nothing(world: World) -> None:
