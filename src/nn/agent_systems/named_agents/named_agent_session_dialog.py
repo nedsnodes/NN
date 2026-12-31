@@ -229,7 +229,8 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     # Claude Code may join several queued messages into one turn, or queue a message twice for one turn. Only the
                     # next turn counts for this, so that a much later one doesn't hide a short message that was never read.
                     delivered += find_user_parts(queued_since_user_turn, turn.text)
-                    queued_since_user_turn = []
+                    if not turn.text.startswith(INTERRUPTION_OPENING):  # the queued messages come in the turn after it
+                        queued_since_user_turn = []
                 for read in delivered:
                     dialog.unread = [queued for queued in dialog.unread if queued is not read]  # two may be equal
     return dialog

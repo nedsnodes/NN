@@ -77,7 +77,7 @@ class SessionPlan:
 
 
 def find_session_transcript(session_id: str, claude_projects_folder: Path) -> Path | None:
-    """The session's transcript. agent_session_fork leaves copies in other project folders; the session's own is the one written last."""
+    """The session's transcript. Other project folders can hold copies of it; the session's own is the one written last."""
     return max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
 
 

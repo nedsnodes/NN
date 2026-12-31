@@ -81,13 +81,13 @@ def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_c
     worktree = paths.forks_folder / "fork-a"
     assert ["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "abc123"] in run.commands
     claude = next(c for c in run.commands if c[0] == "claude")
-    assert claude == ["claude", "-p", "--resume", SOURCE_ID, "--fork-session", "--output-format", "json", "--model", "sonnet"]
+    source = paths.project_dir(paths.worktrees_folder / "tools_manager") / f"{SOURCE_ID}.jsonl"  # with the ID alone, claude looks only in its own folder
+    assert claude == ["claude", "-p", "--resume", str(source), "--fork-session", "--output-format", "json", "--model", "sonnet"]
     assert run.claude_options["input"] == "Do X."
     assert run.claude_options["cwd"] == worktree
     environment = run.claude_options["env"]
     assert "GH_TOKEN" not in environment and environment["GH_CONFIG_DIR"] == environment["NN_GDOCS_CONFIG_DIR"]
     assert not [key for key in environment if key == "NN_GITHUB_APP" or key.startswith("GIT_CONFIG_")]
-    assert (paths.project_dir(worktree) / f"{SOURCE_ID}.jsonl").is_file()
     assert not worktree.exists() and output["fork_worktree_removed"] is True
 
 
@@ -150,7 +150,7 @@ def test_existing_label_is_refused_before_git(paths, capsys):
 def test_dry_run_writes_nothing(paths, capsys):
     run = FakeRun()
     code, output = run_main(capsys, paths, run, "--dry-run")
-    assert code == 0 and output["dry_run"] is True and len(output["planned_actions"]) == 4
+    assert code == 0 and output["dry_run"] is True and len(output["planned_actions"]) == 3
     assert [c for c in run.commands if "rev-parse" not in c] == []
     assert not paths.forks_folder.exists()
 
@@ -259,22 +259,14 @@ def test_default_labels_differ_within_the_same_second(paths, capsys):
     assert labels[0] != labels[1]
 
 
-def test_cwd_runs_in_that_folder_without_git_and_copies_the_transcript_once(paths, capsys, tmp_path):
+def test_cwd_runs_in_that_folder_without_git(paths, capsys, tmp_path):
     folder = tmp_path / "expert"
     folder.mkdir()
     run = FakeRun()
-    for _ in range(2):
-        code, output = run_main(capsys, paths, run, "--cwd", str(folder))
-        assert code == 0 and output["fork_commit"] is None and "fork_worktree_removed" not in output
+    code, output = run_main(capsys, paths, run, "--cwd", str(folder))
+    assert code == 0 and output["fork_commit"] is None and "fork_worktree_removed" not in output
     assert [c for c in run.commands if c[0] == "git"] == []
     assert run.claude_options["cwd"] == folder.resolve()
-    assert [p.name for p in paths.project_dir(folder.resolve()).iterdir()] == [f"{SOURCE_ID}.jsonl"]
-
-
-def test_cwd_that_is_the_source_folder_needs_no_copy(paths, capsys):
-    source_folder = paths.worktrees_folder / "tools_manager"
-    code, _ = run_main(capsys, paths, FakeRun(), "--cwd", str(source_folder))
-    assert code == 0 and len(list(paths.project_dir(source_folder.resolve()).iterdir())) == 1
 
 
 def test_cwd_that_is_not_a_folder_is_an_error(paths, capsys, tmp_path):

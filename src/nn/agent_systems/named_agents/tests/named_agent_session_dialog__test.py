@@ -147,6 +147,12 @@ def test_queued_messages_that_became_one_turn_count_as_read(read, messages, turn
     assert said(dialog) == [("USER", turn), ("AGENT", "ok")] and dialog.unread == []
 
 
+def test_queued_messages_that_became_one_turn_after_an_interruption_count_as_read(read):
+    interruption = user([text("[Request interrupted by user]")], origin=None)
+    dialog = read(user("Start."), enqueue(TWO_LINES), enqueue("Tell agy too."), interruption, user(f"{TWO_LINES}\nTell agy too."), agent(text("ok")))
+    assert ("USER", f"{TWO_LINES}\nTell agy too.") in said(dialog) and dialog.unread == []
+
+
 @pytest.mark.parametrize(("queued_times", "later_turns", "listed"), [(1, 1, 0), (2, 1, 1), (2, 2, 0)])
 def test_a_later_turn_with_exactly_its_text_clears_one_queued_message(read, queued_times, later_turns, listed):
     dialog = read(*[enqueue("yes")] * queued_times, user("Wait."), agent(text("ok")), *[user("yes")] * later_turns)

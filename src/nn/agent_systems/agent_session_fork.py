@@ -13,16 +13,14 @@ never changed. Steps:
   2. adds a throwaway worktree of ~/NN at the source worktree's HEAD (origin/main
      if it has none) under ~/.local/state/nn-agents/forks/, so the fork's edits
      never touch the source agent's worktree;
-  3. copies the transcript into that folder's ~/.claude/projects dir, because
-     Claude Code finds sessions by working folder;
-  4. runs claude -p --resume SOURCE-ID --fork-session --output-format json there,
+  3. runs claude -p --resume TRANSCRIPT-PATH --fork-session --output-format json there,
      with PROMPT on stdin, adding any CLAUDE-ARGS given after --, with GitHub cut off (no
      GH_TOKEN, an empty GH_CONFIG_DIR, so no push, PR or merge) and, unless
      --allow-docs, Google Docs cut off too (an empty NN_GDOCS_CONFIG_DIR);
-  5. removes the throwaway worktree unless --keep. With --cwd FOLDER it skips
-     steps 2 and 5 and runs in FOLDER as it is, for read-only forks that need
+  4. removes the throwaway worktree unless --keep. With --cwd FOLDER it skips
+     steps 2 and 4 and runs in FOLDER as it is, for read-only forks that need
      low latency (for example a docs expert answering many questions). The fork's transcript stays
-     in ~/.claude/projects, so it can be read or resumed later.
+     in the folder's ~/.claude/projects dir, so it can be read or resumed later.
 
 Output is one JSON object on stdout: output_state "forked" (exit 0; with the
 fork's session ID, result, usage and the source's context size),
@@ -47,7 +45,6 @@ import argparse
 import json
 import os
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -167,24 +164,11 @@ def build_fork_environment(environment: Mapping[str, str], empty_folder: Path, *
     return child
 
 
-def build_fork_claude_command(source_session_id: str, claude_arguments: Sequence[str]) -> list[str]:
-    """The fork's claude command; the prompt goes on stdin, so one starting with '-' is never read as an option."""
-    return ["claude", "-p", "--resume", source_session_id, "--fork-session", "--output-format", "json", *claude_arguments]
+def build_fork_claude_command(source_session: str, claude_arguments: Sequence[str]) -> list[str]:
+    """The fork's claude command. source_session is the path of the session's transcript, or its ID if exactly one project folder has it.
 
-
-def copy_transcript_into(transcript: Path, project_dir: Path) -> None:
-    """Copy transcript into project_dir atomically, so a parallel fork never reads half a file; nothing to do if it is already there."""
-    target = project_dir / transcript.name
-    if target.resolve() == transcript.resolve():
-        return
-    project_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=project_dir, prefix=f".{transcript.stem}.", suffix=".copying", delete=False) as temporary:
-        temporary_path = Path(temporary.name)
-    try:
-        shutil.copy2(transcript, temporary_path)
-        os.replace(temporary_path, target)
-    finally:
-        temporary_path.unlink(missing_ok=True)
+    The prompt goes on stdin, so one starting with '-' is never read as an option."""
+    return ["claude", "-p", "--resume", source_session, "--fork-session", "--output-format", "json", *claude_arguments]
 
 
 def run_git(command: list[str], run: Runner) -> None:
@@ -213,13 +197,14 @@ def fork_agent_session(
     environment: Mapping[str, str] = os.environ,
 ) -> str:
     """Fork transcript's session in a throwaway worktree (or in cwd) and run prompt there; fill output and return its output_state."""
-    source_session_id = transcript.stem
     worktree = cwd if cwd is not None else paths.forks_folder / label
-    command = build_fork_claude_command(source_session_id, claude_arguments)
+    # The path and not the ID, because Claude Code finds no session by its ID if several project folders have a copy of its transcript, or none has one.
+    # Absolute, because claude runs in another folder.
+    command = build_fork_claude_command(str(transcript.absolute()), claude_arguments)
     commit = None if cwd is not None else find_source_commit(transcript, paths, run)
     output.update(
         source_transcript=str(transcript),
-        source_session_id=source_session_id,
+        source_session_id=transcript.stem,
         source_context_tokens=context_tokens_or_none(transcript),
         fork_worktree=str(worktree),
         fork_commit=commit,
@@ -232,10 +217,7 @@ def fork_agent_session(
     if dry_run:
         output["planned_actions"] = (
             ([f"add worktree {worktree} at {commit}"] if throwaway else [])
-            + [
-                f"copy {transcript.name} into {paths.project_dir(worktree)}",
-                "run the claude command there with GitHub" + ("" if allow_docs else " and Google Docs") + " cut off",
-            ]
+            + [f"run the claude command in {worktree} with GitHub" + ("" if allow_docs else " and Google Docs") + " cut off"]
             + ([f"remove worktree {worktree}"] if throwaway and not keep else [])
         )
         return "forked"
@@ -245,7 +227,6 @@ def fork_agent_session(
         run_git(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run)
     output["changed"] = True
     try:
-        copy_transcript_into(transcript, paths.project_dir(worktree))
         with tempfile.TemporaryDirectory() as empty_folder:
             child_environment = build_fork_environment(environment, Path(empty_folder), allow_docs=allow_docs)
             try:
