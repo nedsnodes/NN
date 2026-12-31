@@ -50,7 +50,12 @@ def git(folder: Path, *arguments: str) -> str:
 
 def as_draft(text: str) -> str:
     """The text as doc_draft_save shows it: Google has no code marks, and nn-gdocs shows no bold."""
-    return text.replace("**", "").replace("`", "").replace("\\|", "|")
+    return text.replace("**", "").replace("`", "")
+
+
+def cells(row: str) -> list[str]:
+    """The text of each cell. In a draft, a bar inside a cell has a backslash."""
+    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", row)[1:-1]]
 
 
 def rows(text: str) -> list[str]:
@@ -179,14 +184,15 @@ class World:
         assert command == "doc_change_list_apply", "the program must do nothing else in Google"
         return self.delete_rows(target, json.loads(Path(arguments[arguments.index("--changes") + 1]).read_text(encoding="utf-8")))
 
-    def refuse(self, **more: Any) -> dict[str, Any]:
-        output = {"output_state": "refused", "changed": False, "reasons": ["Nothing was written."], **more}
-        raise NnGdocsError("Nothing was written.", exit_code=1, output=output)
+    def refuse(self, quoted: str = "", **more: Any) -> dict[str, Any]:
+        reason = f"Nothing was written. {quoted}"
+        raise NnGdocsError(reason, exit_code=1, output={"output_state": "refused", "changed": False, "reasons": [reason], **more})
 
     def apply(self, draft: Path) -> dict[str, Any]:
         """Writes the lines that the draft changes and keeps what others have changed since, or nothing if both changed the same line."""
         if "a conflict" in self.failing:
-            self.refuse(not_made=[], conflicts=[{"line": "a line that both changed"}])
+            quoted = "someone changed 'Middle.' to 'Center.'"
+            self.refuse(quoted, not_made=[], conflicts=[{"line": "Middle.", "reason": quoted}])
         doc_id, base = self.drafts[draft]
         doc, new = self.docs[doc_id], draft.read_text(encoding="utf-8")
         added = [line for line in new.splitlines() if line not in base.splitlines()]
@@ -195,9 +201,11 @@ class World:
         for _, start, end, new_start, new_end in SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes():
             lost = [line for line in old_lines[start:end] if line not in self.typed_rows]
             if len(rows("\n".join(lost))) > len(rows("\n".join(new_lines[new_start:new_end]))):
-                self.refuse(not_made=[{"line": line, "reason": "a draft can't delete a table row"} for line in old_lines[start:end]], conflicts=[])
+                self.refuse(
+                    f"can't make {lost}", not_made=[{"line": line, "reason": "a draft can't delete a table row"} for line in old_lines[start:end]], conflicts=[]
+                )
         if sum(line.startswith("| ---") for line in new.splitlines()) > sum(line.startswith("| ---") for line in base.splitlines()):
-            self.refuse(not_made=[{"line": line, "reason": "a draft can't add a table"} for line in added], conflicts=[])
+            self.refuse(f"can't make {added}", not_made=[{"line": line, "reason": "a draft can't add a table"} for line in added], conflicts=[])
         texts = {"now": doc["text"], "base": base, "new": new}
         for name, text in texts.items():
             (self.tmp_path / f"{name}.txt").write_text(text, encoding="utf-8")
@@ -219,9 +227,10 @@ class World:
         lines = doc["text"].splitlines()
         (change,) = changes
         assert change["op"] == "table_row_delete"
-        row = f"| {' | '.join(as_draft(cell) for cell in change['cells'])} |"
-        if lines.count(row) != 1 or row in self.typed_rows:
-            self.refuse(changes=[{"status": "ambiguous" if row in lines else "not_found"}])
+        found = [line for line in rows(doc["text"]) if cells(line) == change["cells"] and line not in self.typed_rows]
+        if len(found) != 1:
+            self.refuse(changes=[{"status": "ambiguous" if found else "not_found"}])
+        (row,) = found
         lines.remove(row)
         self.deleted.append(row)
         self.write(doc, "\n".join(lines) + "\n")
@@ -262,7 +271,10 @@ class World:
         recipients = {"a_manager": "a_manager", "nn-leader": "agent_systems_manager", "a_test_manager": "a_test_manager", "": "pinfo_manager"}
         given["find_owner_recipient"] = recipients.__getitem__
         code = program.main([*arguments, *(part for name, path in paths.items() for part in (name, str(path)))], **(given | more))
-        output = json.loads(self.capsys.readouterr().out)
+        printed = self.capsys.readouterr()
+        output = json.loads(printed.out)
+        if all(self.path(title).is_relative_to(self.closed) for title in self.titles):
+            assert not words_of_the_page(printed.out + printed.err), "the system's journal would show the page"
         assert (code, output["output_state"]) in ((0, "up_to_date"), (1, "incomplete"), (2, "error"))
         assert bool(output["reasons"]) == (code != 0) and output["changed"] == bool(output.get("updated")), output
         assert not any(draft.exists() for draft in self.drafts), "a draft of a page was left behind"
@@ -276,6 +288,10 @@ class World:
 @pytest.fixture
 def world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
     return World(tmp_path, capsys)
+
+
+def words_of_the_page(text: str) -> set[str]:
+    return {words for words in ("Middle", "Center", "Second rule", "Rule two", "Last rule", "very last", "worse", "ugly", "good") if words in text}
 
 
 def replacement_id(message: str) -> str:
@@ -343,10 +359,8 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
 
 def test_lines_that_a_draft_shows_in_another_form_keep_no_page_from_moving_and_stay_as_they_are(world: World) -> None:
     url = "https://docs.google.com/document/d/SOME_DOC/edit"
-    in_file = f"See [some doc]({url}), or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n| Key | Value |\n| --- | --- |\n| a | x<br>y |\n\n- Outer.\n  - Nested.\n  - Last."
-    in_doc = (
-        f"See [[some doc]], or ask ann@example.com.  \nGo by [the rules]({url}).\n\n| Key | Value |\n| --- | --- |\n| a | x y |\n\n- Outer.\nNested.\nLast."
-    )
+    in_file = f"See [some doc]({url}), a \\| b, or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n| Key | Value |\n| --- | --- |\n| a | x<br>y |\n\n- Outer.\n  - Nested.\n  - Last."
+    in_doc = f"See [[some doc]], a | b, or ask ann@example.com.  \nGo by [the rules]({url}).\n\n| Key | Value |\n| --- | --- |\n| a | x y |\n\n- Outer.\nNested.\nLast."
     world.add(doc_text=as_draft(BODY).replace("Middle.", in_doc))
     world.edit("Middle.", in_file)
     before = world.doc()
@@ -437,6 +451,18 @@ def test_what_nn_gdocs_cannot_make_is_told_once_and_leaves_the_doc_as_it_was(wor
     assert ("Center." in world.messages[0][1]) == (title == PAGE)  # nn-gdocs's reasons quote the page
     world.edit("\n\n| New | Table |\n| --- | --- |\n| x | y |", "", title)
     assert world.run()[0] == 0 and world.is_up_to_date(title) and world.told() == ["docs_manager"]
+
+
+@pytest.mark.parametrize("title", [PLAN, "a_risky_cases__list"])
+def test_a_conflict_that_quotes_a_test_plan_or_risky_cases_shows_nobody_the_words(world: World, title: str) -> None:
+    world.add_moved(title)
+    world.edit("Middle.", "Center.", title)
+    world.failing = {"a conflict"}
+    for _ in range(35):
+        code, output = world.run()  # which looks at what the program prints
+        assert code == 1 and any(title in reason for reason in output["reasons"])
+    ((recipient, message),) = world.messages
+    assert recipient == "docs_manager" and title in message and not words_of_the_page(message)
 
 
 def test_a_row_whose_first_cell_stands_twice_never_takes_another_row_with_it(world: World) -> None:
