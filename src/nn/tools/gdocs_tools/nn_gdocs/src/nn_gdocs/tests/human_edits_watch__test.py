@@ -545,6 +545,9 @@ def test_an_answer_still_to_be_reported_comes_once_under_the_new_title() -> None
 
 ASKED = "Task: two questions about the move"
 ONE = ("Question one?", "Answer: Yes")
+TWO = ("Question two?", "Answer: Yes")
+TWO_OPEN = ("Question two?", "Answer:")
+THREE_OPEN = ("Question three?", "Answer:")
 
 
 def _asked(*items: tuple[str, ...], **answers: str) -> dict[str, Any]:
@@ -567,6 +570,10 @@ def _titles_and_answers(events: list[dict[str, Any]]) -> list[tuple[str, str]]:
         ([ONE], [("Question one?", "Answer:", "Answer: Yes")], [("Question one?", "Answer: No", "Answer: Yes")], "No", "reported"),
         ([ONE], [("Question one, in other words?", "Answer: Yes")], None, None, "reported"),
         ([ONE], [("Question zero?", "Answer:", *ONE)], None, None, "not_yet_reported"),
+        ([(*ONE, *TWO_OPEN)], None, [(*TWO, *THREE_OPEN)], "Yes", "reported"),
+        ([(*ONE, *TWO_OPEN)], None, [TWO], "Yes", "reported"),
+        ([(*ONE, *TWO_OPEN)], [(*TWO, *THREE_OPEN)], [(*ONE, *TWO)], "Yes", "typed_just_before"),
+        ([(*ONE, *TWO)], None, [(*TWO, "Question three?", "Answer: Yes")], "Yes", "reported"),
     ],
     ids=[
         "question_added_above",
@@ -576,31 +583,36 @@ def _titles_and_answers(events: list[dict[str, Any]]) -> list[tuple[str, str]]:
         "empty_answer_line_added_right_above",
         "question_reworded",
         "question_added_before_the_report",
+        "answered_question_moves_up_and_one_is_added",
+        "answered_question_moves_up",
+        "question_moves_up_before_the_report",
+        "answer_to_a_new_question_below_one_that_moves_up",
     ],
 )
 def test_an_unchanged_answer_is_reported_once_and_a_new_one_is_not_missed(
-    before: list[tuple[str, ...]], by_agent: list[tuple[str, ...]], typed: list[tuple[str, ...]] | None, new: str | None, when: str
+    before: list[tuple[str, ...]], by_agent: list[tuple[str, ...]] | None, typed: list[tuple[str, ...]] | None, new: str | None, when: str
 ) -> None:
+    """Without ``by_agent``, the watcher first sees the agent's edit together with what the person typed."""
     unanswered = [tuple("Answer:" if line.startswith("Answer:") else line for line in lines) for lines in before]
-    answers = sorted((ASKED, line.removeprefix("Answer: ")) for lines in before for line in lines if line.startswith("Answer:"))
-    agent_at = 40 if when == "not_yet_reported" else 400
-    typed_at = agent_at + 400
-    steps: list[dict[str, Any]] = [{"at": float(second)} for second in range(10, typed_at + 400, 10)]
+    answers = sorted((ASKED, line.removeprefix("Answer: ")) for lines in before for line in lines if line.startswith("Answer: "))
+    agent_at, typed_at = {"not_yet_reported": (40, 440), "typed_just_before": (430, 400)}.get(when, (400, 800))
+    first_at, second_at = sorted((agent_at, typed_at))
+    steps: list[dict[str, Any]] = [{"at": float(second)} for second in range(10, second_at + 400, 10)]
     if when != "there_at_the_first_start":
         steps[0] |= {"version": "2", "user": _human_user(), "doc": _asked(*before)}
-    steps[agent_at // 10 - 1] |= {"version": "4", "user": _agent_user(), "doc": _asked(*by_agent)}
+    if by_agent:
+        steps[agent_at // 10 - 1] |= {"version": "6" if agent_at > typed_at else "4", "user": _agent_user(), "doc": _asked(*by_agent)}
     if typed:
-        steps[typed_at // 10 - 1] |= {"version": "5", "user": _human_user(), "doc": _asked(*typed)}
+        steps[typed_at // 10 - 1] |= {"version": "4" if agent_at > typed_at else "6", "user": _human_user(), "doc": _asked(*typed)}
     times: list[float] = []
     _rc, events, _ = _run_timeline(steps, init_doc=_asked(*(before if when == "there_at_the_first_start" else unanswered)), times=times)
 
     def between(start: float, end: float) -> list[tuple[str, str]]:
         return sorted(_titles_and_answers([event for time, event in zip(times, events, strict=True) if start <= time < end]))
 
-    before_the_agent, after_the_agent, after_typing = between(0, agent_at), between(agent_at, typed_at), between(typed_at, 10_000)
-    expected = {"reported": (answers, []), "there_at_the_first_start": ([], []), "not_yet_reported": ([], answers)}[when]
-    assert (before_the_agent, after_the_agent) == expected
-    assert after_typing == ([(ASKED, new)] if new else [])
+    old_before, old_after = {"there_at_the_first_start": ([], []), "not_yet_reported": ([], answers)}.get(when, (answers, []))
+    assert (between(0, first_at), between(first_at, second_at)) == (old_before, old_after)
+    assert between(second_at, 10_000) == ([(ASKED, new)] if new else [])
     assert not [event for event in events if when == "not_yet_reported" and "coalesced_with_agent_edit" in event]
 
 
