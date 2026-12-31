@@ -1,4 +1,6 @@
-"""Messages that can wait, kept with the real command and delivered by the real hook, for the tests that need them in a transcript."""
+"""Messages of send_named_agent_message, for the tests that need them in a transcript.
+
+Those that can wait are kept with the real command and delivered by the real hook. The others are what the real command writes to a socket."""
 
 import io
 import json
@@ -7,29 +9,35 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook, send_named_agent_message
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.named_agents.tests.messaging_sockets__common import ListeningSession
 
 SESSION_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
 
 
-def send_with_the_command(box, sender, to, text, moment, *options):
-    """Runs send_named_agent_message. Returns its JSON object, and the prompt of the claude that it starts, or an empty text."""
-    prompts = []
-
-    def run(command, **more):
-        prompts.append(command[2])
-        return subprocess.CompletedProcess(command, 1, "", "")
-
+def run_the_command(box, sender, to, text, moment, *options):
+    """Runs send_named_agent_message. Returns its JSON object."""
+    run = lambda command, **more: subprocess.CompletedProcess(command, 1, "", "")  # tmux: no helper parks the agent
     state_folder, printed = box.start_paths.state_folder, io.StringIO()
     wake_paths = WakePaths(config=box.config, requests=state_folder / "wake-requests", sessions=box.sessions_folder)
     places = {"folder": state_folder / "messages", "state_folder": state_folder, "wake_paths": wake_paths}
     with redirect_stdout(printed), redirect_stderr(io.StringIO()):
         send_named_agent_message.main(["--from", sender, "--to", to, text, *options], run=run, platform="linux", now=lambda: moment, **places)
-    return json.loads(printed.getvalue()), "".join(prompts)
+    return json.loads(printed.getvalue())
+
+
+def send_with_the_command(box, sender, to, text, moment):
+    """What the command writes to the socket of this agent's session: the content of the message. Also the path of the file with the text."""
+    session = ListeningSession(box.sessions_folder, to)
+    try:
+        output = run_the_command(box, sender, to, text, moment)
+    finally:
+        line = session.end_after_one_line()
+    assert output["sent"] == [to]
+    return line["message"]["content"], output["message_file"]
 
 
 def keep(box, sender, to, text, moment):
-    output, _ = send_with_the_command(box, sender, to, text, moment, "--can_wait")
-    assert output["output_state"] == "kept"
+    assert run_the_command(box, sender, to, text, moment, "--can_wait")["output_state"] == "kept"
 
 
 def deliver_at_a_prompt(box, name, *, a_park_waits=False):

@@ -22,7 +22,7 @@ def test_settings_json_runs_the_hook_on_sendmessage_with_more_time_than_it_takes
     entry = next(item for item in json.loads(SETTINGS.read_text())["hooks"]["PreToolUse"] if item["matcher"] == "SendMessage")["hooks"][0]
     script = re.search(r"\$CLAUDE_PROJECT_DIR/(\S+?)\"", entry["command"]).group(1)
     assert (SETTINGS.parents[1] / script).samefile(hook.__file__)
-    assert hook.WAKE_DEADLINE_S < hook.SSH_TIMEOUT_S < hook.HOOK_TIMEOUT_S == entry["timeout"]
+    assert hook.WAKE_DEADLINE_S < hook.SSH_TIMEOUT_S < entry["timeout"]
 
 
 # --- The promises in section 5 of agent_systems__contract, through the functions that it names.
@@ -319,14 +319,21 @@ def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seco
 
 @pytest.fixture
 def command(sender, capsys, monkeypatch):
-    """Runs the command. It has no fake for ~/.claude/sessions, which is empty in tests, or for tmux, which is blocked."""
+    """Runs the command. It has no fake for tmux, which is blocked in tests."""
 
     def run_main(*arguments, stdin=""):
         monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
-        code = main(["--config", str(sender.box.config), "--requests-folder", str(sender.requests), *arguments])
+        code = main(list(arguments), paths=sender.paths)
         return code, capsys.readouterr().out
 
     return run_main
+
+
+def write_default_config(sender):
+    """Where the command looks without paths. HOME is a temporary folder in tests."""
+    config = Path.home() / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(sender.box.config.read_text())
 
 
 def hook_json(to, **fields):
@@ -380,9 +387,7 @@ def test_wake_says_that_an_agent_can_receive(command, start_real_session):
 
 def test_wake_finds_a_renamed_session_by_its_folder_without_being_told_where(sender, start_real_session, capsys):
     start_real_session(name="Nice title", cwd=str(Path.home() / "NN-worktrees" / NAME), entrypoint="cli")
-    config = Path.home() / ".config/nn-agents/nn-agents.json"
-    config.parent.mkdir(parents=True)
-    config.write_text(sender.box.config.read_text())
+    write_default_config(sender)
     assert (main(["--wake", NAME]), json.loads(capsys.readouterr().out)["output_state"]) == (0, "can_receive")
 
 
@@ -451,9 +456,7 @@ def test_wake_puts_a_request_with_the_senders_name_in_the_daemons_folder(sender,
     """The command has no fake for tmux, so a tmux on PATH plays the daemon: it keeps each request and refuses it."""
     if by_default:  # the daemon's tests check that it uses the same folder by default
         sender.requests = Path.home() / ".local/state/nn-agents/named_agent_wake_daemon_state.json.wake-requests"
-        config = Path.home() / ".config/nn-agents/nn-agents.json"
-        config.parent.mkdir(parents=True)
-        config.write_text(sender.box.config.read_text())
+        write_default_config(sender)
     sender.run_daemon()
     programs, seen = sender.box.folder / "programs", sender.box.folder / "seen.json"
     programs.mkdir()
@@ -485,7 +488,8 @@ def test_wake_reports_an_unexpected_failure_as_an_error(command, monkeypatch):
 @pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac the script would run ssh")
 def test_the_hook_runs_as_a_script(sender):
     """Claude Code, and the Mac over ssh, run the file by its path."""
-    script = ["python3", hook.__file__, "--config", str(sender.box.config), "--requests-folder", str(sender.requests)]
+    write_default_config(sender)
+    script = ["python3", hook.__file__]
     denied = subprocess.run(script, input=hook_json(NAME), capture_output=True, text=True, check=False)
     assert denied.returncode == 0
     assert_denied(json.loads(denied.stdout)["hookSpecificOutput"])

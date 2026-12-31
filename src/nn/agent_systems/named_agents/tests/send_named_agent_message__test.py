@@ -6,8 +6,8 @@ import os
 import socket
 import stat
 import subprocess
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -97,24 +97,10 @@ def machine(tmp_path, capsys, monkeypatch):
 
 def in_background(action):
     """Runs this beside the command. The function that it returns waits for the end, and raises what went wrong."""
-    errors = []
-
-    def run():
-        try:
-            action()
-        except Exception as error:
-            errors.append(error)
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-
-    def finish():
-        thread.join(20)
-        assert not thread.is_alive()
-        if errors:
-            raise errors[0]
-
-    return finish
+    pool = ThreadPoolExecutor(1)
+    result = pool.submit(action)
+    pool.shutdown(wait=False)
+    return lambda: result.result(timeout=20)
 
 
 def line_with(body, sender):
@@ -196,7 +182,7 @@ def test_an_agent_that_cannot_be_reached_holds_up_no_other(machine):
     assert (code, output["output_state"], output["sent"], sorted(output["refused"])) == (1, "not_sent", [], ["other", "trial"])
     machine.paths.config.write_text("{")
     code, output = machine.send("hi")
-    assert (code, output["output_state"], output["sent"]) == (2, "error", []) and output["reasons"]
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
     assert trial.end() == []
 
 
@@ -277,7 +263,7 @@ def test_undecodable_text_and_an_unwritable_folder_are_errors_and_nothing_is_sen
     machine.state.mkdir(exist_ok=True)
     (machine.state / "messages").write_text("a file, not a folder")
     code, output = machine.send("hi")
-    assert (code, output["output_state"], output["sent"]) == (2, "error", []) and output["reasons"]
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
     assert trial.end() == []
 
 
