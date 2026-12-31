@@ -12,6 +12,7 @@
   "cold_read_one_message__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_one_message__prompt.md",
   "general_prompt_reader__prompt": "src/nn/pinfo/prose_review/cold_read/general_prompt_reader__prompt.md",
   "finding_repeats__prompt": "src/nn/pinfo/prose_review/cold_read/finding_repeats__prompt.md",
+  "blind_compare__prompt": "src/nn/pinfo/prose_review/blind_compare/blind_compare__prompt.md",
   "changed_paragraphs_general_prompt__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_general_prompt__prompt.md",
   "cold_read_sentence_restater__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_sentence_restater__prompt.md",
   "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",

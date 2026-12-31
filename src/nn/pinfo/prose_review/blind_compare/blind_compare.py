@@ -8,6 +8,7 @@ For an A/B test of two versions of a page, a prompt or a piece of code. LINE say
 mustn't hint which version is which. Each judge (Claude Opus, GPT Sol, Gemini Neon) compares each NEW with OLD twice, once with either of them first, and gives both
 a number from 0 to 100. Only the difference counts: above 0 means that the judges prefer the new version. Nobody knows yet how large it must be to mean something,
 and it says nothing about whether code is correct, so tests, and jobs done with each version, go before it.
+Compare finished versions: the judges also mark down a placeholder or a broken sentence.
 
 A run takes about a minute. Each comparison is logged with the judges' numbers in ~/.local/state/NN_logs/pinfo/prose_review/blind_compare/runs.jsonl, so that it can be
 compared later with what came of the version. A text of an outside project may go to it only if external_projects__AA lets the models of all three
