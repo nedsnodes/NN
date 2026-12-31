@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import suppress
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from statistics import median
@@ -22,6 +23,7 @@ from zoneinfo import ZoneInfo
 import nn
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.mini_agent_uses import GATE_LOGS, list_mini_agent_uses
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_doc_use_summary import Runner
 
@@ -45,6 +47,8 @@ def find_day(at: str) -> date:
 def read_transcript(path: Path) -> tuple[bool, dict[str, tuple[date, float]]]:
     """Whether claude -p wrote it, and the day and price of each request by its ID. A request has a line for each part of its answer."""
     is_headless, requests = False, {}
+    if not path.exists():  # deleted since it was listed, as a program does with the copy of a session that it forked
+        return is_headless, requests
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if '"usage"' not in line:
@@ -63,12 +67,17 @@ def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     begin = datetime.combine(days[0], time(), ZONE).timestamp()
     root = home / ".claude/projects"
 
+    changed_at = {}
+    for path in root.rglob("*.jsonl"):
+        with suppress(FileNotFoundError):  # deleted since it was listed
+            changed_at[path] = path.stat().st_mtime
+
     def rank(path: Path) -> tuple[bool, bool, float]:
-        return "subagents" in path.parts, _find_agent(root, path) is None, path.stat().st_mtime
+        return "subagents" in path.parts, _find_agent(root, path) is None, changed_at[path]
 
     # A request that stands in several files counts for the first: a session's own file goes before its subagents', a named agent's
     # before the copy that a fork leaves in another folder, and then the older one, from which a resumed session copied.
-    files = sorted((path for path in root.rglob("*.jsonl") if path.stat().st_mtime >= begin), key=rank)
+    files = sorted((path for path, changed in changed_at.items() if changed >= begin), key=rank)
     costs: dict[date, Counter[str]] = defaultdict(Counter)
     seen: set[str] = set()
     with ProcessPoolExecutor(4) as pool:
@@ -137,14 +146,14 @@ def measure_days(home: Path, checkout: Path, gate_logs: Path, days: list[date], 
                 "pull_requests": len(sizes),
                 "lines": sum(sizes),
                 **{f"lines_of_{kind}": by_kind[kind] for kind in ("programs", "tests", "texts")},
-                **{name: round(cost[name], 2) for name in ("sessions", "reviews", "studies")},
+                **{f"dollars_of_{name}": round(cost[name], 2) for name in ("sessions", "reviews", "studies")},
             }
         )
     return rows
 
 
 def list_due_days(log: Path, today: date) -> list[date]:
-    logged = [json.loads(line)["day"] for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    logged = [row["day"] for row in read_JSON_lines(log)]
     first = max(date.fromisoformat(logged[-1]) + timedelta(days=1) if logged else date.min, today - timedelta(days=MOST_DAYS))
     return [first + timedelta(days=number) for number in range((today - first).days)]
 
@@ -166,21 +175,23 @@ def run_cost_per_merged_lines_cli(
     parser.add_argument("--dry-run", action="store_true", help="only show the days, by the merges that the checkout already knows, and log and fetch nothing")
     arguments = parser.parse_args(argv)
     home, checkout = home or Path.home(), checkout or Path(nn.__file__).parents[2]
-    output: dict[str, Any] = {"output_state": "logged", "changed": False, "reasons": [], "days": []}
+    output: dict[str, Any] = {"output_state": "logged", "changed": False, "dry_run": arguments.dry_run, "reasons": [], "days": []}
     try:
         log = home / LOG
         if days := list_due_days(log, today or datetime.now(UTC).astimezone(ZONE).date()):
             output["days"] = measure_days(home, checkout, gate_logs, days, run, fetch=not arguments.dry_run)
             if not arguments.dry_run:
-                log.parent.mkdir(parents=True, exist_ok=True)
-                with log.open("a", encoding="utf-8") as lines:
-                    lines.write("".join(json.dumps(row) + "\n" for row in output["days"]))
-                output["changed"] = True
+                for row in output["days"]:
+                    append_json_line(log, row)
+            output["changed"] = True
         else:
             output["output_state"] = "nothing_due"
     except Exception as error:  # noqa: BLE001
         output["output_state"] = "error"
-        output["reasons"].append(f"{type(error).__name__}: {error}")
+        cause = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else ""
+        output["reasons"].append(
+            f"{type(error).__name__}: {error} {cause} No day was logged. When the cause is gone, run {parser.prog} again: it does the same days."
+        )
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 
