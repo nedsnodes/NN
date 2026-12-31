@@ -18,7 +18,7 @@ from nn.operations.efficiency.tests.use_summary_fakes__common import MODEL, JSON
 GIT = shutil.which("git")  # looked up before conftest.py empties PATH
 LOG = ".local/state/NN_logs/operations/cost_per_merged_lines/days.jsonl"
 MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
-EXPORTED_DOC = "src/nn/x/docs/x__AA.md"
+EXPORTED_DOC, NO_LONGER_EXPORTED = "src/nn/x/docs/x__AA.md", "src/nn/x/docs/old__AA.md"
 # Midnight in Pacific time is 08:00 UTC in December.
 TODAY = date(2026, 12, 17)
 LAST_SECOND_OF_15TH, FIRST_SECOND_OF_16TH = "2026-12-16T07:59:59.000Z", "2026-12-16T08:00:00.000Z"
@@ -39,7 +39,9 @@ class CostMachine(Machine):
         self.git(self.root, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.git(self.root, "init", "-q", "-b", "main", str(self.other_clone))
         self.git(self.other_clone, "remote", "add", "origin", str(self.origin))
-        self.merge("2026-11-01T12:00:00Z", {MANIFEST: json.dumps({"files": {EXPORTED_DOC: {}}}), "old.py": lines(40)})
+        self.merge(
+            "2026-11-01T12:00:00Z", {MANIFEST: manifest(EXPORTED_DOC, NO_LONGER_EXPORTED), NO_LONGER_EXPORTED: lines(400, "old text"), "old.py": lines(40)}
+        )
         self.git(self.root, "clone", "-q", str(self.origin), str(self.checkout))
 
     def git(self, folder: Path, *arguments: str, at: str = "") -> None:
@@ -47,12 +49,15 @@ class CostMachine(Machine):
         names = {f"GIT_{who}_{what}": "someone@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
         subprocess.run(["git", *arguments], cwd=folder, env={**os.environ, **names, **dates}, check=True, capture_output=True)
 
-    def merge(self, at: str, files: dict[str, str | bytes], renamed: tuple[str, str] | None = None) -> None:
-        """One squashed pull request on origin/main, which the checkout hasn't fetched yet."""
+    def merge(self, at: str, files: dict[str, str | bytes | None], renamed: tuple[str, str] | None = None) -> None:
+        """One squashed pull request on origin/main, which the checkout hasn't fetched yet. None deletes a file."""
         if renamed:
             self.git(self.other_clone, "mv", *renamed)
         for name, content in files.items():
             path = self.other_clone / name
+            if content is None:
+                path.unlink()
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content if isinstance(content, bytes) else content.encode())
         self.git(self.other_clone, "add", "--all")
@@ -79,6 +84,10 @@ class CostMachine(Machine):
 
 def lines(count: int, word: str = "line") -> str:
     return "".join(f"{word} {number}\n" for number in range(count))
+
+
+def manifest(*docs: str) -> str:
+    return json.dumps({"files": {doc: {"applied_suggestion_ids": []} for doc in docs}, "version": 1}, indent=2) + "\n"
 
 
 def request(name: str, dollars: float, at: str, **options: Any) -> list[JSONObject]:
@@ -134,8 +143,9 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.merge(LAST_SECOND_OF_15TH, {"a.py": lines(50)})
     not_counted = {"uv.lock": lines(700), "web/package-lock.json": lines(600), EXPORTED_DOC: lines(500), "picture.png": b"\0\1\n" * 90}
     tests = {"src/nn/x/tests/b__test.py": lines(43), "src/nn/x/tests/cases.md": lines(7)}
+    no_longer_exported = {NO_LONGER_EXPORTED: None, MANIFEST: manifest(EXPORTED_DOC)}
     # 20 lines deleted and 178 added.
-    machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(98), "src/nn/x/y__AA.md": lines(30), **tests, **not_counted})
+    machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(98), "src/nn/x/y__AA.md": lines(30), **tests, **not_counted, **no_longer_exported})
     renamed = lines(40).replace("line 7\n", "another line\n")
     machine.merge(LAST_SECOND_OF_16TH, {"src/new.py": renamed}, renamed=("old.py", "src/new.py"))
     machine.merge(LAST_SECOND_OF_16TH, {"d.py": lines(10)})
@@ -144,11 +154,14 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     exit_code, shown = machine.run_program(TODAY, "--dry-run")
     assert exit_code == 0
     assert not machine.log_file.exists()
+    assert {day["pull_requests"] for day in shown["days"]} == {0}  # it doesn't fetch the merges
     exit_code, printed = machine.run_program(TODAY)
 
     assert (exit_code, printed["output_state"], printed["changed"]) == (0, "logged", True)
-    assert machine.logged() == printed["days"] == shown["days"]
-    assert [day["day"] for day in printed["days"]] == december(10, 16)
+    assert machine.logged() == printed["days"]
+    for days in (shown["days"], printed["days"]):
+        assert [day["day"] for day in days] == december(10, 16)
+    assert [day["sessions"] for day in shown["days"]] == [day["sessions"] for day in printed["days"]]
     *_, on_13th, on_14th, on_15th, on_16th = printed["days"]
     assert (on_13th["pull_requests"], on_13th["dollars_per_100_lines"], on_13th["dollars_per_pull_request"]) == (0, None, None)
     assert on_13th["median_lines_per_pull_request"] is None
@@ -178,6 +191,10 @@ def test_a_request_copied_into_other_files_counts_once_where_it_was_made(machine
     machine.add_subagent("tools_manager", "s1", "agent-fork", "fork", [*first, *request("fork", 4, at)])
     machine.add_transcript("tools_manager", "a-study", [*as_study, *request("study", 8, at, entrypoint="sdk-cli")])
     machine.add_subagent("tools_manager", "a-study", "agent-x", "Explore", request("subagent-of-study", 16, at, entrypoint="sdk-cli"))
+    home_folder = str(machine.home).replace("/", "-")
+    machine.write_transcript(f"{home_folder}/fork-elsewhere.jsonl", "fork-elsewhere", [*first, *request("elsewhere", 32, at)])
+    long_ago = datetime(2026, 12, 17, 9, tzinfo=UTC).timestamp()
+    os.utime(machine.home / f".claude/projects/{home_folder}/fork-elsewhere.jsonl", (long_ago, long_ago))
     machine.set_changed("tools_manager", "s1/subagents/agent-fork", 17)
     machine.set_changed("tools_manager", "s1", 18)
     for later in ("a-resumed", "a-study", "a-study/subagents/agent-x"):
@@ -187,7 +204,7 @@ def test_a_request_copied_into_other_files_counts_once_where_it_was_made(machine
 
     assert exit_code == 0
     day = printed["days"][-1]
-    assert (day["sessions"], day["studies"]) == pytest.approx((1 + 2 + 4, 8 + 16), abs=0.01)
+    assert (day["sessions"], day["studies"]) == pytest.approx((1 + 2 + 4, 8 + 16 + 32), abs=0.01)
 
 
 def test_days_missed_through_an_error_are_logged_once_by_the_next_run_and_none_older_than_a_week(machine: CostMachine) -> None:
