@@ -486,8 +486,9 @@ def log_review(
 
     def is_judged(finding: PlacedFinding) -> bool:
         section = find_message(finding, change)
-        others_found = any(other.reader in results and other.reader != finding.reader and find_message(other, change) == section for other in placed)
-        others = [result for name, (_, _, given) in results.items() if name != finding.reader for result in _in_section(given, sections, section)]
+        names = {name for name in results if name not in (finding.reader, NAME_READER)}  # no finding of the name_reader is ever joined
+        others_found = any(other.reader in names and find_message(other, change) == section for other in placed)
+        others = [result for name in names for result in _in_section(results[name][2], sections, section)]
         return finding.is_judged or (not others_found and all(result.findings is not None for result in others))
 
     lines = [build_finding(number, item.finding, item.found_by, text_form, repeats_judged=is_judged(item)) for number, item in enumerate(listed, 1)]
