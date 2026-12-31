@@ -17,6 +17,7 @@ import pytest
 
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs_cold_read import main
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
+from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import MARKS
 
 NOW = datetime(2026, 12, 28, 13, tzinfo=UTC)  # 5:00 in the Pacific time zone
@@ -66,6 +67,12 @@ def kind_said(notice: str, name: str) -> str:
     """Whether the notice says that the doc's read was of the kind changed_paragraphs, fast or full."""
     (kind,) = {kind for line in notice.splitlines() if name in line for kind in re.findall(r"\b(changed_paragraphs|fast|full)\b", line)}
     return kind
+
+
+def check_reminder_of_kept_cases(world: "World", notice: str, name: str, cases_file: Path) -> None:
+    """The notice says how to try the doc's mended text on its kept cases: first a command that saves this text, and then one that tries it."""
+    [(line, saved)] = saving_lines(notice, world.home / "reminder").items()
+    assert saved == (NEW_TEXT, read_of(f"ID-{name}", "claude")) and line < trying_line(notice, cases_file)
 
 
 def only_warned_about(output: dict, *names: str) -> bool:
@@ -422,6 +429,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             {"from_writing_guide": True, "anchor": OLD_LINE, "problem": "Missing: a heading.", "reason": "occurs 2 times"},
         ],
     )
+    [cases_file] = keep_cases(world.home, "a__notes")
     assert world.command("run")[0] == 0 and world.reads == []
 
     (code_of_b, output_of_b), (code, output) = world.run_next_day_and_each_hour(2)
@@ -434,6 +442,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_findings_taken ID-a__notes --taken_numbers" in notice and "--real_fault_numbers" in notice
     assert "b__notes" not in notice
+    check_reminder_of_kept_cases(world, notice, "a__notes", cases_file)
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
@@ -1540,6 +1549,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
         changed_paragraphs_finding("read b__notes", "Why first?"),  # the link in it is only suggested
         changed_paragraphs_finding("New line a__notes 9.", "Why nine?"),  # a deletion is suggested inside it
     ]
+    [cases_file] = keep_cases(world.home, "a__notes")
     code, output = world.run_changed_paragraphs_cold_reads()
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
@@ -1552,6 +1562,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
         and kind_said(notice, "a__notes") == "changed_paragraphs"
         and "ID-b__notes" not in notice
     )
+    check_reminder_of_kept_cases(world, notice, "a__notes", cases_file)
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     found = {without_numbers(finding["text"]): finding for finding in json.loads(findings_file.read_text())}
