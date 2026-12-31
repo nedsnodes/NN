@@ -52,8 +52,8 @@ def once_codex_has_high_effort() -> datetime:
     return CODEX_HIGH_EFFORT_START
 
 
-# agy is spared before this minute
-AGY_SPARED_UNTIL = datetime(2027, 1, 4, 21, 40, tzinfo=UTC)
+# agy is spared before the first of these minutes. From it on, and before the second, some pull requests get its medium model
+AGY_SPARED_UNTIL, AGY_TRIAL_END = datetime(2027, 1, 4, 21, 40, tzinfo=UTC), datetime(2027, 1, 18, 21, 40, tzinfo=UTC)
 
 
 def once_agy_is_not_spared() -> datetime:
