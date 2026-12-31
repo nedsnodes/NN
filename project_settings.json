@@ -10,5 +10,6 @@
     ["", "uv run python -m nn.pinfo.docs_system.docs_export --verify-gate"]
   ],
   "tests": [["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ >/dev/null"]],
-  "required_test": "uv run python -m nn.test_systems.affected_tests_run"
+  "required_test": "uv run python -m nn.test_systems.affected_tests_run",
+  "test_selection": "NN_tests_by_links"
 }
