@@ -23,7 +23,7 @@ from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
-from nn.pinfo.docs_system.pages_folder_update.home_files import PAGES_WITH_FILE_AS_HOME
+from nn.pinfo.docs_system.pages_folder_update.home_files import LOCK_WAIT_S, PAGES_WITH_FILE_AS_HOME
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
@@ -144,6 +144,7 @@ def run_pages_folder_update_cli(
     tell_alive: Callable[[], None] = tell_systemd_alive,
     loaded_code: LoadedCode | None = None,
     replace: Callable[[str], NoReturn] = replace_this_program,
+    lock_wait_s: float = LOCK_WAIT_S,
 ) -> int:
     parser = build_pages_folder_update_parser()
     args = parser.parse_args(argv)
@@ -172,6 +173,7 @@ def run_pages_folder_update_cli(
                 find_recipient=find_owner_recipient,
                 pause=sleep,
                 pages_with_file_as_home=args.pages_with_file_as_home,
+                lock_wait_s=lock_wait_s,
             )
             seconds_to_question = 0.0
             while True:

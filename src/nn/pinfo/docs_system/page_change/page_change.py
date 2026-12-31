@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -120,11 +121,16 @@ def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: Ru
     identity = ["-c", f"user.name={agent}", "-c", f"user.email={agent}@localhost"]
     try:
         write_file_atomically(path, new, 0o444)
-        run_git([*identity, "commit", "--quiet", "--message", f"{agent}: {title}", "--", name], folder)
+        run_git(["add", "--", name], folder)
+        tree, head = run_git(["write-tree"], folder).strip(), run_git(["rev-parse", "HEAD"], folder).strip()
+        commit = run_git([*identity, "commit-tree", tree, "-p", head, "-m", f"{agent}: {title}"], folder).strip()
+        run_git(["update-ref", "HEAD", commit, head], folder)  # the last step: before it nothing has changed, and after it nothing can fail
     except Exception:
         write_file_atomically(path, old, 0o444)
+        with suppress(subprocess.CalledProcessError):  # else the next run finds the index changed, and puts that back
+            run_git(["reset", "--quiet", "HEAD", "--", name], folder)
         raise
-    return run_git(["rev-parse", "HEAD"], folder).strip()
+    return commit
 
 
 def build_page_change_parser() -> argparse.ArgumentParser:

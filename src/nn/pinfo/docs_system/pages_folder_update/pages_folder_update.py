@@ -24,6 +24,7 @@ from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
 from nn.pinfo.docs_system.pages_folder_update.home_files import (
+    LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
     PagesFolderBusy,
     RunGit,
@@ -167,7 +168,9 @@ class PagesFolderUpdate:
         find_recipient: Callable[[str], str] = lambda owner: owner,
         pause: Callable[[float], None] = lambda seconds: None,
         pages_with_file_as_home: Path = PAGES_WITH_FILE_AS_HOME,
+        lock_wait_s: float = LOCK_WAIT_S,
     ) -> None:
+        self._lock_wait_s = lock_wait_s
         self._home_list = pages_with_file_as_home
         self._home_pages: dict[str, str] = {}  # by title, the ID of the Google Doc: pages whose home is their file, which only page_change changes
         self._pages_folder = pages_folder
@@ -257,7 +260,7 @@ class PagesFolderUpdate:
             self._run_git(["init", "--quiet"], folder)
             self._run_git(["commit", "--quiet", "--allow-empty", "--message", "Start"], folder)
             (folder / ".git" / "info" / "exclude").write_text(".*\n", encoding="utf-8")  # such as the .DS_Store of a Mac that has the folder open
-        with hold_folder_lock(folder):
+        with hold_folder_lock(folder, self._lock_wait_s):
             if self._state.is_writing:
                 undone = self._commit_folder(folder, done)
             else:
@@ -601,7 +604,7 @@ class PagesFolderUpdate:
     def _commit(self, done: Round) -> None:
         for folder in (self._pages_folder, self._closed_folder):
             if (folder / ".git").is_dir():
-                with hold_folder_lock(folder):
+                with hold_folder_lock(folder, self._lock_wait_s):
                     undone = self._commit_folder(folder, done)
                 self._tell_put_back(folder, undone)
 
