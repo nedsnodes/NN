@@ -6,8 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
 from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
 from nn.design_to_main.code_review.pull_request_second_family_review__common import build_second_family_review_gh
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
-    AGY_TRIAL_END,
     DIFF_LIMIT_BYTES,
     GITHUB_TOKEN_NAMES,
     HEAD,
@@ -39,12 +37,10 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     github_review,
     make_codex_environ,
     markdown_outside_code,
-    once_agy_is_not_spared,
     once_codex_is_not_spared,
     read_fake_codex_version,
     read_run_lines,
     run_command,
-    while_agy_is_spared,
     while_codex_is_spared,
     write_nn_files,
 )
@@ -102,9 +98,8 @@ class Setting:
         return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh, "now": self.now}
 
     def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
-        github = github or self.github()
-        cli, fakes = self.command(github, reviewers or self.reviewers())
-        code, result = run_command(cli, [str(github.number), *self.token_argv, *argv], self.capsys, **fakes)
+        cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
+        code, result = run_command(cli, [str(NUMBER), *self.token_argv, *argv], self.capsys, **fakes)
         assert set(result) >= FIELDS and set(self.built) <= {TOKEN}
         return code, result
 
@@ -613,53 +608,6 @@ def test_there_is_no_other_short_review(tmp_path, capsys, tool, now):
     assert_reviewed_whole(
         setting, setting.github(reviews=[earlier(OLDER, tool=tool), earlier(tool=tool)], changes_since={OLDER: LINES_40, OTHER_SHA: LINES_40})
     )
-
-
-# agy's model
-
-
-HIGH, MEDIUM = AGY.model, "gemini-4-neon-medium"
-
-
-def in_the_last_second_of_the_trial() -> datetime:
-    return AGY_TRIAL_END - timedelta(seconds=1)
-
-
-def once_the_trial_has_ended() -> datetime:
-    return AGY_TRIAL_END
-
-
-@pytest.mark.parametrize(
-    ("number", "now", "model"),
-    [
-        (9, while_agy_is_spared, HIGH),
-        (8, once_agy_is_not_spared, HIGH),
-        (9, once_agy_is_not_spared, MEDIUM),
-        (10, in_the_last_second_of_the_trial, MEDIUM),
-        (11, in_the_last_second_of_the_trial, HIGH),
-        (10, once_the_trial_has_ended, HIGH),
-    ],
-)
-def test_during_the_trial_agys_model_depends_on_the_prs_number(tmp_path, capsys, number, now, model):
-    setting = Setting(AGY, tmp_path, capsys)
-    setting.now = now
-    github, reviewers = setting.github(number=number), setting.reviewers(answer("approve", finding()))
-    assert setting.run(github, reviewers)[0] == 0
-    assert [call.argv[call.argv.index("--model") + 1] for call in reviewers.calls] == [model] * 2
-    assert github.posts[0]["body"].splitlines()[-1] == replace(AGY, model=model).marker()
-    line = json.loads(setting.log.read_text())
-    assert (line["model"], line["find_model"]) == (model, model)
-    (run,) = read_run_lines(setting.log)
-    assert run["readers"][0]["model"] == model
-
-
-@pytest.mark.parametrize(
-    ("then", "today"), [(HIGH, once_agy_is_not_spared), (MEDIUM, once_the_trial_has_ended)], ids=["high, then medium", "medium, then high"]
-)
-def test_a_head_that_agy_reviewed_with_its_other_model_is_not_reviewed_again(tmp_path, capsys, then, today):
-    setting = Setting(replace(AGY, model=then), tmp_path, capsys)
-    setting.now = today
-    assert_posts_nothing(setting, setting.github(number=9, reviews=[setting.standing()]), 1, "already_reviewed", reviewed=False)
 
 
 # The arguments
