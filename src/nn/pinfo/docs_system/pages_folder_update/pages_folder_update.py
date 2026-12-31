@@ -285,15 +285,20 @@ class PagesFolderUpdate:
         if not page.is_changed_by_user:
             if watched and changed_at > watched.known_at:
                 watched.may_hold_agents_words = True
-            state.versions_in_doubt[doc_id] = [version for version in in_doubt if version.previous_read_at >= changed_at]
-        elif any(version.previous_read_at < changed_at <= version.read_at + CLOCKS_DIFFER_S for version in in_doubt):
+            state.versions_in_doubt[doc_id] = kept = [version for version in in_doubt if changed_at <= version.read_at + CLOCKS_DIFFER_S]
+            for version in kept:
+                version.is_agents |= version.previous_read_at < changed_at
+        elif hiding := next((one for one in in_doubt if one.previous_read_at < changed_at <= one.read_at + CLOCKS_DIFFER_S), None):
             # Else no version hid the change: it comes with the next export, or it was only a comment, which moves Google's time too.
-            self._note_users_change(doc_id, in_doubt[0].text_before, in_doubt[0].previous_read_at).may_hold_agents_words = True
+            self._note_users_change(doc_id, hiding).may_hold_agents_words = True
 
-    def _note_users_change(self, doc_id: str, text_before: str, previous_read_at: float) -> WatchedPage:
-        """text_before and previous_read_at count only if the page isn't watched yet."""
+    def _note_users_change(self, doc_id: str, changed: VersionInDoubt) -> WatchedPage:
+        """changed has the user's change. An earlier version that Google hasn't named an agent for can have one too."""
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
-        watched = self._state.watched_pages.setdefault(doc_id, WatchedPage(text_before, previous_read_at, now, now))
+        first = next(version for version in self._state.versions_in_doubt[doc_id] if version is changed or not version.is_agents)
+        watched = self._state.watched_pages.setdefault(
+            doc_id, WatchedPage(first.text_before, first.previous_read_at, now, now, may_hold_agents_words=first is not changed)
+        )
         watched.note_users_change(now)
         self._state.versions_in_doubt.pop(doc_id, None)
         return watched
@@ -503,11 +508,10 @@ class PagesFolderUpdate:
         is_users_report = is_reported and page.is_changed_by_user and (not is_marked or is_in_this_version)
         is_users = is_users_report or (not is_marked and not is_only_rewritten and self._is_watched(doc_id))
         before = remove_copy_notice(path.read_text(encoding="utf-8"))
-        in_doubt = state.versions_in_doubt.setdefault(doc_id, [])
-        in_doubt.append(VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp()))
+        version = VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp())
+        state.versions_in_doubt.setdefault(doc_id, []).append(version)
         if is_users:
-            has_other_words = is_marked or len(in_doubt) > 1
-            self._note_users_change(doc_id, in_doubt[0].text_before, in_doubt[0].previous_read_at).may_hold_agents_words |= has_other_words
+            self._note_users_change(doc_id, version).may_hold_agents_words |= is_marked
         elif doc_id in state.watched_pages:
             state.watched_pages[doc_id].may_hold_agents_words = True
 
