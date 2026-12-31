@@ -73,7 +73,7 @@ def _as_compared(cell_text: str) -> str:
 def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNameLinker | None) -> list[tuple[dict[str, Any], int]]:
     """Each table row whose cells all read so, as _rows_with_key gives it. The text can be the one with the pending suggestions accepted or rejected."""
     typed = [_as_compared(cell) for cell in cells]
-    short = {"is_short_link": names.is_short_link} if names else {}
+    link_forms = ({}, {"is_short_link": names.is_short_link}) if names else ({},)  # a read shows a link to an NN doc with its address or as [[TITLE]]
 
     def without(node: Any, key: str) -> Any:
         if isinstance(node, list):
@@ -83,8 +83,9 @@ def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNam
     def reads_so(row: dict[str, Any]) -> bool:
         found = row.get("tableCells") or []
         return len(found) == len(typed) and any(
-            [_as_compared(render_table_cell(without(cell, key), **short)) for cell in found] == typed
+            [_as_compared(render_table_cell(without(cell, key), **links)) for cell in found] == typed
             for key in ("", "suggestedDeletionIds", "suggestedInsertionIds")
+            for links in link_forms
         )
 
     return [(el, r) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if reads_so(row)]
