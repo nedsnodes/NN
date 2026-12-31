@@ -1183,7 +1183,7 @@ def test_a_pr_that_changes_during_the_reviews_need_not_wait_for_agy(run):
 
 
 def test_a_closed_pr_gets_no_review(run):
-    code, result, launcher = run(github=FakeGitHub(state="closed"))
+    code, result, launcher = run(github=FakeGitHub(state="closed", body=NO_PAGES))
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
     assert result["round"] is None
 
