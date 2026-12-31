@@ -507,9 +507,10 @@ class PagesFolderUpdate:
         # A late report can be on a change of the user's that an earlier version held already.
         is_in_this_version = datetime.fromisoformat(page.changed_at).timestamp() > previous_read_at
         is_users_report = is_reported and page.is_changed_by_user and (not is_marked or is_in_this_version)
-        is_users = is_users_report or (not is_marked and not is_only_rewritten and self._is_watched(doc_id))
+        is_agents_report = is_reported and not page.is_changed_by_user and is_in_this_version
+        is_users = is_users_report or not (is_marked or is_only_rewritten or is_agents_report) and self._is_watched(doc_id)
         before = remove_copy_notice(path.read_text(encoding="utf-8"))
-        version = VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp())
+        version = VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp(), is_agents=is_agents_report)
         state.versions_in_doubt.setdefault(doc_id, []).append(version)
         if is_users:
             self._note_users_change(doc_id, version).may_hold_agents_words |= is_marked
