@@ -437,18 +437,35 @@ def test_the_prs_code_gets_no_variable_of_the_caller(origin, tmp_path, monkeypat
         assert run_own(origin, folder, lists["commands"], sync=lists["sync"]).output_state == "passed"
 
 
+MEMORY = Path("/dev/shm")
+
+
+def find_folders_in_memory(paths, tmp_path):
+    """The folders right below /dev/shm that hold these paths, without the one of pytest, which can be there too."""
+    return {MEMORY / path.relative_to(MEMORY).parts[0] for path in paths if path.is_relative_to(MEMORY) and path != MEMORY} - set(tmp_path.parents)
+
+
 @needs_timeout
-def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_memory", [True, False])
+def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkeypatch, has_memory):
+    if not has_memory:
+        monkeypatch.setattr(node, "find_test_memory_folder", lambda *_args, **_options: None)
     temporary = tmp_path / "temporary"
     temporary.mkdir()
     monkeypatch.setenv("TMPDIR", str(temporary))
     monkeypatch.setattr(tempfile, "tempdir", None)
-    head = commit_list(origin, entry([["", PYTEST], ["", "exit 1"]]))
+    seen = tmp_path / "seen"
+    head = commit_list(origin, entry([["", PYTEST], ["", f'printf "%s\\n" "$PWD" "$HOME" > {shlex.quote(str(seen))}; exit 1']]))
     refs = git(origin.folder, "for-each-ref")
     machine = StandInMachine(origin, tmp_path)
     assert run(origin, machine, head=head).output_state == "failed"
     assert git(origin.folder, "for-each-ref") == refs
     assert list(temporary.iterdir()) == [] and list(machine.home.iterdir()) == []
+    its_folders = [Path(line) for line in seen.read_text().splitlines()]
+    in_memory = find_folders_in_memory([*its_folders, *machine.paths], tmp_path)
+    assert [folder for folder in in_memory if folder.exists()] == []
+    if not has_memory:
+        assert in_memory == set() and all(folder.is_relative_to(machine.home) for folder in its_folders)
 
 
 @needs_timeout
@@ -458,12 +475,14 @@ def test_a_stop_ends_the_running_commands_and_deletes_their_folder(origin, tmp_p
     machine.stop_once_there = tmp_path / "pid-of-the-command"
     lists = {"sync": [["", "true"]], "commands": [["", PYTEST]]}
     pid_file = shlex.quote(str(machine.stop_once_there))
-    lists[stopped].append(["", f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; exec sleep 60"])
+    seen = tmp_path / "seen"
+    lists[stopped].append(["", f"pwd > {shlex.quote(str(seen))}; echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; exec sleep 60"])
     run_own(origin, tmp_path, lists["commands"], sync=lists["sync"], machine=machine)
     assert time.monotonic() - machine.stopped_at < 10
     with pytest.raises(ProcessLookupError):
         os.kill(int(machine.stop_once_there.read_text()), 0)
     assert list(machine.home.iterdir()) == []
+    assert not any(folder.exists() for folder in find_folders_in_memory([Path(seen.read_text().strip())], tmp_path))
 
 
 # Stands in for sudo, which needs a moment to pass a SIGTERM on. After a SIGKILL, the commands would go on without it.
