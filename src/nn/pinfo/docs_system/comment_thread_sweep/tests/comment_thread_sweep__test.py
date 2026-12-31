@@ -1837,7 +1837,6 @@ WHO_ANSWERS_AND_HOW = (
     "the doc's Owner does",
     "Start the answer with Done, Suggested, Question, Deferred or Answered",
     "leave the thread open",
-    "right away",
     "the ID of each suggestion",
 )
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]
