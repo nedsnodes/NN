@@ -1,4 +1,4 @@
-"""Have codex, and for some of them Claude too, test a share of the open pull requests, and tell their authors what they found (test_systems__contract, section 10).
+"""Have Claude, codex or both test a share of the open pull requests, and tell their authors what they found (test_systems__contract, section 10).
 
 Usage (a systemd timer on ned-box starts it every 5 minutes):
     uv run --project ~/NN python -m nn.test_systems.plain_tester_timer_run [--dry_run]
@@ -31,9 +31,10 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 
 PLAIN_TESTER_TOOL_NAME = "plain_tester_timer_run"
-SHARE = 0.5
-CLAUDE_SHARE = 0.25  # of all pull requests that change code: half of those that codex tests
-CODEX_RESTS_UNTIL = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)  # until its weekly limit starts anew, codex is kept for reviews, and Claude tests in its place
+# From which draw on, and below which, each tester gets a pull request: Claude half of them, codex a quarter, and an eighth get both, for a comparison
+# on the same changes. In the message to the author, codex's findings come first.
+DRAWN_FOR = {"codex": (0.375, 0.625), "claude": (0, 0.5)}
+CODEX_RESTS_UNTIL = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)  # until its weekly limit starts anew, codex is kept for reviews
 DAY_LIMIT_USD = 190  # both testers together cost 2 to 9 dollars a pull request, so a day stays about under the 200 above which the user must agree
 UNKNOWN_COST_USD = 5
 FINDINGS_MAX = 10  # of each tester
@@ -44,21 +45,10 @@ OWNER = "test_systems_manager"
 JAILED_RUN = [sys.executable, "-m", "nn.test_systems.plain_tester_timer_run.jailed_run"]
 JAILED_RUN_LIMIT_S = 3600  # jailed_run stops codex and pytest sooner itself
 PROMPT_FILE = Path(__file__).with_name("plain_tester__prompt.md")
+MESSAGE_FILE = Path(__file__).with_name("plain_tester_message__prompt.md")
 PULL_REQUEST_FIELDS = "number,title,body,headRefName,headRefOid,isCrossRepository,files"
 FINDING_FIELDS = ("title", "input", "expected", "happened", "harm", "proof")
 
-MESSAGE = """Plain testing found {count} in your pull request {number} (branch {branch}, commit {head}). Tested by {testers}, on trial: each got the finished change and tried it out, without seeing what another one found. Each finding below was seen by running the code.
-https://github.com/{repo}/pull/{number}
-
-{findings}
-
-Treat each like a review finding: repair it, or decline it if it isn't worth mending. The findings can't stop the merge. For each, add a line to the pull request's description that begins with "Plain tester" and its number, and says one of these:
-- repaired, and which test now guards it. The test side makes that test from the proof named below the finding. If no test is worth it by tests_worth_writing_rules, say why instead.
-- declined, and why.
-- the same as another finding of this message, and which.
-If the pull request has merged, repair a real bug in a new one.
-Only the test side opens the proofs: if you write the code, ask your test_manager instead.
-If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer."""
 SHOWN_FINDING = """{number}. ({tester}) {title}
    Input: {input}
    Should happen: {expected}
@@ -89,13 +79,12 @@ def read_draw(number: int) -> float:
 
 
 def choose_testers(number: int, now: datetime) -> list[str]:
-    """Claude tests only what codex tests too, so that the two can be compared on the same changes, or all of it while codex rests."""
-    if now < CODEX_RESTS_UNTIL:
-        return ["claude"]
-    return ["codex", "claude"] if read_draw(number) < CLAUDE_SHARE else ["codex"]
+    """The testers that the pull request is drawn for; none if it isn't tested, or not yet."""
+    draw = read_draw(number)
+    return [tester for tester, (start, end) in DRAWN_FOR.items() if start <= draw < end and not (tester == "codex" and now < CODEX_RESTS_UNTIL)]
 
 
-def find_due_pull_request(run: Runner, log: list[dict]) -> dict | None:
+def find_due_pull_request(run: Runner, log: list[dict], now: datetime) -> dict | None:
     choice = ["--repo", GITHUB_REPO, "--state", "open", "--base", "main", "--draft=false", "--limit", "200"]
     pull_requests = json.loads(run_program(run, ["gh", "pr", "list", *choice, "--json", PULL_REQUEST_FIELDS]))
     tested = {line["number"] for line in log}
@@ -104,7 +93,7 @@ def find_due_pull_request(run: Runner, log: list[dict]) -> dict | None:
         for pull_request in pull_requests
         if pull_request["number"] not in tested
         and not pull_request["isCrossRepository"]  # NN is public, and a tester's jail holds the login of its model
-        and read_draw(pull_request["number"]) < SHARE
+        and choose_testers(pull_request["number"], now)
         and any(is_code_outside_tests(file["path"]) for file in pull_request["files"])
     ]
     return min(due, key=lambda pull_request: pull_request["number"], default=None)
@@ -203,13 +192,14 @@ def build_message(pull_request: dict, lines: list[dict], case: Path) -> str:
         finding["number"] = number
         proof_file = find_proof(case, tester, finding)
         texts.append(SHOWN_FINDING.format(tester=tester, proof_file=proof_file, **finding) + (ALSO_WITHOUT_CHANGE if finding["fails_without_change"] else ""))
-    return MESSAGE.format(
+    return read_prompt_file(
+        MESSAGE_FILE,
         count="1 fault" if len(shown) == 1 else f"{len(shown)} faults",
         number=pull_request["number"],
         branch=pull_request["headRefName"],
         head=pull_request["headRefOid"][:7],
         testers=" and ".join(line["tester"] for line in lines if line["output_state"] == "tested"),
-        repo=GITHUB_REPO,
+        address=f"https://github.com/{GITHUB_REPO}/pull/{pull_request['number']}",
         findings="\n".join(texts),
     )
 
@@ -287,7 +277,7 @@ def test_pull_request(run: Runner, home: Path, pull_request: dict, case: Path, l
 def run_due_pull_request(run: Runner, home: Path, now: Callable[[], datetime], *, dry_run: bool) -> dict:
     log_file = home / ".local/state/NN_logs/test_systems/plain_tester.jsonl"
     log = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()] if log_file.exists() else []
-    pull_request = find_due_pull_request(run, log)
+    pull_request = find_due_pull_request(run, log, now())
     if pull_request is None:
         return {"output_state": "nothing_due", "changed": False, "reasons": []}
     number = pull_request["number"]

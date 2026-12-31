@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from nn.test_systems.plain_tester_timer_run.jailed_run import judge_proof_run
-from nn.test_systems.plain_tester_timer_run.plain_tester_timer_run import CLAUDE_SHARE, DAY_LIMIT_USD, SHARE, main
+from nn.test_systems.plain_tester_timer_run.plain_tester_timer_run import DAY_LIMIT_USD, main
 
 CODE = "src/nn/zoo/feed.py"
 CONTRACT = "src/nn/zoo/docs/zoo__contract.md"
@@ -33,8 +33,15 @@ def draw(number: int) -> float:
     return int(hashlib.sha256(f"plain_tester_timer_run:{number}".encode()).hexdigest()[:8], 16) / 2**32
 
 
-DRAWN = list(itertools.islice((number for number in itertools.count(1000) if CLAUDE_SHARE <= draw(number) < SHARE), 60))  # codex alone
-FOR_BOTH = next(number for number in itertools.count(1000) if draw(number) < CLAUDE_SHARE)
+def numbers_drawn(low: float, high: float, count: int) -> list[int]:
+    return list(itertools.islice((number for number in itertools.count(1000) if low <= draw(number) < high), count))
+
+
+# The shares of the contract: Claude below 0.5, codex from 0.375 to below 0.625.
+FOR_CLAUDE = numbers_drawn(0, 0.375, 2)
+[FOR_BOTH] = numbers_drawn(0.375, 0.5, 1)
+DRAWN = numbers_drawn(0.5, 0.625, 60)  # codex alone
+[NOT_DRAWN] = numbers_drawn(0.625, 1, 1)
 
 
 def head_sha(number: int) -> str:
@@ -339,14 +346,12 @@ def test_a_proof_counts_as_failed_only_if_a_test_failed_and_none_had_an_error(ex
         {"isDraft": True},
         {"isCrossRepository": True},
         {"baseRefName": "zoo_coder/other"},
-        {"number": next(number for number in itertools.count(1000) if draw(number) >= SHARE) if SHARE < 1 else None},
+        {"number": NOT_DRAWN},
         {"files": [{"path": path} for path in ("src/nn/zoo/tests/fakes.py", "src/nn/zoo/feed__test.py", "src/nn/zoo/conftest.py", "src/nn/zoo/zoo__AA.md")]},
     ],
     ids=["draft", "from a fork", "other base", "not drawn", "no code"],
 )
 def test_a_pull_request_that_is_not_due_is_left_alone(world, changes):
-    if changes.get("number", 0) is None:
-        pytest.skip("SHARE draws every pull request")
     world.pulls = [pull(**{"number": DRAWN[0], **changes})]
     assert world.start()["output_state"] == "nothing_due"
     assert (world.tested, world.messages, world.lines()) == ([], [], [])
@@ -361,18 +366,18 @@ def test_each_pull_request_is_tested_once_and_the_lowest_number_first(world):
     assert world.tested == [(number, "codex") for number in DRAWN[:2]]
 
 
-def test_claude_alone_tests_while_codex_rests(world):
-    alone = sorted([DRAWN[0], FOR_BOTH])
-    world.pulls = [pull(number) for number in alone]
+def test_while_codex_rests_claude_tests_its_share_and_codex_its_own_afterwards(world):
+    claudes = sorted([FOR_CLAUDE[0], FOR_BOTH])
+    world.pulls = [pull(number) for number in (*claudes, DRAWN[0])]
     world.now = datetime(2027, 1, 6, 1, 47, tzinfo=UTC)
     assert world.states(3) == ["tested", "tested", "nothing_due"]
-    assert world.tested == [(number, "claude") for number in alone]
+    assert world.tested == [(number, "claude") for number in claudes]
     assert [(line["number"], line["tester"]) for line in world.lines()] == world.tested
     assert len(world.messages) == 2 and all("slip-title" in text for _, text in world.messages)
-    world.pulls.append(pull(DRAWN[1]))
+    world.pulls.append(pull(FOR_CLAUDE[1]))
     world.now += timedelta(minutes=2)
-    assert world.states(2) == ["tested", "nothing_due"]
-    assert world.tested[2:] == [(DRAWN[1], "codex")]
+    assert world.states(3) == ["tested", "tested", "nothing_due"]
+    assert sorted(world.tested[2:]) == sorted([(DRAWN[0], "codex"), (FOR_CLAUDE[1], "claude")])
 
 
 @pytest.mark.parametrize("cost", [DAY_LIMIT_USD / 2, None], ids=["known", "not known"])
