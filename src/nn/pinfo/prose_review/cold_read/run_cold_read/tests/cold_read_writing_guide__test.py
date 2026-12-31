@@ -336,7 +336,7 @@ def test_each_run_writes_one_line_to_the_log_of_reviews(tool):
     assert line["target"] == target
     readers = {reader["reader"]: (reader["output_state"], reader["model"], reader["cost_usd"]) for reader in line["readers"]}
     assert readers == {name: ("answered", run.rows[name]["model"], 0.1) for name in ("defect_hunt", "writing_guide_checker")}
-    found = {"id": "f1", "severity": "wrong_action", "found_by": ["defect_hunt"], "quote": "Kappa lambda", "quote_found": True, "repeats_judged": True}
+    found = {"id": "f1", "severity": "wrong_action", "found_by": ["defect_hunt"], "quote": "Kappa lambda", "quote_found": True, "repeats_judged": False}
     assert line["findings"] == [found]
 
     tool.doc(env={"NN_REVIEW_SETTLED_BY": "owner"})
