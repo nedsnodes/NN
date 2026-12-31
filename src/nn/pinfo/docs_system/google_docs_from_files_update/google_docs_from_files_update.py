@@ -44,7 +44,7 @@ from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     list_changed_files,
     read_pages_with_file_as_home,
 )
-from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_page_text, remove_copy_notice
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_page_text, is_home_file, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import RunGdocs, find_closed_kind, find_page_path
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import find_live_recipient, run_git, send_to_named_agent
 from nn.pinfo.docs_system.pages_folder_update.user_typing import list_passages
@@ -140,7 +140,9 @@ class GoogleDocsFromFiles:
         moved_text = ""
         if not known.commit:
             old_commit = self._read_last_commit(folder, name)
-            moved_text = self._read_text_to_move(title, doc_id, self._read_page(folder, name, old_commit))
+            moved_text = self._read_text_to_move(
+                title, doc_id, self._read_page(folder, name, old_commit), has_moved_before=is_home_file(self._read_committed(folder, name))
+            )
         has_new_header, commit, page = self._write_header(path, folder, name, title, drive_page.get("owner") or "")
         if moved_text:
             known.our_texts = [build_digest(moved_text)]
@@ -197,18 +199,21 @@ class GoogleDocsFromFiles:
     def _read_committed(self, folder: Path, name: str) -> str:
         return self._run_git(["show", f"HEAD:{name}"], folder)
 
-    def _read_text_to_move(self, title: str, doc_id: str, page: str) -> str:
+    def _read_text_to_move(self, title: str, doc_id: str, page: str, *, has_moved_before: bool) -> str:
         """The doc's text, which must be the file's."""
+        what_to_do = "Take the page out of pages_with_file_as_home.json, because nobody can change it until then, {}, and put it back"
+        if has_moved_before:  # out of the list, the doc's older text would be written over the file
+            what_to_do = "Its home has been the file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file, and put its ID there"
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:
             doc = self._read_doc(title, doc_id, Path(drafts))
         if doc.open_suggestions:  # the file has them as if accepted, and the doc's text as if rejected
             raise NotUpToDate(
-                f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions, so its page can't move to its file. Take the page out of pages_with_file_as_home.json, settle them, and put it back"
+                f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions, so the program can't start on it. {what_to_do.format('settle them')}"
             )
         if not is_same_text(doc.text, page):
             raise NotUpToDate(
                 f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside. "
-                "Take the page out of pages_with_file_as_home.json, because nobody can change it until then, make the two the same in the doc, and put it back"
+                + what_to_do.format("make the two the same in the doc")
             )
         try:
             check_that_lines_match(doc.draft, doc.text)
