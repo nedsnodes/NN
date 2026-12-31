@@ -19,6 +19,7 @@ from nn.pinfo.user_talk__common import read_last_object
 SETUP_FILE = Path(__file__).with_name("pages_finder__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("pull_request_pages_finder__prompt.md")
 MAX_DIFF_CHARACTERS = 150_000
+WORKED_FROM_S = 60  # a claude that ends sooner without a price has done no work worth counting
 TEXT_FIELDS = ("page", "sentence", "problem", "file")
 
 
@@ -41,7 +42,9 @@ def ask_pages_finder(pull_request: PullRequest, change: Change, folder: Path, pa
     cost, seconds = record.get("cost_usd"), record.get("wall_s")
     if record["output_state"] == "error":
         claude_failed = record["state"] != "timed_out"
-        return FinderAnswer(0 if claude_failed and cost is None else cost, seconds, problem="; ".join(record["reasons"]), claude_failed=claude_failed)
+        if claude_failed and cost is None and (seconds is None or seconds < WORKED_FROM_S):
+            cost = 0
+        return FinderAnswer(cost, seconds, problem="; ".join(record["reasons"]), claude_failed=claude_failed)
     answer = read_last_object(record["result"], ("output_state",))
     if answer is None or answer["output_state"] != "searched" or not isinstance(answer.get("finds"), list):
         return FinderAnswer(cost, seconds, problem="its answer isn't the JSON object that was asked for")

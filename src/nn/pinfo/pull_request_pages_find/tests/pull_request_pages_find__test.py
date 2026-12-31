@@ -199,6 +199,19 @@ def test_a_pull_request_in_conflict_with_main_waits(world: World) -> None:
     assert world.searched() == [7] and len(world.messages) == 1
 
 
+def test_a_pull_request_with_a_newer_commit_than_gh_gave_waits(world: World) -> None:
+    pull_request = world.open(7, find())
+    before = world.log_path.read_text()
+    newer = world.push(7, {CODE: "THE NEWER COMMIT\n"}, pull_request.head)
+    for at in (0, 2, 4):
+        assert state(world.start(at)) == (0, "nothing_to_check")
+    assert world.searches == [] and world.log_path.read_text() == before
+    pull_request.head = newer
+    world.start(6)
+    assert world.searched() == [7] and len(world.messages) == 1
+    assert "THE NEWER COMMIT" in world.searches[0].brief
+
+
 def test_a_merge_that_gh_doesnt_show_yet_hides_no_pull_request(world: World) -> None:
     pull_request = world.open(7, find())
     before = world.log_path.read_text()
@@ -425,14 +438,14 @@ def test_a_pull_request_that_makes_claude_fail_is_given_up_once_another_was_sear
 
 def test_claudes_usage_limit_gives_up_no_pull_request(world: World) -> None:
     world.open(7, find())
-    world.answers[7] = [CLAUDE_FAILURES["at its limit"]] * 3 + world.answers[7]
+    world.answers[7] = [CLAUDE_FAILURES["at its limit"]] * 3 + [CLAUDE_FAILURES["exits 1"]] + world.answers[7]
     world.start(0)
     world.open(8, at=1)
-    for at in (2, 4):
+    for at in (2, 4, 6):
         assert state(world.start(at)) == (2, "error")
-    assert world.searched() == [7, 7, 7, 8]
-    assert [line["skipped"] for line in world.log("search_failed")] == [False] * 3
-    assert state(world.start(6)) == (0, "checked")
+    assert world.searched() == [7, 7, 7, 7, 8]
+    assert [line["skipped"] for line in world.log("search_failed")] == [False] * 4, "the last is the first that counts"
+    assert state(world.start(8)) == (0, "checked")
     assert PAGE in world.told("demo_manager")
 
 
@@ -673,6 +686,13 @@ CORRECTIONS = {
     "a line put in below it": (LAST_SENTENCE, "- The third", "- A new item.\n- The third", True),
     "a line put in at the end of the page": ("The fourth item stays.", "- The fourth item stays.\n", "- The fourth item stays.\n- A fifth one.\n", True),
     "a line put in at the start of the page": ("# Notes", "# Notes", "Read this first.\n\n# Notes", True),
+    "a longer sentence further up with the same words": ("The fourth item stays.", "We hope that", "We doubt that", False),
+    "the neighbors change places": (
+        SENTENCE,
+        f"Beta closes the door! {SENTENCE} Delta paints the wall.",
+        f"Delta paints the wall. {SENTENCE} Beta closes the door!",
+        False,
+    ),
     "another sentence of the line": (SENTENCE, "Alpha opens", "Alpha shuts", False),
     "the neighbor reworded": (SENTENCE, "Delta paints", "Delta scrubs", False),
     "the neighbor taken out": (SENTENCE, "Delta paints the wall. ", "", False),

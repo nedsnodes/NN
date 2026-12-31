@@ -31,6 +31,7 @@ PAGE_TEXT = """# Notes
 - The first item stays.
 - Alpha opens the door. Beta closes the door! In tool.py, `--dry-run` reads [[demo__list]]. Delta paints the wall. Omega leaves the house.
 - The third item stays.
+- We hope that the fourth item stays.
 7. The numbered item stays.
 - The fourth item stays.
 """
