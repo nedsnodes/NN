@@ -19,7 +19,7 @@ from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, may_edit_header_direc
 from nn_gdocs.doc_header_lines__common import ChangeMode, heading_hides_suggest_tag, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import shown_marks
-from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at, text_around
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at, text_around, with_new_bullet_on_new_line
 from nn_gdocs.doc_text_index import (
     CHIP_IN_FIND,
     _build_char_index_map_with_links,
@@ -261,6 +261,8 @@ def plan_doc_changes(
                         match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+                    if op == "insert_after" and not change.get("stays_on_line"):  # only doc_draft gives this
+                        text = with_new_bullet_on_new_line(text, place)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
                     around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"

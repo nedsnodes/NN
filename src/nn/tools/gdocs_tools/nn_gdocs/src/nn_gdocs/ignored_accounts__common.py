@@ -51,7 +51,6 @@ def resolve_ignored_accounts(
     raw_specs: list[str] | None = None,
     *,
     config_path: Path | None = None,
-    installed_accounts: list[str] | None = None,
     resolve_identity: Callable[[str], dict[str, Any]] | None = None,
     ignore_self: bool = True,
 ) -> IgnoredAccounts:
@@ -68,7 +67,11 @@ def resolve_ignored_accounts(
     user_ids: set[str] = set()
     permission_ids: set[str] = set()
 
-    known_accounts = set(installed_accounts if installed_accounts is not None else list_accounts())
+    def add_name(names: set[str], name: object) -> None:
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip().lower())
+
+    known_accounts = set(list_accounts())
     tokens: list[str] = []
 
     cfg_file = config_path if config_path is not None else (DEFAULT_IGNORE_CONFIG_PATH if DEFAULT_IGNORE_CONFIG_PATH.exists() else None)
@@ -82,21 +85,15 @@ def resolve_ignored_accounts(
             value = raw_cfg.get(key) or []
             if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
                 raise ValueError(f"{key} must be a list of strings in the ignore-accounts config: {cfg_file}")
-        for item in raw_cfg.get("ignore_accounts") or []:
-            if item.strip():
-                tokens.append(item.strip())
-        for item in raw_cfg.get("ignore_emails") or []:
-            if item.strip():
-                emails.add(item.strip().lower())
-        for item in raw_cfg.get("ignore_display_names") or []:
-            if item.strip():
-                display_names.add(item.strip().lower())
-        for item in raw_cfg.get("ignore_user_ids") or []:
-            if item.strip():
-                user_ids.add(item.strip().lower())
-        for item in raw_cfg.get("ignore_permission_ids") or []:
-            if item.strip():
-                permission_ids.add(item.strip().lower())
+        tokens += filter(None, map(str.strip, raw_cfg.get("ignore_accounts") or []))
+        for key, names in (
+            ("ignore_emails", emails),
+            ("ignore_display_names", display_names),
+            ("ignore_user_ids", user_ids),
+            ("ignore_permission_ids", permission_ids),
+        ):
+            for name in raw_cfg.get(key) or []:
+                add_name(names, name)
 
     if raw_specs:
         for spec in raw_specs:
@@ -125,15 +122,9 @@ def resolve_ignored_accounts(
             if resolve_identity is not None:
                 ident = resolve_identity(tok)
                 if isinstance(ident, dict):
-                    em = ident.get("email") or ident.get("emailAddress")
-                    if isinstance(em, str) and em.strip():
-                        emails.add(em.strip().lower())
-                    dn = ident.get("display_name") or ident.get("displayName")
-                    if isinstance(dn, str) and dn.strip():
-                        display_names.add(dn.strip().lower())
-                    pid = ident.get("permission_id") or ident.get("permissionId")
-                    if isinstance(pid, str) and pid.strip():
-                        permission_ids.add(pid.strip().lower())
+                    add_name(emails, ident.get("email") or ident.get("emailAddress"))
+                    add_name(display_names, ident.get("display_name") or ident.get("displayName"))
+                    add_name(permission_ids, ident.get("permission_id") or ident.get("permissionId"))
         else:
             known_list = ", ".join(sorted(known_accounts)) or "(none)"
             raise ValueError(
