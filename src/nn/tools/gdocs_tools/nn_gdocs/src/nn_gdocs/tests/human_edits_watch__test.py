@@ -53,6 +53,7 @@ def _user_tasks_doc(
     ans2: str = "",
     ans3: str = "",
     title1: str = "Task: merge three approved PRs",
+    text1_below_ans1: bool = False,
     include_item2: bool = True,
     extra_prose: str | None = None,
     trailing_note: str | None = None,
@@ -77,6 +78,8 @@ def _user_tasks_doc(
             _para(f"Answer: {ans1}".rstrip()),
         ]
     )
+    if text1_below_ans1:
+        content[-2:] = reversed(content[-2:])
     if include_item2:
         content.extend(
             [
@@ -158,8 +161,12 @@ def _run_timeline(
     state_file: Path | None = None,
     on_read: Any | None = None,
     lines: list[str] | None = None,
+    times: list[float] | None = None,
 ) -> tuple[int, list[dict[str, Any]], str]:
-    """Drive ``watch_human_edits`` deterministically over a scripted timeline. ``lines`` gets the lines of stdout as they are."""
+    """Drive ``watch_human_edits`` deterministically over a scripted timeline.
+
+    ``lines`` gets the lines of stdout as they are, and ``times`` the clock's time at which each of them came.
+    """
     clock = [0.0]
     step_idx = [-1]
     reads = [0]
@@ -176,6 +183,8 @@ def _run_timeline(
         pass
 
     def fake_sleep(dt: float) -> None:
+        if times is not None:
+            times.extend([clock[0]] * (out_buf.getvalue().count("\n") - len(times)))
         clock[0] += dt
         step_idx[0] += 1
         if step_idx[0] >= len(steps):
@@ -504,15 +513,22 @@ def test_an_answer_is_not_reported_from_an_old_read_when_the_newer_version_can_n
 NEW_TITLE = "Task: merge the three PRs today"
 
 
-@pytest.mark.parametrize("answer", ["", "Approved"], ids=["without_an_answer", "with_an_old_answer"])
-def test_a_persons_new_title_reports_no_answer_and_the_next_one_comes(answer: str) -> None:
+@pytest.mark.parametrize(
+    ("answer", "text_below"),
+    [("", False), ("Approved", False), ("Approved", True)],
+    ids=["without_an_answer", "with_an_old_answer", "with_an_old_answer_and_text_only_below_it"],
+)
+def test_a_persons_new_title_reports_no_answer_and_the_next_one_comes(answer: str, text_below: bool) -> None:
+    def doc(**changes: str) -> dict[str, Any]:
+        return _user_tasks_doc(ans1=answer, text1_below_ans1=text_below, **changes)
+
     steps = [
-        {"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1=answer, title1=NEW_TITLE)},
+        {"at": 10.0, "version": "2", "user": _human_user(), "doc": doc(title1=NEW_TITLE)},
         {"at": 300.0},
-        {"at": 310.0, "version": "3", "user": _human_user(), "doc": _user_tasks_doc(ans1=answer, title1=NEW_TITLE, ans2="Yes")},
+        {"at": 310.0, "version": "3", "user": _human_user(), "doc": doc(title1=NEW_TITLE, ans2="Yes")},
         {"at": 600.0},
     ]
-    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(ans1=answer))
+    _rc, events, _ = _run_timeline(steps, init_doc=doc())
     assert [(e["item_title"], e["answer"]) for e in events if e["kind"] == "answer"] == [("Question: OK to draft the merge process HLD?", "Yes")]
 
 
@@ -525,6 +541,151 @@ def test_an_answer_still_to_be_reported_comes_once_under_the_new_title() -> None
     ]
     _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
     assert [(e["item_title"], e["answer"]) for e in events if e["kind"] == "answer"] == [(NEW_TITLE, "Approved")]
+
+
+ASKED = "Task: two questions about the move"
+ONE = ("Question one?", "Answer: Yes")
+
+
+def _asked(*items: tuple[str, ...], **answers: str) -> dict[str, Any]:
+    """The doc with more items at its end, which all have the title ASKED. Each is given as the lines below its title."""
+    parts = [part for lines in items for part in (_para(ASKED, bold=True), *map(_para, lines))]
+    return _user_tasks_doc(extra_elements=parts, **answers)
+
+
+def _titles_and_answers(events: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    return [(event["item_title"], event["answer"]) for event in events if event["kind"] == "answer"]
+
+
+@pytest.mark.parametrize(
+    ("before", "by_agent", "typed", "new", "when"),
+    [
+        ([ONE], [("Question zero?", "Answer:", *ONE)], [("Question zero?", "Answer: Yes", *ONE)], "Yes", "reported"),
+        ([("Question zero?", "Answer: No", *ONE)], [ONE], None, None, "there_at_the_first_start"),
+        ([("Question zero?", "Answer: No"), ONE], [ONE], None, None, "reported"),
+        ([ONE], [("Question zero?", "Answer:"), ONE], None, None, "reported"),
+        ([ONE], [("Question one?", "Answer:", "Answer: Yes")], [("Question one?", "Answer: No", "Answer: Yes")], "No", "reported"),
+        ([ONE], [("Question one, in other words?", "Answer: Yes")], None, None, "reported"),
+        ([ONE], [("Question zero?", "Answer:", *ONE)], None, None, "not_yet_reported"),
+    ],
+    ids=[
+        "question_added_above",
+        "question_above_taken_out",
+        "item_with_the_same_title_taken_out",
+        "item_with_the_same_title_added",
+        "empty_answer_line_added_right_above",
+        "question_reworded",
+        "question_added_before_the_report",
+    ],
+)
+def test_an_unchanged_answer_is_reported_once_and_a_new_one_is_not_missed(
+    before: list[tuple[str, ...]], by_agent: list[tuple[str, ...]], typed: list[tuple[str, ...]] | None, new: str | None, when: str
+) -> None:
+    unanswered = [tuple("Answer:" if line.startswith("Answer:") else line for line in lines) for lines in before]
+    answers = sorted((ASKED, line.removeprefix("Answer: ")) for lines in before for line in lines if line.startswith("Answer:"))
+    agent_at = 40 if when == "not_yet_reported" else 400
+    typed_at = agent_at + 400
+    steps: list[dict[str, Any]] = [{"at": float(second)} for second in range(10, typed_at + 400, 10)]
+    if when != "there_at_the_first_start":
+        steps[0] |= {"version": "2", "user": _human_user(), "doc": _asked(*before)}
+    steps[agent_at // 10 - 1] |= {"version": "4", "user": _agent_user(), "doc": _asked(*by_agent)}
+    if typed:
+        steps[typed_at // 10 - 1] |= {"version": "5", "user": _human_user(), "doc": _asked(*typed)}
+    times: list[float] = []
+    _rc, events, _ = _run_timeline(steps, init_doc=_asked(*(before if when == "there_at_the_first_start" else unanswered)), times=times)
+
+    def between(start: float, end: float) -> list[tuple[str, str]]:
+        return sorted(_titles_and_answers([event for time, event in zip(times, events, strict=True) if start <= time < end]))
+
+    before_the_agent, after_the_agent, after_typing = between(0, agent_at), between(agent_at, typed_at), between(typed_at, 10_000)
+    expected = {"reported": (answers, []), "there_at_the_first_start": ([], []), "not_yet_reported": ([], answers)}[when]
+    assert (before_the_agent, after_the_agent) == expected
+    assert after_typing == ([(ASKED, new)] if new else [])
+    assert not [event for event in events if when == "not_yet_reported" and "coalesced_with_agent_edit" in event]
+
+
+def test_a_question_that_an_agent_adds_while_the_watcher_is_stopped_reports_no_old_answer(tmp_path: Path) -> None:
+    state_file = tmp_path / "watch-state.json"
+    steps: list[dict[str, Any]] = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _asked(ONE)}, {"at": 300.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_asked(("Question one?", "Answer:")), state_file=state_file)
+    assert _titles_and_answers(events) == [(ASKED, "Yes")]
+    by_agent = _asked(("Question zero?", "Answer:", *ONE))
+    rc, events, _ = _run_timeline([{"at": 310.0}, {"at": 600.0}, {"at": 900.0}], init_doc=by_agent, init_version="4", state_file=state_file)
+    assert (rc, _titles_and_answers(events)) == (0, [])
+
+
+# What nn-gdocs wrote at commit 755ca3b12 after it had reported the answer of ONE. Done was there at the first start.
+OLD_STATE_FILE = r"""
+{
+    "answer_body_shas": {
+        "All yes": "e2491d74b285bf5269d098aba51279b1f3f412b9bdc0edda5e1e9a6840d9ecfa",
+        "Question: OK to draft the merge process HLD?": "7a88f1d1d0f2eacdaaf1d9f3b0220c43f72e3c185c196557c42bd8144008c604",
+        "Suggestion: retire old User Tasks doc": "a130666679311958bfd6697a2dc0d44bde3e791c9840e3b66a630163561021f1",
+        "Task: merge three approved PRs": "5ccb751e8e12232718bb5dd00492cb0192e323b9db5759904482f8f964ce33d9",
+        "Task: two questions about the move": "7c82797d78ad05ca989f168f3d956f65db7b889e210fedd3187515e679be6c05"
+    },
+    "comment_watermark": "2026-12-31T01:30:25Z",
+    "document_id": "DOC_USER_TASKS",
+    "emitted_answers": {
+        "Suggestion: retire old User Tasks doc": "Done",
+        "Task: two questions about the move": "Yes"
+    },
+    "non_answer_lines": [
+        "Index: NN Working Docs · Owner: nn-leader · Status: #placeholder · #edit",
+        "All yes: writing \"all yes\" here accepts our recommendations.",
+        "1. Merging and GitHub",
+        "Task: merge three approved PRs",
+        "PRs 20, 22, 21 are approved and green.",
+        "Question: OK to draft the merge process HLD?",
+        "Recommendation: nn-leader drafts NN Merge__hld.",
+        "Suggestion: retire old User Tasks doc",
+        "Recommendation: yes.",
+        "Task: two questions about the move",
+        "Question one?"
+    ],
+    "overwritten_lines": [],
+    "suggestion_replies": {},
+    "suggestions_by_id": {},
+    "tracked_comments": {},
+    "version": 1
+}
+"""
+
+
+def test_a_state_file_of_an_older_version_reports_no_old_answer_and_the_next_one_comes(tmp_path: Path) -> None:
+    state_file = tmp_path / "watch-state.json"
+    state_file.write_text(OLD_STATE_FILE, encoding="utf-8")
+    steps: list[dict[str, Any]] = [
+        {"at": 10.0},
+        {"at": 300.0},
+        {"at": 310.0, "version": "3", "user": _human_user(), "doc": _asked(ONE, ans2="No", ans3="Done")},
+        {"at": 600.0},
+    ]
+    rc, events, _ = _run_timeline(steps, init_doc=_asked(ONE, ans3="Done"), init_version="2", state_file=state_file)
+    assert (rc, [event["kind"] for event in events]) == (0, ["answer"])
+    assert _titles_and_answers(events) == [("Question: OK to draft the merge process HLD?", "No")]
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "answer", "is_marked"),
+    [
+        ((_agent_user(), "Maybe", None), (_human_user(), "Yes", None), "Yes", False),
+        ((_human_user(), "Yes", None), (_agent_user(), "No", None), "No", True),
+        ((_agent_user(), "Maybe", None), (_human_user(), "Maybe", "A line of the person"), "Maybe", True),
+    ],
+    ids=["person_answers_after_an_agents_draft", "agent_changes_the_persons_answer", "person_changes_only_another_line"],
+)
+def test_an_answer_that_an_agent_wrote_is_marked_and_a_persons_is_not(
+    first: tuple[dict[str, Any], str, str | None], then: tuple[dict[str, Any], str, str | None], answer: str, is_marked: bool
+) -> None:
+    """citation_check takes an answer without the mark for the user's own words."""
+    steps: list[dict[str, Any]] = [{"at": float(second)} for second in range(10, 500, 10)]
+    for step, version, (user, words, other_line) in ((0, "3", first), (3, "5", then)):
+        steps[step] |= {"version": version, "user": user, "doc": _user_tasks_doc(ans1=words, extra_prose=other_line)}
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc())
+    reported = [event for event in events if event["kind"] == "answer"]
+    assert _titles_and_answers(reported) == [("Task: merge three approved PRs", answer)]
+    assert reported[0].get("coalesced_with_agent_edit") is (True if is_marked else None)
 
 
 def test_state_file_persists_pending_answers_across_once_restart(tmp_path: Path) -> None:
