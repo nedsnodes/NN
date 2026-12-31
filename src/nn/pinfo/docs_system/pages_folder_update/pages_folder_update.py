@@ -691,8 +691,9 @@ class PagesFolderUpdate:
         """Commit what this program wrote. It writes no page whose home is its file, so a change there is somebody else's. The caller holds the lock."""
         self._home_pages = read_pages_with_file_as_home(self._home_list)  # it can have changed since the write
         home_paths = self._list_home_paths()
-        undone = self._put_back(folder, [name for name in list_changed_files(folder, self._run_git) if folder / name in home_paths], done)
-        if names := list_changed_files(folder, self._run_git):
+        changed = list_changed_files(folder, self._run_git)
+        undone = self._put_back(folder, [name for name in changed if folder / name in home_paths], done)
+        if names := [name for name in changed if folder / name not in home_paths]:
             self._run_git(["add", "--all"], folder)
             stems = [Path(name).stem for name in names]
             self._run_git(["commit", "--quiet", "--message", f"From Google: {', '.join(stems[:5])}{' and others' if len(stems) > 5 else ''}"], folder)

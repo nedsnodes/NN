@@ -60,6 +60,7 @@ WHAT_TO_DO_WITH_A_NEW_PAGE = (
 )
 # Out of the list, the other doc's text would be written over the file.
 WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file without its first line, and put its ID there"
+STATE_LOCK_WAIT_S = 600.0  # page_change starts this program too, and while Google is slow, the run before can take minutes
 QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
 
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
@@ -413,6 +414,7 @@ def main(
     find_owner_recipient: Callable[[str], str] = find_live_recipient,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     lock_wait_s: float = LOCK_WAIT_S,
+    state_lock_wait_s: float = STATE_LOCK_WAIT_S,
 ) -> int:
     args = build_parser().parse_args(arguments)
 
@@ -421,7 +423,7 @@ def main(
         output: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "updated": [], "not_up_to_date": [], "reasons": []}
         if not homes:
             return output
-        with hold_lock(args.state.with_suffix(".lock"), lock_wait_s) as held:
+        with hold_lock(args.state.with_suffix(".lock"), state_lock_wait_s) as held:
             if not held:
                 raise RuntimeError(f"another {TOOL_NAME} is running; wait until it has ended")
             what_to_do = "tell docs_manager"

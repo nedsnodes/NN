@@ -8,6 +8,8 @@ import json
 import re
 import stat
 import subprocess
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
@@ -395,17 +397,7 @@ class World:
         pages |= {doc_id: {"title": title, "changed_at": "2026-12-01T00:00:00.000Z", "owner": "a_manager"} for doc_id, title in self.linked.items()}
         self.pages_state.write_text(json.dumps({"pages": pages}))
         self.steps = 0
-        paths = {
-            "--pages_folder": self.folder,
-            "--closed_folder": self.closed,
-            "--pages_with_file_as_home": self.list,
-            "--pages_state": self.pages_state,
-            "--state": self.state,
-        }
-        given: dict[str, Any] = {"run_gdocs": self.run_gdocs, "run_git": self.run_git, "send_message": self.send, "now": lambda: self.now, "lock_wait_s": 0}
-        recipients = {"a_manager": "a_manager", "nn-leader": "agent_systems_manager", "a_test_manager": "a_test_manager", "": "pinfo_manager"}
-        given["find_owner_recipient"] = recipients.__getitem__
-        code = program.main([*arguments, *(part for name, path in paths.items() for part in (name, str(path)))], **(given | more))
+        code = self.main(*arguments, **more)
         printed = self.capsys.readouterr()
         output = json.loads(printed.out)
         if all(self.path(title).is_relative_to(self.closed) for title in self.titles):
@@ -417,6 +409,21 @@ class World:
         kept = self.state.read_text(encoding="utf-8") if self.state.exists() else ""
         assert not any(words in kept for words in ("rule", "secret", "no_such_page")), "the state has words of a page"
         return code, output
+
+    def main(self, *arguments: str, **more: Any) -> int:
+        """Only the program, without the checks of run."""
+        paths = {
+            "--pages_folder": self.folder,
+            "--closed_folder": self.closed,
+            "--pages_with_file_as_home": self.list,
+            "--pages_state": self.pages_state,
+            "--state": self.state,
+        }
+        given: dict[str, Any] = {"run_gdocs": self.run_gdocs, "run_git": self.run_git, "send_message": self.send, "now": lambda: self.now, "lock_wait_s": 0}
+        given["state_lock_wait_s"] = 0
+        recipients = {"a_manager": "a_manager", "nn-leader": "agent_systems_manager", "a_test_manager": "a_test_manager", "": "pinfo_manager"}
+        given["find_owner_recipient"] = recipients.__getitem__
+        return program.main([*arguments, *(part for name, path in paths.items() for part in (name, str(path)))], **(given | more))
 
     def told(self) -> list[str]:
         return [recipient for recipient, _ in self.messages]
@@ -1271,6 +1278,28 @@ def test_when_the_command_cannot_do_its_work_it_writes_nothing(world: World, why
         (world.list if why == "a damaged list" else world.state).write_text("{")
         assert world.run()[0] == 2
     assert {title: (world.doc(title), world.path(title).read_text(encoding="utf-8")) for title in world.titles} == before
+
+
+def test_a_run_waits_for_the_end_of_another_one(world: World) -> None:
+    world.add_moved()
+    world.edit("Middle.", "Center.")
+    codes: list[int] = []
+    seen: list[tuple[int, list[int], int]] = []
+    second = threading.Thread(target=lambda: codes.append(world.main(state_lock_wait_s=60)))
+
+    def start_two_more(*_: object) -> None:
+        world.step = lambda *_: None
+        calls = len(world.calls)
+        without_time_to_wait = world.main()
+        second.start()
+        time.sleep(0.3)
+        seen.append((without_time_to_wait, list(codes), len(world.calls) - calls))
+
+    world.step = start_two_more
+    assert world.main() == 0
+    second.join(timeout=60)
+    assert seen == [(2, [], 0)]  # neither has asked Google while the first one was at work
+    assert codes == [0] and world.is_up_to_date() and world.messages == []
 
 
 def test_without_pages_it_does_nothing(world: World) -> None:

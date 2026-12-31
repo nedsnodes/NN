@@ -67,6 +67,7 @@ class Pages:
         self.git_calls, self.failing_git_call, self.git_failed = 0, 0, False
         self.killed_by_git_call = False  # whether the failing Git command kills the program instead
         self.undelivered = 0  # how many of the next messages don't arrive
+        self.statuses: dict[tuple[Path, tuple[str, ...]], tuple[object, str]] = {}  # Git's last answer to each status command, and the folder's look then
         self.around_git: Step | None = None  # called before and after each Git command of the program
         self.home_files = tmp_path / "home_files.json"  # the pages whose home is a file
         self.lock_wait_s = 30.0
@@ -189,6 +190,10 @@ class Pages:
             raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
         if self.around_git:
             self.around_git()
+        question = (folder, tuple(arguments))
+        look = folder_look(folder) if arguments[0] == "status" and not self.around_git else None
+        if look and self.statuses.get(question, (None, ""))[0] == look:
+            return self.statuses[question][1]  # most rounds change nothing, and asking Git again in each takes most of a test's time
         dates = {"GIT_AUTHOR_DATE": self.now.isoformat(), "GIT_COMMITTER_DATE": self.now.isoformat()}  # as if Git had the program's clock
         done = subprocess.run(
             ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments],
@@ -196,8 +201,10 @@ class Pages:
             capture_output=True,
             text=True,
             check=True,
-            env=os.environ | dates,
+            env=os.environ | dates | {"GIT_OPTIONAL_LOCKS": "0"},  # so that a status only reads, and leaves the index as it is
         )
+        if look and folder_look(folder) == look:
+            self.statuses[question] = (look, done.stdout)
         if self.around_git:
             self.around_git()
         return done.stdout
@@ -225,6 +232,7 @@ class Pages:
     def follow(self, events: dict[int, Step], until: int, interval: int = 20) -> tuple[int, list[dict[str, Any]]]:
         """Runs for a time. Each event comes its number of seconds after the start, and until is the end, a Ctrl-C."""
         begin, waiting = self.now, sorted(events.items())
+        self.fake_git = True  # there are hundreds of rounds, so run_git answers a repeated status command itself
 
         def sleep(seconds: float) -> None:
             assert 0 < seconds <= (5 if self.marks.is_dir() else interval)
@@ -297,6 +305,21 @@ class Pages:
 
 def stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def folder_look(folder: Path) -> list[tuple[str, int, int, int, int, int]]:
+    """Everything on disk that a status of Git depends on: each file of the folder, and Git's index, branches and settings. Folders don't count, because a status changes the time of .git itself."""
+    look, places = [], [str(folder)]
+    while places:
+        for entry in os.scandir(places.pop()):
+            if entry.name in ("objects", "logs", "hooks", "nn_pages_lock"):
+                continue  # Git's status reads none of these, and each round touches the lock of 14.3
+            if entry.is_dir(follow_symlinks=False):
+                places.append(entry.path)
+            else:
+                found = entry.stat(follow_symlinks=False)
+                look.append((entry.path, found.st_ino, found.st_mode, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
+    return sorted(look)
 
 
 def git(folder: Path, *arguments: str) -> str:
