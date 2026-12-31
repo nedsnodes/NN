@@ -324,7 +324,7 @@ def send_notices(outside: Outside, output: dict[str, Any]) -> list[tuple[str, st
     by_notice: dict[tuple[str, str | None], list[DocRead]] = {}
     for read in outside.read_records().reads:
         if read.is_open and not read.notice_sent:
-            by_notice.setdefault((find_recipient(read.owner, agents), None if read.kind == "changed_paragraphs" else read.at), []).append(read)
+            by_notice.setdefault((find_recipient(read.owner, agents), None if read.kind == "changed_paragraphs" else read.doc_id), []).append(read)
     for (owner, _), reads in by_notice.items():
         if problem := outside.send(owner, build_notice(reads)):
             names = ", ".join(read.name for read in reads)
