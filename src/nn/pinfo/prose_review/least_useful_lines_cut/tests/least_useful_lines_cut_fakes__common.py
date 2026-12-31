@@ -26,7 +26,7 @@ NO_CUTS_FIELD = {"output_state": "answered", "answer": {"output_state": "answere
 
 def fillers(name, count):
     """Sentences of ten words that all differ, also from page to page, and hold no fact that code looks for."""
-    return [f"The {LOOKS[n // 12]} {ANIMALS[n % 12]} of {name} naps there until noon." for n in range(count)]
+    return [f"The {LOOKS[n // 12]} {ANIMALS[n % 12]} of {name} naps over there until noon." for n in range(count)]
 
 
 def paragraphs(sentences, size=8):
@@ -50,7 +50,7 @@ def without(text, *cuts):
 @dataclass
 class Page:
     title: str
-    text: str
+    text: str  # without the open suggestions; shown() has them
     owner: str | None
     folder: str
     header: str | None
@@ -63,11 +63,36 @@ class Page:
     unread: str | None = None  # HISTORY_UNREAD or ACCOUNTS_UNREAD: why check_cold_read can't say who changed the page
     check_fails: bool = False  # the call of check_cold_read fails
     refuses: str | None = None  # nn-gdocs refuses a change of these words
+    suggested: dict[str, tuple[str, str]] = field(default_factory=dict)  # the old and the new words of each suggestion that was ever made, by ID
+    open: list[str] = field(default_factory=list)  # the IDs of those that nobody has accepted or rejected
     unclear_write: str | None = None  # "written" or "not written": nn-gdocs then exits 2, whatever it did
 
     @property
     def doc_id(self):
         return f"ID-{self.title}"
+
+    def shown(self, marks=False):
+        """The page as agents read it: with the open suggestions, which marks shows as such."""
+        text = self.text
+        for old, new in (self.suggested[one] for one in self.open):
+            assert text.count(old) == 1, "no words that these tests suggest to cut stand twice"
+            marked = f"[-SUGGESTED_DEL:{old}]" + (f"[+SUGGESTED_INS:{new}]" if new else "")
+            text = text.replace(old, marked if marks else new)
+        return text
+
+    def suggest(self, old, new):
+        name = f"suggest.{self.title}.{len(self.suggested)}"
+        self.suggested[name] = (old, new)
+        self.open.append(name)
+        return name
+
+    def settle(self, now, *rejected):
+        """The user rejects the open suggestions that take out these words, and accepts the others."""
+        for one in self.open:
+            old, new = self.suggested[one]
+            if not any(words in old for words in rejected):
+                self.text = self.text.replace(old, new)
+        self.open, self.revision, self.changed_at, self.user_changed_at = [], self.revision + 1, now, now
 
     def change(self, now, text):
         """Somebody else changes the page."""
@@ -133,6 +158,11 @@ class World:
         assert len(new) == count // 10
         page.change(self.now, f"{page.text}{' '.join([*new[:2], *sentences, *new[2:]])}\n")
 
+    def add_share(self, title, percent, *sentences, already=0):
+        """As add_words, with as many words as it takes for the new ones, with those already there, to be about this share of the page's words."""
+        words = len(self.pages[title].shown().split())
+        self.add_words(title, round((percent * words - 100 * already) / (100 - percent) / 10) * 10, *sentences)
+
     def find(self, doc):
         for page in self.pages.values():
             if doc in (page.title, page.doc_id) or f"/d/{page.doc_id}/" in f"{doc}/":
@@ -174,18 +204,24 @@ class World:
         return file | ({"drive_values": values} if has_drive_values else {})
 
     def read(self, cmd, page, options):
+        marks = options.get("--pending_suggestions") == "mark"
+        text = page.shown(marks)
         if options.get("--format") == "text":
-            return subprocess.CompletedProcess(cmd, 0, page.text, f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
+            return subprocess.CompletedProcess(cmd, 0, text, f"nn-gdocs: '{page.title}' is the doc {page.doc_id}\n")
         answer = {"output_state": "ok", "document_id": page.doc_id, "title": page.title, "tab_id": "t.0", "revision_id": f"R{page.revision}"}
-        code_blocks = [[page.text.index(f"{line}\n"), page.text.index(f"{line}\n") + len(line) + 1] for line in page.googles_code]
-        answer |= {"header_before_first_hr": page.header, "text": page.text, "owner": page.owner, "owner_from": "drive", "code_blocks": code_blocks}
+        code_blocks = [[text.index(f"{line}\n"), text.index(f"{line}\n") + len(line) + 1] for line in page.googles_code]
+        answer |= {"header_before_first_hr": page.header, "text": text, "owner": page.owner, "owner_from": "drive", "code_blocks": code_blocks}
         answer["how_to_change"] = f"#{'suggest' if '#suggest' in (page.header or '') else 'edit'} doc: only the user changes the #edit or #suggest tag."
         comments = [
             {"commentId": f"doco.{number}", "anchorId": f"kix.{number}", "headPost": {"content": "Is this right?"}, "replies": [], "status": "OPEN"}
             | {"plainTextQuote": html.escape(words), "text_gone": False}
             for number, words in enumerate(page.comments)
         ]
-        return nn_gdocs_result(cmd, answer | {"suggestions": [], "comments": comments})
+        parts = [(one, kind, words) for one in page.open for kind, words in zip(("deletion", "insertion"), page.suggested[one], strict=True) if words]
+        suggestions = [{"type": kind, "ids": [one], "text": words, "start": text.find(words)} for one, kind, words in parts] if marks else []
+        threads = [{"suggestionId": one, "status": "OPEN", "headPost": {"postId": one}, "summaryText": "Delete: words"} for one in page.open]
+        answer |= {} if marks else {"applied_suggestion_ids": page.open}
+        return nn_gdocs_result(cmd, answer | {"suggestions": suggestions, "suggestion_threads": threads, "comments": comments})
 
     def check(self, cmd, page, options):
         if page.check_fails:
@@ -198,7 +234,7 @@ class World:
         return nn_gdocs_result(cmd, answer | ({"activity": activity} if "--with_activity" in options else {}), 1)
 
     def apply(self, cmd, page, changes, options):
-        """Direct edits, as the real one makes on every page without #suggest in its header, unless --mode is suggest."""
+        """As the real one: direct edits, but suggestions with --mode suggest, or without --mode on a page with #suggest in its header."""
         self.applied.append((page.title, options))
         assert "--expected-revision-id" in options, "the tool must say which revision its readers saw"
         dry_run = "--dry-run" in options
@@ -206,8 +242,9 @@ class World:
         if options["--expected-revision-id"] != f"R{page.revision}":
             reasons = ["The doc is no longer at the expected revision, so nothing was written."]
             return nn_gdocs_result(cmd, answer | {"output_state": "conflict", "reasons": reasons}, 1)
-        assert options.get("--mode") != "suggest", "cuts go in as direct edits"
-        before, given, rows = page.text, [], []
+        mode = options.get("--mode", "auto")
+        suggests = mode == "suggest" or (mode == "auto" and "#suggest" in (page.header or ""))
+        before, given, rows = page.shown(), [], []
         for index, change in enumerate(changes):
             assert change["op"] == "replace", "a cut only takes words out or puts fewer in their place"
             places, wanted = before.count(change["find"]), change.get("occurrence", 1)
@@ -217,17 +254,20 @@ class World:
             elif places < wanted or (places > 1 and "occurrence" not in change):
                 rows.append(row | {"status": "ambiguous" if places else "not_found", "reason": f"the find text is there {places} times"})
             else:
-                given.append((change["find"], change["text"], wanted))
                 rows.append(row | {"status": "would_apply" if dry_run else "applied"})
+                given.append((change["find"], change["text"], wanted, rows[-1]))
         if given and not dry_run and page.unclear_write != "not written":
-            for old, new, nth in given:
-                page.text = with_nth_replaced(page.text, old, new, nth)
+            for old, new, nth, row in given:
+                if suggests:
+                    row["suggestion_ids"] = [page.suggest(old, new)]
+                else:
+                    page.text = with_nth_replaced(page.text, old, new, nth)
             page.revision, page.changed_at = page.revision + 1, self.now
         if page.unclear_write and not dry_run:
             return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Google gave no clear answer, so the changes may have landed."]}, 2)
         state = "applied" if len(given) == len(changes) else "partly_applied" if given else "refused"
         reasons = [f"change {row['index']} (replace): {row['status']}: {row['reason']}" for row in rows if "reason" in row]
-        answer |= {"output_state": state, "changed": bool(given), "write_mode": "EDIT", "revision_id": f"R{page.revision}"}
+        answer |= {"output_state": state, "changed": bool(given), "write_mode": "SUGGEST" if suggests else "EDIT", "revision_id": f"R{page.revision}"}
         return nn_gdocs_result(cmd, answer | {"changes": rows, "reasons": reasons}, int(state != "applied"))
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
@@ -242,7 +282,7 @@ class World:
         else:
             assert setup.kind == CHECKER
             self.while_checking.get(title, lambda: None)()
-            answer = self.check_answer(brief)
+            answer = self.check_answer(title, brief)
         answer = {"output_state": "answered", "cuts": answer}
         return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "cost_usd": 0.1, "wall_s": 1}
 
@@ -256,11 +296,11 @@ class World:
                 self.not_offered += one["old"]
         return answer
 
-    def check_answer(self, brief):
-        answer = []
+    def check_answer(self, title, brief):
+        answer, on_page = [], " ".join(self.pages[title].shown().split())
         for number, old in re.findall(r"<<CUT (\d+): (.*?) ?=>>", brief, re.DOTALL):
             verdict = next((verdict for words, verdict in self.verdicts.items() if words in old), {"verdict": "needless", "quote": None})
-            if verdict:
+            if verdict and " ".join(old.split()) in on_page:  # the brief also explains the form of a cut with an example
                 answer.append({"cut": int(number), **verdict})
         return answer
 
