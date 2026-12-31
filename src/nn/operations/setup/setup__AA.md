@@ -43,7 +43,7 @@ The two machines are on the same LAN, connected over SSH and SMB.
 
 ## Updating codex
 
-Once the daily update job has run on a machine, don't run npm install -g for codex there any more: that job updates codex. For everything else about updates, see [machine\_setup\_\_runbook](./docs/machine_setup__runbook.md), section "What Updates claude, codex and agy".
+Once the daily update job has installed a version of codex on a machine, don't run npm install -g for codex there any more: that job updates codex. For everything else about updates, see [machine\_setup\_\_runbook](./docs/machine_setup__runbook.md), section "What Updates claude, codex and agy".
 
 ## What Is Running Now
 
