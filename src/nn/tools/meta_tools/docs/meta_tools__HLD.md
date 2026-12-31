@@ -10,6 +10,8 @@ To change how meta\_tools itself works (its rules, code or tests), also read: [m
 
 Why: a focused agent has a smaller context, which makes it faster, cheaper and better at judgment. So move work from prompts into stronger tools and simpler prompts, or no prompts at all.
 
+Scope: what a meta-tool is, when it pays, what the one generic runner must do, which meta-tools to build, the state machine language, Claude Code's own features, and doc\_change\_list\_apply (§7). Out of scope: how to write a tool ([tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md)) and how experiments run ([benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)).
+
 How an agent comes to use a meta-tool at the moment of need (plans and triggers) is in the child doc [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md).
 
 ## 1. What a Meta-Tool Is
