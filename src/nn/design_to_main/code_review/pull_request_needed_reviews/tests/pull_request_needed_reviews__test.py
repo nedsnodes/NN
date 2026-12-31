@@ -28,6 +28,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     github_review,
     make_codex_environ,
+    once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
     write_nn_files,
@@ -212,12 +213,21 @@ def not_awaited_log(tmp_path) -> Path:
 def run(capsys, not_awaited_log):
     """Runs the command, and returns its exit code, its result and the fake launcher."""
 
-    def run_it(*reviews: dict, argv: tuple[str, ...] = (), during=None, agy_works=AT_ONCE, github: FakeGitHub | None = None, sleep=lambda _: None, **does):
+    def run_it(
+        *reviews: dict,
+        argv: tuple[str, ...] = (),
+        during=None,
+        agy_works=AT_ONCE,
+        github: FakeGitHub | None = None,
+        sleep=lambda _: None,
+        now=once_codex_is_not_spared,
+        **does,
+    ):
         github = github or FakeGitHub()
         github.reviews = []
         add_reviews(github, *reviews)
         launcher = FakeLauncher(github, during, agy_works, **does)
-        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep}
+        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep, "now": now}
         code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
         github.assert_only_read()
         return code, result, launcher
@@ -1424,13 +1434,15 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     reviewers = FakeReviewers(gemini=answer(NO, finding("important")))
 
     def review(repo, number, **asked):
-        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl"}
+        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl", "now": once_codex_is_not_spared}
         return review_pull_request(repo, number, read_codex_version=read_fake_codex_version, **asked | fakes)
 
     for reviewer in ("codex", "agy"):
         github = FakeGitHub(login=ACCOUNTS[reviewer][0], head=world.head)
         argv = [str(NUMBER), "--reviewer", reviewer, "--token-file", str(token_file)]
-        code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github)
+        code, result = run_command(
+            run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github, now=once_codex_is_not_spared
+        )
         does[reviewer] = (code, result, *github.reviews)
 
     code, result, _ = run(github=FakeGitHub(head=world.head), claude=does["claude"], codex=does["codex"])

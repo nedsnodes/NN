@@ -40,6 +40,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     find_reviewer,
     finding,
     make_codex_environ,
+    once_codex_is_not_spared,
     read_fake_codex_version,
     read_run_lines,
     write_nn_files,
@@ -74,9 +75,9 @@ class Setting:
 
     def run(self, family: str, runner=None, github=None, **more) -> PullRequestReviewResult:
         fakes = {"gh": github or FakeGitHub(), "runner": runner or FakeReviewers(), "environ": self.environ, "log_path": self.log}
-        fakes["read_codex_version"] = read_fake_codex_version
+        fakes |= {"read_codex_version": read_fake_codex_version, "now": once_codex_is_not_spared}
         reviewers = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
-        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes, **more)
+        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes | more)
 
     def outcome(self, family: str, given):
         """What review_pull_request makes of one answer."""

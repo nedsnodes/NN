@@ -35,6 +35,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     github_review,
     make_codex_environ,
     markdown_outside_code,
+    once_codex_is_not_spared,
     read_fake_codex_version,
     read_run_lines,
     run_command,
@@ -70,6 +71,7 @@ class Setting:
         self.token_file = tmp_path / "github-token"
         self.token_file.write_text(f"{TOKEN}\n")
         self.token_argv = ["--reviewer", tool.login.removeprefix("nn-"), "--token-file", str(self.token_file)]
+        self.now = once_codex_is_not_spared
         self.built: list[str] = []  # the token that each gh of the runs was made from
 
     def github(self, **more) -> FakeGitHub:
@@ -83,14 +85,14 @@ class Setting:
 
         def review(repo, number, **asked):
             fakes = {"nn_dir": self.nn_dir, "runner": reviewers, "environ": self.environ, "log_path": self.log}
-            fakes["read_codex_version"] = read_fake_codex_version
+            fakes |= {"read_codex_version": read_fake_codex_version, "now": self.now}
             return review_pull_request(repo, number, **{**asked, **fakes})
 
         def build_gh(token):
             self.built.append(token)
             return github
 
-        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh}
+        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh, "now": self.now}
 
     def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
