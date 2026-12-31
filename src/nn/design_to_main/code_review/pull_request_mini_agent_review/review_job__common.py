@@ -28,10 +28,8 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import (
-    TEXT_BESIDE_CODE_FOCUS,
     ReviewFocus,
     choose_review_focus,
-    read_agent_texts_beside_code,
 )
 
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
@@ -129,7 +127,6 @@ class ReviewJob:
     find_brief: str
     brief: str
     head_dir: Path
-    text_beside_code: ReviewJob | None = None  # the second review, if the PR changes agent texts and code together
 
 
 def read_pull_request_diff(runner: Runner, repo_dir: Path, base: str, head_sha: str) -> tuple[str, str]:
@@ -188,8 +185,9 @@ def build_review_job(
     rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     small_pack: bool = False,
+    focus: ReviewFocus | None = None,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit and prompts."""
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit, prompts and focus."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
@@ -203,13 +201,9 @@ def build_review_job(
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
         raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
-    focus = choose_review_focus(diff, "claude")
+    focus = focus or choose_review_focus(diff, "claude")
     find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, focus, prompts)
-    job = ReviewJob(focus, setup, pack, find_brief, brief, head_dir)
-    if not read_agent_texts_beside_code(diff):
-        return job
-    text_briefs = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS, prompts)
-    return replace(job, text_beside_code=ReviewJob(TEXT_BESIDE_CODE_FOCUS, setup, pack, *text_briefs, head_dir))
+    return ReviewJob(focus, setup, pack, find_brief, brief, head_dir)
 
 
 def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> dict:

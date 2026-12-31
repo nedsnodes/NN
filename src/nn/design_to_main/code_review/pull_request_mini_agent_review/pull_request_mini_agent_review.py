@@ -79,7 +79,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import read_agent_texts_beside_code
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import TEXT_BESIDE_CODE_FOCUS, read_agent_texts_beside_code
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PASS_TOTAL_KEYS,
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
@@ -88,6 +88,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     PullRequestMiniAgentReviewError,
     ReviewJob,
     Runner,
+    build_review_briefs,
     build_review_job,
     read_pull_request_diff,
     run_command,
@@ -289,7 +290,10 @@ def review_pull_request_with_mini_agent(
             setup = replace(setup, effort=replay_effort)
 
         agent_texts = read_agent_texts_beside_code(diff)
-        text_job = None if past_commit or have_agent_texts_passed(reviews, agent_texts) else job.text_beside_code
+        text_job = None
+        if agent_texts and not past_commit and not have_agent_texts_passed(reviews, agent_texts):
+            text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS)
+            text_job = replace(job, focus=TEXT_BESIDE_CODE_FOCUS, find_brief=text_find_brief, brief=text_brief)
 
         def run_review(job: ReviewJob) -> tuple[dict, list[dict]]:
             """The review's record, and one record for each of its passes."""
