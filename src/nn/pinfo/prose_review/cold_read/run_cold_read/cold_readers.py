@@ -15,7 +15,7 @@ from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_target_read import RunColdReadError
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import GENERAL_READER, WRITING_GUIDE_READER, ColdReadTarget
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import GENERAL_READER, TERM_READERS, WRITING_GUIDE_READER, ColdReadTarget
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import ONE_MESSAGE_FILE
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import add_sentence_ids, visible_text_from_gdocs_read
@@ -26,6 +26,8 @@ COLD_READ_DIR = Path(__file__).resolve().parents[1]
 COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read_answer_format__prompt.md"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
 GENERAL_PROMPT_FILE = COLD_READ_DIR / "general_prompt_reader__prompt.md"
+# Each is told only what its own prompt says, not what the others are told of the document or their answer. Its findings are an extra.
+READERS_WITH_ONLY_THEIR_PROMPT = (GENERAL_READER, *TERM_READERS)
 FAST_READER = "defect_hunt"
 FAST_READER_STAND_IN = "sentence_restater"
 SECOND_FAST_READER = "defect_hunt_2"  # a second run of FAST_READER, with the same prompt, model and brief
@@ -103,12 +105,15 @@ def find_writing_guide(about: ColdReadAbout) -> Path | None:
     return WRITING_GUIDES_DIR / f"{about.subtype.removeprefix('__')}_writing__runbook.md" if about.subtype else None
 
 
-def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_context: bool, full: bool = False, without_codex: bool = False) -> list[str]:
+def choose_readers(
+    asked: Sequence[str] | None, about: ColdReadAbout, *, zero_context: bool, full: bool = False, without_codex: bool = False, added: Sequence[str] = ()
+) -> list[str]:
+    """added: those of TERM_READERS that run beside the others."""
     guide = find_writing_guide(about)
     has_guide = guide is not None and guide.is_file()
     if not asked:
         main_readers = FULL_READERS if full else [FAST_READER_STAND_IN if without_codex else FAST_READER]
-        return [*main_readers, *([WRITING_GUIDE_READER] if has_guide and not zero_context else []), GENERAL_READER]
+        return [*main_readers, *([WRITING_GUIDE_READER] if has_guide and not zero_context else []), GENERAL_READER, *added]
     if WRITING_GUIDE_READER in asked and not has_guide:
         why = f"{guide} doesn't exist" if guide else f"the title {about.title!r} doesn't end in a subtype, such as __HLD, which says what kind of doc it is"
         raise RunColdReadError(
@@ -122,12 +127,19 @@ def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool, 
 
     The writing guide isn't among them, because it differs with the kind of page.
     """
+    if reader in TERM_READERS:
+        return [find_own_prompt(reader)]
     prompt = (COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)]
     no_context = [COLD_READ_ZERO_CONTEXT_READER_FILE] if zero_context or reader == WRITING_GUIDE_READER else []
     if reader == GENERAL_READER:
         return [*no_context, prompt, *([ONE_MESSAGE_FILE] if is_one_message else [])]
     about = [COLD_READ_ABOUT_DOCUMENT_FILE, *([ONE_MESSAGE_FILE] if is_one_message else []), *([contract_file] if contract_file else [])]
     return [*no_context, prompt, *about, COLD_READ_ANSWER_FORMAT_FILE]
+
+
+def find_own_prompt(reader: str) -> Path:
+    """The prompt of one of READERS_WITH_ONLY_THEIR_PROMPT."""
+    return COLD_READ_DIR / f"{reader}__prompt.md"
 
 
 def _prompt_name(reader: str) -> str:
@@ -138,8 +150,10 @@ def build_cold_read_brief(
     reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False, contract: str | None = None
 ) -> str:
     """contract: what read_own_contract gave, for a reader that gets it."""
-    if reader == GENERAL_READER:  # none of our rules, so nothing of what the others are told about the document or their answer
-        parts = [read_reader_prompt(GENERAL_PROMPT_FILE), *([read_prompt_file(ONE_MESSAGE_FILE)] if is_one_message else [])]
+    if reader in READERS_WITH_ONLY_THEIR_PROMPT:
+        # What a message leaves out is no question for the readers of terms.
+        about_message = [read_prompt_file(ONE_MESSAGE_FILE)] if is_one_message and reader not in TERM_READERS else []
+        parts = [read_reader_prompt(find_own_prompt(reader)), *about_message]
         return "\n\n".join([*parts, f"===== TEXT: {target.title} =====\n{target.text.rstrip()}\n===== END OF TEXT ====="]) + "\n"
     reader = _prompt_name(reader)
     if reader == WRITING_GUIDE_READER:

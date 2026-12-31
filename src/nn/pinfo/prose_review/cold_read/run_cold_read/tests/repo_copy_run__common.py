@@ -18,6 +18,9 @@ from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
 
 MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
+TERM_CHECKERS = {"misused-terms-checker": "misused_terms_checker", "paraphrased-terms-checker": "paraphrased_terms_checker"}  # by the kind of the setup
+OWN_KINDS = {"general-prompt-reader": "general_prompt_reader"} | TERM_CHECKERS  # the readers that a fake can tell by it
+WITH_TERM_CHECKERS = ("--with_reader", "misused_terms_checker", "--with_reader", "paraphrased_terms_checker")
 GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
 
 
@@ -89,7 +92,7 @@ def main():
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         given = kwargs["input"]
         by_brief = "sentence_restater" if "[s1]" in given else "writing_guide_checker" if GUIDE_MARK in context + given else "defect_hunt"
-        reader = "general_prompt_reader" if kind == "general-prompt-reader" else by_brief
+        reader = OWN_KINDS.get(kind, by_brief)
         with lock:
             is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "model": model, "context": context, "input": given})

@@ -39,6 +39,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
 from nn.common.page_owner_find__common import find_owner
 from nn.common.prompt_file__common import read_prompt_file
@@ -128,13 +129,7 @@ class Main:
 
     def _git(self, *arguments: str) -> str:
         command = ["git", "-C", str(self.outside.repo), *arguments]
-        try:
-            done = self.outside.runner(command, capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ColdReadError(f"{' '.join(command)} couldn't run: {error}") from error
-        if done.returncode != 0:
-            raise ColdReadError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
-        return done.stdout
+        return run_command(command, self.outside.runner, timeout=GIT_TIMEOUT_S, error=ColdReadError, encoding="utf-8").stdout
 
     @property
     def pieces(self) -> set[str]:

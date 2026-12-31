@@ -28,6 +28,7 @@ OLD_LINE = "An old line that stays."
 
 HUNTS = ["defect_hunt", "defect_hunt_2"]
 FULL = [*HUNTS, "sentence_restater"]
+TERM_CHECKERS = ["misused_terms_checker", "paraphrased_terms_checker"]  # those that half of the reads get
 CHANGED_PARAGRAPHS_LIMIT = 100  # changed_paragraphs_cold_reads in 24 hours
 CHANGED_PARAGRAPHS_READ = "nn.pinfo.prose_review.changed_paragraphs_cold_read"
 COMMENT_START = re.compile(r"Cold read(?: \((writing_guide_checker)\))?: ")
@@ -103,6 +104,11 @@ class World:
         self.unparsed: set[str] = set()  # those of them that give an unparsed_answer; the others give an error
         self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.draws: list[float] = []  # what the next lots give; after them, each gives 0.9
+        self.times_drawn = 0
+        self.term_checkers: list[list[str]] = []  # the readers that each fast or full read was given with --with_reader
+        self.term_checkers_fail = False
+        self.finders: dict[str, str] = {}  # by its problem: the reader of a finding, if it is none of those that the start of its comment tells
         self.anchors: dict[str, str] = {}  # by its problem: the quote of a finding whose comment covers the quotes of others too
         self.joined: dict[str, list[dict]] = {}  # by the problem of a finding: those that were joined into it
         self.without_run_line: set[str] = set()  # the docs whose reads can't write their line in the log of reviews
@@ -264,9 +270,15 @@ class World:
         assert not (spares_codex and kind == "full"), "a bad argument"
         self.without_codex += [name] * spares_codex
         self.while_reading.pop(name, lambda: None)()
+        added = sorted(command[place + 1] for place, word in enumerate(command) if word == "--with_reader")
+        self.term_checkers.append(added)
         no_read = self.failing.get((name, kind), [])
         failed = no_read or self.failed_readers
         answered = [reader for reader in (FULL if kind == "full" else ["sentence_restater"] if spares_codex else self.readers) if reader not in failed]
+        if added and self.term_checkers_fail:
+            failed = [*failed, *added]
+        else:
+            answered += added
         changes, unplaced = self.findings.get(name, ([], []))
         out = Path(command[command.index("--doc_change_list_file") + 1])
         out.write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
@@ -285,6 +297,7 @@ class World:
             return 2, {"output_state": "error", "reasons": [f"the {reader} reader failed (error): it broke." for reader in no_read], **output}
         self._save_read(name, kind, answered)
         said = [*self.cold_read_warnings, *(["codex was left out on request"] if spares_codex else [])]
+        said += [f"the {reader} reader failed (error): it broke." for reader in added if self.term_checkers_fail]
         warnings = {"warnings": said} if said else {}
         return int(bool(changes)), {"output_state": "findings_listed" if changes else "clean", **output, **warnings}
 
@@ -295,12 +308,16 @@ class World:
             for text in re.split(r"\n\n(?=Cold read)", change["text"]):
                 start = COMMENT_START.match(text)
                 problem = text[start.end() :]
-                found.append((self.anchors.get(problem, change["find"]), problem, start[1] or "defect_hunt"))
+                found.append((self.anchors.get(problem, change["find"]), problem, self.finders.get(problem, start[1] or "defect_hunt")))
         found += [(one["anchor"], one["problem"], "writing_guide_checker" if one["from_writing_guide"] else "defect_hunt") for one in unplaced]
         return [
             {"id": found_id, "anchor": anchor, "problem": problem, "found_by": [reader], "joined": self.joined.get(problem, [])}
             for (anchor, problem, reader), found_id in zip(found, finding_ids(len(found)), strict=True)
         ]
+
+    def draw(self) -> float:
+        self.times_drawn += 1
+        return self.draws.pop(0) if self.draws else 0.9
 
     def run_id(self, name: str) -> str | None:
         return None if name in self.without_run_line else f"run-{name}"
@@ -331,7 +348,7 @@ class World:
         return self.send_problem
 
     def command(self, *argv: str) -> tuple[int, dict]:
-        code = main(list(argv), home=self.home, now=lambda: self.now, runner=self.runner, send=self.send)
+        code = main(list(argv), home=self.home, now=lambda: self.now, runner=self.runner, send=self.send, draw=self.draw)
         return code, json.loads(self.capsys.readouterr().out)
 
     def start(self, hours_later: float = 0, *options: str) -> tuple[int, dict]:
@@ -1305,6 +1322,56 @@ def test_the_second_read_of_a_run_goes_by_what_the_first_one_found(world):
     assert world.start()[0] == 1 and world.reads == [("a1__notes", "fast"), ("b1__notes", "fast")]
 
 
+@pytest.mark.parametrize(
+    ("name", "drawn", "fail"),
+    [
+        pytest.param("a__notes", 0.49, False, id="a fast read"),
+        pytest.param("a__HLD", 0.49, False, id="a full read"),
+        pytest.param("a__notes", 0.5, False, id="not drawn"),
+        pytest.param("a__notes", 0.49, True, id="they fail"),
+    ],
+)
+def test_a_read_gets_the_two_readers_for_glossary_terms_by_lot(world, name: str, drawn: float, fail: bool):
+    """The owner gets their findings like the others, and isn't told whose they are."""
+    world.add_doc(name, 120, full_read_text=OLD_LINE)
+    give_a_finding(world, name)
+    world.start()
+    world.now += timedelta(days=1)
+    world.command("run", "--dry_run")
+    assert world.times_drawn == 0
+    is_drawn = drawn < 0.5
+    world.draws, world.term_checkers_fail = [drawn], fail
+    if is_drawn and not fail:
+        world.finders = {"Who does this?": TERM_CHECKERS[0]}
+    code, output = world.start()
+    assert code == 1 and world.times_drawn == 1 and world.term_checkers == [TERM_CHECKERS if is_drawn else []]
+    assert [(doc["doc"], doc["with_term_checkers"]) for doc in output["docs_read"]] == [(name, is_drawn)]
+    [(_, notice)] = world.notices
+    [file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
+    assert [finding["text"] for finding in json.loads(file.read_text())] == ["[1] Cold read: Who does this?"]
+    assert not [reader for reader in TERM_CHECKERS if reader in notice + file.read_text()]
+
+
+def test_each_read_has_a_lot_of_its_own(world):
+    """Also the second try of a failed read, and the second read of a run."""
+    add_never_read(world, "a__notes")
+    for name in ("b__notes", "c__notes"):  # ready a day later
+        world.add_doc(name, 120)
+    world.failing = {("a__notes", "fast"): ["defect_hunt", "sentence_restater"]}
+    world.draws = [0.1, 0.9]
+    assert world.start()[0] == 2
+    world.failing = {}
+    output = world.start(4)[1]
+    assert world.term_checkers == [TERM_CHECKERS, []] and [doc["with_term_checkers"] for doc in output["docs_read"]] == [False]
+
+    world.now += timedelta(days=1)
+    world.save_queue_lines((4, 26, 2))
+    world.draws, world.term_checkers = [0.1, 0.9], []
+    output = world.start()[1]
+    assert len(world.reads) == 2 and world.term_checkers == [TERM_CHECKERS, []]
+    assert [doc["with_term_checkers"] for doc in output["docs_read"]] == [True, False]
+
+
 def test_a_doc_that_can_not_be_checked_is_an_error_once_a_day(world):
     world.add_doc("a__notes", 120)
     world.failing_checks = {"a__notes"}
@@ -1566,7 +1633,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
     assert read == {"a__notes": ("changed_paragraphs", 10, 10), "b__notes": ("changed_paragraphs", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
-    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 10}]
+    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 10}] and world.times_drawn == 0
     [(owner, notice)] = world.notices
     assert (
         owner == "tools_manager"
@@ -1732,7 +1799,7 @@ def test_run_waits_for_a_run_changed_paragraphs_cold_reads_that_is_going(world):
     codes: list[int] = []
 
     def start(command: str) -> None:
-        codes.append(main([command], home=world.home, now=lambda: world.now, runner=world.runner, send=world.send))
+        codes.append(main([command], home=world.home, now=lambda: world.now, runner=world.runner, send=world.send, draw=world.draw))
 
     run = threading.Thread(target=start, args=["run"], daemon=True)
 

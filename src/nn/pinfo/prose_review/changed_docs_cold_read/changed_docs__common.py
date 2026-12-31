@@ -18,11 +18,11 @@ from typing import Any
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.file_lock__common import hold_lock
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
-from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.review_results_log__common import ReviewOutcome, log_review_outcome
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import build_kept_cases_reminder
+from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import SETTLED_BY_VARIABLE
 
 TOOL_NAME = "changed_docs_cold_read"
@@ -137,6 +137,7 @@ class Outside:
     now: Callable[[], datetime]
     runner: Runner
     send: Callable[[str, str], str | None]
+    draw: Callable[[], float]  # from 0 up to 1, for the lots that decide which docs get more readers
 
     @property
     def records_file(self) -> Path:
@@ -211,14 +212,7 @@ class Outside:
         return self.runner(command, capture_output=True, text=True, timeout=timeout_s, env=env)
 
     def nn_gdocs(self, *arguments: str) -> dict[str, Any]:
-        try:
-            return run_nn_gdocs(arguments, account=ACCOUNT, run=self.runner)
-        except NnGdocsError as error:
-            if (
-                error.exit_code == 1 and error.output and error.output.get("output_state") in ("changed_a_little", "changed", "never")
-            ):  # check_cold_read's answer for a due doc
-                return error.output
-            raise
+        return run_nn_gdocs_or_check(arguments, account=ACCOUNT, run=self.runner)
 
 
 # --- The docs ---

@@ -11,8 +11,9 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common impo
 
 WRITING_GUIDE_READER = "writing_guide_checker"
 GENERAL_READER = "general_prompt_reader"
+TERM_READERS = ("misused_terms_checker", "paraphrased_terms_checker")  # they look only at the terms of the glossaries, and only if --with_reader asks for them
 # Of findings with the same harm that are joined, the one whose reader comes first stays.
-READER_ORDER = (GENERAL_READER, "defect_hunt", "defect_hunt_2", "sentence_restater", "place_reader", "page_reader", WRITING_GUIDE_READER)
+READER_ORDER = (GENERAL_READER, "defect_hunt", "defect_hunt_2", "sentence_restater", "place_reader", "page_reader", WRITING_GUIDE_READER, *TERM_READERS)
 BAD_NAME = "Bad name"
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first

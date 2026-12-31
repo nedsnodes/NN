@@ -36,7 +36,7 @@ from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import append_json_line, read_JSON_file, read_JSON_lines
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
-from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, run_nn_gdocs
+from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import find_doc_owner
@@ -67,6 +67,7 @@ from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     show_with_cuts,
 )
 from nn.pinfo.prose_review.least_useful_lines_cut.page_units import Page, compare_form, split_into_units
+from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 TOOL_NAME = "least_useful_lines_cut"
@@ -114,7 +115,7 @@ class Outside:
     send: Callable[[str, str], str | None]
 
     def nn_gdocs(self, *arguments: str) -> Json:
-        return run_nn_gdocs(arguments, account=ACCOUNT, nn_gdocs=self.home / NN_GDOCS, run=self.runner)
+        return run_nn_gdocs_or_check(arguments, account=ACCOUNT, nn_gdocs=self.home / NN_GDOCS, run=self.runner)
 
     def read_text(self, doc_id: str) -> str:
         """The page's text, as if every pending suggestion were accepted."""
@@ -339,12 +340,7 @@ def is_due(run: Run, doc: Json) -> bool:
 
 def read_activity(run: Run, doc: Json) -> Json:
     """When the doc was last changed. Keeps whether the user has edited it by hand. PageFailedError if Google doesn't say who changed it."""
-    try:
-        check = run.outside.nn_gdocs("check_cold_read", doc["id"], "--with_activity")
-    except NnGdocsError as error:
-        if not (error.exit_code == 1 and error.output and "activity" in error.output):  # exit 1 only says that a cold read is due
-            raise
-        check = error.output
+    check = run.outside.nn_gdocs("check_cold_read", doc["id"], "--with_activity")
     user_changed_at = check["activity"].get("user_changed_at")
     why_unknown = [reason for reason in check.get("reasons") or [] if reason.startswith(_EDITOR_UNKNOWN)]
     if not user_changed_at and why_unknown:
