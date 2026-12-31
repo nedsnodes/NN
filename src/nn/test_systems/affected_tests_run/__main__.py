@@ -3,6 +3,7 @@ import pwd
 import signal
 import sys
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 from nn.test_systems.affected_tests_run.affected_tests_run import main
@@ -16,7 +17,5 @@ is_merge = pwd.getpwuid(os.getuid()).pw_name == MERGE_TEST_USER
 if not is_merge:
     os.setpriority(os.PRIO_PROCESS, 0, max(GIVE_WAY, os.getpriority(os.PRIO_PROCESS, 0)))
 # A test that starts this command is itself part of a run, which has its place already.
-needs_no_turn = is_merge or "PYTEST_CURRENT_TEST" in os.environ or {"--dry-run", "-h", "--help"} & set(sys.argv[1:])
-with nullcontext() if needs_no_turn else wait_for_turn(Path.home() / ".cache/nn-tests"):
-    exit_code = main(sys.argv[1:])
-sys.exit(exit_code)
+needs_no_turn = is_merge or "PYTEST_CURRENT_TEST" in os.environ
+sys.exit(main(sys.argv[1:], turn=nullcontext if needs_no_turn else partial(wait_for_turn, Path.home() / ".cache/nn-tests")))
