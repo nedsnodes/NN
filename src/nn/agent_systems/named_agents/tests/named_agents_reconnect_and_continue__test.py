@@ -605,6 +605,16 @@ def user_writes_after_the_reconnect(terminal):
     terminal.connect = lambda: (connect(), setattr(terminal, "prompt", "Please"))
 
 
+def something_happens_before_the_line_is_typed(event):
+    """A second after the program first looks at the screen of a session that it has just reconnected."""
+
+    def prepare(terminal):
+        connect = terminal.connect
+        terminal.connect = lambda: (connect(), setattr(terminal, "after_first_look", lambda: event(terminal)))
+
+    return prepare
+
+
 NOT_ASKED = {  # NAME, the records of its transcript, what else is different, and what it gets
     "nn-leader": ("nn-leader", AN_HOUR_QUIET, None, ["reconnect"]),
     "a coder": ("trial_coder", AN_HOUR_QUIET, None, ["reconnect"]),
@@ -626,6 +636,18 @@ NOT_ASKED = {  # NAME, the records of its transcript, what else is different, an
     "no transcript": ("trial_manager", AN_HOUR_QUIET, lambda each: each.transcript.unlink(), ["reconnect"]),
     "no account": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.paths.claude_json.write_text("{"), ["reconnect"]),
     "the user writes": ("trial_manager", AN_HOUR_QUIET, user_writes_after_the_reconnect, ["reconnect"]),
+    "the user has just sent a message": (
+        "trial_manager",
+        AN_HOUR_QUIET,
+        something_happens_before_the_line_is_typed(lambda each: each.write(user_wrote(NOW + timedelta(seconds=each.trial.clock)))),
+        ["reconnect"],
+    ),
+    "the user has just signed in to another account": (
+        "trial_manager",
+        AN_HOUR_QUIET,
+        something_happens_before_the_line_is_typed(lambda each: each.trial.sign_in(SECOND_ACCOUNT)),
+        ["reconnect"],
+    ),
     "the user wrote within the hour": (
         "trial_manager",
         [AN_HOUR_QUIET[0], user_wrote(ago(3_599)), *AN_HOUR_QUIET[2:]],
