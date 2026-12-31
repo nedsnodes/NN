@@ -81,8 +81,8 @@ def update_google_docs(title: str, command: Sequence[str] | None = None, wait_s:
             result = json.load(stdout)
         except ValueError:
             return f"google_docs_from_files_update gave no result (exit {exit_code})"
-    if exit_code == 0 or title in result.get("updated", []):
-        return ""
+    if exit_code == 0 or (exit_code == 1 and title not in result.get("not_up_to_date", [title])):
+        return ""  # with exit 1, only other pages have trouble
     return "; ".join(result.get("reasons", [])) or f"google_docs_from_files_update ended with exit {exit_code}"
 
 

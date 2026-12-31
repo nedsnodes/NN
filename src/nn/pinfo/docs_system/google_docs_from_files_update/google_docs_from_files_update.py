@@ -418,7 +418,7 @@ def main(
 
     def work() -> dict[str, Any]:
         homes = read_pages_with_file_as_home(args.pages_with_file_as_home)
-        output: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "updated": [], "reasons": []}
+        output: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "updated": [], "not_up_to_date": [], "reasons": []}
         if not homes:
             return output
         with hold_lock(args.state.with_suffix(".lock"), lock_wait_s) as held:
@@ -451,9 +451,11 @@ def main(
                         output["updated"].append(title)
                     known.told = known.failing_since = ""
                 except NotUpToDate as problem:
+                    output["not_up_to_date"].append(title)
                     known.failing_since = ""
                     output["reasons"] += [str(problem), *tell_once(problem, known, send_message)]
                 except (NnGdocsError, subprocess.CalledProcessError) as error:  # the next run tries again
+                    output["not_up_to_date"].append(title)
                     output["reasons"].append(f"{title}: {describe_failure(title, error)}")
                     known.failing_since = known.failing_since or now().isoformat()
                     if now() - datetime.fromisoformat(known.failing_since) >= FAILING_FOR:
