@@ -59,7 +59,7 @@ WHAT_TO_DO_WITH_A_NEW_PAGE = (
     "do that, and put the page back into the list"
 )
 # Out of the list, the other doc's text would be written over the file.
-WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file, and put its ID there"
+WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file without its first line, and put its ID there"
 QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
 
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
@@ -465,7 +465,7 @@ def main(
             if args.replace_typed_text and not docs.has_replaced_typed_text:
                 output["reasons"].append(
                     f"it isn't certain that the typed text {args.replace_typed_text} was written over. If a reason above says that something failed, run the same command again in a few "
-                    "minutes: nothing is written twice. Otherwise no Google Doc of these pages has that text any more"
+                    "minutes: nothing is written twice. If it says that the doc couldn't be brought up to date from its file, put that right first. Otherwise no Google Doc of these pages has that text any more"
                 )
         if output["reasons"]:
             output["output_state"] = "incomplete"
