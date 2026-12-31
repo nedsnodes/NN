@@ -115,8 +115,8 @@ _VARIABLE = [
     (re.compile(r"\d+"), "N"),
     (re.compile(r"\s+"), " "),
 ]
-_WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "then", "do", "else", "!"})
-_SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep"})
+_WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "if", "elif", "then", "else", "while", "until", "do", "!"})
+_SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "read", "export", "set", "sleep", "exit", "return", "break", "continue"})
 _PRINTERS = frozenset({"cd", "echo", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs", "json.tool"})
 _VALUE_FLAGS = frozenset({"--account", "-a", "--repo", "-R", "-C", "--project", "--directory"})
@@ -162,9 +162,10 @@ def name_command(tool: str, tool_input: str) -> str:
     """The tool name, or for Bash the program (or python -m module, or subcommand) of the last step that does more than read or print."""
     if tool != "Bash":
         return tool
-    script = strip_heredocs(tool_input)
+    script = strip_heredocs(tool_input).replace("\\\n", " ")
     values = {name: double or single or bare for name, double, single, bare in _VARIABLE_SET.findall(script)}
     script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", _QUOTED_VARIABLE.sub(r"\1", script)))
+    script = re.sub(r"(^|\s)\w+=\$\((?!\()", r"\1", script)  # NAME=$(PROGRAM ...) runs the program
     script = re.sub(r"\S*python3?\s+-m\s+json\.tool", "json.tool", script)
     steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
     if not steps:
