@@ -331,7 +331,10 @@ def test_the_cells_that_a_read_shows_delete_a_row_and_put_it_back(google, run_co
 PAGE_ID = "IdNamed_0123456789-abcdefghijklmnopqrstuvwx"
 
 
-@pytest.mark.parametrize("case", ["file_chip", "link_to_a_page", "agents_pending_link", "partly_bold_link", "link_with_another_address_since"])
+CHANGED_SINCE = ["link_with_another_address_since", "link_to_a_page_with_another_address_since"]
+
+
+@pytest.mark.parametrize("case", ["file_chip", "link_to_a_page", "agents_pending_link", "partly_bold_link", *CHANGED_SINCE])
 def test_a_row_goes_by_the_cells_that_any_command_shows_unless_a_link_has_changed_since(google, run_command, run_mcp_tool, monkeypatch, tmp_path, case) -> None:
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     google.add(google.text("Text.\n"), doc_id=PAGE_ID, title="named__page").drive = {"parents": [google.nn_folder_id]}
@@ -343,7 +346,7 @@ def test_a_row_goes_by_the_cells_that_any_command_shows_unless_a_link_has_change
         assert (linked.state, linked.out["write_mode"]) == ("ok", "SUGGEST"), linked
     elif case == "file_chip":
         doc.tokens[place] = google.chip("richLink", "Plan of the trip")
-    elif case == "link_to_a_page":
+    elif case.startswith("link_to_a_page"):
         doc.tokens[place] = google.text("named__page", link=f"https://docs.google.com/document/d/{PAGE_ID}/edit")
     else:
         doc.tokens[place] = google.text("the new site", link="https://example.com/")
@@ -354,12 +357,12 @@ def test_a_row_goes_by_the_cells_that_any_command_shows_unless_a_link_has_change
     else:
         shown = run_command("read", google.doc_id, *(["--link_addresses"] if case == "link_to_a_page" else [])).out["text"]
     line = next(line for line in shown.splitlines() if line.startswith("| error"))
-    if case == "link_with_another_address_since":
-        for token in doc.tokens[place]:
+    is_changed = case in CHANGED_SINCE
+    if is_changed:
+        for token in doc.tokens[slice(*doc.find("named__page" if "page" in case else "the new site"))]:
             token["text_style"] = {"link": {"url": "https://example.org/other"}}
         doc.revision += 1
     out = _apply(run_mcp_tool, google, _with_cells([cell.strip() for cell in line.strip("|").split("|")]))
-    is_changed = case == "link_with_another_address_since"
     assert out["changes"][0]["status"] == ("not_found" if is_changed else "applied"), (line, out)
     assert ("error" in doc.view()) is is_changed and "last" in doc.view()
 
