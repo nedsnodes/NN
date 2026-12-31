@@ -21,7 +21,9 @@ NAME, ACCOUNT = "trial", "test-account"
 SESSION_ID, ANOTHER_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8", "11111111-2222-4333-8444-555555555555"
 NOW = datetime(2026, 12, 30, 20, tzinfo=UTC)
 PARK_COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park {NAME} {ACCOUNT} --note - <<'END_OF_NOTE'\nNOTE\nEND_OF_NOTE"
-ANOTHER_OBJECT = json.dumps({"output_state": "saved", "name": NAME, "changed": True, "warnings": []}, indent=2)
+ANOTHER_OBJECT = json.dumps({"output_state": "saved", "name": NAME, "changed": True, "reasons": [], "warnings": []}, indent=2)
+REFUSED_REPORT = json.dumps({"output_state": "refused", "changed": False, "reasons": ["The quote isn't in the file."], "warnings": []}, indent=2)
+PARK_CALL_ID, PARK_MESSAGE_ID = "toolu_park", "msg_park"
 
 
 def user_wrote(moment):
@@ -39,6 +41,25 @@ def record(role, moment, content, **fields):
     return {"type": role, "timestamp": timestamp, "message": {"role": role, "content": content}, **fields}
 
 
+def agent_said(block, message_id, minutes_ago=0):
+    """One line of a message of trial's. Claude Code writes each block of a message on a line of its own, with the message's ID."""
+    line = record("assistant", NOW - timedelta(minutes=minutes_ago), [block])
+    line["message"]["id"] = message_id
+    return line
+
+
+def sends_a_message(call_id, message_id, minutes_ago=0):
+    call = {"type": "tool_use", "id": call_id, "name": "SendMessage", "input": {"to": "agy_manager", "message": "It is reviewed."}}
+    return agent_said(call, message_id, minutes_ago)
+
+
+def result_of(call_id, minutes_ago=0):
+    return record("user", NOW - timedelta(minutes=minutes_ago), [{"type": "tool_result", "tool_use_id": call_id, "content": "It arrived."}])
+
+
+ANOTHER_CALL = sends_a_message("toolu_beside_the_park", PARK_MESSAGE_ID)
+
+
 class ParkingTurn:
     """The turn in which trial ran the park command, just after that command. A test changes one thing in it."""
 
@@ -54,14 +75,23 @@ class ParkingTurn:
             "tool_name": "Bash",
             "tool_input": {"command": PARK_COMMAND, "description": "Park"},
             "tool_response": {"stdout": "", "stderr": "", "interrupted": False, "isImage": False},
-            "tool_use_id": "toolu_1",
+            "tool_use_id": PARK_CALL_ID,
         }
-        self.write_transcript(user_wrote(NOW - timedelta(seconds=3_601)), agent_wrote(NOW - timedelta(minutes=5)))
+        self.write_transcript()
         self.park("--note", "-")
 
-    def write_transcript(self, *messages):
-        call = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": self.hook_input["tool_input"]}
-        records = [*messages, record("assistant", NOW, [call])]
+    def write_transcript(self, *messages, before_the_park=(), after_the_park=()):
+        """What trial got, and then its last two messages: one with a SendMessage, and the one that holds the park, with these lines around that call."""
+        park = {"type": "tool_use", "id": PARK_CALL_ID, "name": "Bash", "input": self.hook_input["tool_input"]}
+        records = [
+            *(messages or (user_wrote(NOW - timedelta(seconds=3_601)), agent_wrote(NOW - timedelta(minutes=5)))),
+            sends_a_message("toolu_earlier", "msg_earlier", minutes_ago=2),
+            result_of("toolu_earlier", minutes_ago=2),
+            agent_said({"type": "text", "text": "Nothing is open, so I park."}, PARK_MESSAGE_ID),
+            *before_the_park,
+            agent_said(park, PARK_MESSAGE_ID),
+            *after_the_park,
+        ]
         self.hook_input["transcript_path"] = str(self.box.write_transcript(SESSION_ID, text="".join(json.dumps(each) + "\n" for each in records)))
 
     def park(self, *options, note="- Nothing is open.\n"):
@@ -176,6 +206,13 @@ THE_TURN_GOES_ON = {
     "a subagent's call": lambda turn: turn.hook_input.update(agent_id="a1b2c3d4", agent_type="general-purpose"),
     "no named agent": lambda turn: turn.environment.clear(),
     "another session": lambda turn: turn.hook_input.update(session_id=ANOTHER_ID),
+    "another call before the park, with its result": lambda turn: turn.write_transcript(before_the_park=[ANOTHER_CALL, result_of("toolu_beside_the_park")]),
+    "another call before the park, without a result": lambda turn: turn.write_transcript(before_the_park=[ANOTHER_CALL]),
+    "another call after the park": lambda turn: turn.write_transcript(after_the_park=[ANOTHER_CALL]),
+    "no tool_use_id": lambda turn: turn.hook_input.pop("tool_use_id"),
+    "a tool_use_id that no call has": lambda turn: turn.hook_input.update(tool_use_id="toolu_unknown"),
+    "a refused report before the park's object": lambda turn: setattr(turn, "stdout", f"{REFUSED_REPORT}\n{turn.stdout}"),
+    "a refused report after the park's object": lambda turn: setattr(turn, "stdout", f"{turn.stdout}{REFUSED_REPORT}\n"),
     "another command": lambda turn: turn.hook_input["tool_input"].update(command="cat output.json"),
     "no JSON object": lambda turn: setattr(turn, "stdout", "The park has begun.\n"),
     "the user wrote last, long ago": lambda turn: turn.write_transcript(agent_wrote(NOW - timedelta(hours=4)), user_wrote(THREE_HOURS_AGO)),
