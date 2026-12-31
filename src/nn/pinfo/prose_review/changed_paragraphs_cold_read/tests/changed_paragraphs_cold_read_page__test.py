@@ -360,7 +360,8 @@ def test_a_run_writes_one_line_to_the_log_of_reviews(tool, monkeypatch):
     tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
     save_snapshot(tool)
     ran = tool.run_doc()
-    [line] = [json.loads(line) for line in (tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len((tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    line = tool.run_line()
     assert ran.code == 1 and (line["run_id"], line["kind"], line["settled_by"]) == (ran.review_run_id, "changed_paragraphs", "text")
     assert line["target"]["words"] == len(FIRST[2].split())
     assert ran.finding_ids == [found["id"] for found in line["findings"]] == ["f1"] and line["findings"][0]["quote"] == ran["findings"][0]["anchor"]

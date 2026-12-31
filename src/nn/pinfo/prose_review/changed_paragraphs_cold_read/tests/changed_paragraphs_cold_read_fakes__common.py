@@ -246,6 +246,10 @@ class Tool:
     def log_files(self):
         return set(self.log_folder.iterdir()) if self.log_folder.is_dir() else set()
 
+    def run_line(self):
+        """The newest line in the log of reviews."""
+        return json.loads((self.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+
     def run(self, new, old=None, *options, on_stdin=False):
         """new and old are texts or bytes. Without old, there is no --old_file. on_stdin gives old that way."""
         argv = ["--file", self.write("new.md", new)]

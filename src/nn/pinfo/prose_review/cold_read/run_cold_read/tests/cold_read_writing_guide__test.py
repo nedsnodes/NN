@@ -361,9 +361,20 @@ def test_each_run_writes_one_line_to_the_log_of_reviews(tool):
         GENERAL: "answered",
         "writing_guide_checker": "error",
     }
-    assert [found["repeats_judged"] for found in line["findings"]] == [False]
+    assert [found["repeats_judged"] for found in line["findings"]] == [True]
     dry = tool.doc("--dry_run")
     assert "review_run_id" not in dry.result and len(tool.run_lines()) == 4
+
+
+@pytest.mark.parametrize(
+    ("others", "judged"),
+    [({"writing_guide_checker": [finding("Alpha beta", "A heading is missing.")]}, True), ({GENERAL: None}, False)],
+    ids=["writing_guide_checker has a finding too", "general_prompt_reader fails"],
+)
+def test_only_a_reader_whose_findings_can_be_joined_leaves_a_finding_unjudged(tool, others, judged):
+    tool.doc(answers={"defect_hunt": [IN_LAST_LINE], **others})
+    [found] = [found for found in tool.run_lines()[-1]["findings"] if found["found_by"] == ["defect_hunt"]]
+    assert found["repeats_judged"] is judged
 
 
 def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):
