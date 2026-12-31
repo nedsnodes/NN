@@ -3,13 +3,13 @@ Write jobs that show what some words of a page are good for. AI agents of NN, a 
 Write for each cut one job with one point:
 
 - The job is an ordinary piece of daily work, given to a fresh agent that has this page. It comes out better if the agent knows the old words than if it knows the page without them, or with only the new words, where there are some.
-- The point is what a right answer does because of the old words, put so that a judge who sees only the job, the point and the answer can tell. It must follow from the words that would go, and not stand elsewhere on the page. The words of the other cuts, in both lists below the page, don't count as elsewhere, because they go too.
+- The point is what a right answer does because of the old words, put so that a judge who sees only the job, the point and the answer can tell. It must follow from the words that would go, and not stand elsewhere on the page. The old words of the other cuts, in both lists below the page, don't count as elsewhere, because they go too. Their new words count, because they stay.
 
 The job must look like any other piece of work: give the facts that the agent needs, such as who it is, names and what commands printed, but don't mention the page, don't ask about a rule, and give no hint that would lead an agent to it. Prefer cases that come up in real work. The agent can write down its whole answer in at most 200 words.
 One agent gets several of these jobs together. So no job may give away what the old words of any cut in the two lists say, whether it is its own cut or another.
 
-If the old words make no difference in any job, as with a mere introduction or something that the page says elsewhere too, outside all cuts, set job and point to null.
-If they do make a difference, but each job that shows it would give away the old words of a cut in the two lists, leave this cut out of your answer.
+If the old words make no difference in any job, as with a mere introduction or something that the page still says after all cuts, set job and point to null.
+If they do make a difference, but each job that shows it would give away the old words of a cut in the two lists, leave this cut out of your answer. If that holds for all of them, jobs is an empty list.
 
 Answer with only this JSON: {{"output_state": "answered", "jobs": [{{"cut": 1, "job": "...", "point": "..."}}, {{"cut": 2, "job": null, "point": null}}]}}
 
