@@ -131,11 +131,12 @@ your detached HEAD has commits that no branch has, and this would leave them beh
 
 When your code works and its tests pass, and before you ask for the first review, simplify it, if the pull request adds more than about 100 Python statements outside tests:
 1. If this pull request added a behavior that neither the contract, your task nor another NN rule asks for, you may drop it. Run the tests, and commit that by itself.
-2. Rewrite each file that you added, or changed for the most part, so that it does exactly the same, and make its code clear, direct, specific and crisp. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
+2. Rewrite each file outside tests that you added, or changed for the most part, so that it does exactly the same, and make its code clear, direct, specific and crisp. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
 3. Keep every behavior that was there before this pull request. If you come across one that the contract doesn't promise, tell the subsystem's manager, who promises it or says that it may go. Don't wait for the answer: the manager has what may go removed in a later pull request.
 4. Run the tests, and commit the rewrite as a commit of its own.
-5. If the rewrite didn't make the code clearly easier to understand and to change, revert its commit. Don't do a second round.
-6. Say in the pull request's description whether you simplified the code, and which behaviors you dropped in doing so, or that you dropped none.
+5. The rewrite must not change what the code does, and tests don't show every change: in a trial, one of five rewrites had changed something although all tests passed. So look for an input on which the code before and after the rewrite differ. Also compare what other code can call, and what an error leaves behind. Repair each difference in the new code; if the old code was wrong, mend that in a commit of its own.
+6. Put back each file that the rewrite didn't make clearly easier to understand and to change. Run the tests again if you changed anything in steps 5 and 6. Don't do a second round.
+7. Say in the pull request's description whether you simplified the code, which differences you found in step 5, and which behaviors you dropped in step 1. If there were none, say so.
 
 ## simplify_new_code_log_failed
 
