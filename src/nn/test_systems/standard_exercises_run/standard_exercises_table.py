@@ -41,7 +41,8 @@ def main(arguments: Sequence[str], home: Path | None = None) -> int:
     parser.add_argument("--days", type=int, default=20, help="how many days with a run to show, the newest last (default 20)")
     options = parser.parse_args(arguments)
     log = (home or Path.home()) / ".local/state/NN_logs/test_systems/standard_exercises.jsonl"
-    print(build_table([json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()], options.days))
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    print(build_table([json.loads(line) for line in lines], options.days))
     return 0
 
 

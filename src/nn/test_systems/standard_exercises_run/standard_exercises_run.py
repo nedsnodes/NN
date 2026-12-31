@@ -86,7 +86,7 @@ class AgentStoppedError(Exception):
 
 
 class StandardExercisesError(Exception):
-    """Main's newest commit couldn't be fetched, or another run is going, so nothing ran."""
+    """Nothing could run, or the message about what went wrong may not have been sent."""
 
 
 @dataclass
@@ -323,7 +323,7 @@ def tell_owner(lines: list[dict], log_file: Path, folder: Path, run: Runner) -> 
     for line in lines:
         name, last = line["exercise"], [one["output_state"] for one in log if one["exercise"] == line["exercise"]][-NO_RESULT_IN_A_ROW - 1 :]
         reasons = "; ".join(line["reasons"])
-        if name == "lifecycle":
+        if line["output_state"] == "failed" and name == "lifecycle":
             continue  # the suite tells maintenance_manager itself
         if line["output_state"] == "failed":
             texts.append(f"The exercise {name} failed: {reasons}. What the agents left is in {folder / name}, until its next run.")
@@ -331,7 +331,9 @@ def tell_owner(lines: list[dict], log_file: Path, folder: Path, run: Runner) -> 
             texts.append(f"The exercise {name} had no result {NO_RESULT_IN_A_ROW} times in a row, the last time because of this: {reasons}")
     if texts:
         text = "\n".join(["Standard exercises: something went wrong.", *texts, f"All runs are in {log_file}."])
-        run_send_named_agent_message(TOOL_NAME, OWNER, text, run, can_wait=True)
+        outcome = run_send_named_agent_message(TOOL_NAME, OWNER, text, run, can_wait=True)
+        if not outcome.reached:
+            raise StandardExercisesError(f"the results are in {log_file}, but this message may not have reached {OWNER} ({outcome.problem}): {text}")
 
 
 def run_standard_exercises(names: Sequence[str], home: Path, run: Runner, now: Callable[[], datetime], open_doc: Callable[[str, str], GoogleDoc]) -> dict:
@@ -371,7 +373,7 @@ def main(
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.{TOOL_NAME}",
-        description="Have real agents do three small jobs, and log whether they worked and what they cost. Exit 0 if the results are in the log, whatever they are, and 2 if nothing could run.",
+        description="Have real agents do three small jobs, and log whether they worked and what they cost. Exit 0 if the results are in the log, whatever they are, and 2 if nothing could run or a message may not have been sent.",
     )
     parser.add_argument("--only", choices=EXERCISES, help="run only this exercise")
     options = parser.parse_args(arguments)
