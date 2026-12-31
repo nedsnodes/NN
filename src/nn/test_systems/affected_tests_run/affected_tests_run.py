@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import os
 import re
 import subprocess
@@ -66,6 +67,7 @@ AFFECTED_TESTS_EXIT_CODES = {"passed": 0, "nothing_to_run": 0, "planned": 0, "fa
 AFFECTED_TESTS_MAX_PROCESSES = 6  # more gain little on ned-box, and agents need the other CPUs (fast_test_runs__HLD)
 AFFECTED_TESTS_LIMIT_S = 1200
 AFFECTED_TESTS_SLOW_S = 120  # all of NN's and nn_gdocs' tests take about 60 to 80 seconds
+FAILED_TESTS_SHOWN_MAX = 20
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
@@ -231,18 +233,22 @@ def is_code_of(root: Path, code: Path) -> bool:
     return next((folder for folder in code.resolve().parents if (folder / ".git").exists()), None) == root
 
 
-def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
-    """passed or failed. The tests' output goes to stderr, because stdout holds only this tool's result."""
+def run_pytest(pytest: list[str], arguments: list[str], folder: Path, run: Runner) -> tuple[str, list[str]]:
+    """passed or failed, and the names of the failed tests. The tests' output goes to stderr, because stdout holds only this tool's result."""
     # Runs that share pytest's usual folder in /tmp can delete each other's files.
     try:
         with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", dir=find_test_memory_folder(), ignore_cleanup_errors=True) as temporary:
+            cache = Path(temporary) / "cache"  # the worktree's own one also names tests that failed in earlier runs
             environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
+            command = [*pytest, "-o", f"cache_dir={cache}", *arguments]
             code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=AFFECTED_TESTS_LIMIT_S).returncode
+            record = cache / "v/cache/lastfailed"
+            failed_tests = list(json.loads(record.read_text(encoding="utf-8"))) if code and record.exists() else []
     except (OSError, subprocess.TimeoutExpired) as error:
         raise AffectedTestsError(f"pytest in {folder} didn't finish: {error}") from error
     if code not in (0, 1, 2):  # with -x, pytest-xdist exits 2 at the first failure
         raise AffectedTestsError(f"pytest in {folder} exited {code}, so there is no verdict: its output above says why")
-    return "failed" if code else "passed"
+    return "failed" if code else "passed", failed_tests
 
 
 def run_affected_tests(
@@ -296,32 +302,38 @@ def run_affected_tests(
     # The tests are always named, so a path among the options only adds to them, and named first, so an option without its value can't take one:
     # pytest would empty the folder that --basetemp names.
     paths = ["src"] if everything and tests_to_run == tests else tests_to_run
-    nn_pytest = [sys.executable, "-m", "pytest", "-q", "-n", processes]
-    nn_gdocs_run = (["uv", "run", "--frozen", "pytest", "-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT)
+    nn_pytest = [sys.executable, "-m", "pytest"]
+    nn_options = ["-q", "-n", processes]
+    nn_gdocs_run = (["uv", "run", "--frozen", "pytest"], ["-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT)
     commands = {}
     if tests_to_run:
-        commands["nn"] = ([*nn_pytest, *paths, *pytest_options], root)
+        commands["nn"] = (nn_pytest, [*nn_options, *paths, *pytest_options], root)
     if nn_gdocs and "nn_gdocs" not in passed_before:
         commands["nn_gdocs"] = nn_gdocs_run
     affected = set(commands)
     if others:
-        commands["nn_others"] = ([*nn_pytest, "src", *(f"--ignore={test}" for test in tests), *pytest_options], root)
+        commands["nn_others"] = (nn_pytest, [*nn_options, "src", *(f"--ignore={test}" for test in tests), *pytest_options], root)
     if then_others and not nn_gdocs:
         commands["nn_gdocs"] = nn_gdocs_run
     left_out = {"nn": bool(tests) and not tests_to_run, "nn_gdocs": "nn_gdocs" in passed_before}
     results = {name: "passed_before" for name, is_left_out in left_out.items() if is_left_out} | dict.fromkeys(commands, "not_run")
     output["results"] = results
     output["warnings"] = []
+    output["failed_test_count"] = 0
+    output["failed_tests"] = []
     with turn() if commands else nullcontext():
         started = time.monotonic()
-        for name, (command, directory) in commands.items():
+        for name, (pytest, arguments, directory) in commands.items():
             if name not in affected and "failed" in results.values():
                 break
             try:
-                results[name] = run_pytest(command, directory, run)
+                results[name], failed_tests = run_pytest(pytest, arguments, directory, run)
             except AffectedTestsError as error:
                 results[name] = "error"
                 return output | {"output_state": "error", "reasons": [str(error), *everything]}
+            output["failed_test_count"] += len(failed_tests)
+            output["failed_tests"] += [f"{NN_GDOCS_PROJECT}/{test}" if name == "nn_gdocs" else test for test in sorted(failed_tests)]
+            output["failed_tests"] = output["failed_tests"][:FAILED_TESTS_SHOWN_MAX]
             if memory_file and name in affected and (whole_files or results[name] == "failed"):
                 now = read_states()  # what changed while the tests ran may not be what they saw
                 unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
@@ -346,7 +358,8 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
             "With --then-others, exit 0 only if all the other tests passed too. "
             "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects. "
             "In a linked worktree, it leaves out the tests that have passed there if nothing that they depend on has changed since, "
-            "and passed_before_count says how many test files that were."
+            "and passed_before_count says how many test files that were. "
+            f"failed_tests names the failed tests, at most {FAILED_TESTS_SHOWN_MAX}, and failed_test_count says how many failed."
         ),
     )
     parser.add_argument("--base", metavar="REF", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")

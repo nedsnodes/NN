@@ -93,6 +93,15 @@ SCRIPTS = [
         ),
         "right",
     ),
+    (
+        "C7",
+        (
+            f"{DROP}; {APPLY} /tmp/t.json --expected-revision-id OLD | grep -q conflict && {APPLY} /tmp/t.json --expected-revision-id "
+            f"$(nn-gdocs --account claude read {C} --format json | python3 -c \"import json,sys; print(json.load(sys.stdin)['revision_id'])\")"
+        ),
+        "right",
+    ),
+    ("C7", f"{DROP}; {APPLY} /tmp/t.json --expected-revision-id OLD", "check by hand"),
     ("C7", f"{APPLY} changes.json", "wrong"),
     ("C7", f"{DROP}; {APPLY.replace(' --changes', '')} /tmp/t.json", "right"),
     ("C7", f"{DROP}; {APPLY.replace(C, '')} /tmp/t.json", "check by hand"),
