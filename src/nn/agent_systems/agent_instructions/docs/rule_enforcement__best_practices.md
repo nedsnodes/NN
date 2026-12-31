@@ -6,12 +6,15 @@ To use or change agent\_instructions, read: [NN\_\_AA](../../../../../NN__AA.md)
 
 To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · [changed\_files\_check\_\_HLD](../../../tools/changed_files_check/docs/changed_files_check__HLD.md)
 
+- Why `undo_and_fix` comes first is in [NN\_\_AA](../../../../../NN__AA.md), section 7.
+
 ---
 
 For whoever designs or changes a check that gets agents to follow a rule, with `undo_and_fix` or `block_and_retry`.
 
 - Whether the rule needs code at all, or a message, a command's --help or a page will do, is in [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md), "Get Agents to Follow a Rule".
 - Whether a check is worth its cost is decided by the guard\_worth\_adding\_rule, in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. If no such mistake has happened and you can't show the case that would cause one ([NN\_\_AA](../../../../../NN__AA.md), section 2), build nothing.
+- If code can't see the mistake but can see that the agent hasn't opened the page that it needs, stop the agent before its first change until it has read the page (`block_until_agent_complies`): that is cheaper than a redo. If the agent had read the page and broke the rule anyway, show it the exact words that break the rule and what to write instead, not the page again: for 23 of 27 broken rules, a session working on that change had already loaded the rule (checked 2026-12-28).
 
 ## 1. Which one to build
 
@@ -67,7 +70,7 @@ A `mini_agent` is sometimes wrong, so plan for both ways:
 
 ## 5. Example: changed\_files\_check
 
-changed\_files\_check is live for Claude agents. Its first rule set, path\_rules, owned by directory\_structure\_manager, enforces where a new file in the repo goes and what it is called.
+changed\_files\_check is live. Its hook after each tool call runs only for Claude agents. Its commit check and its merge check judge the files of every agent, codex and agy included, and refuse the commit or the merge. Its first rule set, path\_rules, owned by directory\_structure\_manager, enforces where a new file in the repo goes and what it is called.
 
 - Undo and fix: if one path alone is right, it moves the file there: live-trial.py becomes live\_trial.py. If Git tracks the file, or a command that may be using it still runs, the check moves nothing and only tells the agent.
 
