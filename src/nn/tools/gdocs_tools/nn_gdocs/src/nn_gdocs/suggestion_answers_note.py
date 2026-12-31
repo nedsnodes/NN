@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher
+from nn_gdocs.nn_gdocs_errors import WriteUnconfirmedError
 from nn_gdocs.suggestion_answers__common import (
     NOTE_PREFIX,
     IsAgent,
@@ -42,7 +43,7 @@ class CheckedAnswers:
 class NotedAnswers(NamedTuple):
     """What became of the notes of a list. A note_answer that failed has its status and reason in its own result."""
 
-    has_changed: bool = False  # in a dry run, whether a real run would write a note
+    has_changed: bool | None = False  # None if Drive gave no clear answer; in a dry run, whether a real run would write a note
     warnings: tuple[str, ...] = ()
 
 
@@ -156,7 +157,7 @@ def note_answers(
             doc_id, {f"{NOTE_PREFIX}{sid}/{cid}": new.get((cid, sid)) for cid, sid in old | new if old.get((cid, sid)) != new.get((cid, sid))}
         )
     except Exception as exc:  # noqa: BLE001 - as above
-        return NotedAnswers(False, (*warnings, *_say_not_written(to_write, exc)))
+        return NotedAnswers(None if isinstance(exc, WriteUnconfirmedError) else False, (*warnings, *_say_not_written(to_write, exc)))
     return NotedAnswers(True, tuple(warnings))
 
 

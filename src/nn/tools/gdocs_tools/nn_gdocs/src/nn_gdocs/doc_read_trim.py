@@ -25,6 +25,7 @@ from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 from nn_gdocs.parse_new_text__common import parse_inline_links
+from nn_gdocs.suggestion_answers__common import post_time
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
 
@@ -63,7 +64,7 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
                     "on": on if len(on) <= MAX_ON_CHARS else on[:MAX_ON_CHARS] + "...",
                     "last_message": last.get("content") or "",
                     "author": author.get("displayName") or "",
-                    "time": last.get("createTime") or "",
+                    "time": post_time(thread, last) if kind == "comment" and last.get("createTime") else last.get("createTime") or "",
                 }
             )
     return waiting
