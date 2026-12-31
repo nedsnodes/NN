@@ -24,7 +24,8 @@ earlier commit that came too late for codex to read the author's answer doesn't 
 the author answer it before the merge.
 
 Until codex's weekly limit starts anew (CODEX_SPARED_UNTIL), codex doesn't review a PR that changes only plain pages of docs: agy reviews it
-in codex's place, as if codex had written the PR, and codex only if agy fails twice.
+in codex's place, as if codex had written the PR, and codex only if agy fails twice. The exceptions are pages that agents get in their first
+prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
@@ -98,6 +99,8 @@ STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same revi
 # One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
+# The pages that agents get in their first prompt.
+AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 AGY_EARLIER_RUN_POSTED_REASON = (
     "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
@@ -338,13 +341,13 @@ def build_review_state(
 ) -> ReviewState:
     """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
     the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one.
-    without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the head."""
+    without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the PR: then only codex, or whoever decides in its place, settles its requests."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
     # A new commit makes GitHub dismiss approvals of the old one, so a dismissed review still tells what the reviewer said then.
     before = find_reviews_before(posted, head[0], on_head)
-    left_out = find_author(pr) or ("codex" if without_codex and "codex" not in on_head else None)
+    left_out = find_author(pr) or ("codex" if without_codex and not posted["codex"] else None)
     seconds = tuple(n for n in SECOND_FAMILY_REVIEW_TOOLS if n != left_out)
     last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
@@ -463,6 +466,13 @@ def read_changed_files(gh: GhRunner, repo: str, number: int) -> tuple[list[dict]
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
     files = [file for page in pages for file in page]
     return files, [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
+
+
+def can_spare_codex(changed: list[str]) -> bool:
+    """Whether the PR changes only plain pages of docs, and none that agents get in their first prompt."""
+    kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
+    start_files = {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
+    return changes_only_plain_pages(changed) and start_files.isdisjoint(changed)
 
 
 def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
@@ -620,7 +630,7 @@ def run_needed_reviews(
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
-    without_codex = is_codex_spared(now()) and changes_only_plain_pages(read_changed_files(gh, repo, number)[1])
+    without_codex = is_codex_spared(now()) and can_spare_codex(read_changed_files(gh, repo, number)[1])
     state, known = build_review_state(pr, reviews, without_codex=without_codex), len(reviews)
     result.round = state.round
     if without_codex and "codex" not in state.seconds and find_author(pr) != "codex":
