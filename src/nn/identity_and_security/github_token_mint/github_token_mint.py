@@ -333,8 +333,9 @@ def mint_cached_github_token(
     open_url: UrlOpener = open_github_url,
     run: Runner = subprocess.run,
     clock: Callable[[], float] = time.time,
+    always_mint: bool = False,
 ) -> GitHubToken:
-    """The token cached at cache_path when it still fits this request and has time left; otherwise mint one and cache it.
+    """The token cached at cache_path when it still fits this request and has time left; otherwise, or with always_mint, mint one and cache it.
 
     For callers that need a token many times an hour (a git credential helper, a gh shim). Two callers refreshing at
     once both mint and the last write wins, which is harmless. A cache that can't be written is an error, so a caller
@@ -342,7 +343,7 @@ def mint_cached_github_token(
     """
     check_token_filters(repositories, permissions)  # before the cache, so an empty filter never reuses a full-scope token
     request = describe_token_request(role, repositories, permissions)
-    cached = read_cached_github_token(cache_path, request, clock())
+    cached = None if always_mint else read_cached_github_token(cache_path, request, clock())
     if cached is not None:
         return cached
     token = mint_github_token(role, repositories, permissions, app_folder=app_folder, open_url=open_url, run=run, clock=clock)
@@ -393,7 +394,7 @@ def build_github_token_mint_parser() -> argparse.ArgumentParser:
             "Mint a one-hour GitHub App installation token for ROLE and run COMMAND (everything after --) with it as GH_TOKEN (any other GitHub token "
             "variable removed). The token is never printed. With COMMAND, COMMAND's own output and exit code pass through once it starts; "
             "if minting or starting it fails, the tool prints one JSON object (output_state error) and exits 2. Without COMMAND, it mints "
-            "a token to check that ROLE works and prints what the token may do (output_state minted), exit 0; exit 2 if it could not mint."
+            "a new token, even if a cached one fits, to check that ROLE works and prints what the token may do (output_state minted), exit 0; exit 2 if it could not mint."
         ),
     )
     parser.add_argument("role", metavar="ROLE", help="the App's slug: nn-tools, nn-review1, nn-merge, or a named agent's App such as nn-tools-manager")
@@ -410,7 +411,7 @@ def build_github_token_mint_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache-file",
         type=Path,
-        help="reuse the token cached in this file (mode 600) while it fits the request and has 10 minutes left; otherwise mint one and cache it",
+        help="reuse the token cached in this file (mode 600) while it fits the request and has 10 minutes left; otherwise, and always without COMMAND, mint one and cache it",
     )
     return parser
 
@@ -446,7 +447,15 @@ def run_github_token_mint_cli(
     try:
         if args.cache_file is not None:
             token = mint_cached_github_token(
-                args.role, args.cache_file, args.repos, args.permissions, app_folder=app_folder, open_url=open_url, run=run, clock=clock
+                args.role,
+                args.cache_file,
+                args.repos,
+                args.permissions,
+                app_folder=app_folder,
+                open_url=open_url,
+                run=run,
+                clock=clock,
+                always_mint=not command,  # without COMMAND this is a check, and a cached token would hide a broken key
             )
         else:
             token = mint_github_token(args.role, args.repos, args.permissions, app_folder=app_folder, open_url=open_url, run=run, clock=clock)
