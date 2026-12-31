@@ -435,7 +435,7 @@ def _locate_insertion(
     at = target.end_index
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
     ends_list = ends_list or place.paragraph_start in without_items
-    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items, ends_list=ends_list)
     kinds: list[str] = []  # the one that the paragraph above the new lines gets by another change
 
     def find_names(index: int) -> NameFinder:
@@ -462,7 +462,7 @@ def _locate_insertion(
     loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
     loc.font = font if font and font.in_doubt else None
     loc.makes_heading = bool(new.headings)
-    if settled.items_beside or settled.items_filled:
+    if settled.depends_on_items:
         loc.settle_again = lambda starts: _locate_insertion(
             raw,
             target,
@@ -527,7 +527,7 @@ def _locate_append(
     )["requests"]
     new_text = parse_new_text(settled.text, place, at_start=place.at_start).plain
     loc = _Located([i for i, _ in appends], index, index, requests, text_pos=text_pos, new_text=new_text, settled=settled, is_append=True)
-    if settled.items_beside or settled.items_filled:
+    if settled.depends_on_items:
         loc.settle_again = lambda starts: _locate_append(
             raw,
             appends,
@@ -587,7 +587,7 @@ def _locate_replacement(
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
-    if planned.settled.items_beside or planned.settled.items_filled:
+    if planned.settled.depends_on_items:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
@@ -646,6 +646,7 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             lost = {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}
             if loc.settled and loc.settle_again:  # a number in front of words that become a heading or a bullet is a part of them
                 lost |= loc.settled.items_filled & {start for o in others for start in (o.sets_kind_at, o.sets_last_kind_at)}
+                lost |= {o.sets_kind_at for o in others if o.leaves_list and o.sets_kind_at == loc.settled.continued_from is not None}
             if lost:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc

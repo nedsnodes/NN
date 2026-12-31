@@ -18,7 +18,7 @@ from nn_gdocs.doc_paragraph_marks__common import _HEADING_LINE_RE, _LIST_LINE_RE
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at
 from nn_gdocs.doc_text_index import is_found_by_mark, split_at_line_breaks
 
-NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=\S)")
+NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. +(?=\S)")
 ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
 _NUMBER_IN_FRONT_RE = re.compile(r"^[1-9]\d{0,2}\.(?: |$)")  # in old words, of which the text to find can have only the number
 _ITEM = "\ue9f2"  # already in the place of an item's words, or becomes one by taking on the list and level of the item that it is put in at
@@ -105,6 +105,12 @@ class SettledText:
         default_factory=list
     )  # whose list new lines join, which works only while they stay items, and whether each is above
     items_filled: set[int] = field(default_factory=set)  # the starts of those that a line gives new words
+    continued_from: int | None = None  # the start of the item whose list lines go on with that keep their typed number
+
+    @property
+    def depends_on_items(self) -> bool:
+        """Whether another change to the items there can change what becomes of the lines."""
+        return bool(self.items_beside or self.items_filled or self.continued_from is not None)
 
     def warnings(self, others: Iterable[SettledText] = (), gone: Iterable[ListItem] = (), shown: Mapping[int, int] | None = None) -> list[str]:
         """Which lines stay as typed or get another number. others are the other new texts of the same write, and gone the items that it takes away.
@@ -174,10 +180,12 @@ def settle_insertion(
     tab_id_only: bool = False,
     without_items: Collection[int] = (),
     is_append: bool = False,
+    ends_list: bool = False,
 ) -> SettledText:
     """Settle the numbered lines of text that goes in at index. The list items that start at ``without_items`` count as none, because other changes take them away.
 
-    With ``is_append``, the first line fills an empty item at index. Otherwise whole lines go in above it.
+    With ``is_append``, the first line fills an empty item at index. Otherwise whole lines go in above it. With ``ends_list``, lines without a mark
+    don't go on with the list at index, as in an append.
     """
     text = _with_plain_line_breaks(text)
     if not has_numbered_line(text):
@@ -193,7 +201,9 @@ def settle_insertion(
         slots[0] = _Slot(index)
     elif count == 1 and place.at_start or count > 1 and not (place.at_text_end and not place.at_start):
         slots[-1] = _Slot(index, is_whole=place.at_text_end)
-    return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, index, index, fence=place.fence)
+    is_above_list = place.at_start and place.starts_list
+    adds_to_list = count > 1 and place.bulleted and not (place.in_heading or is_append or ends_list or is_above_list or place.paragraph_start in without_items)
+    return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, index, index, fence=place.fence, adds_to_list=adds_to_list)
 
 
 def settle_replacement(
@@ -238,7 +248,9 @@ def settle_replacement(
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
             slots[-1] = _Slot(target.end_index, is_whole=False)
-    return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, target.start_index, target.end_index, fence=first.fence)
+    adds_to_list = old != count > 1 and all(place.bulleted and not place.in_heading and place.paragraph_start not in without_items for place in (first, last))
+    settler = _Settler(raw, tab_id, tab_id_only, without_items)
+    return settler.settle(text, slots, target.start_index, target.end_index, fence=first.fence, adds_to_list=adds_to_list)
 
 
 def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[ListItem]:
@@ -286,8 +298,17 @@ def _shown(lines: Sequence[str]) -> str:
     )
 
 
-def _stay_typed(lines: Sequence[str]) -> str:
-    return f"{_shown(lines)} {'stays' if len(lines) == 1 else 'stay'} as typed text, not a numbered list"
+def _stay_typed(lines: Sequence[str], reason: str) -> str:
+    return f"{_shown(lines)} {'stays' if len(lines) == 1 else 'stay'} as typed text, not a numbered list: {reason}"
+
+
+def _become_items_with_typed_number(lines: Sequence[str], reason: str) -> str:
+    return (
+        f"{_shown(lines)} {'goes' if len(lines) == 1 else 'go'} on with the list there and also {'keeps' if len(lines) == 1 else 'keep'} the typed number. "
+        f"Why the number stays: {reason} Why there are new items: in text put into a list in which no line becomes a bullet or a heading, every line "
+        "becomes an item, an empty one too. For ordinary items, leave out the typed "
+        "numbers and the empty lines. For normal text below the list, use insert_after with ends_list in doc_change_list_apply."
+    )
 
 
 class _Settler:
@@ -306,12 +327,17 @@ class _Settler:
             self.paragraphs = [(int(el.get("startIndex", 0)), int(el["endIndex"])) for el in content if "paragraph" in el]
             self.pending = {int(el.get("startIndex", 0)) for el in content if "paragraph" in el and _ends_pending(el)}
 
-    def settle(self, text: str, slots: Sequence[_Slot], start: int, end: int, *, fence: str | None) -> SettledText:
+    def settle(self, text: str, slots: Sequence[_Slot], start: int, end: int, *, fence: str | None, adds_to_list: bool = False) -> SettledText:
+        """Settle the text that takes the place of what is from start to end. With ``adds_to_list``, its lines become list items if none of them becomes a bullet or a heading."""
         lines = text.split("\n")
         settled = SettledText(text)
         numbers: dict[int, int] = {}  # what each numbered line has typed in front of it
         for n, line in enumerate(lines):
             was_open, fence = fence, fence_after(line, fence)
+            takes_heading = slots[n].is_whole and not (self.raw and _keeps_marks_as_typed(self.raw))
+            has_mark = _LIST_LINE_RE.match(line) or takes_heading and _HEADING_LINE_RE.match(line)
+            if was_open is None and fence is None and slots[n].starts and has_mark:
+                adds_to_list = False
             if (
                 was_open is None
                 and fence is None
@@ -321,6 +347,8 @@ class _Settler:
                 numbers[n] = int(match[1])
         runs = _runs(numbers)
         marks: dict[int, str] = {}
+        typed_runs: list[tuple[list[str], str]] = []  # the numbered lines that stay as typed, with the reason
+        with_new_words: set[int] = set()  # the lines that take the place of an item's words
 
         def place_of(n: int) -> tuple[float, int]:
             """Behind the old paragraph that the closest line above it went into, or in front of the one at start."""
@@ -331,9 +359,10 @@ class _Settler:
             run = range(first, last + 1)
             keeps = {n: item for n in run if (item := self._item_whose_words_go(slots[n]))}
             is_typed = any(n not in keeps and self._stays_typed(slots[n]) for n in run)
+            with_new_words |= keeps.keys()
             others = [n for n in run if n not in keeps]
             if is_typed and (added := [lines[n] for n in others if not self._stays_typed(slots[n])]):
-                settled.reasons.append(f"{_stay_typed(added)}: the numbered line right above or below in the same text is typed text too.")
+                typed_runs.append((added, "the numbered line right above or below in the same text is typed text too."))
             for a, b in _runs(others):
                 if is_typed:
                     break
@@ -363,7 +392,7 @@ class _Settler:
                     settled.items_beside += [
                         (item, item is above) for item in (above, below) if item and item.level == 0
                     ]  # an indented one is still there when a list is made
-                    settled.reasons.append(f"{_stay_typed(part)}: {reason}")
+                    typed_runs.append((part, reason))
                 if mark == _NEW_LIST:  # beside other changes, Google can still put it into a list
                     settled.counted += [_CountedLine(n, lines[n], "", False, numbers[n], place_of(n)) for n in range(a, b + 1)]
                 marks |= {n: mark for n in range(a, b + 1) if mark}
@@ -373,10 +402,14 @@ class _Settler:
                 # A line behind the item's first words breaks it in two, and the rest of the old words follow the line.
                 is_new = not (slots[n].is_item or self._place_at(slots[n].index or 0).at_start)
                 settled.counted.append(_CountedLine(n, lines[n], item.list_id, is_new, (item.number or 0) + is_new, place_of(n) if is_new else (item.start, 0)))
+        if typed_runs and adds_to_list and not marks:
+            settled.continued_from = self._place_at(start).paragraph_start
+        for typed_lines, reason in typed_runs:
+            settled.reasons.append((_stay_typed if settled.continued_from is None else _become_items_with_typed_number)(typed_lines, reason))
         settled.counted.sort(key=lambda line: line.place)
         for n in sorted(marks):
             if marks[n] != _OFF_LIST:
-                lines[n] = ITEM_LINE_RE.sub("", lines[n], count=1)
+                lines[n] = (ITEM_LINE_RE if n in with_new_words else NUMBERED_LINE_RE).sub("", lines[n], count=1)
             lines[n] = marks[n] + lines[n]
         settled.text = "\n".join(lines)
         return settled
