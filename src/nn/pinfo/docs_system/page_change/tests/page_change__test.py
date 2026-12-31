@@ -469,17 +469,21 @@ def program(tmp_path: Path, text: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "exit_code, updated, reasons, warned",
+    "exit_code, updated, not_up_to_date, reasons, warned",
     [
-        (0, ["a__contract"], [], False),
-        (0, [], [], False),  # the timer's own run was faster
-        (1, ["a__contract"], ["b__contract: refused"], False),
-        (1, ["b__contract"], ["a__contract: somebody typed", "b__contract: refused"], True),
-        (2, [], ["another run held the lock"], True),
+        (0, ["a__contract"], [], [], False),
+        (0, [], [], [], False),  # the timer's own run was faster
+        (1, ["a__contract"], ["b__contract"], ["b__contract: refused"], False),
+        (1, [], ["b__contract"], ["b__contract: somebody typed"], False),
+        (1, ["b__contract"], ["a__contract"], ["a__contract: somebody typed"], True),
+        (1, ["a__contract"], ["b__contract", "a__contract"], ["a__contract: refused", "b__contract: refused"], True),
+        (2, [], [], ["another run held the lock"], True),
     ],
 )
-def test_the_agent_hears_why_the_google_doc_may_lack_its_change(tmp_path: Path, exit_code: int, updated: list[str], reasons: list[str], warned: bool) -> None:
-    answer = json.dumps({"output_state": "any", "changed": bool(updated), "updated": updated, "reasons": reasons})
+def test_the_agent_hears_why_the_google_doc_may_lack_its_change(
+    tmp_path: Path, exit_code: int, updated: list[str], not_up_to_date: list[str], reasons: list[str], warned: bool
+) -> None:
+    answer = json.dumps({"output_state": "any", "changed": bool(updated), "updated": updated, "not_up_to_date": not_up_to_date, "reasons": reasons})
     why = page_change.update_google_docs("a__contract", command=program(tmp_path, f"print({answer!r})\nraise SystemExit({exit_code})"), wait_s=30)
     assert bool(why) == warned and (not warned or reasons[0] in why)
 
@@ -495,7 +499,7 @@ from pathlib import Path
 here = Path(__file__).parent
 while not (here / "go_on").exists():
     time.sleep(0.02)
-print('{"updated": ["a__contract"], "reasons": []}', flush=True)
+print('{"updated": ["a__contract"], "not_up_to_date": [], "reasons": []}', flush=True)
 print("done", file=sys.stderr, flush=True)
 (here / "at_its_end").touch()
 """
