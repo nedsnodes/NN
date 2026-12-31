@@ -323,7 +323,7 @@ def test_a_program_learns_for_whom_a_message_that_can_wait_was_kept(code, state,
     outcome = run_send_named_agent_message("timer", "a,b", "hi", run_tool, can_wait=True)
     assert (outcome.sent, outcome.reached) == (tuple(kept), bool(kept))
     assert reason in outcome.problem if code else outcome.problem is None
-    assert ["--can_wait" in command for command in commands] == [True]
+    assert [("--can_wait" in command, "--config" in command) for command in commands] == [(True, False)]
 
 
 @pytest.mark.parametrize(
@@ -348,7 +348,20 @@ def test_a_program_learns_who_was_reached_and_why_another_was_not(code, fields, 
     assert (set(outcome.sent), outcome.reached, outcome.refused) == (sent, bool(sent), code == 1)
     assert "THE REASON" in outcome.problem if code else outcome.problem is None
     [(command, options)] = calls
-    assert "--can_wait" not in command and options["timeout"] >= 220  # 180 seconds to wait, 10 to write and 30 more
+    assert "--can_wait" not in command and "--config" not in command
+    assert options["timeout"] >= 220  # 180 seconds to wait, 10 to write and 30 more
+
+
+def test_a_program_can_name_the_config_that_the_tool_reads(tmp_path):
+    commands, config = [], tmp_path / "agents.json"
+
+    def run_tool(command, **options):
+        commands.append([str(part) for part in command])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"output_state": "sent", "sent": ["a"]}), "")
+
+    assert run_send_named_agent_message("timer", "a", "hi", run_tool, config=config).sent == ("a",)
+    [command] = commands
+    assert command[command.index("--config") + 1] == str(config)
 
 
 def test_the_command_other_tools_run_is_one_this_tool_accepts(machine):
