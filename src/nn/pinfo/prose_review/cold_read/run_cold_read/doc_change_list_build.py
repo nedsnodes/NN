@@ -5,11 +5,15 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MessageSection
 
 WRITING_GUIDE_READER = "writing_guide_checker"
+GENERAL_READER = "general_prompt_reader"
+# Of findings with the same harm that are joined, the one whose reader comes first stays.
+READER_ORDER = (GENERAL_READER, "defect_hunt", "defect_hunt_2", "sentence_restater", "place_reader", "page_reader", WRITING_GUIDE_READER)
+BAD_NAME = "Bad name"
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
@@ -41,6 +45,34 @@ class ReaderFindings:
     reader: str
     section: MessageSection | None  # the message that it read, in a file of messages
     findings: list[dict]
+
+
+@dataclass(frozen=True)
+class ListedFinding:
+    """A finding as the doc_change_list gives it out."""
+
+    reader: str
+    section: MessageSection | None
+    finding: dict  # as its reader gave it
+    rank: tuple[int, int]  # its harm, then its place in its reader's list
+    where: tuple[int, int] | str  # the quote's start and end in the text, or why it can't be placed
+    joined: tuple[ListedFinding, ...] = ()  # the same problem, named by other readers
+    is_judged: bool = False  # whether a judge has said which others are the same
+    is_repeated: bool = False  # whether the last read of the doc gave it too
+
+    @property
+    def is_placed(self) -> bool:
+        return not isinstance(self.where, str)
+
+    @property
+    def found_by(self) -> list[str]:
+        return [self.reader, *(other.reader for other in self.joined)]
+
+    @property
+    def problem(self) -> str:
+        """As the comment says it."""
+        unsure = " (the reader was unsure)" if self.finding.get("confidence") == "unsure" else ""
+        return f"{self.finding['problem'].strip()}{unsure}{REPEATED_MARK if self.is_repeated else ''}"
 
 
 def clean_anchor(anchor: object) -> str:
@@ -84,50 +116,89 @@ def is_same_finding(finding: dict, other: dict) -> bool:
     return 5 * len(words & other_words) >= 2 * min(len(words), len(other_words))
 
 
-def note_repeated_findings(findings: Sequence[dict], last_findings: Sequence[dict]) -> list[dict]:
-    """The findings, each with a field repeated: whether the last read of the doc gave it too."""
-    return [{**f, "repeated": any(is_same_finding(f, last) for last in last_findings)} for f in findings]
+def place_findings(answers: Sequence[ReaderFindings], target: ColdReadTarget) -> list[ListedFinding]:
+    """Each finding with its place in the order of harm, and where its quote stands.
 
-
-def build_doc_change_list(answers: Sequence[ReaderFindings], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
-    """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first.
-
-    A finding that note_repeated_findings calls repeated ends with REPEATED_MARK. A quote is looked for in the whole text, also if its reader saw only one
-    section, because nn-gdocs needs a quote that the doc has only once.
+    A quote is looked for in the whole text, also if its reader saw only one section, because nn-gdocs needs a quote that the doc has only once.
     """
-    placed, unplaced = [], []
+    listed = []
     for answer in answers:
-        reader = answer.reader
         for position, f in enumerate(answer.findings):
             harm = f.get("harm")
             # A finding whose reader named no known harm stands in the middle, so that it is neither pushed forward nor lost at the end.
             rank = (HARM_LEVELS.index(harm if harm in HARM_LEVELS else "stuck"), position)
-            anchor = clean_anchor(f.get("anchor"))
-            unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
-            problem = f"{f['problem'].strip()}{unsure}{REPEATED_MARK if f.get('repeated') else ''}"
-            where = locate_anchor(anchor, target.text)
+            where = locate_anchor(clean_anchor(f.get("anchor")), target.text)
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
                 where += f". The finding is about the section {answer.section.name}" if answer.section else ""
-                unplaced.append((rank, {"from_writing_guide": reader == WRITING_GUIDE_READER, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
-                continue
-            placed.append((where[0], where[1], rank, f"{build_comment_start(reader, zero_context=zero_context)}{problem}"))
-    placed.sort()
+            listed.append(ListedFinding(answer.reader, answer.section, f, rank, where))
+    return listed
+
+
+def can_be_joined(finding: ListedFinding) -> bool:
+    """Whether the judge of repeats gets it. changed_docs_cold_read treats the others in its own way."""
+    return finding.reader != WRITING_GUIDE_READER and finding.is_placed and not finding.finding["problem"].strip().startswith(BAD_NAME)
+
+
+def join_findings(group: Sequence[ListedFinding]) -> ListedFinding:
+    """The group as one finding: the one with the worst harm, in the place of the first."""
+    best = min(group, key=lambda f: (f.rank[0], READER_ORDER.index(f.reader)))
+    is_sure = any(f.finding.get("confidence") != "unsure" for f in group)
+    finding = {**best.finding, "confidence": "sure"} if is_sure else best.finding
+    return replace(best, finding=finding, rank=min(f.rank for f in group), joined=tuple(f for f in group if f is not best))
+
+
+def note_repeated(finding: ListedFinding, last_findings: Sequence[dict]) -> ListedFinding:
+    """The finding with whether the last read of the doc gave it too, or one that was joined into it."""
+    is_repeated = any(is_same_finding(f.finding, last) for f in (finding, *finding.joined) for last in last_findings)
+    return replace(finding, is_repeated=is_repeated)
+
+
+def build_doc_change_list(
+    listed: Sequence[ListedFinding], target: ColdReadTarget, *, zero_context: bool = False
+) -> tuple[list[dict], list[dict], list[ListedFinding]]:
+    """Comment changes (overlapping spans merged), the findings that could not be placed, both with the most harmful first, and all findings in this order."""
+
+    def comment(finding: ListedFinding) -> str:
+        return f"{build_comment_start(finding.reader, zero_context=zero_context)}{finding.problem}"
+
+    def by_harm(finding: ListedFinding) -> tuple[tuple[int, int], str]:
+        return finding.rank, comment(finding)
+
     merged: list[list] = []
-    for start, end, rank, comment in placed:
+    for finding in sorted((f for f in listed if f.is_placed), key=lambda f: (*f.where, by_harm(f))):
+        start, end = finding.where
         if merged and start < merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], end)
-            merged[-1][2].append((rank, comment))
+            merged[-1][2].append(finding)
         else:
-            merged.append([start, end, [(rank, comment)]])
-    changes = []
-    for start, end, ranked in sorted(merged, key=lambda span: min(span[2])):
-        change = {"op": "comment", "find": target.text[start:end], "text": "\n\n".join(comment for _, comment in sorted(ranked))}
-        if target.doc:
-            change = {"op": "comment", "doc": target.doc, "find": change["find"], "text": change["text"]}
-        changes.append(change)
-    return changes, [finding for _, finding in sorted(unplaced, key=lambda item: item[0])]
+            merged.append([start, end, [finding]])
+    changes, in_order = [], []
+    for start, end, findings in sorted(merged, key=lambda span: min(map(by_harm, span[2]))):
+        findings.sort(key=by_harm)
+        in_order += findings
+        about_doc = {"doc": target.doc} if target.doc else {}
+        changes.append({"op": "comment", **about_doc, "find": target.text[start:end], "text": "\n\n".join(map(comment, findings))})
+    unplaced = sorted((f for f in listed if not f.is_placed), key=lambda f: f.rank)
+    shown = [
+        {"from_writing_guide": f.reader == WRITING_GUIDE_READER, "anchor": f.finding.get("anchor"), "problem": f.problem, "reason": f.where} for f in unplaced
+    ]
+    return changes, shown, [*in_order, *unplaced]
+
+
+def build_found_by(findings: Sequence[ListedFinding]) -> list[dict]:
+    """For each finding, which readers named it, and what was joined into it. The doc_change_list doesn't say it, so that a finding is judged and not its reader."""
+    return [
+        {
+            "id": f"f{number}",
+            "anchor": f.finding.get("anchor"),
+            "problem": f.problem,
+            "found_by": f.found_by,
+            "joined": [{"reader": other.reader, "anchor": other.finding.get("anchor"), "problem": other.finding["problem"].strip()} for other in f.joined],
+        }
+        for number, f in enumerate(findings, 1)
+    ]
 
 
 if __name__ == "__main__":
