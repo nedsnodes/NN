@@ -90,6 +90,7 @@ from nn_gdocs.nn_gdocs_errors import (
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
 from nn_gdocs.plan_table_column_widths__common import (
@@ -841,6 +842,8 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         out["cold_read"] = cold_read_line(raw)
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
+        if of_list := page_list_warnings():
+            out["warnings"] = [*out.get("warnings", []), *of_list]
         return {**out, **values}
 
     def get_drive_values(self, doc_id: str) -> DriveValues:
@@ -1099,6 +1102,7 @@ class GoogleDocsClient:
     ) -> _OpenEdit:
         """Read the doc, pick the write mode and find the text that the edit is about. Only a suggestion can be about text that is itself only suggested."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        refuse_if_home_is_file(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
         how = how_to_change(raw, effective_tab, tab_id_only)
         write_mode, mode_reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
@@ -1334,6 +1338,7 @@ class GoogleDocsClient:
     ) -> WriteResult:
         """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links)."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        refuse_if_home_is_file(doc_id)
         requested = write_mode
         number_warnings: list[str] = []
         names: DocNameLinker | None = None  # kept for the retries, so that they load the titles once
@@ -1763,6 +1768,7 @@ class GoogleDocsClient:
             raise ValueError("Overwriting the body requires a non-empty expected_revision_id from a recent read.")
         expected_rev = expected_revision_id.strip()
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        refuse_if_home_is_file(doc_id)
         self._verify_sole_editor(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
         current_rev = raw.get("revisionId")
@@ -1835,6 +1841,7 @@ class GoogleDocsClient:
         if not sids or "" in sids:
             raise ValueError("Pass one or more non-empty suggestion IDs.")
         doc_id = extract_doc_id(doc_id_or_url)
+        refuse_if_home_is_file(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=True)
         authors = {
             str(t.get("suggestionId")): (t.get("headPost") or {}).get("author") or {}
@@ -1966,7 +1973,9 @@ class GoogleDocsClient:
             text,
             required_revision_id=raw.get("revisionId"),
         )
-        return dataclasses.replace(self.batch_update(doc_id, payload), how_to_change=how, is_agent_settled=is_calling_agent_settled(raw))
+        result = self.batch_update(doc_id, payload)
+        warnings = [*result.warnings, *page_list_warnings()]
+        return dataclasses.replace(result, how_to_change=how, is_agent_settled=is_calling_agent_settled(raw), warnings=warnings)
 
     def reply(
         self,
@@ -2027,6 +2036,7 @@ class GoogleDocsClient:
         (``SuggestTagRefusedError``) unless write_mode is EDIT, for a change that is PAC; so is its dry run.
         """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        refuse_if_home_is_file(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
         revision_id = raw.get("revisionId")
         if expected_revision_id is not None and revision_id != expected_revision_id:

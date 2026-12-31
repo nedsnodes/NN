@@ -83,6 +83,10 @@ class SuggestTagRefusedError(PermissionError):
     """A write that can only be a direct edit was refused because the doc's header carries #suggest (exit 1)."""
 
 
+class FileHomeRefusedError(PermissionError):
+    """A change of a doc's text was refused, because the page's home is a file and the doc is written from it (exit 1)."""
+
+
 class HeaderLossRefusedError(PermissionError):
     """An overwrite of a whole tab was refused because it would delete the page's header lines (exit 1)."""
 

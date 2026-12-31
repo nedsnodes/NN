@@ -34,6 +34,7 @@ from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
+    FileHomeRefusedError,
     HeaderLossRefusedError,
     PendingSuggestionRefusedError,
     ReplyRefusedError,
@@ -72,6 +73,7 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     (
         (
             AmbiguousTextError,
+            FileHomeRefusedError,
             SoleEditorRefusedError,
             HeaderLossRefusedError,
             SuggestionAcceptRefusedError,
@@ -301,7 +303,8 @@ def gdocs_doc_change_list_apply(
     {"op": "comment", "find": T, "text": COMMENT}, or
     {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?} (resolve is refused unless an agent started the thread), or
     {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row),
-    {"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table's first row or a row with a person's open comment or suggestion; returns its ``cells``), or
+    {"op": "table_row_delete", "row_key": FIRST_CELL} or, with the texts of the whole row as gdocs_read shows them, so that a row that someone has changed stays,
+    {"op": "table_row_delete", "cells": [CELL, ...]} (refused for a table's first row or a row with a person's open comment or suggestion; returns its ``cells``), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
     Each change made as a suggestion returns its ``suggestion_ids``. If a suggestion of yours answers a person's comment, don't reply there, but

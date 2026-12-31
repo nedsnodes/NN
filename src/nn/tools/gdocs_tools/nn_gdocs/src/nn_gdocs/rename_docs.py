@@ -23,6 +23,7 @@ from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_l
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
 
 if TYPE_CHECKING:
@@ -111,6 +112,9 @@ def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _
         ]
         if not links:
             continue
+        if home := why_text_stays(doc_id):
+            left += [{**about_doc, "words": t.old, "new_title": t.new, "context": text_snippet(text, pos, len(t.old)), "why": home} for pos, t in links]
+            continue
         pending = _spans_with_suggestion(body, "suggestedTextStyleChanges")
         kept = [(pos, t) for pos, t in links if any(a < ends[pos + len(t.old) - 1] and starts[pos] < b for a, b, _ in pending)]
         links = [link for link in links if link not in kept]
@@ -189,7 +193,7 @@ def _rename_and_fix(
         report = _fix_links(client, titles, folder, dry_run=dry_run)
     except (RuntimeError, httpx.HTTPError) as exc:
         return results, _LinkReport(not_listed=True), [f"The docs that may show an old title couldn't be listed: {_why(exc)}"], []
-    return results, report, [f"{doc['doc_title']} ({doc['document_id']}): {doc['why']}" for doc in report.failed], []
+    return results, report, [f"{doc['doc_title']} ({doc['document_id']}): {doc['why']}" for doc in report.failed], page_list_warnings()
 
 
 def rename_doc_and_links(

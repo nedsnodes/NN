@@ -45,6 +45,7 @@ from nn_gdocs.doc_header_edit import (
     check_header_edits,
     doc_owner,
     first_tab_text,
+    notified_agents,
     plan_header_value,
     plan_notified_removal,
     plan_status_tag,
@@ -52,12 +53,14 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
 
-# From a read of the doc and its values in Drive: the values as they should be, and the edits of the header.
-Plan = Callable[[dict[str, Any], DriveValues], tuple[DriveValues, list[HeaderEdit]]]
+FindHeaderEdits = Callable[[], list[HeaderEdit]]  # raises HeaderEntryError if the header can't be changed
+# From a read of the doc and its values in Drive: the values as they should be, and what finds the edits of the header.
+Plan = Callable[[dict[str, Any], DriveValues], tuple[DriveValues, FindHeaderEdits]]
 
 
 def _now() -> str:
@@ -157,11 +160,21 @@ def _change(
         found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision}
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
+        new, find_header_edits = plan(raw, old)
+        header_is_left = why_text_stays(doc_id)
+        warnings = page_list_warnings()
         try:
-            new, edits = plan(raw, old)
+            edits = find_header_edits()
             check_header_edits(raw, edits, may_have_breaks=may_have_breaks)
         except HeaderEntryError as exc:
-            return _unchanged("refused", str(exc), found, old)
+            if not header_is_left:
+                return _unchanged("refused", str(exc), found, old)
+            edits = []
+            warnings.append(f"The header wasn't changed, and may differ from Drive now ({exc}): {header_is_left}")
+        if header_is_left and edits:
+            differs = "; ".join(f"{first_tab_text(raw, start, end)!r} would now be {text!r}" for start, end, text in edits)
+            warnings.append(f"The header wasn't changed, and differs from Drive now ({differs}): {header_is_left}")
+            edits = []
         before, after = old.as_properties(), new.as_properties()
         properties = {name: after.get(name) for name in before | after if after.get(name) != before.get(name)}
         header_changes = [{"old": first_tab_text(raw, start, end), "new": new_text} for start, end, new_text in edits]
@@ -172,7 +185,7 @@ def _change(
             "header_changes": header_changes,
             **new.as_JSON(),
             "reasons": [],
-            "warnings": [],
+            "warnings": warnings,
         }
         if dry_run or not done["changed"]:
             return done
@@ -223,14 +236,17 @@ def set_doc_owner(
     if not release and not agent:
         raise ValueError(f"{owner or folder_owner!r} isn't one of the agents in nn-agents.json, so it can't look after a doc")
 
-    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, FindHeaderEdits]:
         if release:
-            return replace(old, owner_is_chosen=False), []
+            return replace(old, owner_is_chosen=False), list
         if folder_owner and old.owner_is_chosen:
-            return old, []
+            return old, list
         in_header = doc_owner(raw)
-        edits = [plan_header_value(raw, "Owner", OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
-        return replace(old, owner=agent, owner_is_chosen=bool(owner)), edits
+
+        def find_header_edits() -> list[HeaderEdit]:
+            return [plan_header_value(raw, "Owner", OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
+
+        return replace(old, owner=agent, owner_is_chosen=bool(owner)), find_header_edits
 
     return _change(client, doc, plan, command="doc_owner_set", why={}, dry_run=dry_run)
 
@@ -241,10 +257,10 @@ def record_full_review(client: GoogleDocsClient, doc: str, *, fingerprint: str |
         raise ValueError(f"--fingerprint {fingerprint!r} isn't one that check_cold_read gives")
     review = DatedValue(_checked_time(time) if time else _now(), fingerprint)
 
-    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, FindHeaderEdits]:
         kept = _later(date_on_record(raw, old.last_full_review, FULL_REVIEW), review)
         fast = _later(date_on_record(raw, None, FAST_REVIEW), kept)  # a full review includes a fast one
-        return replace(old, last_full_review=kept), _plan_date(raw, FULL_REVIEW, kept.time) + _plan_date(raw, FAST_REVIEW, fast.time)
+        return replace(old, last_full_review=kept), lambda: _plan_date(raw, FULL_REVIEW, kept.time) + _plan_date(raw, FAST_REVIEW, fast.time)
 
     return _change(client, doc, plan, command="doc_full_review_record", why={}, dry_run=dry_run)
 
@@ -268,13 +284,17 @@ def record_approval(
         raise ValueError("--approved_by_user must quote the user's words, and --said_in must name the place where they stand; one of them is empty")
     given = _checked_time(time) if time else None
 
-    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, FindHeaderEdits]:
         if tag is None:
-            return replace(old, user_approval=None), plan_status_tag(raw, tag) + _plan_date(raw, USER_APPROVAL, "pending")
+            return replace(old, user_approval=None), lambda: plan_status_tag(raw, tag) + _plan_date(raw, USER_APPROVAL, "pending")
         now = DatedValue(given) if given else DatedValue(_now(), text_fingerprint(raw, suggestions_accepted=False))
         kept = _later(date_on_record(raw, old.user_approval, USER_APPROVAL), now)
-        edits = [] if kept.time > now.time else plan_status_tag(raw, tag)  # the tag belongs to the later approval
-        return replace(old, user_approval=kept), edits + _plan_date(raw, USER_APPROVAL, kept.time)
+
+        def find_header_edits() -> list[HeaderEdit]:
+            of_tag = [] if kept.time > now.time else plan_status_tag(raw, tag)  # the tag belongs to the later approval
+            return of_tag + _plan_date(raw, USER_APPROVAL, kept.time)
+
+        return replace(old, user_approval=kept), find_header_edits
 
     why = {"tag": tag or "", "approved_by_user": approved_by_user.strip(), "said_in": said_in.strip()}
     return _change(client, doc, plan, command="doc_approval_record", why=why, if_revision_id=if_revision_id, dry_run=dry_run)
@@ -300,18 +320,20 @@ def change_notified_agents(
         raise ValueError(f"{add!r} isn't one of the agents in nn-agents.json, so no message could reach it")
     names: list[str] | None = None
     times: dict[str, str] = {}
+    staying: list[str] = []  # in the header of a doc whose header isn't changed
 
     def is_gone(name: str) -> bool:
         return remove_all or (bool(remove) and is_same_agent(name, remove))
 
-    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
-        nonlocal names, times
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, FindHeaderEdits]:
+        nonlocal names, times, staying
         names, times = all_notified_agents(raw, old), old.notified_agent_times
+        staying = (notified_agents(raw) or []) if why_text_stays(str(raw.get("documentId"))) else []
         if agent:
             is_told = any(is_same_agent(agent, name) for name in [*names, old.owner or doc_owner(raw) or ""])
-            return (old if is_told else replace(old, notified_agent_times={**old.notified_agent_times, agent: _now()})), []
+            return (old if is_told else replace(old, notified_agent_times={**old.notified_agent_times, agent: _now()})), list
         kept = {name: time for name, time in times.items() if not is_gone(name)}
-        return replace(old, notified_agent_times=kept), plan_notified_removal(raw, remove=remove)
+        return replace(old, notified_agent_times=kept), lambda: plan_notified_removal(raw, remove=remove)
 
     done = _change(client, doc, plan, command="notified_agents_change", why={}, if_revision_id=if_revision_id, may_have_breaks=True, dry_run=dry_run)
     if names is None:
@@ -323,7 +345,7 @@ def change_notified_agents(
         except (RuntimeError, httpx.HTTPError) as exc:
             has_changed, failure = True, exc
         if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
-            gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
+            gone = {name: times.get(name) or _now() for name in names if is_gone(name) and (name in times or name not in staying)}
             entry = {"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone}
             try:
                 client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
@@ -340,7 +362,7 @@ def change_notified_agents(
             restored = {"changed": bool(done["header_changes"]), "notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
             return {**done, **restored, "output_state": "conflict", "reasons": ["the doc changed during the removal, so the names are in Drive again"]}
     if done["output_state"] == "ok":
-        names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]
+        names = [*(name for name in names if not is_gone(name) or name in staying), *([agent] if agent and done["changed"] else [])]
     return {**done, "notified_agents": names}
 
 

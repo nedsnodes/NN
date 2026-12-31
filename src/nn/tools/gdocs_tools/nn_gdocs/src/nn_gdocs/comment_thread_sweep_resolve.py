@@ -76,27 +76,31 @@ def sweep_resolve_refusal(
     state = answer_state(thread, noted, suggestion_statuses(raw), is_agent)
     if state == "pending":
         return "a suggestion that answers the comment still waits for the user"
-    by_answers = _refusal_by_answers(raw, list(noted), last, is_agent, now) if state == "accepted" else "a suggestion that answered the comment no longer does"
+    accepted_at = last_acceptance(raw, list(noted)) if state == "accepted" else None
+    by_answers = _refusal_by_answers(accepted_at, last, is_agent, now) if state == "accepted" else "a suggestion that answered the comment no longer does"
     if by_answers is None:
         return None
-    by_last_reply = _refusal_by_last_reply(thread, last, is_agent, now, has_replies=bool(replies))
+    by_last_reply = _refusal_by_last_reply(thread, last, is_agent, now, has_replies=bool(replies), accepted_at=accepted_at)
     return by_last_reply and f"{by_last_reply}, and {by_answers}"
 
 
-def _refusal_by_answers(
-    raw: dict[str, Any], suggestion_ids: list[str], last: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool], now: datetime
-) -> str | None:
+def _refusal_by_answers(accepted_at: datetime | None, last: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool], now: datetime) -> str | None:
     """Why a thread whose suggestions are all accepted may not be closed for that, or None. The user has written nothing there since they were noted."""
     if is_agent(last.get("author") or {}) and _WAITS_RE.match(str(last.get("content") or "").strip()):
         return "an agent's last reply asks something or is Deferred"
-    accepted = last_acceptance(raw, suggestion_ids)
-    if accepted is None:
+    if accepted_at is None:
         return "Google doesn't say when each suggestion that answers the comment was accepted"
-    return None if now - accepted >= MIN_AGE else "the last suggestion that answers the comment was accepted less than 48 hours ago"
+    return None if now - accepted_at >= MIN_AGE else "the last suggestion that answers the comment was accepted less than 48 hours ago"
 
 
 def _refusal_by_last_reply(
-    thread: dict[str, Any], last: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool], now: datetime, *, has_replies: bool
+    thread: dict[str, Any],
+    last: dict[str, Any],
+    is_agent: Callable[[dict[str, Any]], bool],
+    now: datetime,
+    *,
+    has_replies: bool,
+    accepted_at: datetime | None = None,
 ) -> str | None:
     """Why the last reply, or the first post without one, doesn't let the sweep close the thread, or None if it does."""
     if last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
@@ -108,8 +112,9 @@ def _refusal_by_last_reply(
         return None
     if not _READY_REPLY_RE.match(text):
         return "the last reply doesn't start with Done or Suggested"
-    if not has_replies or now - datetime.fromisoformat(last["createTime"]) < MIN_AGE:
-        return "the last reply is less than 48 hours old, and the commented text isn't gone from the doc or the reply asks something"
+    written = datetime.fromisoformat(last["createTime"])
+    if not has_replies or now - max(written, accepted_at or written) < MIN_AGE:  # an old Done doesn't close a thread right after an acceptance
+        return "the last reply or acceptance is less than 48 hours old, and the commented text isn't gone from the doc or the reply asks something"
     return None
 
 
