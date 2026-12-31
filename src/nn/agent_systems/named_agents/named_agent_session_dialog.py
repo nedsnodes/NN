@@ -195,6 +195,9 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     queued_since_user_turn += queued_turns
                 continue
             attachment = dict_or_empty(record.get("attachment"))
+            if attachment.get("type") == "hook_stopped_continuation":  # such as named_agent_park_turn_end_hook after a park
+                stopped = True
+                continue
             if kind == "attachment" and attachment.get("type") == "queued_command":  # sent while the agent worked
                 content = attachment.get("prompt")
                 origin = dict_or_empty(attachment.get("origin"))

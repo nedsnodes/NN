@@ -449,7 +449,8 @@ def test_nothing_is_moved_while_a_command_of_the_session_is_running(session: Ses
     server = session.run_process(12, session.id)
     session.run_process(13, "another-session")
     session.run_process(14, session.id, "/x/python", "/x/changed_files_check_hook.py")
-    [launcher] = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"]["PostToolUse"] for hook in entry["hooks"]]
+    commands = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"]["PostToolUse"] for hook in entry["hooks"]]
+    [launcher] = [command for command in commands if "changed_files_check" in command]
     session.run_process(16, session.id, "sh", "-c", launcher)
     reader = session.run_process(17, session.id, "python", "edit.py", "/x/changed_files_check_hook.py")
     (changed_files_check_hook.PROCESSES / "15").mkdir()  # it ended while the hook was looking
