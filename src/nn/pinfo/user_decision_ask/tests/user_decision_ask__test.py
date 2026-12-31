@@ -1,4 +1,4 @@
-"""The program called through main, with a made-up home, clock and claude. pinfo__contract, section 3, has the promises."""
+"""The program called through main, with a made-up home, stdin and claude. pinfo__contract, section 3, has the promises."""
 
 import contextlib
 import io
@@ -15,9 +15,7 @@ from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.tests.talk_records__common import PACIFIC, Record, agent, never_read, user
 from nn.pinfo.user_decision_ask.user_decision_ask import main
 
-NOW = datetime(2027, 1, 13, 9, 0, tzinfo=PACIFIC)
 LEADERS_FOLDER = "-Users-someone-NN-worktrees-nn-leader"
-LOG = ".local/state/NN_logs/pinfo/user_decision_ask/questions.jsonl"
 DAY = 24 * 60
 QUESTION = "May the machines have public names?"
 
@@ -66,19 +64,21 @@ class World:
             return self.answer
         return subprocess.CompletedProcess(command, 0, claude_output(self.answer, total_cost_usd=self.price), "")
 
-    def ask(self, answer: Any, question: str = QUESTION) -> tuple[int, Record]:
+    def ask(self, answer: Any, question: str = QUESTION, typed_in: str | None = None) -> tuple[int, Record]:
+        """typed_in is what stands in stdin. Without it, reading stdin fails the test, because a real caller would hang."""
         self.answer = answer
+
+        def read() -> str:
+            assert typed_in is not None, "stdin is read only for -"
+            return typed_in
+
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            exit_code = main([question], home=self.home, run=self.run, now=lambda: NOW)
+            exit_code = main([question], home=self.home, run=self.run, stdin=read)
         assert self.folder is None or not self.folder.exists(), "the talks are deleted"
         result = json.loads(stdout.getvalue())
         assert result["changed"] is False
         return exit_code, result
-
-    def log(self) -> list[Record]:
-        path = self.home / LOG
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_from_the_question_to_the_answer(world: World) -> None:
     question = """Does "public names" hold, for $HOME
 and `all`?"""
 
-    exit_code, result = world.ask(reply(*quotes, decision="no", not_sure_about="THE SECOND MACHINE"), question)
+    exit_code, result = world.ask(reply(*quotes, decision="no", not_sure_about="THE SECOND MACHINE"), "-", typed_in=question)
 
     assert (exit_code, result["output_state"], result["decision"], result["answer"]) == (0, "answered", "no", "ANSWER.")
     fields = ("when", "speaker", "words", "holds", "found", "session_id", "pasted")
@@ -111,9 +111,8 @@ and `all`?"""
     places = [first.find(part) for part in parts]
     assert -1 not in places and places == sorted(places)
     assert "### 2027-01-13 11:00 USER\n" in world.files["dialog_2027-01-13.md"]
-    [line] = world.log()
-    logged = ("output_state", "decision", "answer", "quotes", "not_sure_about", "talks_until", "cost_usd")
-    assert line.items() >= {"question": question, **{name: result[name] for name in logged}}.items()
+    logs = [path.read_text() for path in (world.home / ".local/state/NN_logs").rglob("*") if path.is_file()]
+    assert [log for log in logs if "public names" in log or "ANSWER." in log] == [], "the backups keep logs for ever"
     assert transcript.read_bytes() == before
 
 
@@ -218,8 +217,6 @@ def test_no_usable_answer_is_an_error(world: World, name: str) -> None:
     assert "decision" not in result and "answer" not in result
     if name == "claude is at its limit":
         assert "USAGE LIMIT REACHED" in "".join(result["reasons"])
-    [line] = world.log()
-    assert (line["output_state"], line["reasons"]) == ("error", result["reasons"])
 
 
 @pytest.mark.parametrize("fault", ["no folder", "no word of the user's", "a transcript can't be read"])
@@ -231,7 +228,7 @@ def test_without_all_the_talks_nothing_is_asked(world: World, fault: str) -> Non
         world.talk(user("I take it back.", 5), number=2).chmod(0)
     exit_code, result = world.ask(GOOD)
     assert (exit_code, result["output_state"]) == (2, "error") and result["reasons"]
-    assert (world.briefs, world.log()) == ([], [])
+    assert world.briefs == []
 
 
 def test_whose_talks_are_searched(world: World) -> None:
@@ -256,12 +253,9 @@ def test_whose_talks_are_searched(world: World) -> None:
 
 
 def test_a_secret_goes_nowhere(world: World) -> None:
-    typed, asked, found = ("ghp_" + letter * 20 for letter in "abc")  # parts of tokens, too short for the pre-push hook
+    typed = "ghp_" + "a" * 20  # a part of a token, too short for the pre-push hook
     world.talk(user(f"The key is {typed} for now.", 0))
-    fields = {"answer": f"ANSWER {found}", "not_sure_about": found}
-    _, result = world.ask(reply(quote("for now"), quote(f"KEY {found}"), **fields), f"QUESTION {asked}")
+    _, result = world.ask(reply(quote("for now")))
     assert result["quotes"][0]["found"] and "The key is" in "".join(world.files.values())
     assert typed not in json.dumps([world.files, world.briefs, result])
-    log = (world.home / LOG).read_text()
-    assert "QUESTION" in log and "ANSWER" in log
-    assert [secret for secret in (typed, asked, found) if secret in log] == []
+    assert QUESTION in world.briefs[0]
