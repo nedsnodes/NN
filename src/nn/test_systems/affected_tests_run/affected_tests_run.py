@@ -14,14 +14,17 @@ NN's Python files:
   - a conftest.py stands in its directory or above it;
   - a mini-agent's setup file (*__mini_agent_setup.json) names a file that isn't a page, such as its prompt.
 
+A test that goes through NN's whole code (reads_all_code), such as one that checks each call of a function, is selected after a change of any Python
+file in src/nn that is no test.
+
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
 (is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so
 all_tests_timer_run still runs every test on main, every few hours. Before a merge, only the affected ones run.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
 way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files
-and setup files, so a file of another kind that names an added or deleted file counts as changed too. A test that lists a
-folder isn't seen when a new file that nothing names appears there; only the run of every test on main shows it, after the merge.
+and setup files, so a file of another kind that names an added or deleted file counts as changed too. A test that lists
+another folder isn't seen when a new file that nothing names appears there; only the run of every test on main shows it, after the merge.
 nn_gdocs is a uv project of its own, so a change there, or to a file of NN that it links to, runs its own tests.
 
 In a linked worktree, as agents have, a test file that has passed is left out until something that it depends on changes (passed_tests_memory.py).
@@ -81,6 +84,15 @@ class AffectedTestsError(Exception):
 def is_test(path: str) -> bool:
     """Whether a plain uv run pytest in NN would collect this file."""
     return path.startswith("src/") and path.endswith("__test.py") and not path.startswith(f"{NN_GDOCS_PROJECT}/")
+
+
+def is_code(path: str) -> bool:
+    return path.startswith("src/nn/") and path.endswith(".py") and "/tests/" not in path and not path.endswith("_test.py")
+
+
+def reads_all_code(text: str) -> bool:
+    """Whether a test with this text goes through all of NN's code: from the folder of the package nn, it walks the folders below."""
+    return "nn.__file__" in text and re.search(r"\bos\.walk\(|\.r?glob\(", text) is not None
 
 
 def is_setup_of_all_tests(path: str) -> bool:
@@ -181,6 +193,9 @@ def select_affected_tests(
         for path in sorted(changed)
         if affects_all_tests(path)
     ]
+    # Only now, because a file that no other test reaches must still select every test.
+    code = {path for path in {*files, *changed} if is_code(path)}
+    reached |= {test: reached[test] | code for test in reached if reads_all_code(sources[test])}
     affected = sorted(test for test, files_reached in reached.items() if everything or files_reached & (changed | naming))
     return {test: reached[test] | needed_by_all for test in affected}, everything
 
