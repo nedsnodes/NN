@@ -525,6 +525,28 @@ def test_a_session_from_another_repository_with_another_reading_list_is_rebuilt(
     assert (code, output["refresh_action" if command == "ask" else "action"], output["corpus_commit"]) == (0, "rebuild", commit)
 
 
+@pytest.mark.parametrize("old_commit", ["missing", "outside the history"])
+@pytest.mark.parametrize("arguments", [None, ("q",), ("--no-refresh", "q")])
+def test_a_session_whose_commit_left_the_history_is_rebuilt_once(
+    expert: World, monkeypatch: pytest.MonkeyPatch, arguments: tuple[str, ...] | None, old_commit: str
+) -> None:
+    """As after a secret was taken out of the pages' history. The newest pages are the same. Without arguments, it is a refresh."""
+    read = expert.git("rev-parse", "HEAD")
+    if old_commit == "missing":
+        shutil.rmtree(expert.pages)
+        monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")  # else the same files can give the same commit
+        expert.build_pages()
+    else:
+        expert.git("commit", "-q", "--amend", "-m", "without the secret")
+        assert expert.git("cat-file", "-t", read) == "commit"
+    code, output = expert.refresh() if arguments is None else expert.ask(*arguments)
+    assert (code, output["corpus_commit"]) == (0, expert.git("rev-parse", "HEAD")) and output["corpus_commit"] != read
+    assert output["action" if arguments is None else "refresh_action"] == "rebuild"
+    assert arguments is not None or "no longer in the history" in output["why"]
+    assert "--resume" not in expert.commands[0]
+    assert expert.refresh()[1]["output_state"] == "current"
+
+
 # ask (section 6)
 
 
