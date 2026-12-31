@@ -6,7 +6,7 @@ import bisect
 import re
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from nn_gdocs.build_text_requests__common import _build_inline_link_style_requests
 from nn_gdocs.compare_draft_lines__common import _is_row, _row_cells
@@ -65,27 +65,73 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
     return [rows[n][:2] for n in found]
 
 
-def _as_compared(cell_text: str) -> str:
-    """A cell's text without what differs between read, a draft and the cells of a result: an escaped |, the mark of a smart chip, and spaces."""
-    return " ".join(re.sub(r"<chip: (.*?)>", r"\1", cell_text.replace(r"\|", "|")).split())
+class _Reading(NamedTuple):
+    """What a cell's text says, however read, a draft or the cells of a result write it."""
+
+    words: str
+    links: frozenset[tuple[str, str]]  # the words and the address of each link
+    names: frozenset[str]  # what stands in [[ ]], the title of a linked doc
+    chips: frozenset[str]  # what a mark <chip: WORDS> gives as words; a file's chip is a link
+
+    def is_of(self, cell: _Reading) -> bool:
+        """Whether this is a way to write the cell. Links must agree, but a name or a chip has no address."""
+        addresses = {url for _, url in self.links}
+        named = {words for words, _ in cell.links}
+        others = {(words, url) for words, url in cell.links if url not in addresses}
+        return (
+            self.words == cell.words
+            and addresses <= {url for _, url in cell.links}
+            and self.names <= named
+            and {words for words, _ in others} <= self.names | self.chips
+        )
 
 
-def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNameLinker | None) -> list[tuple[dict[str, Any], int]]:
-    """Each table row whose cells all read so, as _rows_with_key gives it. The text can be the one with the pending suggestions accepted or rejected."""
-    typed = [_as_compared(cell) for cell in cells]
-    link_forms = ({}, {"is_short_link": names.is_short_link}) if names else ({},)  # a read shows a link to an NN doc with its address or as [[TITLE]]
+_NAME_RE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
+_CHIP_RE = re.compile(r"<chip: (.*?)>")
+_MAIL_LINK_RE = re.compile(r"\[([^\[\]]*)\]\(mailto:[^()\s]*\)")  # a draft shows only its words, so its address isn't compared
 
-    def without(node: Any, key: str) -> Any:
-        if isinstance(node, list):
-            return [without(item, key) for item in node if not (isinstance(item, dict) and (item.get("textRun") or {}).get(key))]
-        return {k: without(v, key) for k, v in node.items()} if isinstance(node, dict) else node
+
+def _reading(cell_text: str) -> _Reading:
+    text = _MAIL_LINK_RE.sub(r"\1", cell_text.replace(r"\|", "|"))
+    names, chips = _NAME_RE.findall(text), _CHIP_RE.findall(text)
+    plain, found = parse_inline_links(_CHIP_RE.sub(r"\1", _NAME_RE.sub(r"\1", text)))
+    units = plain.encode("utf-16-le")
+    links: list[tuple[int, int, str]] = []
+    for link in sorted(found, key=lambda link: link.utf16_start):
+        start, end, url = link.utf16_start, link.utf16_end, link.url
+        if links and links[-1][1:] == (start, url):  # read shows a link that is partly bold in pieces
+            start = links.pop()[0]
+        links.append((start, end, url))
+
+    def words(start: int, end: int) -> str:
+        return " ".join(units[2 * start : 2 * end].decode("utf-16-le").split())
+
+    return _Reading(" ".join(plain.split()), frozenset((words(a, b), url) for a, b, url in links), frozenset(names), frozenset(chips))
+
+
+def _with_suggestions_settled(node: Any, *, accepted: bool) -> Any:
+    """A part of a cell with its pending suggestions of text and of links accepted or rejected."""
+    if isinstance(node, list):
+        gone = "suggestedDeletionIds" if accepted else "suggestedInsertionIds"
+        return [_with_suggestions_settled(item, accepted=accepted) for item in node if not (isinstance(item, dict) and (item.get("textRun") or {}).get(gone))]
+    if not isinstance(node, dict):
+        return node
+    settled = {key: _with_suggestions_settled(value, accepted=accepted) for key, value in node.items()}
+    for change in (node.get("suggestedTextStyleChanges") or {}).values() if accepted else ():
+        if (change.get("textStyleSuggestionState") or {}).get("linkSuggested"):
+            settled["textStyle"] = {**settled.get("textStyle", {}), "link": (change.get("textStyle") or {}).get("link")}
+    return settled
+
+
+def _rows_with_cells(body: list[dict[str, Any]], cells: list[str]) -> list[tuple[dict[str, Any], int]]:
+    """Each table row whose cells all read so, as _rows_with_key gives it, with the pending suggestions accepted, as read shows them, or rejected."""
+    typed = [_reading(cell) for cell in cells]
 
     def reads_so(row: dict[str, Any]) -> bool:
         found = row.get("tableCells") or []
         return len(found) == len(typed) and any(
-            [_as_compared(render_table_cell(without(cell, key), **links)) for cell in found] == typed
-            for key in ("", "suggestedDeletionIds", "suggestedInsertionIds")
-            for links in link_forms
+            all(given.is_of(_reading(render_table_cell(_with_suggestions_settled(cell, accepted=accepted)))) for given, cell in zip(typed, found, strict=True))
+            for accepted in (True, False)
         )
 
     return [(el, r) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if reads_so(row)]
@@ -93,10 +139,11 @@ def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNam
 
 def _typed_row_hint(body: list[dict[str, Any]], key: str | list[str]) -> str:
     """What to do if a line of ordinary text that is typed like a table row has the key or the cells; else ""."""
+    wanted = [_reading(cell).words for cell in ([key] if isinstance(key, str) else key)]
     lines = [line for el in body for line in _paragraph_text(el).replace("\x0b", "\n").split("\n") if _is_row(line)]
     for line in lines:
-        cells = [_as_compared(cell) for cell in _row_cells(line)]
-        if cells[:1] == [_as_compared(key)] if isinstance(key, str) else cells == [_as_compared(cell) for cell in key]:
+        cells = [_reading(cell).words for cell in _row_cells(line)]
+        if (cells[:1] if isinstance(key, str) else cells) == wanted:
             return f". The line {line.strip()!r} has it, but it is ordinary text, not a row of a table: change or delete it with replace"
     return ""
 
@@ -168,7 +215,7 @@ def _plan_table_row_delete(
     body = doc_tab.get("body", {}).get("content", [])
     # A row that is itself pending may read as empty: it is found too, and then refused for its suggestion.
     if isinstance(key, list):
-        found, which = _rows_with_cells(body, key, names), f"with the cells {key!r}"
+        found, which = _rows_with_cells(body, key), f"with the cells {key!r}"
     else:
         found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
         which = f"with first cell {key!r}"
