@@ -68,6 +68,7 @@
   "changed_paragraphs_new_names__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_new_names__prompt.md",
   "changed_paragraphs_page__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_page__prompt.md",
   "changed_paragraphs_sources__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_sources__prompt.md",
+  "contract_promise_checker__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/contract_promise_checker__prompt.md",
   "tool_message_list__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
   "tool_message_read__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",
   "tool_message_compare__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",

@@ -1,4 +1,4 @@
-"""The contract that a cold reader of a test plan or a design gets with it.
+"""The contract that a cold reader of a test plan or a design gets with it, and how a page's header names such a page of its subsystem.
 
 A test plan gives each expected result in short, and a design says how something is built and why. Both leave the exact promises to the contract of
 their subsystem. A reader without that contract asks for what it says (cold_read__HLD, section 1).
@@ -22,8 +22,7 @@ from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 COLD_READ_DIR = Path(__file__).resolve().parents[1]
 TEST_PLAN_ENDING, DESIGN_ENDING, CONTRACT_ENDING = "__test_plan", "__HLD", "__contract"  # of the titles of a subsystem's docs
-CONTRACT_TITLE = re.compile(rf"(?<![\w/.-])\w[\w-]*{CONTRACT_ENDING}(?![\w-]|\.\w)")
-CONTRACT_READ_TIMEOUT_S = 60
+PAGE_READ_TIMEOUT_S = 60
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -42,47 +41,48 @@ def find_own_contract(target: ColdReadTarget) -> OwnContract | None:
         return OwnContract(
             target.title.removesuffix(TEST_PLAN_ENDING) + CONTRACT_ENDING, "test plan", COLD_READ_DIR / "cold_read_test_plan_contract__prompt.md"
         )
-    if target.title.endswith(DESIGN_ENDING) and (title := _find_contract_in_header(target)):
+    if target.title.endswith(DESIGN_ENDING) and (title := find_title_in_header(target, CONTRACT_ENDING)):
         return OwnContract(title, "design", COLD_READ_DIR / "cold_read_design_contract__prompt.md")
     return None
 
 
-def _find_contract_in_header(target: ColdReadTarget) -> str | None:
-    """The words of the first link in the header that end in __contract. In a file, a title there counts without an address too."""
+def find_title_in_header(target: ColdReadTarget, ending: str) -> str | None:
+    """The words of the first link in the header that end so, such as in __contract. In a file, a title there counts without an address too."""
     before_rule = None if target.before_rule is None else HEADING_MARK.sub("", accept_suggestions(target.before_rule))
     header = find_header(HEADING_MARK.sub("", target.text_with_links or target.text), before_rule) or ""
     if target.doc:
         titles = [words.strip() for words in INLINE_LINK.findall(header)]
     else:
-        titles = CONTRACT_TITLE.findall(LINK_TARGET.sub("]", header))
-    return next((title for title in titles if title.endswith(CONTRACT_ENDING)), None)
+        titles = re.findall(rf"(?<![\w/.-])\w[\w-]*{ending}(?![\w-]|\.\w)", LINK_TARGET.sub("]", header))
+    return next((title for title in titles if title.endswith(ending)), None)
+
+
+def read_page_of_subsystem(title: str, account: str, *, runner: Runner, nn_gdocs_bin: Path) -> str:
+    """The page's text, with every pending suggestion accepted and each link reduced to its words. NnGdocsError if it can't be read."""
+    data = run_nn_gdocs(
+        ["read", title, "--link_addresses", "--pending_suggestions", "mark"], account=account, nn_gdocs=nn_gdocs_bin, timeout_s=PAGE_READ_TIMEOUT_S, run=runner
+    )
+    text = data.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise NnGdocsError("nn-gdocs read gave no text")
+    shown, _ = accepted_visible_text(text, data.get("suggestions"), keeps_heading_marks=True)
+    return shown.strip()
 
 
 def read_own_contract(tool_name: str, contract: OwnContract, account: str, *, runner: Runner, nn_gdocs_bin: Path, warnings: list[str]) -> str | None:
     """The part of the brief that holds the contract. None if it can't be read; then stderr and warnings say so."""
     try:
-        data = run_nn_gdocs(
-            ["read", contract.title, "--link_addresses", "--pending_suggestions", "mark"],
-            account=account,
-            nn_gdocs=nn_gdocs_bin,
-            timeout_s=CONTRACT_READ_TIMEOUT_S,
-            run=runner,
-        )
-        text = data.get("text")
-        problem = None if isinstance(text, str) and text.strip() else "nn-gdocs read gave no text"
+        text = read_page_of_subsystem(contract.title, account, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     except NnGdocsError as error:
-        problem = str(error)
-    if problem:
         warning = (
-            f"can't read {contract.title}, the contract that belongs to this {contract.of}: {problem.rstrip('.')}. So defect_hunt gets the {contract.of.removeprefix('test ')} "
+            f"can't read {contract.title}, the contract that belongs to this {contract.of}: {str(error).rstrip('.')}. So defect_hunt gets the {contract.of.removeprefix('test ')} "
             "without it, and can report as missing what the contract says. Before you fix such a finding, look in the contract, if there is one. "
             "Don't run the read again only for this."
         )
         print(f"{tool_name}: {warning}", file=sys.stderr)
         warnings.append(warning)
         return None
-    shown, _ = accepted_visible_text(text, data.get("suggestions"), keeps_heading_marks=True)
-    return read_prompt_file(contract.prompt_file, title=contract.title, contract=shown.strip())
+    return read_prompt_file(contract.prompt_file, title=contract.title, contract=text)
 
 
 if __name__ == "__main__":
