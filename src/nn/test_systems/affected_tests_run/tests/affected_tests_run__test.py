@@ -6,8 +6,10 @@ The files of the temporary repository have made-up names, because a real file th
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -595,12 +597,19 @@ os.statvfs = lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12
 def _copy_own_code(repo: Repo) -> None:
     """Copy this command, the NN modules that are imported in this run, which include all that it needs, and both conftest.py files."""
     source = Path(nn.__file__).parents[1]
+    importlib.import_module("nn.test_systems.affected_tests_run.test_run_turn")  # only the command imports it, not main
     imported = [Path(module.__file__) for name, module in list(sys.modules.items()) if name.split(".")[0] == "nn" and getattr(module, "__file__", None)]
-    folder = (source.parent / CODE).parent
-    own = [source / "conftest.py", source / "nn" / "conftest.py", folder / "__main__.py", folder / "test_run_turn.py"]
+    own = [source / "conftest.py", source / "nn" / "conftest.py", (source.parent / CODE).with_name("__main__.py")]
     for path in {*imported, *own}:
         if path.is_relative_to(source) and "tests" not in path.parts[len(source.parts) :]:
             repo.write(f"src/{path.relative_to(source)}", path.read_text(encoding="utf-8"))
+
+
+def _unix_user() -> str | None:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:  # as in a container without this user
+        return None
 
 
 class RealCommand:
@@ -655,6 +664,7 @@ def test_sigterm_leaves_no_temporary_folder_and_exits_2_without_a_result(tmp_pat
         assert real.out.read_text() == ""
 
 
+@pytest.mark.skipif(_unix_user() == "nn-merge-test", reason="the merge gate's own runs don't wait")
 def test_the_real_command_waits_for_the_merge_gate(tmp_path):
     with RealCommand(tmp_path) as real:
         real.wait_until(lambda: bool(real.err.read_text()))
