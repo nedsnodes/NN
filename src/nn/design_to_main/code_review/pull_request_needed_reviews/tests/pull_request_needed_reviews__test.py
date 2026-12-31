@@ -496,6 +496,13 @@ def test_a_first_round_without_agy_approves_and_agy_runs_only_if_codex_fails_twi
     assert result["not_awaited"] == [] and not not_awaited_log.exists()
 
 
+def test_an_approval_by_agys_medium_model_counts(run):
+    by_medium = posted("agy", YES)
+    by_medium["body"] = by_medium["body"].replace("gemini-4-neon-high", "gemini-4-neon-medium")
+    code, result, launcher = run(posted("claude", YES), by_medium, github=FakeGitHub(branch="codex/a-task"))
+    assert (code, result["output_state"], launcher.ran) == (0, YES, [])
+
+
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
     """The reviews before this round: by requested changes on each earlier commit, or on the last one there is only the review last."""
     reviews = [posted(by, NO, str(commit) * 40) for commit in range(1, number)]
