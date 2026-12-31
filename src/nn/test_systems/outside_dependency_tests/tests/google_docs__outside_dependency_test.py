@@ -16,6 +16,7 @@ from nn.common.json_file__common import append_json_line
 from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import LANES, lock_file
 from nn.test_systems.nn_gdocs_end_to_end_test.random_edits__common import run_random_edits
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
+    OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN,
     OutsideDependencyFailed,
     OutsideDependencyStepMalfunctioned,
     validate_mcp_whoami,
@@ -38,7 +39,8 @@ def test_nn_gdocs_random_edits() -> None:
         report = run(range(9))
         if report.failures:  # one that comes only once can be a moment's trouble at Google
             report = run([failure["episode"] for failure in report.failures])
-    if wrong := [failure for failure in report.failures if not failure["no_answer"]]:
+    is_outage = OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search
+    if wrong := [failure for failure in report.failures if not failure["no_answer"] and not is_outage(failure["reason"])]:
         log = Path.home() / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl"  # the message is cut after 400 characters
         append_json_line(log, {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "weekly_check": True, **asdict(report)})
         raise OutsideDependencyFailed(f"the steps are in the last line of {log}; seed {report.seed}: {wrong[0]['reason']}")
