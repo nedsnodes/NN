@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from nn.test_systems.nn_gdocs_end_to_end_test.google_doc import GoogleUnavailableError, MismatchError
 from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import EPISODES, main
-from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, says_google_is_unavailable
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, run_random_edits, says_google_is_unavailable
 
 HEAD = "0123456789abcdef" * 2 + "01234567"
 ALL = list(range(EPISODES))
@@ -248,3 +249,37 @@ def test_which_answers_of_nn_gdocs_mean_that_google_is_unavailable(exit_code, re
     answer = json.dumps({"output_state": "error", "reasons": [reason]})
     assert says_google_is_unavailable(exit_code, answer, "") is expected
     assert says_google_is_unavailable(exit_code, "", f"nn-gdocs: {reason}") is expected
+
+
+class FakeDoc:
+    def delete_comments(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("limit_s", "errors", "begun", "failed", "interrupted"),
+    [
+        pytest.param(60, {0: MismatchError(REASON)}, [0, 1, 2], [0], [], id="one fails and the lane goes on"),
+        pytest.param(60, {0: MismatchError(REASON), 1: GoogleUnavailableError(DOWN)}, [0, 1], [0], [1], id="Google goes away after a failure"),
+        pytest.param(0, {}, [], [], [], id="the time is over"),
+    ],
+)
+def test_the_report_of_the_real_edits(limit_s, errors, begun, failed, interrupted) -> None:
+    seeds = []
+
+    class FakeEpisode:
+        def __init__(self, nn_gdocs, doc, seed, folder):
+            seeds.append(seed)
+            self.error, self.log = errors.get(int(seed.rpartition("/")[2])), []
+
+        def run(self) -> None:
+            self.log.append(STEP)
+            if self.error:
+                raise self.error
+
+    lanes = [("a_doc", "claude")]
+    report = run_random_edits(["nn-gdocs"], lanes, "abc", [0, 1, 2], limit_s, open_doc=lambda doc_id, account: FakeDoc(), make_episode=FakeEpisode)
+    assert seeds == [f"abc/{episode}" for episode in begun]
+    assert report.failures == [{"episode": episode, "reason": REASON, "steps": [STEP]} for episode in failed]
+    assert [(cut["episode"], cut["steps"]) for cut in report.interrupted] == [(episode, [STEP]) for episode in interrupted]
+    assert bool(report.unavailable) is (len(begun) < 3)
