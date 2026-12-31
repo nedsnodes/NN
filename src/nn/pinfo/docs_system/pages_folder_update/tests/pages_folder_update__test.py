@@ -1636,7 +1636,7 @@ def test_a_request_for_a_review_waits_for_a_newer_version_and_goes_to_its_owner_
     pages.follow({30: retype(pages, 0, 150), 600: type_on_while_it_fails, 1500: recover}, until=2600)
     assert asked == [0]
     ((recipient, message),) = review_requests(pages)
-    # 170 words of the user's. The contract doesn't say whether the new name in the page's Owner line counts as one more.
+    # 170 words of the user's. By a known limit, the new name in the page's Owner line may count as one more.
     assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b17[01]\b", message)
 
 
@@ -1687,6 +1687,58 @@ def test_a_new_layout_of_old_words_does_not_count(pages: Pages, case: str) -> No
     pages.put("A", text=f"# A page\n\n{before}\nThe end.\n")
     pages.follow({30: change(pages, before, after), 300: change(pages, "The end.", "An end.")}, until=1500)
     assert "An end." in pages.messages[-1][1] and review_requests(pages) == []
+
+
+OLD_ENGLISH = """The manager of a part of the project writes down what the part has to do, and the others work from the page that
+the manager has written. When the page is wrong, they tell the manager, who changes it or gives a reason why it should stay as it is. Nobody
+else changes the page, because the tests are written from it, and a change that the tester has not seen would make the tests wrong. If the
+manager is away, the work waits, or somebody asks the user."""
+NEW_ENGLISH = """Before you start on the code, read the page from the top to the end, and note what is not clear to you. Ask about it in one
+message, not in five, because the reader of the message has other work to do. While you wait for the answer, go on with a part that the
+question does not touch. When the answer has come, look at the page again: it may have changed in the meantime, and the code should follow
+the page and not the message."""
+
+
+@pytest.mark.parametrize("case, most", [("a split and a new word below it", 1), ("a new paragraph in ordinary English", 83)])
+def test_words_that_only_look_changed_in_one_version_do_not_count(pages: Pages, case: str, most: int) -> None:
+    long_page(pages)
+    if most == 1:
+        first_half, second_half = (" ".join(f"word{number}" for number in numbers) for numbers in (range(65), range(65, 130)))
+        before, after = f"{first_half} {second_half}\n\nUse a hammer.", f"{first_half}\n\n{second_half}\n\nUse a saw."
+    else:
+        before, after = " ".join(OLD_ENGLISH.split()[:83]), " ".join(NEW_ENGLISH.split()[:76])
+        assert (len(before.split()), len(after.split())) == (83, 76)
+    pages.put("A", text=f"{pages.docs['A']['text']}\n{before}\n")
+    asked: list[int] = []
+    events = {
+        30: change(pages, before, after),
+        300: retype(pages, 0, 100 - most),
+        1200: lambda: asked.append(len(review_requests(pages))),  # at most 100 words
+        1230: retype(pages, 200, 1 if most == 1 else 100),
+    }
+    pages.follow(events, until=2200)
+    assert asked == [0]
+    ((_, message),) = review_requests(pages)
+    assert most != 1 or re.search(r"\b101\b", message)
+
+
+def test_a_request_for_a_review_waits_for_a_new_look_after_a_late_first_message(pages: Pages) -> None:
+    long_page(pages)
+    pages.undelivered = 1
+    sent_before_the_review: list[tuple[str, str]] = []
+
+    def make_another() -> None:
+        pages.put("B", "b__AA", "B.\n", named=False)
+        pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
+
+    def review() -> None:
+        sent_before_the_review.extend(pages.messages)
+        review_page(pages)
+
+    pages.follow({30: retype(pages, 0, 150), 3500: make_another, 3600: review}, until=5000)
+    assert pages.undelivered == 0 and sent_before_the_review == [] and "b__AA.md" in pages.files()
+    ((_, message),) = pages.messages
+    assert "new0." in message and review_requests(pages) == []
 
 
 def test_typing_that_the_user_takes_back_starts_the_quiet_minutes_before_a_request_again(pages: Pages) -> None:
