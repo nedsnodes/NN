@@ -134,6 +134,8 @@ def _why_kept(key: ThreadKey, thread: dict[str, Any], *, open_text: str, agent_i
     if kind == "suggestion" and thread_id in open_text:
         why.append("an open thread names this suggestion, or it answers one")
     if thread.get("status") == "OPEN":
+        if (thread.get("answered_by") or {}).get("state") == "pending":
+            why.append("the user hasn't decided yet on a suggestion that answers it")
         last = posts[-1]
         done = by_agent(last) and _DONE_RE.match(_text(last)) and "?" not in _text(last)
         if not done or last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":

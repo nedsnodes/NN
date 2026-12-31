@@ -643,6 +643,20 @@ ANSWERED = {
     "text gone, 47 hours": (answered("accepted", *USERS_LAST, by=("suggest.47",), text_gone=True), None),
     "pending, an old Done": (answered("pending", OLD_DONE, by=("suggest.old", "suggest.pending")), None),
     "pending, the user has the last word": (answered("pending", *USERS_LAST, by=("suggest.old", "suggest.pending")), None),
+    "pending, text gone, a young Done": (answered("pending", YOUNG_DONE, by=("suggest.pending",), text_gone=True), None),
+    "pending, text gone, an agent's thread": (
+        answered(
+            "pending",
+            post(HUMAN, "Say it shorter.", 80, "r1"),
+            YOUNG_DONE,
+            by=("suggest.pending",),
+            text_gone=True,
+            headPost=post(AGY, "I cut this.", 100, "head"),
+        ),
+        None,
+    ),
+    "void, text gone, a young Done": (answered("void", YOUNG_DONE, text_gone=True), "text_gone"),
+    "text gone, 47 hours, an agent has the last word": (answered("accepted", YOUNG_DONE, by=("suggest.47",), text_gone=True), "text_gone"),
     "void, an old Done": (answered("void", OLD_DONE, by=("suggest.47",)), "age"),
     "void, a young Done": (answered("void", YOUNG_DONE), None),
     "void, the user has the last word": (answered("void", *USERS_LAST), None),
@@ -1311,6 +1325,18 @@ def test_an_owner_with_both_kinds_of_threads_gets_one_message(command: Command) 
     assert all(part in message for part in ("AAAA", "Why is this here?", "leave the thread open", "GONE", "Question: keep it or cut it", "GONE_2", "Cut it?"))
     output = command.tell(after=timedelta(hours=21))[1]
     assert thread_ids(output["told"]) == ["AAAA"] and "GONE" not in command.messages[0]
+
+
+def test_a_question_on_gone_text_is_told_also_while_a_suggestion_for_the_thread_is_pending(command: Command) -> None:
+    pending = {"answered_by": {"suggestion_ids": ["suggest.pending"], "state": "pending"}}
+    agents = asked(command, "AGENTS", "Cut it?") | {"headPost": post(AGY, "I cut this.", 100, "head", command.now)}
+    agents["replies"].insert(0, post(HUMAN, "Say it shorter.", 80, "r1", command.now))
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command) | pending, agents | pending))
+    command.drive.docs["DOC_1"]["suggestion_threads"].append(suggestion("suggest.pending", None, "OPEN"))
+    code, output = command.tell()
+    assert (code, thread_ids(output["questions_on_gone_text"])) == (0, ["AGENTS", "GONE"]) and not {"AGENTS", "GONE"} & {*ids(output["closed"])}
+    (message,) = command.messages
+    assert thread_ids(output["told"]) == ["AGENTS", "GONE"] and "Question: keep it or cut it" in message and "Cut it?" in message
 
 
 A_MINUTE, AN_HOUR, A_DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)

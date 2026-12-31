@@ -102,6 +102,10 @@ def gone(thread_id: str, *replies: dict[str, Any], **more: Any) -> dict[str, Any
     return comment(thread_id, *replies, status="OPEN", **{"text_gone": True, **more})
 
 
+def answered_by(state: str) -> dict[str, Any]:
+    return {"answered_by": {"suggestion_ids": ["suggest.answer"], "state": state}}
+
+
 DONE = post(CLAUDE, "Done.")
 DELETED = {**post(HUMAN, None, 45, deleted=True), "author": {}}  # as Google shows a deleted reply: without author and text
 RESOLVE = post(HUMAN, None, 40, commentAction="RESOLVE")
@@ -192,6 +196,9 @@ DEAD = {
     "the user edited a post before the agent's answer": comment("X", post(HUMAN, "Is it done?", 60, updateTime=ago(55)), DONE),
     "a post of the user without words was edited later": comment("X", post(HUMAN, None, 60, updateTime=ago(45)), DONE),
     "the agent edited its own answer": comment("X", post(HUMAN, "Is it done?", 60), post(CLAUDE, "Done.", updateTime=ago(45))),
+    "text gone and Done, its suggestion accepted": gone("X", DONE, **answered_by("accepted")),
+    "text gone and Done, its suggestion void": gone("X", DONE, **answered_by("void")),
+    "resolved, its suggestion pending": comment("X", DONE, RESOLVE, **answered_by("pending")),
     "a post without updateTime": comment("X", {name: value for name, value in DONE.items() if name != "updateTime"}),
 }
 
@@ -256,6 +263,7 @@ KEPT = {
     "the user's later words listed before Done": comment("ORDER_1", post(HUMAN, "No, wait.", 45), DONE, RESOLVE),
     "text gone, the user's later post listed before Done": gone("ORDER_2", post(HUMAN, "No, wait.", 45), DONE),
     "text gone, Deferred": gone("GONE_13", post(CLAUDE, "Deferred: later.")),
+    "text gone and Done, its suggestion pending": gone("GONE_16", DONE, **answered_by("pending")),
     "text gone, Done?": gone("GONE_14", post(CLAUDE, "Done?")),
 }
 ALIVE = {**NOT_MINE, **OPEN, **KEPT}
