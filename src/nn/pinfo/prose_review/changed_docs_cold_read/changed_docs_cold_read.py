@@ -270,7 +270,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         snapshot_read_at=outside.read_cold_read_snapshot(doc.doc_id)["read_at"],
         found=count_findings(changes) + len(output["unplaced"]),
         sent=count_findings(findings),
-        cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]), 4),
+        cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]) + (output.get("repeats_judge_cost_usd") or 0), 4),
         findings_file=save_findings(outside, findings, f"{now:%Y-%m-%dT%H%M}__{doc.name}__{doc.doc_id}.json"),
         readers=list(dict.fromkeys(reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered")),
         kind=doc.kind,
