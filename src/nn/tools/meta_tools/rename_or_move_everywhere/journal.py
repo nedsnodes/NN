@@ -3,7 +3,7 @@
 One JSON object a line: a step with its number and kind, then {"done": NUMBER} once it is made, and {"undone": NUMBER} once it is taken back.
 A step can be done more than once: what a later line says about it replaces what an earlier one said.
 A last line without its line break was cut off while it was written, as by a full disk. It counts as not written, and the next line takes its place.
-Only one process at a time may use a journal; the command line sees to that.
+Nothing stops two runs at once with one journal, because no such runs are known: their steps would get the same numbers.
 """
 
 from __future__ import annotations

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.file_lock__common import refuse_second_writer
 from nn.tools.meta_tools.rename_or_move_everywhere import docs_rename, machine_rename
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import KINDS, NameMatcher
@@ -311,14 +310,6 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         return _apply_repo(args, job)
     if args.action == UNDO and not args.journal.exists():
         raise FileNotFoundError(f"there is no journal {args.journal}, so there is nothing to undo from it")
-    if args.dry_run:
-        return _run_with_journal(args, job)
-    args.journal.parent.mkdir(parents=True, exist_ok=True)
-    with refuse_second_writer(args.journal.parent):  # two runs would give two steps the same number, and undo would miss one
-        return _run_with_journal(args, job)
-
-
-def _run_with_journal(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     journal = Journal(args.journal)
     machine = machine_rename.Machine(_home(args), journal, is_real=args.home is None)
     if args.action == UNDO:
