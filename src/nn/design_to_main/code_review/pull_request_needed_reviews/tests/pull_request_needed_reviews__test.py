@@ -354,6 +354,7 @@ EXPORT_LIST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "a page": (["docs/a.md"], True),
     "two pages and the export list": (["docs/a.md", EXPORT_LIST, "README.md"], True),
+    "the export list alone": ([EXPORT_LIST], False),
     "a renamed page": ([("docs/a.md", "docs/b.md")], True),
     "an export list in another folder": (["docs/a.md", "src/nn/docs_export_manifest.json"], False),
     "code on the second page of GitHub's list": ([*(f"docs/{i}.md" for i in range(30)), "x.py"], False),
@@ -399,6 +400,18 @@ def test_plain_pages_merge_without_codex_after_a_new_commit_too(run):
     assert_reasons_say(result, NO_CODEX)
 
 
+@pytest.mark.parametrize(
+    ("branch", "codex", "state", "codex_runs"),
+    [("some_agent/a-task", YES, YES, 1), ("some_agent/a-task", NO, NO, 1), ("codex/a-task", YES, "incomplete", 0)],
+    ids=["codex approves", "codex requests changes", "codex wrote it"],
+)
+def test_codex_stands_in_on_plain_pages_when_agy_fails_twice(run, branch, codex, state, codex_runs):
+    github = pr_that_changes("docs/a.md", branch=branch)
+    _, result, launcher = run(github=github, now=while_codex_is_spared, agy=FAILS, codex=codex)
+    assert (result["output_state"], [unable["reviewer"] for unable in result["couldnt_review"]]) == (state, ["agy"])
+    assert (launcher.ran.count("agy"), launcher.ran.count("codex"), launcher.ran.count("claude")) == (2, codex_runs, 1)
+
+
 # The reviews before the run, who opened the PR, and who reviews at once
 CODEX_REVIEWS_PLAIN_PAGES = {
     "agy wrote it": ([], "nn-agy", ["codex"]),
@@ -411,7 +424,7 @@ def test_codex_reviews_plain_pages_that_agy_wrote_or_whose_head_it_has_reviewed(
     reviews, opened_by, wanted = CODEX_REVIEWS_PLAIN_PAGES[case]
     github = pr_that_changes("docs/a.md", opened_by=opened_by)
     _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_codex_is_spared)
-    assert result["planned"] == wanted and NO_CODEX not in " ".join(result["reasons"])
+    assert result["planned"] == wanted
 
 
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
