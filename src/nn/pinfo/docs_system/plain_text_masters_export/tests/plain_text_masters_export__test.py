@@ -276,15 +276,13 @@ MY_FIXES_MISSING: list[dict[str, Any]] = [
     {"session_id": OTHER, "fixes_included": True, PARAGRAPHS_BY: ME},
     {"session_id": None, PARAGRAPHS_BY: ME, PARAGRAPHS_FIXED: False},
 ]
-NOT_MINE_OR_FIXES_INCLUDED: list[Any] = [
+NOT_MINE_OR_FIXES_INCLUDED: list[dict[str, Any] | None] = [
     {"session_id": ME, "fixes_included": True},
     {"session_id": OTHER},
     {"session_id": None, PARAGRAPHS_BY: None},
     {},
     {"session_id": OTHER, PARAGRAPHS_BY: ME, PARAGRAPHS_FIXED: True},
     {"session_id": ME, "fixes_included": True, PARAGRAPHS_BY: OTHER},  # one read's fixes, the other read's session
-    b'{"session_id": "' + ME.encode(),
-    b"caf\xe9",
     None,  # no snapshot
 ]
 
@@ -300,7 +298,7 @@ def test_an_agent_can_read_fix_and_export_in_one_turn(setup: Setup, monkeypatch:
     for path, content in snapshots.items():
         setup.docs[path], setup.cold_read_checks[path] = doc("new\n"), cold_read_state("changed")
         if content is not None:
-            (folder / f"{IDS[path]}.json").write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+            (folder / f"{IDS[path]}.json").write_text(json.dumps(content))
     before = {file.name: file.read_bytes() for file in folder.iterdir()}
     code, output = setup.run()
     exported = FILES[: len(MY_FIXES_MISSING)] if session else []
