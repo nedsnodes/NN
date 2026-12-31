@@ -48,7 +48,7 @@ class Setup:
         self.docs = {path: doc(OLD.rstrip("\n")) for path in FILES}  # nn-gdocs drops a doc's last newline
         self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x", "open_to_anyone": False} for path in FILES]
         self.accepted: dict[str, dict[str, Any]] = {}  # by path, a doc as if its pending suggestions were accepted
-        self.cold_read_checks: dict[str, tuple[int, str]] = {}  # by path, the exit code and stdout of check_cold_read; without an entry, current
+        self.cold_read_checks: dict[str, tuple[int, str, str]] = {}  # by path, the exit code, stdout and stderr of check_cold_read; without an entry, current
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
 
@@ -59,8 +59,8 @@ class Setup:
             return self.instead[command](argv)
         path = next((path for path in FILES if IDS[path] == argument), argument)
         if command == "check_cold_read":
-            code, stdout = self.cold_read_checks.get(path, (0, '{"output_state": "current", "reasons": []}'))
-            return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
+            code, stdout, stderr = self.cold_read_checks.get(path, (0, '{"output_state": "current", "reasons": []}', ""))
+            return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr=stderr)
         output: dict[str, Any] = {"files": self.folder} if command == "list-folder" else self.docs[path]
         if command == "read" and argv[argv.index("--pending_suggestions") + 1] == "apply":
             ids = [i for suggestion in output["suggestions"] for i in suggestion["ids"]]
@@ -196,19 +196,25 @@ def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup
 # A master with text that no cold read has covered
 
 
-def cold_read_state(state: str) -> tuple[int, str]:
-    return {"current": 0, "exempt": 0, "unknown": 2}.get(state, 1), json.dumps({"output_state": state, "reasons": ["no records"] if state == "unknown" else []})
+def cold_read_state(state: str, *reasons: str) -> tuple[int, str, str]:
+    code = {"current": 0, "exempt": 0, "unknown": 2}.get(state, 1)
+    return code, json.dumps({"output_state": state, "reasons": reasons}), ""
 
 
 UNREAD = {"never": FILES[1], "changed": FILES[2], "changed_a_little": FILES[3]}
 READ = {"current": FILES[4], "exempt": FILES[5]}
 NO_ANSWER = {
-    FILES[6]: cold_read_state("unknown"),
-    FILES[7]: (1, '{"output_state": "error", "reasons": ["no such doc"]}'),
-    FILES[8]: (2, ""),
-    FILES[9]: (0, "oops"),
-    FILES[10]: (0, "[]"),
+    FILES[6]: cold_read_state("unknown", "no records here"),
+    FILES[7]: cold_read_state("error", "no such doc"),
+    FILES[8]: (2, "", "out of quota"),
+    FILES[9]: (0, "oops", ""),
+    FILES[10]: (0, "[]", ""),
+    FILES[13]: cold_read_state("some_new_state"),
 }
+CAUSES_OF_NO_ANSWER = {FILES[6]: "no records here", FILES[7]: "no such doc", FILES[8]: "out of quota", FILES[13]: "some_new_state"}
+RUN = "uv run --project ~/NN python -m nn.pinfo.prose_review."
+FULL_READ = RUN + "cold_read.run_cold_read --doc {} --account claude --full --doc_change_list_file CHANGES.json"
+READ_COMMANDS = {"never": FULL_READ, "changed": FULL_READ, "changed_a_little": RUN + "changed_paragraphs_cold_read --doc {}"}
 TOO_SLOW, IN_GIT = FILES[11], FILES[12]
 
 
@@ -244,24 +250,22 @@ def test_a_file_whose_master_has_unread_text_is_held_back(setup: Setup, argument
     for state, path in UNREAD.items():
         (reason,) = [reason for reason in output["reasons"] if "no cold read has covered" in reason and path in reason]
         assert TITLES[path] in reason
-        module, option, other = (
-            ("changed_paragraphs_cold_read", "--doc", "run_cold_read")
-            if state == "changed_a_little"
-            else ("run_cold_read", "--full", "changed_paragraphs_cold_read")
-        )
-        assert module in reason and option in reason and other not in reason
-        assert re.search(rf"\b{IDS[path]}\b", reason)
+        assert ("changed_paragraphs_cold_read" in reason) is (state == "changed_a_little")
+        assert re.search(re.escape(READ_COMMANDS[state].format(IDS[path])) + r"(?!\w)", reason)
         assert ("would leave the file as it is" in reason) is bool(arguments)
     assert len(output["warnings"]) == len(NO_ANSWER) + 1
-    assert all(any(path in warning for warning in output["warnings"]) for path in [*NO_ANSWER, TOO_SLOW])
+    for path in [*NO_ANSWER, TOO_SLOW]:
+        (warning,) = [warning for warning in output["warnings"] if path in warning]
+        assert "check_cold_read" in warning and CAUSES_OF_NO_ANSWER.get(path, "") in warning
     written = {} if arguments else dict.fromkeys(exported, b"new\n")
     assert {path: text for path, text in setup.snapshot().items() if path in FILES} == {**{path: before[path] for path in FILES}, **written}
-    if not arguments:  # --master_is_right settles only the change in Git, not the missing cold read
-        held = [UNREAD["never"], IN_GIT]
-        code, output = setup.run(*[part for path in held for part in ("--master_is_right", path)])
-        assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", False, [])
-        assert output["needs_cold_read"] == sorted([*UNREAD.values(), IN_GIT])
-        assert all((setup.repo / path).read_bytes() == before[path] for path in held)
+    if not arguments:  # with --master_is_right, only a text that some commit has needs no cold read
+        never = UNREAD["never"]
+        code, output = setup.run("--master_is_right", never, "--master_is_right", IN_GIT)
+        assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", True, [IN_GIT])
+        assert (output["needs_cold_read"], output["warnings"]) == (sorted(UNREAD.values()), [])
+        assert (setup.repo / never).read_bytes() == before[never]
+        assert (setup.repo / IN_GIT).read_text() == OLD
 
 
 ME, OTHER = "11111111-aaaa", "22222222-bbbb"
