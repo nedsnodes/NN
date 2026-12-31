@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import random
 import re
 import subprocess
 import sys
@@ -96,13 +97,14 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
     run_changed_paragraphs_cold_reads,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import BAD_NAME, COMMENT_START, WRITING_GUIDE_READER, clean_anchor
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import BAD_NAME, COMMENT_START, TERM_READERS, WRITING_GUIDE_READER, clean_anchor
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 CHANGED_PARAGRAPHS_LOCK = "changed_paragraphs_cold_reads_lock"  # run and run_changed_paragraphs_cold_reads hold it while they work
 CHANGED_PARAGRAPHS_WAIT_S = 1800  # how long run waits for a run_changed_paragraphs_cold_reads that is going
 REPORT_AGAIN_AFTER = timedelta(hours=24)
+SHARE_WITH_TERM_CHECKERS = 0.5  # of the reads, by lot, to see whether these two readers are worth their cost
 READ_TIMEOUT_S = 2400  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "counted": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _MISSES_LINK = re.compile(r"\bno (?:path, file name or |path or )?link\b", re.IGNORECASE)
@@ -215,7 +217,7 @@ def choose_findings(
     return chosen, numbered
 
 
-def read_doc(outside: Outside, doc: DueDoc, without_codex: bool) -> tuple[DocRead, list[str]]:
+def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_checkers: bool) -> tuple[DocRead, list[str]]:
     """The read, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id, "--pending_suggestions", "mark"))
@@ -223,6 +225,7 @@ def read_doc(outside: Outside, doc: DueDoc, without_codex: bool) -> tuple[DocRea
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
         command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else ["--without_codex"] if without_codex else [])]
+        command += [part for reader in TERM_READERS if with_term_checkers for part in ("--with_reader", reader)]
         done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
             output = read_failed_output(done)
@@ -388,8 +391,9 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
         doc = choose_next(outside.read_records())
         if doc is None:
             break
+        with_term_checkers = outside.draw() < SHARE_WITH_TERM_CHECKERS
         try:
-            read, warnings = read_doc(outside, doc, without_codex)
+            read, warnings = read_doc(outside, doc, without_codex, with_term_checkers)
         except Exception as error:  # noqa: BLE001 - a failed read doesn't stop the rest of the run
             text = f"{doc.name} got no {doc.kind} read: {type(error).__name__}: {error}. A later run tries it again if it is still due."
             problems.append((doc.doc_id, text))
@@ -403,7 +407,7 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
         if not read.sent:
             log_nothing_sent(outside, read.review_run_id, read.left_out)
         output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
-        output["docs_read"].append({"doc": read.name, "read": read.kind, "found": read.found, "to_send": read.sent})
+        output["docs_read"].append({"doc": read.name, "read": read.kind, "found": read.found, "to_send": read.sent, "with_term_checkers": with_term_checkers})
         output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
     try:
         problems += [(f"notice to {owner}", problem) for owner, problem in send_notices(outside, output)]
@@ -682,11 +686,12 @@ def main(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     runner: Runner = subprocess.run,
     send: Callable[[str, str], str | None] = send_notice,
+    draw: Callable[[], float] = random.random,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     taken = read_taken(args, parser) if args.command == "record_findings_taken" else None
-    outside = Outside(home or Path.home(), now, runner, send)
+    outside = Outside(home or Path.home(), now, runner, send, draw)
     try:
         if args.command == "findings_taken_report":
             output = report_taken(outside, args.days)

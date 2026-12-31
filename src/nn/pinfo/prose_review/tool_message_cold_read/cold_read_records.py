@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-from nn.common.json_file__common import append_json_line
+from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.pinfo.prose_review.job_pace__common import JobPace
 from nn.pinfo.prose_review.records_file__common import RecordsFile
 
@@ -95,10 +95,7 @@ class RecordsFolder:
         append_json_line(self.runs_file, run)
 
     def sum_cost(self, since: datetime) -> float:
-        if not self.runs_file.exists():
-            return 0.0
-        runs = [json.loads(line) for line in self.runs_file.read_text(encoding="utf-8").splitlines()]
-        return round(sum(run["cost_usd"] for run in runs if datetime.fromisoformat(run["at"]) >= since), 4)
+        return round(sum(run["cost_usd"] for run in read_JSON_lines(self.runs_file) if datetime.fromisoformat(run["at"]) >= since), 4)
 
 
 def record_decision(folder: RecordsFolder, ids: list[str], decision: str, reason: str | None, now: datetime) -> list[str]:

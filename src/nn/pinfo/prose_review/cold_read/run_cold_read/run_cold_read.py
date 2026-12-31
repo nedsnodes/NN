@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
-        [--full | --reader sentence_restater | --reader defect_hunt | --reader general_prompt_reader | --reader writing_guide_checker] [--title TITLE] [--zero_context]
+        [--full | --reader sentence_restater | --reader defect_hunt | --reader general_prompt_reader | --reader writing_guide_checker] [--with_reader NAME] [--title TITLE] [--zero_context]
         [--without_codex] [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
@@ -22,13 +22,15 @@ SUBTYPE_writing__runbook.md, and gets no context pack.
 Without --reader, the tool makes a fast cold read: defect_hunt runs. With --full it makes a full one: defect_hunt runs
 twice, the second time under the name defect_hunt_2, and sentence_restater once, so that models of two companies read the
 doc. In both, general_prompt_reader runs too: an Opus model with the simplest prompt and none of our rules
-(general_prompt_reader__mini_agent_setup.json). So does writing_guide_checker if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
+(general_prompt_reader__mini_agent_setup.json). So does writing_guide_checker if the doc has a guide and --zero_context isn't given. With
+--with_reader, one or two more run beside them, each with one question about the terms of the glossaries: misused_terms_checker looks for terms
+used against their definitions, and paraphrased_terms_checker for words in place of which a term would say more. defect_hunt runs on a GPT
 model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide_checker on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
-place, and stderr and the list warnings say so. With --without_codex, it does so from the start, and nothing that needs codex runs. No other read has a stand-in. If general_prompt_reader fails, the read counts
-without it, and only the list warnings say so, unless --reader asked for nobody else. If only one of the two defect_hunt runs of a
+place, and stderr and the list warnings say so. With --without_codex, it does so from the start, and nothing that needs codex runs. No other read has a stand-in. If general_prompt_reader or one of the two for
+terms fails, the read counts without it, and only the list warnings say so, unless --reader asked for nobody else. If only one of the two defect_hunt runs of a
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
 
@@ -138,6 +140,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import (
     COLD_READ_READERS,
     FAST_READER,
     FAST_READER_STAND_IN,
+    READERS_WITH_ONLY_THEIR_PROMPT,
     SECOND_FAST_READER,
     build_cold_read_brief,
     build_cold_read_zero_context_pack,
@@ -149,6 +152,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import find_o
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
     GENERAL_READER,
     REPEATED_MARK,
+    TERM_READERS,
     WRITING_GUIDE_READER,
     ColdReadTarget,
     ReaderFindings,
@@ -192,7 +196,6 @@ RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
-GENERAL_SETUP_FILE = COLD_READ_DIR / "general_prompt_reader__mini_agent_setup.json"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 READERS_AT_ONCE = 10  # only a file of messages has so many
 TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
@@ -256,6 +259,13 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         help="reader prompt; repeat for several (default: defect_hunt and general_prompt_reader, and writing_guide_checker if the doc's kind has a writing guide and --zero_context isn't given)",
     )
     p.add_argument(
+        "--with_reader",
+        action="append",
+        choices=TERM_READERS,
+        help="one more reader beside those of a fast or full read; repeat for both. misused_terms_checker looks for terms of the glossaries that the doc uses against "
+        "their definitions, paraphrased_terms_checker for words of the doc in place of which a term would say more. Not with --reader or --zero_context",
+    )
+    p.add_argument(
         "--zero_context",
         action="store_true",
         help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
@@ -286,11 +296,15 @@ def _run(
 ) -> dict:
     """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     glossaries = read_all_glossaries(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, home=home, runner=runner, warnings=warnings)
-    setup, codex_setup, general_setup = map(read_mini_agent_setup, (COLD_READ_SETUP_FILE, COLD_READ_CODEX_SETUP_FILE, GENERAL_SETUP_FILE))
-    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE, general_setup.kind: GENERAL_SETUP_FILE}
+    added = args.with_reader or []
+    own_setup_files = {reader: COLD_READ_DIR / f"{reader}__mini_agent_setup.json" for reader in (GENERAL_READER, *added)}
+    setup, codex_setup = map(read_mini_agent_setup, (COLD_READ_SETUP_FILE, COLD_READ_CODEX_SETUP_FILE))
+    own_setups = {reader: read_mini_agent_setup(file) for reader, file in own_setup_files.items()}
+    setup_files = {setup.kind: COLD_READ_SETUP_FILE, codex_setup.kind: COLD_READ_CODEX_SETUP_FILE}
+    setup_files |= {own_setups[reader].kind: file for reader, file in own_setup_files.items()}
     if args.model:
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
-        general_setup = replace(general_setup, model=args.model)
+        own_setups = {reader: replace(own, model=args.model) for reader, own in own_setups.items()}
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     has_messages = is_file_of_messages(target.title)
@@ -299,9 +313,10 @@ def _run(
     if target.owner_problem and not target.owner and len(glossaries) > 1 and not args.zero_context:
         warn_of_unknown_owner(RUN_COLD_READ_TOOL_NAME, target.owner_problem, warnings)
     glossary = choose_reader_glossary(glossaries, target.owner)
-    pack, general_pack = (no_context_pack if args.zero_context else build_glossary_pack(own, glossary) for own in (setup, general_setup))
+    pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
+    own_packs = {reader: no_context_pack if args.zero_context else build_glossary_pack(own, glossary) for reader, own in own_setups.items()}
     about = describe_cold_read_target(target, list_meanings(glossaries))
-    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full, without_codex=args.without_codex)
+    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full, without_codex=args.without_codex, added=added)
     if args.without_codex:
         warnings.append(f"codex was left out, as --without_codex asked, so {FAST_READER_STAND_IN} reads in place of {FAST_READER}, and finds fewer problems.")
     has_stand_in = not (args.reader or args.full or args.model or args.without_codex)
@@ -340,13 +355,13 @@ def _run(
     def build_job(reader: str, section: MessageSection | None) -> ReaderJob:
         shown = replace(target, text=target.text[section.start : section.end]) if section else target
         shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
-        own_setup = codex_setup if reader in CODEX_READERS else general_setup if reader == GENERAL_READER else setup
+        own_setup = codex_setup if reader in CODEX_READERS else own_setups.get(reader, setup)
         own_contract, own_contract_file = (contract, contract_file) if reader in CODEX_READERS else (None, None)
         prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, contract_file=own_contract_file)
         return ReaderJob(
             reader=reader,
             setup=own_setup,
-            pack=no_context_pack if reader == WRITING_GUIDE_READER else general_pack if reader == GENERAL_READER else pack,
+            pack=no_context_pack if reader == WRITING_GUIDE_READER else own_packs.get(reader, pack),
             target=shown,
             brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None, contract=own_contract),
             section=section,
@@ -360,7 +375,7 @@ def _run(
     if len(readers) > 1:
         read_judge_prompt()  # so that a missing file stops the read before a reader costs anything
     if args.dry_run:
-        pack_sha256 = (general_pack if readers == [GENERAL_READER] else pack).sha256
+        pack_sha256 = (own_packs[GENERAL_READER] if readers == [GENERAL_READER] else pack).sha256
         planned = [f"run {job.description} ({len(job.brief)} characters of brief)" for job in jobs]
         planned += [f"write the brief of {job.description} to {cold_read_brief_file(args.doc_change_list_file, job)}" for job in jobs]
         planned += [f"write the report of {job.description} to {cold_read_report_file(args.doc_change_list_file, job)}" for job in jobs]
@@ -401,9 +416,9 @@ def _run(
         failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
         failed_in = [job.section for job in failed_runs]
         excused["The other one of the two defect_hunt runs answered."] = [job for job in failed_runs if failed_in.count(job.section) == 1]
-    # Its findings are an extra, unless nobody else was asked. Only the warnings name it.
-    failed_general = [job for job in jobs if job.reader == GENERAL_READER and len(readers) > 1 and why_reader_failed(records[job])]
-    excused_jobs = {job for failed in [*excused.values(), failed_general] for job in failed}
+    # The findings of these are an extra, unless nobody else was asked. Only the warnings name them.
+    failed_extras = [job for job in jobs if job.reader in READERS_WITH_ONLY_THEIR_PROMPT and len(readers) > 1 and why_reader_failed(records[job])]
+    excused_jobs = {job for failed in [*excused.values(), failed_extras] for job in failed}
     excused_failures = [f"{failure} {why_it_counts}" for why_it_counts, failed in excused.items() for failure in describe_failures(failed, records)]
     reasons = [
         f"{failure} Run the tool again once, with another --doc_change_list_file, because a run replaces the files of the last one; "
@@ -524,7 +539,7 @@ def _run(
     if excused_failures:
         warnings += [failure + it_counts for failure in excused_failures]
         print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(f'{" ".join(excused_failures)}{it_counts}'.split())}", file=sys.stderr)
-    warnings += [f"{failure} The read needs only the other readers.{it_counts}" for failure in describe_failures(failed_general, records)]
+    warnings += [f"{failure} The read needs only the other readers.{it_counts}" for failure in describe_failures(failed_extras, records)]
     warnings += [warning + it_counts for warning in [*joined.warnings, *dropped]]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
@@ -595,6 +610,10 @@ def run_cold_read_cli(
         parser.error("--full and --model can't go together, because a full read takes models of two companies. Use --reader to name the readers instead")
     if args.without_codex and (args.full or args.reader or args.model is not None):
         parser.error("--without_codex goes only with a plain fast read, not with --full, --reader or --model")
+    if args.with_reader and (args.reader or args.zero_context):
+        parser.error("--with_reader goes only with a fast or full read with the glossaries, not with --reader or --zero_context")
+    if args.with_reader and len(set(args.with_reader)) < len(args.with_reader):
+        parser.error("--with_reader names a reader twice")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     warnings: list[str] = []

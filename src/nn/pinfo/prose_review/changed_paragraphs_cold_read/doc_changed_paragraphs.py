@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
@@ -63,10 +64,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
 
     def nn_gdocs(*arguments: str) -> dict[str, Any]:
         try:
-            return run_nn_gdocs(arguments, account=account, nn_gdocs=home / NN_GDOCS, run=runner)
+            return run_nn_gdocs_or_check(arguments, account=account, nn_gdocs=home / NN_GDOCS, run=runner)
         except NnGdocsError as error:
-            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("never", "changed", "changed_a_little"):
-                return error.output  # check_cold_read's answer for a doc that is due
             raise ValueError(str(error)) from error
 
     fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
