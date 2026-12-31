@@ -133,9 +133,12 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.merge("2026-12-14T20:00:00Z", {"uv.lock": lines(300)})
     machine.merge(LAST_SECOND_OF_15TH, {"a.py": lines(50)})
     not_counted = {"uv.lock": lines(700), "web/package-lock.json": lines(600), EXPORTED_DOC: lines(500), "picture.png": b"\0\1\n" * 90}
-    machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(178), **not_counted})  # 20 lines deleted, 178 added
+    tests = {"src/nn/x/tests/b__test.py": lines(43), "src/nn/x/tests/cases.md": lines(7)}
+    # 20 lines deleted and 178 added.
+    machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(98), "src/nn/x/y__AA.md": lines(30), **tests, **not_counted})
     renamed = lines(40).replace("line 7\n", "another line\n")
     machine.merge(LAST_SECOND_OF_16TH, {"src/new.py": renamed}, renamed=("old.py", "src/new.py"))
+    machine.merge(LAST_SECOND_OF_16TH, {"d.py": lines(10)})
     machine.merge(FIRST_SECOND_OF_17TH, {"c.py": lines(9)})
 
     exit_code, shown = machine.run_program(TODAY, "--dry-run")
@@ -148,15 +151,17 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     assert [day["day"] for day in printed["days"]] == december(10, 16)
     *_, on_13th, on_14th, on_15th, on_16th = printed["days"]
     assert (on_13th["pull_requests"], on_13th["dollars_per_100_lines"], on_13th["dollars_per_pull_request"]) == (0, None, None)
+    assert on_13th["median_lines_per_pull_request"] is None
     assert (on_14th["pull_requests"], on_14th["lines"], on_14th["dollars_per_100_lines"]) == (1, 0, None)
     assert (on_15th["pull_requests"], on_15th["lines"]) == (1, 50)
     assert (on_15th["sessions"], on_15th["reviews"], on_15th["studies"]) == pytest.approx((1, 64, 0), abs=0.01)
     sessions = 2 + price_turn(MODEL, with_advisor)
     reviews = 0.5 + 0.1 * 8 + 0.01 * 40
-    assert (on_16th["pull_requests"], on_16th["lines"]) == (2, 200)
+    assert (on_16th["pull_requests"], on_16th["lines"], on_16th["median_lines_per_pull_request"]) == (3, 210, 10)  # of 198, 2 and 10
+    assert (on_16th["lines_of_programs"], on_16th["lines_of_tests"], on_16th["lines_of_texts"]) == (130, 50, 30)
     assert (on_16th["sessions"], on_16th["reviews"], on_16th["studies"]) == pytest.approx((sessions, reviews, 8 + 16 + 32), abs=0.01)
     figures = (on_16th["dollars_per_100_lines"], on_16th["dollars_per_pull_request"])
-    assert figures == pytest.approx(((sessions + reviews) / 2, (sessions + reviews) / 2), abs=0.01)
+    assert figures == pytest.approx(((sessions + reviews) / 2.1, (sessions + reviews) / 3), abs=0.01)
 
     saved = machine.log_file.read_bytes()
     exit_code, printed = machine.run_program(TODAY)
