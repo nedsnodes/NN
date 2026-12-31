@@ -18,7 +18,7 @@ Done when: the tree has ended at "stop", and you have done what the lines that y
 
 ## The decision tree
 
-Start at 1. In each step, take the first line that fits. The sections below have the details of each step.
+In each step, take the first line that fits.
 
 \`\`\`
 
@@ -74,7 +74,9 @@ no, the agent has to notice the moment by itself -\> a skill -\> 7
 
 yes -\> write it; stop
 
-no, and it is a rule -\> take the next way in 3, or leave the rule out if none is left; stop
+no, it is a rule, and 3 has a further way that is possible -\> take that way -\> 7
+
+no, it is a rule, and no way is left -\> leave the rule out; stop
 
 no, and it is a job -\> write nothing; do the job by hand, or not at all; stop
 
@@ -84,7 +86,7 @@ If you can't decide, ask meta\_tools\_manager.
 
 ## 1. Look for one that exists
 
-Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) and the repo (git grep), and ask the docs (the ask-docs skill). A near match is worth extending, for example with an option or a new section, because two similar things drift apart. Unless the extension is small, both to make and to maintain, ask first whether it pays, as in step 7.
+Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) and the repo (git grep), and ask the docs (the ask-docs skill). Unless the extension is small, both to make and to maintain, ask first whether it pays, as in step 7.
 
 ## 2. Rule, fact or job
 
@@ -93,11 +95,11 @@ Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) 
 
 ## 3. A rule
 
-[pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), under Get Agents to Follow a Rule, explains the four ways and says which page a rule goes on. If code can catch only some of the mistakes, ask step 7 about the code, and write the rule on a page whatever the answer.
+[pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), under Get Agents to Follow a Rule, explains the four ways and says which page a rule goes on. If code can catch only some of the mistakes, ask step 7 about the code and then, whatever its answer, also about a page that says the rule.
 
 ## 4. The steps of a job
 
-A step is mechanical if you could write down a rule that gives the right answer every time: counting, parsing, committing, moving files, trying again. Any other step is judgment, such as deciding whether a comment was really answered. Split a step that is partly both.
+A step is mechanical if you could write down a rule that gives the right answer every time, such as parsing, committing or trying again. Any other step is judgment. Split a step that is partly both.
 
 ## 5. A tool, a prompt or instructions
 
@@ -107,7 +109,7 @@ If the agent needs only the result, choose between the tools by what they replac
 - A `meta_tool` replaces several tool calls that an agent would otherwise make. If at least one of its steps asks a model for a judgment, it is a `smart_meta_tool`.
 - A `CPC` replaces a prompt or skill that agents follow, also one that tells them to make several tool calls.
 
-It is a sign that a judgment fits in a tool if it needs detailed rules of its own but hardly anything about the rest of `NN`. The tool then holds those rules, and the agents that call it needn't read them. Where the judgment's information comes from decides how the tool gets it:
+It is a sign that a judgment fits in a tool if it needs detailed rules of its own but hardly anything about the rest of `NN`. Where the judgment's information comes from decides how the tool gets it:
 
 - Code can collect all of it: one focused prompt between two pieces of code.
 - The model has to search for it: a `mini_agent` with read-only tools.
@@ -117,10 +119,9 @@ If the agent has to follow the steps itself, still put the mechanical ones in co
 
 ## 6. A runbook or a skill
 
-- Runbook: agents read it when a page, a tool's message or another skill points to it at the right moment.
 - Skill: named agents have its description in front of them on every turn. That is how they notice the moment, and it costs tokens on every turn.
 
-A tool that agents start has to be found too. Name its command in what they read at the moment when they need it, such as a step of a skill or the output of the tool that they run before it. Agents seldom think of a tool from a list. If they read nothing at that moment, write a short skill that names the command.
+Name a tool's command in what agents read at the moment when they need it, such as a step of a skill or the output of the tool that they run before it. If they read nothing at that moment, write a short skill that names the command.
 
 ## 7. Does it pay, and how to write it
 
@@ -132,5 +133,3 @@ It pays if its `NN_value` over 1000 days, with the harm that it avoids, is clear
 - Skill, or a rule on a page: [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md).
 
 ## Gotchas
-
-None recorded yet.
