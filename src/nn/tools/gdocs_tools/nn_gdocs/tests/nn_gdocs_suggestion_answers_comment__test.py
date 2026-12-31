@@ -361,6 +361,11 @@ def _pending(w: World, *posts_after: tuple) -> str | None:
     return [w.post(*post) for post in posts_after][-1] if posts_after else None
 
 
+def _text_is_gone_while_pending(w: World) -> str | None:
+    w.thread().update(plainTextQuote="words that are gone", anchorId="kix.lost")
+    return _pending(w, (AGENT, "Done: fixed.", 1))
+
+
 def _drive_gives_no_answer(w: World) -> None:
     _accepted(w, 49)
     w.drive_gives_no_answer()
@@ -391,6 +396,7 @@ THREADS: dict[str, tuple[Callable[[World], str | None], str]] = {
     "closed_already": (_closed_already, "refused"),
     "id_of_an_older_reply": (_id_of_an_older_reply, "refused"),
     "done_while_pending": (lambda w: _pending(w, DONE), "refused"),
+    "text_gone_while_pending": (_text_is_gone_while_pending, "refused"),
     "done_and_rejected": (lambda w: _rejected(w, DONE), "ok"),
     "user_posts_before_the_write": (_user_posts_before_the_write, "conflict"),
 }
