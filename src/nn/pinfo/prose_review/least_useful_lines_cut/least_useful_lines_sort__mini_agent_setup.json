@@ -1,0 +1,7 @@
+{
+  "kind": "least-useful-lines-sort",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "tools": [],
+  "timeout_s": 600
+}

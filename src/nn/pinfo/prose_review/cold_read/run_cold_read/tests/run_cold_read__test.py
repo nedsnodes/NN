@@ -97,7 +97,8 @@ class Tool:
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
         self.more_glossaries = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
-        self.contract = None  # what nn-gdocs gives for walrus__contract, if the tool may read it
+        self.contract = None  # what nn-gdocs gives for the contract, if the tool may read it
+        self.contract_title = "walrus__contract"
         self.refused = []  # calls that the contract doesn't give
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
@@ -123,7 +124,7 @@ class Tool:
             return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
             return nn_gdocs_result(cmd, self.check, self.check_exit)
-        if self.contract and cmd[3:] == ["read", "walrus__contract", *LINKS_AND_MARKS] and kwargs["timeout"] == 60:
+        if self.contract and cmd[3:] == ["read", self.contract_title, *LINKS_AND_MARKS] and kwargs["timeout"] == 60:
             return nn_gdocs_result(cmd, self.contract)
         if cmd[3] != "read" or "DOC9" not in cmd[4] or cmd[5:] != LINKS_AND_MARKS:
             self.refused.append(cmd)
@@ -969,6 +970,47 @@ def test_the_defect_hunts_of_a_test_plan_get_the_contract_of_its_subsystem_too(t
             document_end, answer_format = alone[: len(alone) - shared], alone[len(alone) - shared :]
             assert '"findings"' in "\n".join(answer_format) and "".join(after[: len(after) - shared]).strip()
             assert before.splitlines()[: len(document_end)] == document_end
+
+
+DOCS = "https://docs.google.com/document/d"
+CONTRACT_LINKS = f"[tusk__contract]({DOCS}/ID1/edit) · [blubber__contract]({DOCS}/ID2/edit)"
+
+
+@pytest.mark.parametrize(
+    ("source", "links", "in_text", "fails"),
+    [
+        pytest.param("doc", CONTRACT_LINKS, f"[flipper__contract]({DOCS}/ID3/edit)", False, id="a doc"),
+        pytest.param("file", "[[tusk__contract]]", "nothing", False, id="a file, whose link has no address"),
+        pytest.param("doc", f"[seal__AA]({DOCS}/ID4/edit)", f"[tusk__contract]({DOCS}/ID1/edit)", False, id="a link only below the header"),
+        pytest.param("doc", CONTRACT_LINKS, "nothing", True, id="the contract can't be read"),
+    ],
+)
+def test_the_defect_hunt_of_a_design_gets_the_contract_that_its_header_links(tool, source, links, in_text, fails):
+    """The first one there. Its name can differ from the design's, because one contract often covers several designs."""
+    tool.names_a_reader, tool.contract_title = False, "tusk__contract"
+    header = f"Parent: [ivory__AA]({DOCS}/ID5/edit) · Status: #live\nRead to change: {links}"
+    text = f"{header}\n\n---\n{TEXT}The rest is in {in_text}.\nHere it ends.\n"
+    if "tusk" in links:
+        tool.contract = (
+            NO_CONTRACT if fails else {"text": CONTRACT_GIVEN, "title": "tusk__contract", "document_id": "ID1"} | {"suggestions": pending(CONTRACT_GIVEN)}
+        )
+    tool.expects_warnings = fails
+    records = {"defect_hunt": answered(finding("Kappa lambda", "kept"))}
+    if source == "doc":
+        tool.read |= {"title": "walrus__HLD", "text": text, "header_before_first_hr": header}
+        code, result = tool.doc(records=records)
+    else:
+        code, result = tool.file(text=text, name="walrus__HLD.md", records=records)
+    [change] = tool.changes()
+    assert code == 1 and change["find"] == "Kappa lambda" and "kept" in change["text"]
+    before, _, behind = tool.beside("defect_hunt", "brief").read_text(encoding="utf-8").partition("Here it ends.")
+    is_given = "tusk" in links and not fails
+    assert (behind.count(CONTRACT_SEEN), before.count(CONTRACT_SEEN)) == (int(is_given), 0)
+    assert is_given or not [line for line in CONTRACT_SEEN.splitlines() if line in behind]
+    if fails:
+        assert "tusk__contract" in " ".join(result["warnings"])
+    else:
+        assert "contract" not in tool.err
 
 
 @pytest.mark.parametrize("reader", ["sentence_restater", "defect_hunt"])

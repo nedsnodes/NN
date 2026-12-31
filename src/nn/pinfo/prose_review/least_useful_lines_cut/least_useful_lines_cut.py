@@ -2,7 +2,7 @@
 
 Agents add to pages and hardly ever delete. So once a page is long and has much that is new, a fresh AI reader names its least useful units, which are
 sentences. Code refuses each cut that would lose an exact fact, or whose quote stands nowhere else on the page, and a second reader has to prove each
-of the others (page_cuts.py). An owner puts a line back by writing it into the page again, and then it is never cut again. FOLDER holds
+of the others (page_cuts.py). Then agents try the shorter page, and a cut that they miss isn't made (needed_cuts_find.py). An owner puts a line back by writing it into the page again, and then it is never cut again. FOLDER holds
 passes.jsonl, with a line for each finished look at a page, cut_lines.jsonl, with a line for each cut, notices_to_send.json, with what the owners
 haven't been told yet, failed_pages.json, with when a page last failed, and user_edited_docs.json, with which pages the user has edited by hand: there
 the cuts are only suggestions. prose_review__contract, section 9, says the rest.
@@ -28,7 +28,6 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     build_mini_agent_context_pack,
     read_mini_agent_setup,
     run_job_in_empty_folder,
-    run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
@@ -42,9 +41,11 @@ from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import find_doc_owner
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import NN_GDOCS
+from nn.pinfo.prose_review.cold_read.any_reader_run import run_any_reader
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import TAG, find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.kept_cases_reminder_build import find_kept_cases_file
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
+from nn.pinfo.prose_review.least_useful_lines_cut.needed_cuts_find import find_needed_cuts
 from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import (
     find_comments,
     find_suggestions,
@@ -56,6 +57,7 @@ from nn.pinfo.prose_review.least_useful_lines_cut.open_threads import (
 )
 from nn.pinfo.prose_review.least_useful_lines_cut.page_cuts import (
     Cut,
+    PageFailedError,
     build_changes,
     cut_text,
     find_places,
@@ -98,10 +100,6 @@ class PageLeftOutError(Exception):
 
 class PageChangedError(Exception):
     """Somebody is changing the page, so it isn't cut this time."""
-
-
-class PageFailedError(Exception):
-    """A reader or a tool failed; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -169,6 +167,8 @@ class Run:
     warnings: list[str] = field(default_factory=list)
     costs: list[float] = field(default_factory=list)
     notices: list[Json] = field(default_factory=list)
+    sorter_failed: dict[str, bool] = field(default_factory=dict)  # by the ID of each doc for which the sorter was asked: whether one of its calls failed twice
+    sorter_answered: bool = False  # whether any of its calls gave a usable answer
     lock: threading.Lock = field(default_factory=threading.Lock)  # for user_edits, because two pages have their pass at once
 
     def find_user_edit(self, doc: Json) -> str | None:
@@ -266,7 +266,7 @@ def read_page(run: Run, doc: Json, *, by_hand: bool) -> tuple[Page, Json, bool]:
         code_blocks=code_spans,
         open_threads=[*suggested_spans, *find_comments(text, about.get("comments") or [])],
         put_back=[line["cut"] for line in run.cut_lines if is_about(line, doc)],
-        known=list_known_units(find_last_pass(run, doc)),
+        known=list_known_units(find_last_pass(run, doc), offer_undecided=True),
         repeated_may_be_cut=not suggested,
     )
     return page, about, of_user
@@ -276,12 +276,21 @@ def find_last_pass(run: Run, doc: Json) -> Json | None:
     return next((line for line in reversed(run.passes) if is_about(line, doc)), None)
 
 
-def list_known_units(last_pass: Json | None) -> set[str]:
-    """The units that the last pass has seen, in the form in which they are compared, without those that it left over."""
+def is_undecided(needed: Json, title: str) -> bool:
+    """Whether the test kept this cut out only because the job writer left it out, or because the sorter, who isn't asked about a design, gave no verdict."""
+    return needed["job"] is None or (needed["harm"] is None and not title.endswith("__HLD"))
+
+
+def list_known_units(last_pass: Json | None, *, offer_undecided: bool = False) -> set[str]:
+    """The units that the last pass has seen, in the form in which they are compared, without those that it left over.
+
+    offer_undecided: also without those of cuts on which its test gave no verdict. The first reader gets them again, but they don't count as new.
+    """
     if last_pass is None:
         return set()
     page = split_into_units(last_pass["page"], last_pass["text_after"])
-    left_over = [compare_form(words) for words in last_pass.get("left_over") or []]
+    undecided = [needed["cut"] for needed in last_pass.get("needed") or [] if offer_undecided and is_undecided(needed, last_pass["page"])]
+    left_over = [compare_form(words) for words in [*(last_pass.get("left_over") or []), *undecided]]
     forms = {compare_form(page.words_of(unit)) for unit in page.units}
     return {form for form in forms if not any(form in words for words in left_over)}
 
@@ -404,7 +413,7 @@ def find_due_docs(run: Run, docs: Sequence[Json]) -> list[Json]:
 
 
 def ask_reader(run: Run, kind: str, page: Page, **fields: str) -> Json:
-    """The answer of a fresh reader. kind: cut or check, which names its setup and its prompt."""
+    """The answer of a fresh reader. kind: cut, check, jobs, worker, judge or sort, which names its setup and its prompt."""
     setup = read_mini_agent_setup(HERE / f"least_useful_lines_{kind}__mini_agent_setup.json")
     about_design = f"\n{read_prompt_file(HERE / 'least_useful_lines_design__prompt.md')}\n" if page.title.endswith("__HLD") else ""
     brief = read_prompt_file(HERE / f"least_useful_lines_{kind}__prompt.md", title=page.title, about_design=about_design, **fields) + "\n"
@@ -427,6 +436,25 @@ def choose_cuts(run: Run, page: Page, *, of_user: bool) -> tuple[list[Cut], int]
     harmless = keep_harmless(page, proposed, of_user=of_user)
     proven = keep_proven(ask_reader(run, "check", page, shown_page=show_with_cuts(page, harmless)), page, harmless, of_user=of_user) if harmless else []
     return proven, refused + len(proposed) - len(proven)
+
+
+def keep_tested(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], *, of_user: bool) -> tuple[list[Cut], list[Cut], list[Json]]:
+    """Test the cuts. Return those to make, those to leave over, and those that the test keeps out, as passes.jsonl has them."""
+    if not cuts:
+        return [], [], []
+    test = find_needed_cuts(lambda kind, **fields: ask_reader(run, kind, page, **fields), page, cuts)
+    if test.sorter_calls:
+        run.sorter_failed[doc["id"]] = bool(test.sorter_problems)
+        run.sorter_answered = run.sorter_answered or len(test.sorter_problems) < test.sorter_calls
+    if test.unsorted:
+        why = "; ".join(dict.fromkeys(test.sorter_problems)) or "its answer left them out"
+        run.warnings.append(f"{page.title}: {test.unsorted} cuts weren't made, because the sorter of the test gave no verdict on them: {why}.")
+    needed = {item.cut for item in test.needed}
+    # On a page of the user, neighboring cuts are one suggestion: it is made whole or not at all.
+    groups = [place.cuts for place in find_places(page, cuts)] if of_user else [(cut,) for cut in cuts]
+    made = [cut for group in groups if not needed.intersection(group) for cut in group]
+    left_over = [cut for group in groups if needed.intersection(group) for cut in group if cut not in needed]
+    return made, left_over, [item.as_json(page) for item in test.needed]
 
 
 def apply_cuts(run: Run, doc: Json, page: Page, cuts: Sequence[Cut], about: Json, *, suggest: bool) -> tuple[list[tuple[Cut, list[str]]], str]:
@@ -487,6 +515,8 @@ def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
     if of_user:
         places = sorted(find_places(page, cuts), key=lambda place: (-sum(cut.count_words(page) for cut in place.cuts), place.start))
         cuts, left_over = ([cut for place in part for cut in place.cuts] for part in (places[:MAX_SUGGESTIONS], places[MAX_SUGGESTIONS:]))
+    cuts, kept_with_needed, needed = keep_tested(run, doc, page, cuts, of_user=of_user)
+    left_over += kept_with_needed
     text_after = cut_text(page, cuts)
     if not run.dry_run:
         made, text_after = apply_cuts(run, doc, page, cuts, about, suggest=of_user) if cuts else ([], page.text)
@@ -513,7 +543,7 @@ def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
                 {"page": page.title, "owner": owner, "words": sum(cut.count_words(page) for cut in cuts), "cuts": len(cuts), "suggested": of_user}
             )
         line = {"at": at, "page": page.title, "doc_id": doc["id"], "words_before": count_words(page.text), "words_after": count_words(text_after)}
-        line["words_new"] = count_new_words(run, doc, page.text)
+        line |= {"words_new": count_new_words(run, doc, page.text), "needed": needed}
         line |= {"left_over": [cut.old_words(page) for cut in left_over]} if of_user else {}
         append_json_line(outside.passes_file, {**line, "text_after": text_after})
     return {
@@ -522,6 +552,7 @@ def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
         "words_after": count_words(text_after),
         "cuts": [{"cut": cut.old_words(page), "now": cut.now} for cut in cuts],
         "refused": refused,
+        "needed": needed,
     }
 
 
@@ -588,6 +619,8 @@ def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
             try:
                 pages.append(future.result())
                 failed_pages.pop(doc["id"], None)
+                if run.sorter_failed.get(doc["id"]):  # it had its pass, but the cuts without a verdict wait like a failed page
+                    failed_pages[doc["id"]] = outside.now().isoformat()
             except PageLeftOutError as error:
                 if title is not None:
                     return {"output_state": "refused", "changed": False, **dry_run_mark, "reasons": [f"{title} isn't cut: {error}."]}
@@ -599,6 +632,11 @@ def run_cuts(outside: Outside, title: str | None, dry_run: bool) -> Json:
                 failed_pages[doc["id"]] = outside.now().isoformat()
     reasons = failures if failures and not pages and not changed else []
     run.warnings += changed + (failures if not reasons else [])
+    if len(run.sorter_failed) > 1 and not run.sorter_answered:
+        reasons = [
+            *reasons,
+            f"the sorter of the test, a codex model, failed on all {len(run.sorter_failed)} pages for which it was asked. Only the cuts that needed its verdict weren't made.",
+        ]
     if not dry_run:
         try:
             if failed_pages != outside.read_failed_pages():
@@ -688,7 +726,7 @@ def main(
     repo: Path = REPO_ROOT,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    job_runner: JobRunner = run_mini_agent_job,
+    job_runner: JobRunner = run_any_reader,
     send: Callable[[str, str], str | None] = send_notice,
 ) -> int:
     args = build_parser().parse_args(argv)

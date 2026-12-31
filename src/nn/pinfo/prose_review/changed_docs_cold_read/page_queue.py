@@ -247,11 +247,17 @@ def read_reads_per_run(home: Path) -> int:
     return lines[-1]["reads_per_run"] if lines else 1
 
 
+def is_queue_logged(home: Path, now: datetime) -> bool:
+    """Whether QUEUE_LOG has this Pacific day's line already."""
+    lines = read_JSON_lines(home / QUEUE_LOG)
+    return bool(lines) and datetime.fromisoformat(lines[-1]["at"]).astimezone(PACIFIC_TIME).date() == now.astimezone(PACIFIC_TIME).date()
+
+
 def log_queue(home: Path, queue: Queue, now: datetime) -> bool:
     """Once each Pacific day, write how long the queue is, and with it how many reads a run makes from then on. Return whether it was written."""
-    lines = read_JSON_lines(home / QUEUE_LOG)
-    if lines and datetime.fromisoformat(lines[-1]["at"]).astimezone(PACIFIC_TIME).date() == now.astimezone(PACIFIC_TIME).date():
+    if is_queue_logged(home, now):
         return False
+    lines = read_JSON_lines(home / QUEUE_LOG)
     length, reads_per_run = len(queue.docs), lines[-1]["reads_per_run"] if lines else 1
     before = next((line["queue_length"] for line in reversed(lines) if now - datetime.fromisoformat(line["at"]) >= GROWTH_PERIOD), None)
     if length <= LONG_QUEUE:

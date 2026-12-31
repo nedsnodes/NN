@@ -83,6 +83,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.page_queue import (
     QueuePlan,
     are_reads_paused,
     check_doc,
+    is_queue_logged,
     log_queue,
     note_due,
     read_reads_per_run,
@@ -348,12 +349,12 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
         records = outside.read_records()
         before = copy.deepcopy(records)
         note_due(records, due, unchecked, outside.now())
-        has_changed = records != before
         queue, chosen = plan.build(records, outside.now()), []
         while len(chosen) < reads_per_run and (doc := choose_next(records)):
             chosen.append(doc)
             plan.note_read(doc)
         report_problems(records)
+        has_changed = records != before or not is_queue_logged(outside.home, outside.now())
         waiting = [read.name for read in records.reads if read.is_open and not read.notice_sent]
         to_record = [read.name for read in list_reads_for_drive(records)]
         return {

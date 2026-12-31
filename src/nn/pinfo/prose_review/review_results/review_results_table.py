@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER, PAGE_READER, SOURCE_CHECKER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER
 
 COLUMNS = (
@@ -27,7 +27,8 @@ COLUMNS = (
     "cost_per_taken",
 )
 COLD_READS = ("fast", "full", "reader_choice", "changed_paragraphs")  # their owners can't record a mistaken finding
-READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER)  # no finding of theirs is ever compared with another reader's
+READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER, SOURCE_CHECKER)  # no finding of theirs is ever compared with another reader's
+READERS_OF_ALL = (PAGE_READER, SOURCE_CHECKER)  # they read the whole text, but words of a changed_paragraphs run counts only the changed paragraphs
 Json = dict[str, Any]
 
 
@@ -83,11 +84,11 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
 
     answered = [run for run, reader in row.runs if reader["output_state"] == "answered"]
     found = [finding for run in answered for finding in own_findings(run)]
-    with_words = [run for run in answered if run["target"].get("words")]
+    with_words = [run for run in answered if run["target"].get("words") and row.reader not in READERS_OF_ALL]
     judged = [
         finding
         for run, _ in row.runs
-        if sum(reader["output_state"] == "answered" for reader in run["readers"]) >= 2
+        if sum(reader["output_state"] == "answered" and reader["reader"] != SOURCE_CHECKER for reader in run["readers"]) >= 2
         for finding in own_findings(run)
         if finding["repeats_judged"]
     ]

@@ -31,6 +31,10 @@ EXACT_FACTS = (
 )
 
 
+class PageFailedError(Exception):
+    """A reader or a tool failed; the message says why."""
+
+
 class UnusableAnswerError(Exception):
     """A reader's answer hasn't the form that its prompt asks for."""
 
@@ -210,12 +214,16 @@ def keep_harmless(page: Page, cuts: Sequence[Cut], *, of_user: bool = False) -> 
 # --- The second reader ---
 
 
+def show_cut(number: int, old: str, now: str) -> str:
+    return f"<<CUT {number}: {old} =>> {now}>>"
+
+
 def show_with_cuts(page: Page, cuts: Sequence[Cut]) -> str:
     """The page with each cut in its place, numbered by its place in cuts, from 1."""
     text = page.text
     for number, cut in sorted(enumerate(cuts, 1), key=lambda item: item[1].units[0].number, reverse=True):
         start, stop = cut.units[0].start, cut.units[-1].stop
-        text = f"{text[:start]}<<CUT {number}: {text[start:stop]} =>> {cut.now}>>{text[stop:]}"
+        text = f"{text[:start]}{show_cut(number, text[start:stop], cut.now)}{text[stop:]}"
     return text
 
 

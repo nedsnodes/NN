@@ -7,7 +7,8 @@ OnFailure=nn-job-failure-alert@%N.service
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.run_when_ned_box_is_quiet -- %h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.least_useful_lines_cut run
-# At worst 10 pages, 2 at a time, each with two readers of 20 and 15 minutes: 3 hours. Before that, up to 2 hours of waiting until ned-box is quiet.
-TimeoutStartSec=6h
+# At worst 10 pages, 2 at a time, each with two readers of 20 and 15 minutes, and with a test of four steps that together take 50 minutes, or 100 if each
+# is made twice: 11 hours. Before that, up to 2 hours of waiting until ned-box is quiet.
+TimeoutStartSec=14h
 Nice=10
 IOSchedulingClass=idle

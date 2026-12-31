@@ -192,6 +192,7 @@ def check_row(row, **expected):
 def test_each_number_of_the_table(tool):
     """The runs A to F of the plan. dh is defect_hunt and gpr general_prompt_reader. Two weeks have rows: that of 2026-12-28 and that of 2026-12-21."""
     dh, gpr, guide, late = "defect_hunt", "general_prompt_reader", "writing_guide_checker", datetime(2026, 12, 29, 12, tzinfo=UTC)
+    place, source = "place_reader", "source_checker"  # nobody else looks for what the source_checker does, so neither is counted as alone
     by_both = [finding(1, STANDS, dh, severity="wrong_action"), finding(2, STANDS, gpr), finding(3, STANDS, dh, gpr, severity="wrong_action")]
     by_both += [finding(4, STANDS, dh, severity="lost_time"), finding(5, STANDS, guide)]  # nobody joins the last one with another
     failed = [reader(gpr, state="error", cost=1.5), reader("sentence_restater", state="error", cost=None)]
@@ -205,6 +206,7 @@ def test_each_number_of_the_table(tool):
         outcome_line("B", "text", "quote_gone", "quote_stands"),
         run_line("C", at=datetime(2026, 12, 22, 12, tzinfo=UTC), readers=[reader(dh, cost=None, prompt="p0")]),
         run_line("F", finding(1), at=late, kind="reader_choice"),
+        run_line("H", finding(1, STANDS, place), finding(2, STANDS, source), at=late, kind="changed_paragraphs", readers=[reader(place), reader(source)]),
         run_line("G", finding(1), at=NOW - timedelta(days=57)),
     )
     tool.write(
@@ -224,8 +226,11 @@ def test_each_number_of_the_table(tool):
     rows, result = tool.rows()
     new, old = "2026-12-28", "2026-12-21"
     fast = {(new, "fast", name) for name in (dh, gpr, guide, "sentence_restater")}
-    assert set(rows) == fast | {(new, "code_review", "code_reader"), (old, "fast", dh)}
-    assert [row["group"] for row in result["rows"]] == [new] * 5 + [old] and len(result["warnings"]) == 1
+    paragraphs = [(new, "changed_paragraphs", name) for name in (place, source)]
+    assert set(rows) == fast | {(new, "code_review", "code_reader"), (old, "fast", dh), *paragraphs}
+    assert [rows[row]["alone_share"] for row in paragraphs] == [None, None]
+    assert [rows[row]["findings_per_1000_words"] for row in paragraphs] == [1, None]  # the source_checker reads more than the words of the run
+    assert [row["group"] for row in result["rows"]] == [new] * 7 + [old] and len(result["warnings"]) == 1
     assert result["queue"] == queue[1:]
     row = rows[new, "fast", dh]
     check_row(row, runs=2, findings_per_run=2.5, findings_per_1000_words=1.25, by_severity={"wrong_action": 2, "stuck": 2, "lost_time": 1}, alone_share=2 / 3)
