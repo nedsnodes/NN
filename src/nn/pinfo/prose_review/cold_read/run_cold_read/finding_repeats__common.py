@@ -64,7 +64,7 @@ def judge_repeats(
         if groups is not None:
             return Repeats([group for group in groups if _can_join(group, findings, one_for_each_reader)], cost_usd, "")
         why = "; ".join(record.get("reasons") or []) or "its answer has no list of groups of the findings' IDs"
-    return Repeats(_group_by_rule(findings, is_same, one_for_each_reader), cost_usd, why)
+    return Repeats(group_by_rule(findings, is_same, one_for_each_reader), cost_usd, why)
 
 
 def _read_groups(record: dict[str, Any], count: int) -> list[list[int]] | None:
@@ -83,7 +83,7 @@ def _can_join(group: Sequence[int], findings: Sequence[NamedFinding], one_for_ea
     return len(readers) > 1 and (len(readers) == len(group) or not one_for_each_reader)
 
 
-def _group_by_rule(findings: Sequence[NamedFinding], is_same: Callable[[NamedFinding, NamedFinding], bool], one_for_each_reader: bool) -> list[list[int]]:
+def group_by_rule(findings: Sequence[NamedFinding], is_same: Callable[[NamedFinding, NamedFinding], bool], one_for_each_reader: bool) -> list[list[int]]:
     """Each finding joins the first group in which it is the same as every other one."""
     groups: list[list[int]] = []
     for place, finding in enumerate(findings):
