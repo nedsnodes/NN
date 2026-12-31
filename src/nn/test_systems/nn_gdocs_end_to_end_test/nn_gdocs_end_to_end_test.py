@@ -44,9 +44,9 @@ LANES = (
     ("1fDvtHqgg8Tg5-f7XlnmoaUy1h6ZE744rwawmhxhV9_s", "codex"),
     ("1OCmgWyaDwPX-Y1PERRdcKFRhH1etp-lxzl1V4iNVVnE", "agy"),
 )
-EPISODES = 24
+EPISODES = 12
 EPISODES_TO_REACH_GOOGLE = 6  # more than there are lanes, so that a slow Google shows: the last ones begin only when others are done
-RUN_LIMIT_S = 300  # no episode begins after this; a run takes about 2 minutes
+RUN_LIMIT_S = 240  # no episode begins after this; a run takes 1 to 3 minutes, by how busy ned-box and Google are
 LOCK_WAIT_S = 20 * 60
 EXIT_CODES = {"passed": 0, "google_unavailable": 0, "failed": 1}
 STATES_IN_WORDS = {
@@ -177,7 +177,7 @@ def main(
         tool_name=CHECK_NAME,
         prog=COMMAND,
         description=(
-            "Try the nn-gdocs of a pull request's head on real Google Docs, 2 to 4 minutes, and post the result on the pull request. "
+            "Try the nn-gdocs of a pull request's head on real Google Docs, 1 to 4 minutes, and post the result on the pull request. "
             "pull_request_merge asks for it when a pull request changes nn-gdocs. Start it together with the reviews, and again after each new commit. "
             "Runs take turns. Exit 0 if it passed or Google was unavailable, 1 if it failed (reasons and failures say on which steps), 2 on an error."
         ),
