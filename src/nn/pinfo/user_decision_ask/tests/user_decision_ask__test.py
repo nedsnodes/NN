@@ -87,7 +87,8 @@ def world(tmp_path: Path) -> World:
 
 
 def test_from_the_question_to_the_answer(world: World) -> None:
-    transcript = world.talk(user("Yes, use public names.", 0), agent("I'll name them.", 1), agent("Done.", 8 * 60), user("No, take the names back.", DAY - 60))
+    first_day = [user("Yes, use public names.", 0), agent("I'll name them.", 1), user("Is it done?", 8 * 60 - 1), agent("Done.", 8 * 60)]
+    transcript = world.talk(*first_day, user("No, take the names back.", DAY - 60))
     before = transcript.read_bytes()
     quotes = [quote("Yes, use public names.", holds="replaced"), quote("take the names back", "2027-01-13 11:00")]
     question = """Does "public names" hold, for $HOME

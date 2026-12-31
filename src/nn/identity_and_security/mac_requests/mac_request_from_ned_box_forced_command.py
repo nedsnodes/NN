@@ -26,7 +26,7 @@ The second:
     wake nn-leader
 
 - It starts the launchd job OPEN_NN_LEADER_JOB, always the same and with nothing from the
-  request, which opens nn-leader if it is closed (nn_leader_open_job.py). This
+  request, which opens nn-leader if it is closed (nn_leader_start_on_message.py). This
   program waits for the answer that the job adds to its file. When nn-leader is
   open, stdout carries that answer, a JSON line, and then OPEN_NN_LEADER_ACK.
 

@@ -3,7 +3,7 @@
 Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac [--dry-run]
 
 It sends no text: the request is always `wake nn-leader`. The Mac's forced command has a launchd
-job open nn-leader (nn_leader_open_job.py), unless it is open already, in tmux or in the desktop app. A message for
+job open nn-leader (nn_leader_start_on_message.py), unless it is open already, in tmux or in the desktop app. A message for
 nn-leader goes separately, with SendMessage, to "bridge:" and the bridge_session_id.
 
 It prints one JSON object with output_state, bridge_session_id (nn-leader's Remote Control session, or "" if it has none)

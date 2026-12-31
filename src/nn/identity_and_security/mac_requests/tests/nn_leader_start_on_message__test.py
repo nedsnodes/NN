@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_start import build_named_agent_start_parser
-from nn.identity_and_security.mac_requests.nn_leader_open_job import run_nn_leader_open_job
+from nn.identity_and_security.mac_requests.nn_leader_start_on_message import run_nn_leader_start_on_message
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac, who_is_to_be_told
 
 NOON = datetime(2027, 1, 15, 12, tzinfo=UTC)
@@ -97,7 +97,7 @@ class LeaderMac:
         before = self.answers.read_bytes() if self.answers.exists() else b""
         starts, began = len(self.starts), self.time
         self.capsys.readouterr()
-        code = run_nn_leader_open_job(home=self.home, run=self.run, now=self.now, sleep=self.sleep)
+        code = run_nn_leader_start_on_message(home=self.home, run=self.run, now=self.now, sleep=self.sleep)
         assert self.not_understood == [], "the fakes don't know this call, so the test shows nothing about the job"
         (line,) = self.capsys.readouterr().out.splitlines()
         assert self.answers.read_bytes() == before + f"{line}\n".encode()
@@ -541,7 +541,7 @@ def run_with_a_file_of_answers(leader_mac: LeaderMac, mode: int | None) -> int:
     else:
         leader_mac.answers.write_text("")
         leader_mac.answers.chmod(mode)
-    return run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
+    return run_nn_leader_start_on_message(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
 
 
 @pytest.mark.parametrize("mode", [0o200, None], ids=["no permission to read", "a folder is in its place"])

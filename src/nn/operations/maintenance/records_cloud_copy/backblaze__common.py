@@ -56,7 +56,13 @@ class RecordsFiles:
         return self.home / ".local/state/nn-agents/records_cloud_copy_uploaded.jsonl"
 
     def list_compressed_archives(self) -> list[Path]:
-        return [path for path in self.compressed_archives.rglob(f"*{COMPRESSED_ARCHIVE_ENDING}") if path.is_file()]
+        """Raises OSError if a folder can't be read, because its compressed archives would be left out without a word."""
+
+        def refuse(error: OSError) -> None:
+            raise error
+
+        paths = [folder / name for folder, _, names in self.compressed_archives.walk(on_error=refuse) for name in names]
+        return [path for path in paths if path.name.endswith(COMPRESSED_ARCHIVE_ENDING) and path.is_file()]
 
 
 @dataclass(frozen=True)

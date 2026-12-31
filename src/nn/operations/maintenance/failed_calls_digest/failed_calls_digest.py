@@ -171,7 +171,7 @@ def name_command(tool: str, tool_input: str) -> str:
         return "Bash"
     reader = ""  # the last step that only reads or prints, which names a command without any other step
     for words in reversed(steps):
-        words = [w for w in words if w not in _WRAPPERS and not re.fullmatch(r"\w+=\S*|\d+|[(){}]", w)]
+        words = [w for w in words if w not in _WRAPPERS and not re.fullmatch(r"\w+=\S*|\d+[smhd]?|[(){}]", w)]
         while words and words[0].startswith("-"):
             words = words[1:]
         if words and words[0] in _READERS | _PRINTERS:

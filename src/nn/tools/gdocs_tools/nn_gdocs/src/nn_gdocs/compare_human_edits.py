@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
 
 from nn_gdocs import log_unusual_event
-from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot
+from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot, SavedAnswers
 
 
 @dataclass
@@ -41,29 +42,44 @@ def _version_delta(prev_version: str | None, curr_version: str | None) -> int | 
         return None
 
 
-def _reconcile_title_renames(
-    prev_body_shas: dict[str, str],
-    curr_answers: list[AnswerEntry],
-    emitted_answers: dict[str, str],
-    pending_answers: dict[str, PendingAnswer],
-    recent_human_answer_activity: dict[str, float],
-) -> None:
-    """Transfer answer state when an item's title changes while its body stays identical."""
-    curr_keys = {a.key for a in curr_answers}
-    gone = {key: sha for key, sha in prev_body_shas.items() if sha and key not in curr_keys}
-    new_entries = [a for a in curr_answers if a.key not in prev_body_shas and a.body_sha]
-    gone_sha_counts = Counter(gone.values())
-    new_sha_counts = Counter(a.body_sha for a in new_entries)
-    gone_by_sha = {sha: key for key, sha in gone.items() if gone_sha_counts[sha] == 1}
+_Tell = Callable[[AnswerEntry], Hashable]
 
-    answer_states: tuple[dict[str, Any], ...] = (emitted_answers, pending_answers, recent_human_answer_activity)
-    for entry in new_entries:
-        old_key = gone_by_sha.get(entry.body_sha)
-        if old_key is None or new_sha_counts[entry.body_sha] != 1:
-            continue
-        for state in answer_states:
-            if old_key in state and entry.key not in state:
-                state[entry.key] = state.pop(old_key)
+
+def match_answers(old: DocSnapshot | SavedAnswers, new: DocSnapshot) -> dict[str, str]:
+    """The key in ``old`` of each answer in ``new`` that is an old one, by its key in ``new``, whether its words changed or not.
+
+    The rules are in tools__contract, section 12, "an unchanged answer" and "a new title". The place of an answer, given by its item's title and its numbers
+    in AnswerEntry, comes last: when one question is taken out and another added, a new answer can stand in the place of an old one with the same words.
+    An old answer goes to one new one at most, so the place that a moved one left is free for a new one.
+    """
+    old_titles, new_titles = Counter(old.item_titles), Counter(new.item_titles)
+    under_gone_title = [a for a in old.answers if old_titles[a.item_title or ""] > new_titles[a.item_title or ""]]
+    under_new_title = [a for a in new.answers if new_titles[a.item_title or ""] > old_titles[a.item_title or ""]]
+    places = [{(a.item_title, a.item_number, a.number_in_item) for a in answers} for answers in (old.answers, new.answers)]
+    changed_titles = {title for title, *_ in places[0] ^ places[1]}  # under which an Answer: line or an item came or went
+    filled = [a for a in new.answers if a.text]  # an old empty Answer: line below the same line could have been filled in
+    # What tells an answer in both lists, and whether it does so only if its words are the same.
+    steps: list[tuple[list[AnswerEntry], list[AnswerEntry], _Tell, bool]] = [
+        (old.answers, new.answers, lambda a: a.line_above and (a.item_title, a.line_above), False),
+        (old.answers, new.answers, lambda a: a.item_sha and (a.item_title, a.item_sha, a.number_in_item), False),
+        (under_gone_title, under_new_title, lambda a: a.item_sha and (a.item_sha, a.number_in_item), False),
+        (old.answers, filled, lambda a: a.item_title in changed_titles and (a.item_title, a.line_above), True),
+        (old.answers, new.answers, lambda a: (a.item_title, a.item_number, a.number_in_item), False),
+    ]
+    old_keys: dict[str, str] = {}
+    for old_answers, new_answers, tell, needs_same_words in steps:
+        old_by, new_by = _find_unique(old_answers, tell), _find_unique(new_answers, tell)
+        for mark in old_by.keys() & new_by.keys():
+            before, now = old_by[mark], new_by[mark]
+            if now.key not in old_keys and before.key not in old_keys.values() and (before.text == now.text or not needs_same_words):
+                old_keys[now.key] = before.key
+    return old_keys
+
+
+def _find_unique(answers: list[AnswerEntry], tell: _Tell) -> dict[Hashable, AnswerEntry]:
+    """The answers by what ``tell`` gives for them, without those for which it gives nothing or the same as for another one."""
+    counts = Counter(map(tell, answers))
+    return {mark: a for a in answers if (mark := tell(a)) and counts[mark] == 1}
 
 
 def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None, bool]:

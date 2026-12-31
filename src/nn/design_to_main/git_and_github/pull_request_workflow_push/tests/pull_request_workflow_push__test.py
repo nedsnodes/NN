@@ -121,9 +121,9 @@ class PullRequest:
                 ]
             ],
             f"repos/{REPO}/commits/{head}/check-runs": {"check_runs": self.checks},
-            f"{pull}/files?per_page=100": [[{"filename": name} for name in changed]],
+            f"{pull}/files": [[{"filename": name, "status": "modified"} for name in changed]],
         }
-        return json.dumps(answers[path])
+        return json.dumps(answers[path.partition("?")[0]])
 
     def run_git(self, args, env, cwd) -> str:
         self.git_arguments.append([str(argument) for argument in args])

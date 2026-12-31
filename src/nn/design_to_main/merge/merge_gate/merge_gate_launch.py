@@ -37,10 +37,11 @@ Each run:
      MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
      starts each by calling this launcher, so each has a run, lock and login of its own), github_account_token_store (store_codex_token and store_agy_token: it reads the
      account's new token from the launcher's stdin and writes MERGE_GATE_CODEX_TOKEN_FILE or MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
-  5. Removes the worktree.
+  5. Removes the worktree, unless the tool ran out of time and may still use it. Each run holds a lock on its worktree
+     that lasts until its tool ends, and step 3 deletes every worktree that nobody holds: a stopped or killed run leaves one.
 When an agent stops its merge command, sudo passes the SIGTERM on to this launcher, which passes it on to the merge tool:
 the merge ends if it hasn't begun to merge, and the launcher waits for it. The other commands' tools go on without the
-launcher, and keep the lock until they end.
+launcher, and keep the lock until they end. At merge's time limit the launcher stops the merge tool in the same way.
 validate_agy_sign_in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
 
 claude_review and review_replay need the gate's own claude sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE (merge_gate_install says how
@@ -58,6 +59,7 @@ import fcntl
 import json
 import os
 import pwd
+import shutil
 import signal
 import stat
 import subprocess
@@ -87,6 +89,8 @@ MERGE_GATE_TIMEOUT_S = {
     "store_agy_token": 300,
 }
 MERGE_GATE_SETUP_TIMEOUT_S = 600
+# How long a merge tool that was stopped at its time limit may take to end: if it has begun to merge, it finishes that first.
+MERGE_GATE_MERGE_END_TIMEOUT_S = 600
 # The other names with - instead of _ are old names too.
 MERGE_GATE_OLD_NAMES = {"review": "claude_review", "needed-reviews": "run_reviews"}
 # The gate's claude sign-in, relative to its home; claude_review needs it, merge doesn't. claude itself owns the file.
@@ -146,7 +150,8 @@ def read_merge_gate_subcommand(name: str) -> str:
 
 
 def pass_merge_stop_on(_signal_number: int, _frame: FrameType | None) -> None:
-    """Pass a SIGTERM on to the launcher's process group, which holds uv and the merge tool. The launcher itself goes on, to wait for them."""
+    """On a SIGTERM, or at merge's time limit, send SIGTERM to the launcher's process group, which holds uv and the merge tool.
+    The launcher itself goes on, to wait for them."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     os.killpg(0, signal.SIGTERM)
 
@@ -270,8 +275,9 @@ def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
     try:
+        # In the gate's home, because the caller's folder may be deleted meanwhile.
         # The launcher's stdin is for the tool alone: that of store_codex_token and store_agy_token holds a token.
-        done = runner(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
+        done = runner(cmd, env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MergeGateError(f"couldn't {what}: {type(exc).__name__}: {exc}") from None
     if done.returncode != 0:
@@ -280,17 +286,37 @@ def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str
     return done
 
 
-def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> Path:
+def delete_ended_merge_gate_worktrees(runs: Path) -> None:
+    """Delete each worktree whose run has ended without removing it. A run that still goes on holds the lock on its worktree."""
+    for worktree in runs.glob("checkout-*"):
+        try:
+            folder = os.open(worktree, os.O_RDONLY)
+        except FileNotFoundError:  # its own run has just removed it
+            continue
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(worktree, ignore_errors=True)
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(folder)
+
+
+def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> tuple[Path, int]:
     """Fetch main into the gate's NN clone and add a fresh detached worktree at origin/main (under a short lock, since
-    concurrent fetches into one clone can collide), then give it its own .venv."""
+    concurrent fetches into one clone can collide), then give it its own .venv. Returns the worktree and the open folder
+    that holds the lock on it."""
     clone = home / "NN"
     runs = home / "runs"
     runs.mkdir(exist_ok=True)
-    # A unique, empty folder (git worktree add accepts one): a killed run leaves its run-* folder behind, and a name
-    # built from the PID would collide with it when a later run gets the same PID.
-    worktree = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
     with (home / ".merge_gate_fetch.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        delete_ended_merge_gate_worktrees(runs)
+        # A unique, empty folder (git worktree add accepts one): a killed run leaves its folder behind, and a name
+        # built from the PID would collide with it when a later run gets the same PID.
+        worktree = Path(tempfile.mkdtemp(prefix="checkout-", dir=runs))
+        worktree_lock = os.open(worktree, os.O_RDONLY)
+        fcntl.flock(worktree_lock, fcntl.LOCK_EX)
         run_merge_gate_setup_step(runner, ["git", "-C", str(clone), "worktree", "prune"], env, f"prune old worktrees in {clone}")
         run_merge_gate_setup_step(
             runner, ["git", "-C", str(clone), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], env, "fetch NN's main"
@@ -303,7 +329,7 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
     except MergeGateError:
         remove_merge_gate_worktree(runner, home, worktree, env)
         raise
-    return worktree
+    return worktree, worktree_lock
 
 
 def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: dict[str, str]) -> str | None:
@@ -370,6 +396,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             return 2
     lock_dir = home / ".local" / "state" / "nn-merge-gate"
     worktree: Path | None = None
+    worktree_lock: int | None = None
     old_handler = signal.getsignal(signal.SIGTERM)
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
@@ -382,17 +409,24 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 ) from None
             if args.subcommand == "validate_agy_sign_in":
                 return validate_merge_gate_agy_sign_in(runner, home, env)
-            worktree = add_merge_gate_worktree(runner, home, env)
+            worktree, worktree_lock = add_merge_gate_worktree(runner, home, env)
             cmd = build_merge_gate_tool_command(args, worktree, home)
+            timeout_s = MERGE_GATE_TIMEOUT_S[args.subcommand]
             if args.subcommand == "merge":
                 signal.signal(signal.SIGTERM, pass_merge_stop_on)
+                signal.signal(signal.SIGALRM, pass_merge_stop_on)
+                signal.setitimer(signal.ITIMER_REAL, timeout_s)
+                timeout_s += MERGE_GATE_MERGE_END_TIMEOUT_S
             try:
-                # The tool inherits the open lock file, so the lock lasts until the tool ends, even if this launcher is stopped before.
-                done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False, pass_fds=(lock.fileno(),))
+                # The tool inherits both locks, so they last until the tool ends, even if this launcher is stopped before.
+                done = runner(cmd, env=env, cwd=worktree, timeout=timeout_s, check=False, pass_fds=(lock.fileno(), worktree_lock))
             except (OSError, subprocess.TimeoutExpired) as exc:
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    worktree = None  # the tool may go on in it; a later run deletes it
                 raise MergeGateError(f"{args.subcommand} failed to finish: {type(exc).__name__}; check the PR before running it again") from None
             finally:
                 if args.subcommand == "merge":
+                    signal.setitimer(signal.ITIMER_REAL, 0)
                     signal.signal(signal.SIGTERM, signal.SIG_IGN)  # so that a late stop can't cut off the clean-up
             return done.returncode
     except (MergeGateError, OSError) as exc:
@@ -406,6 +440,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             warning = remove_merge_gate_worktree(runner, home, worktree, env)
             if warning:
                 print(f"{MERGE_GATE_TOOL_NAME}: warning: {warning}", file=sys.stderr)
+        if worktree_lock is not None:
+            os.close(worktree_lock)
         if args.subcommand == "merge":
             signal.signal(signal.SIGTERM, old_handler)
 

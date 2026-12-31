@@ -29,6 +29,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
+from nn.common.file_lock__common import hold_lock
 from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
 _TOOL_NAME = "agent_temp_files_delete"
@@ -69,6 +70,10 @@ class AgentTempFilesPaths:
     @property
     def closed_file(self) -> Path:
         return self.state / "maintenance_manager" / "agent-temp-files-closed.json"
+
+    @property
+    def lock_file(self) -> Path:
+        return self.closed_file.with_suffix(".lock")
 
 
 def find_newest_snapshot_start(logs: Path) -> datetime | None:
@@ -186,7 +191,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
 
     deleted = due
     kept: list[str] = []
-    changed = bool(due or expired) or closed != before
     if not dry_run:
         for file in expired:
             if os.path.isdir(file):
@@ -219,6 +223,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             del closed[name]  # else the agent's next session would count as closed since then
         if closed != before:
             write_closed(paths.closed_file, closed)
+    changed = bool(due or expired) or closed != before
 
     result: dict[str, Any] = {
         "output_state": "error" if reasons else "deleted" if deleted or expired else "nothing_due",
@@ -262,7 +267,17 @@ def run_agent_temp_files_delete_cli(
     )
     parser.add_argument("--dry-run", action="store_true", help="say what would be deleted, but delete and write nothing")
     args = parser.parse_args(argv)
-    return run_and_print_tool_output(_TOOL_NAME, lambda: run_agent_temp_files_delete(paths or AgentTempFilesPaths(), run, now(), args.dry_run), _EXIT_CODES)
+    paths = paths or AgentTempFilesPaths()
+
+    def delete_alone() -> dict[str, Any]:
+        if args.dry_run:
+            return run_agent_temp_files_delete(paths, run, now(), dry_run=True)
+        with hold_lock(paths.lock_file) as is_mine:
+            if not is_mine:  # the other could delete a folder's files while this run saves them
+                raise BlockingIOError("another run is still at work. Nothing was done")
+            return run_agent_temp_files_delete(paths, run, now(), dry_run=False)
+
+    return run_and_print_tool_output(_TOOL_NAME, delete_alone, _EXIT_CODES)
 
 
 if __name__ == "__main__":

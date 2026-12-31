@@ -27,6 +27,7 @@ from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, grou
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
 
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1, "over_daily_limit": 1}
+CACHE_FILE = Path(".cache/user_dialog_idea_check/transcripts_without_talk.json")  # in the home folder; without it, each transcript is read again
 KNOWN_FOR = timedelta(hours=48)  # an owner can get a message a day late
 CLAUDE_FAILURES_THAT_END_A_RUN = 2  # in a row, as at a usage limit
 
@@ -62,15 +63,18 @@ class IdeaCheck:
     def plan(self) -> dict[str, Any]:
         """The output of a dry run."""
         ready = self.find_ready(writes=False)
+        new_agents = self._list_new_agents()
+        due = list_due_reports(self.log.read(), self.log.now())
         self.is_over_limit = bool(ready) and self._has_reached_limit()
-        has_more_to_do = bool(self._list_new_agents() or list_due_reports(self.log.read(), self.log.now()))
-        self.changed = bool(ready) and not self.is_over_limit or has_more_to_do
+        self.changed = bool(ready) and not self.is_over_limit or bool(new_agents or due)
         output = self.build_output()
-        if output["output_state"] == "nothing_to_check" and ready:
+        if output["output_state"] == "nothing_to_check" and (ready or due):
             output["output_state"] = "checked"
         return {name: output[name] for name in ("output_state", "changed", "reasons")} | {
             "dry_run": True,
             "ready": {agent: len(stretches) for agent, stretches in ready.items()},
+            "due_reports": [{"kind": report["kind"], "page": report["page"]} for report in due],
+            "new_agents": new_agents,
         }
 
     def _has_reached_limit(self) -> bool:
@@ -90,7 +94,7 @@ class IdeaCheck:
             for agent in self._list_new_agents():
                 self._add_line("first_seen", agent=agent, taken_until=self.log.now().isoformat())
         ready = {}
-        cache = self.home / LOG_FOLDER / "transcripts_without_talk.json"  # only to save time: without it, each is read again
+        cache = self.home / CACHE_FILE
         without_talk = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
         for agent in self._list_agents():
             if agent not in cursors:
@@ -214,7 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
         "Reads the user's talks with named agents soon after they pause, and sends the owners of NN's pages the ideas that no page holds "
         "and the places where a page is wrong. A timer starts it every 5 minutes.",
     )
-    parser.add_argument("--dry_run", action="store_true", help="name the agents with a stretch that can be read now; start, send and write nothing")
+    parser.add_argument(
+        "--dry_run",
+        action="store_true",
+        help="list the agents with a stretch that can be read now, the reports that are due and the new agents; start, send and write nothing",
+    )
     return parser
 
 

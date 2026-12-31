@@ -105,7 +105,7 @@ def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
     assert run(tmp_path, ["merge", "7"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == ["nn.design_to_main.merge.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
-    assert kwargs["timeout"] == 2700
+    assert kwargs["timeout"] == 3300  # 2,700, after which the launcher stops the tool, and 600 for the tool to end
 
 
 def test_environment_is_clean(tmp_path, monkeypatch):
@@ -261,17 +261,98 @@ def tool_args(runner: FakeRunner) -> list[str]:
     return cmd[cmd.index("-m") + 1 :]
 
 
-def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypatch):
-    """A killed run leaves runs/run-PID behind; a later run that gets the same PID still gets a fresh, empty folder."""
-    monkeypatch.setattr(launch.os, "getpid", lambda: 4242)
-    leftover = tmp_path / "runs" / "run-4242"
-    leftover.mkdir(parents=True)
-    (leftover / "stale.txt").write_text("from a killed run")
-    runner = FakeRunner()
-    assert run(tmp_path, ["claude_review", "12"], runner) == 0
-    worktree = find_tool_call(runner)[1]["cwd"]
-    assert worktree != leftover and worktree.parent == tmp_path / "runs" and worktree.name.startswith("run-")
-    assert (leftover / "stale.txt").exists()
+class RealGit(FakeRunner):
+    """Really runs git, in a clone at HOME/NN whose origin has one commit on main. The rest is as in FakeRunner."""
+
+    def __init__(self, home: Path) -> None:
+        super().__init__()
+        if not (home / "NN").exists():
+            origin = home / "origin"
+            identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+            for cmd in (
+                ["git", "init", "--quiet", "-b", "main", str(origin)],
+                ["git", "-C", str(origin), *identity, "commit", "--quiet", "--allow-empty", "-m", "first"],
+                ["git", "clone", "--quiet", str(origin), str(home / "NN")],
+            ):
+                subprocess.run(cmd, check=True, capture_output=True)
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[0] != "git":
+            return super().__call__(cmd, **kwargs)
+        self.calls.append((cmd, kwargs))
+        return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
+
+
+class TimedOutTool(RealGit):
+    def __call__(self, cmd, **kwargs):
+        if "-m" in cmd:
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return super().__call__(cmd, **kwargs)
+
+
+def find_checkouts(home: Path) -> list[Path]:
+    return sorted((home / "runs").glob("checkout-*"))
+
+
+def test_a_run_first_deletes_every_checkout_left_behind_and_no_other_folder(tmp_path):
+    assert run(tmp_path, ["merge", "5"], TimedOutTool(tmp_path)) == 2
+    [left_by_a_time_out] = find_checkouts(tmp_path)
+    left_before_git_knew_it = tmp_path / "runs" / "checkout-unknown"
+    others = [tmp_path / "runs" / "run-4242", tmp_path / "runs" / "notes"]
+    for folder in (left_before_git_knew_it, *others):
+        folder.mkdir()
+        (folder / "file.txt").write_text("left")
+    seen_by_the_tool = []
+
+    class Looking(RealGit):
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                seen_by_the_tool.extend(find_checkouts(tmp_path))
+                assert seen_by_the_tool == [kwargs["cwd"]]
+            return super().__call__(cmd, **kwargs)
+
+    assert run(tmp_path, ["claude_review", "12"], Looking(tmp_path)) == 0
+    assert len(seen_by_the_tool) == 1 and left_by_a_time_out not in seen_by_the_tool
+    assert find_checkouts(tmp_path) == []
+    assert all((folder / "file.txt").exists() for folder in others)
+    worktrees = subprocess.run(["git", "-C", str(tmp_path / "NN"), "worktree", "list"], check=True, capture_output=True, text=True).stdout
+    assert len(worktrees.splitlines()) == 1, worktrees
+
+
+def test_a_run_never_deletes_the_checkout_of_a_launcher_that_still_runs(tmp_path):
+    survived = []
+
+    class Outer(RealGit):
+        def __call__(self, cmd, **kwargs):
+            if "sync" in cmd or "-m" in cmd:
+                [checkout] = find_checkouts(tmp_path)
+                assert run(tmp_path, ["claude_review", "6"], RealGit(tmp_path)) == 0
+                survived.append((checkout / ".git").exists())
+            return super().__call__(cmd, **kwargs)
+
+    assert run(tmp_path, ["merge", "5"], Outer(tmp_path)) == 0
+    assert survived == [True, True]  # while its packages are installed, and while its tool runs
+
+
+def test_a_left_behind_checkout_that_cannot_be_deleted_stops_no_run(tmp_path):
+    locked = tmp_path / "runs" / "checkout-locked" / "folder"
+    locked.mkdir(parents=True)
+    (locked / "file.txt").touch()
+    locked.chmod(0o500)
+    try:
+        assert run(tmp_path, ["merge", "5"], FakeRunner(tool_exit=1)) == 1
+    finally:
+        locked.chmod(0o700)
+
+
+def test_a_run_goes_on_when_the_callers_folder_is_deleted(tmp_path, monkeypatch):
+    runner = RealGit(tmp_path)
+    callers_folder = tmp_path / "callers_folder"
+    callers_folder.mkdir()
+    monkeypatch.chdir(callers_folder)
+    callers_folder.rmdir()
+    assert run(tmp_path, ["merge", "5"], runner) == 0
+    assert {str(kwargs["cwd"]) for cmd, kwargs in runner.calls if "-m" not in cmd} == {str(tmp_path)}
 
 
 def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
@@ -397,7 +478,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
 @pytest.mark.parametrize(
     ("subcommand", "limit_s"),
     [
-        ("merge", 2700),
+        ("merge", 3300),  # when the launcher stops waiting: 600 seconds after it stopped the tool
         ("claude_review", 3600),
         ("codex_review", 3600),
         ("agy_review", 3600),
@@ -448,7 +529,7 @@ def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, c
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
     if subcommand not in ("validate_app_keys", "store_agy_token", "store_codex_token"):  # these have no PR
         assert any(re.search(r"\bcheck\b.*\bPR\b", reason, re.IGNORECASE) for reason in output["reasons"]), output["reasons"]
-    assert_checkout_deleted(runner)
+    assert not any("remove" in cmd for cmd, _ in runner.calls) and len(find_checkouts(tmp_path)) == 1  # the tool may still use it
 
 
 def assert_checkout_deleted(runner):
@@ -761,10 +842,11 @@ def test_a_token_on_stdin_goes_to_the_tool_that_stores_it_alone(tmp_path, capfd,
     if ending == "sync fails":
         assert "tool" not in names
     else:
-        # The launcher runs commands before the tool and after it.
-        assert names.count("tool") == 1 and names[0] != "tool" and names[-1] != "tool"
+        # The launcher runs commands before the tool and, except after a time-out, after it.
+        assert names.count("tool") == 1 and names[0] != "tool" and (names[-1] == "tool") == (ending == "time-out")
     assert {name: read for name, read in runner.stdins if read} == ({} if ending == "sync fails" else {"tool": f"{NEW_TOKEN}\n"})
-    assert_checkout_deleted(runner)
+    if ending != "time-out":
+        assert_checkout_deleted(runner)
     captured = capfd.readouterr()
     assert NEW_TOKEN not in captured.out + captured.err
     for cmd, kwargs in runner.calls:
@@ -786,21 +868,37 @@ def test_a_token_is_stored_by_mains_tool_in_the_file_of_its_own_account(tmp_path
 
 
 # Runs the launcher with a tool that is a real process: LAUNCHER_RUN HOME TOOL ENDING SUBCOMMAND ...
-LAUNCHER_RUN = """
-import os, signal, subprocess, sys
+LAUNCHER_RUN = '''
+import os, signal, subprocess, sys, time
 from pathlib import Path
 from nn.design_to_main.merge.merge_gate.merge_gate_launch import run_merge_gate_launch
 
 home, tool, ending, *argv = sys.argv[1:]
+timers = []
+signal.setitimer = lambda which, seconds, interval=0.0: timers.append((which, seconds)) or (0.0, 0.0)
+
+def wait_for(name):
+    while not Path(home, name).exists():
+        time.sleep(0.01)
+
+def reach_the_limit(timeout):
+    """The time passes at once: the launcher's timer goes off, if it was set as promised."""
+    if (timers, timeout) == ([(signal.ITIMER_REAL, 2700)], 2700 + 600):
+        os.kill(os.getpid(), signal.SIGALRM)
 
 def runner(cmd, **kwargs):
     if "-m" in cmd:
         given = {name: kwargs[name] for name in ("pass_fds", "start_new_session", "process_group", "preexec_fn") if name in kwargs}
         process = subprocess.Popen([sys.executable, "-c", tool, home, ending], **given)
         if ending == "time limit":
-            while not Path(home, "tool-started").exists():
-                pass
+            wait_for("tool-started")
+            if argv[0] == "merge":
+                reach_the_limit(kwargs["timeout"])
+                wait_for("tool-got-the-stop")
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        if ending == "stop at the limit":
+            wait_for("tool-started")
+            reach_the_limit(kwargs["timeout"])
         return subprocess.CompletedProcess(cmd, process.wait())
     if ending == "stop at the packages" and "sync" in cmd:
         os.kill(os.getpid(), signal.SIGTERM)
@@ -811,7 +909,7 @@ def runner(cmd, **kwargs):
     return subprocess.CompletedProcess(cmd, 0, "", "")
 
 sys.exit(run_merge_gate_launch(argv, runner=runner, user="nn-merge-gate", home=Path(home)))
-"""
+'''
 
 # On SIGTERM it takes a moment, as the merge tool does, prints how its own child ended, and exits with 7.
 STOPPABLE_TOOL = """
@@ -836,9 +934,10 @@ time.sleep(30)
 
 # Ends once the test says so, whatever happens to the launcher.
 LASTING_TOOL = """
-import sys, time
+import signal, sys, time
 from pathlib import Path
 home, _ = sys.argv[1:]
+signal.signal(signal.SIGTERM, lambda *_: Path(home, "tool-got-the-stop").touch())
 Path(home, "tool-started").touch()
 deadline = time.monotonic() + 30
 while not Path(home, "tool-may-end").exists() and time.monotonic() < deadline:
@@ -882,7 +981,7 @@ def test_a_merge_that_is_stopped_before_its_tool_starts_never_starts_it(tmp_path
     assert not (tmp_path / "tool-started").exists()
 
 
-@pytest.mark.parametrize("ending", ["stop while the tool runs", "stop at the removal"])
+@pytest.mark.parametrize("ending", ["stop while the tool runs", "stop at the removal", "stop at the limit"])
 def test_a_stopped_merge_ends_its_tool_and_reports_what_the_tool_said(tmp_path, start_launcher, ending):
     process = start_launcher(STOPPABLE_TOOL, ending, ["merge", "5"])
     if ending == "stop while the tool runs":
@@ -901,6 +1000,7 @@ def test_a_stopped_merge_ends_its_tool_and_reports_what_the_tool_said(tmp_path, 
         (["run_reviews", "5"], ["run_reviews", "5"], "stopped"),
         (["merge", "5"], ["merge", "5"], "killed"),
         (["claude_review", "5"], ["claude_review", "5"], "time limit"),
+        (["merge", "5"], ["merge", "5"], "time limit"),
     ],
 )
 def test_a_job_cannot_start_again_until_the_tool_of_a_launcher_that_is_gone_has_ended(tmp_path, capsys, start_launcher, argv, again, ending):
@@ -908,9 +1008,17 @@ def test_a_job_cannot_start_again_until_the_tool_of_a_launcher_that_is_gone_has_
     if ending != "time limit":
         process.send_signal(signal.SIGTERM if ending == "stopped" else signal.SIGKILL)
     assert process.wait(timeout=15) != 0
+    [checkout] = find_checkouts(tmp_path)
+    assert run(tmp_path, ["validate_app_keys"], FakeRunner()) == 0
+    assert checkout.exists()  # its tool still runs
     runner = FakeRunner()
     assert run(tmp_path, again, runner) == 2
     assert "is still going" in " ".join(json.loads(capsys.readouterr().out)["reasons"])
     assert not any("-m" in cmd for cmd, _ in runner.calls)
     (tmp_path / "tool-may-end").touch()
-    wait_until(lambda: run(tmp_path, again, FakeRunner()) == 0)
+    wait_until(lambda: run(tmp_path, again, FakeRunner()) == 0 and not checkout.exists())
+    stdout, stderr = process.communicate(timeout=15)  # only now, because the tool had the same stdout
+    if ending == "time limit":
+        output = json.loads(stdout)
+        assert (process.returncode, output["output_state"]) == (2, "error"), stderr
+        assert any(re.search(r"\bcheck\b.*\bPR\b", reason, re.IGNORECASE) for reason in output["reasons"]), output["reasons"]

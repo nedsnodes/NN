@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import subprocess
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,6 +67,7 @@ class Backblaze:
         self.wrong: dict[str, Any] = {}  # a wrong answer to give: a field, or a refusal that doesn't come
         self.failing: dict[str, str | BaseException] = {}  # the start of a call, or a part of an upload's name: how it fails
         self.refusing_sign_in: list[str] = []  # what the next calls with the master key are refused with
+        self.during_upload: Callable[[], object] | None = None  # done once, while a file is being uploaded
         self.count = 0
 
     def add_bucket(self, name: str = "nn-records-abc123", **settings: Any) -> str:
@@ -155,6 +157,9 @@ class Backblaze:
                 return json.dumps({"accountId": "0051", "allowed": {"capabilities": rights, "buckets": buckets, **self.wrong.get("allowed", {})}})
             case ["file", "upload", "--no-progress", "--sha1", sha1, name, path, file_name]:
                 need("writeFiles")
+                if self.during_upload:
+                    meanwhile, self.during_upload = self.during_upload, None
+                    meanwhile()
                 content = Path(path).read_bytes()
                 if hashlib.sha1(content).hexdigest() != sha1:
                     raise Refused("ERROR: Checksum did not match data received (bad_request)")
@@ -454,6 +459,25 @@ class Mac:
         if argv == ("upload",):
             assert out.count("\n") == 1
         return code, output
+
+    def upload_beside_another(self) -> tuple[int, dict[str, Any], list[list[str]]]:
+        """Run upload while another one runs. Return also the programs that it started, none of which gets an answer."""
+        started: list[list[str]] = []
+
+        def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[Any]:
+            started.append(command)
+            raise FileNotFoundError(command[0])
+
+        code = run_records_cloud_copy_cli(
+            ["upload"],
+            home=self.home,
+            run=run,
+            now=lambda: self.clock,
+            platform=lambda: self.platform,
+            terminal=self,
+            public_key_file=self.public_key_file,
+        )
+        return code, read_command_output("records_cloud_copy", code, *self.capsys.readouterr()), started
 
     def _check_what_is_left(self, compressed_archives: dict[str, bytes]) -> None:
         assert not self.violations, self.violations

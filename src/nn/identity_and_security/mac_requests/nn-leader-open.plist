@@ -20,7 +20,7 @@ AbandonProcessGroup keeps launchd from ending the tmux session that the job leav
     <string>__HOME__/NN</string>
     <string>python</string>
     <string>-m</string>
-    <string>nn.identity_and_security.mac_requests.nn_leader_open_job</string>
+    <string>nn.identity_and_security.mac_requests.nn_leader_start_on_message</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

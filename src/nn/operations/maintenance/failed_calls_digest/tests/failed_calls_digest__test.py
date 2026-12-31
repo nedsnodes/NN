@@ -872,6 +872,7 @@ def test_the_model_gets_no_call_that_matches_a_judged_mistake(tmp_path, capsys):
         (("gh api x | python3 -m json.tool", "Exit code 2 ⏎ one"), ("gh api y", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("cd ~/NN && git push origin x | tail -3; echo done", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("export A=1; timeout 60 env B=2 git push; sleep 5", "Exit code 2 ⏎ two"), False),
+        (("timeout 60s git push", "Exit code 2 ⏎ one"), ("timeout -k 5s 1m git push", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("git fetch", "Exit code 2 ⏎ one"), True),
         (("git push; gh pr view 1", "Exit code 2 ⏎ one"), ("gh pr view 2", "Exit code 2 ⏎ two"), False),
         (("cd a && cat b", "Exit code 2 ⏎ one"), ("cat c", "Exit code 2 ⏎ two"), False),

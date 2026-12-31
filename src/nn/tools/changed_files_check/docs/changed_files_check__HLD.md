@@ -10,7 +10,7 @@ Read to change: tools\_\_contract (Drive only) · [merge\_\_HLD](../../../design
 
 # How changed\_files\_check works and why: the design
 
-For whoever builds, tests or changes changed\_files\_check, or adds rules to it. An agent whose file was moved doesn't need this page: the note that it got says what to do.
+For whoever builds, tests or changes changed\_files\_check, or adds rules to it.
 
 changed\_files\_check looks at the files that an agent has just made, changed or deleted, asks a list of rules about them, puts right what it safely can, and tells the agent. Plain code decides, and no model is asked.
 
@@ -19,7 +19,7 @@ All of it is live: the four steps of section 10, with two rule sets, path\_rules
 ## 1. Two parts
 
 - **The shared part** does what is the same for every rule: it finds the files, remembers what it has judged, moves files, writes the note, logs, counts, and reports failures. It is in src/nn/tools/changed\_files\_check/, and tools\_manager owns it.
-- **A rule set** only judges. It is a small module in the folder of the manager who owns it. That manager answers for its findings and false alarms. A rule set never touches a file.
+- **A rule set** only judges. It is a small module in the folder of the manager who owns it. That manager answers for its findings and false alarms.
 
 There are two rule sets:
 
@@ -28,14 +28,16 @@ There are two rule sets:
 
 The shared part has only what these two need.
 
+Why a check after each call, and not a file system monitor: a monitor sees a new file within a second, but not whether the command has finished with it. In 172 of 184 traced cases, the same command went on to use the file or to run other tools, so a move could have broken it. Nor can it mostly tell who made a file outside a worktree. Why no block in the kernel: the agent would see only "Operation not permitted", the file has no content yet to judge, and one wrong refusal could break Git or an installer. Why not a check on Claude's own file tools alone: only 2 of the 239 newest files were made with them (2026-12-26).
+
 ## 2. What a rule set gets and returns
 
-A rule set is one function, judge(changes, file\_lookup), which returns a list of findings. The types are in one small module of the shared part, which every rule set may import.
+A rule set is one function, judge(changes, file\_lookup), which returns a list of findings.
 
 - **changes:** every file to judge, with its path and whether it is new, changed, moved (then with its old path too) or deleted. The function gets them all at once, because a rule can be about two files.
-- **file\_lookup:** answers whether a path exists, what its text is, and what text main has for it (origin/main as last fetched; for the merge check, the commit that the pull request is merged into). The hook reads files from the folder, the commit check from Git's index, and the merge check from the commit that it tests. The text is None if the file is missing, isn't UTF-8 or is larger than 1 MB. A file is read only when a rule asks.
+- **file\_lookup:** answers whether a path exists, what its text is, and what text main has for it (origin/main as last fetched; for the merge check, the commit that the pull request is merged into). The text is None if the file is missing, isn't UTF-8 or is larger than 1 MB. A file is read only when a rule asks.
 
-A finding is never about a deleted file. With check\_path, the file may not exist yet: then its text is None. A finding has:
+A finding is never about a deleted file. A finding has:
 
 - the path, and the name of the rule that it breaks;
 - the action: move, set\_aside, tell or remind (section 4);
@@ -92,7 +94,7 @@ PATH is where the maker wants the file. If the hook has moved it or set it aside
 
 The command writes one small file, src/nn/tools/changed\_files\_check/kept\_files/PATH.json, with the maker, the rules that the reason answers, and the reason. It is committed with the file, so codex, agy and the reviewers see it too. All callers read it from what they judge (the worktree, Git's index or the commit), not from \~/NN, and leave out the findings that it answers. No rule set judges the files in kept\_files/. One shared list would make two pull requests that each add a line conflict, and a conflict costs a new round of reviews.
 
-The reason holds for the rules that it names, as long as the file is at PATH. With --rule, that is the one rule named. Without it, those are the rules about the file's path that it breaks, or, if it breaks none of them, the reminder about its text. So a reason for a long file doesn't excuse its wrong name, which would stop the commit. Another rule that the file breaks later is a new finding. Whoever moves or deletes the file deletes the reason too. If they forget, that is a finding of the shared part, which stops the commit and the merge.
+The reason holds for the rules that it names, as long as the file is at PATH. With --rule, that is the one rule named. Without it, those are the rules about the file's path that it breaks, or, if it breaks none of them, the reminder about its text. So a reason for a long file doesn't excuse its wrong name, which would stop the commit. Whoever moves or deletes the file deletes the reason too. If they forget, that is a finding of the shared part, which stops the commit and the merge.
 
 Once a week each rule's owner reads the new reasons. If several makers give the same one, the rule is probably wrong, and the owner changes it.
 
@@ -108,7 +110,7 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 - Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, on main for the merge check. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
 - **Every finding stops a commit,** because the maker can always answer it: put it right, or run keep\_file. A rule set that only suspects a mistake names the hook as its only caller (section 7).
 - **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge check runs the rules of the pull request combined with main, as all tests do. A pull request can therefore change a rule that judges it, and the reviewers see that.
-- **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge check prints a warning and passes, because a bug in the check would otherwise stop every merge. If only one rule set fails, that holds for it alone, and the others count. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
+- **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge check prints a warning and passes, because a bug in the check would otherwise stop every merge. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
 
 ## 7. Adding a rule set
 
@@ -121,11 +123,11 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 ## 8. When a rule set fails or is slow
 
 - Each rule set is imported and run by itself. If one fails, the note names it and its owner, once per session, and the others go on.
-- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left. The note says which one was stopped. The skipped ones are only in the log, because they judge the same files at the next call. It also looks at the clock before each move. Rule sets run in the order of RULE\_SETS. In the commit check and the merge check too, the rule sets together get 4 seconds, and a timer stops one that takes longer.
-- When Git takes longer than 3 seconds to list the files, the hook only logs it (git\_too\_slow), and the next call looks again. On 2026-12-28 this happened in three sessions within an hour, while ned-box had a load of about 60. A message to the agent would be the other way, but the agent can do nothing about it, and nothing is lost. The hook doesn't wait longer, because every call of the agent waits for it.
+- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left. The note says which one was stopped. The skipped ones are only in the log, because they judge the same files at the next call. Rule sets run in the order of RULE\_SETS. In the commit check and the merge check too, the rule sets together get 4 seconds, and a timer stops one that takes longer.
+- When Git takes longer than 3 seconds to list the files, the hook only logs it (git\_too\_slow), and the next call looks again. A message to the agent would be the other way, but the agent can do nothing about it, and nothing is lost. The hook doesn't wait longer, because every call of the agent waits for it.
 - What a rule set has judged is remembered for that rule set alone, so files that it skipped because the time was up are judged at the next call. A rule set that failed or was stopped isn't run again in that session: one that hangs would cost every call 4 seconds. The commit check still runs it.
 - The timer can't stop one long call into C code that never looks at signals. Then Claude Code stops the hook after 10 seconds, and the findings of that call are lost, but nothing has moved yet.
-- The budget is 60 ms for a call with nothing to judge. changed\_files\_check, when it judged only new files, measured on ned-box on 2026-12-26, takes about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
+- The budget is 60 ms for a call with nothing to judge. On ned-box such a call took about 56 ms when only new files were judged; finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
 
 ## 9. Counts
 
@@ -150,6 +152,6 @@ Once a month tools\_manager runs rule\_counts and asks the owner about each rule
 2. set\_aside, keep\_file, rule\_counts, mark\_false\_alarm and the commit check, live since 2026-12-27 (`NN` PR 808). Git's pre-commit hook starts the commit check in git\_hook\_check.py, which git\_and\_github\_manager owns.
 3. The merge check, as one command in ci.yml and in the command list of pull\_request\_combined\_test, live since 2026-12-27 (`NN` PR 840).
 
-4\. program\_file\_length, a second rule set, for the hook alone, live since 2026-12-28 (`NN` PR 1010): a reminder about a program file with over 800 lines (tools\_\_contract (Drive only), section 16). A rule set with judges\_changed\_files judges a file at each call until it finds something, because a file can grow.
+4\. program\_file\_length, a second rule set, for the hook alone, live since 2026-12-28 (`NN` PR 1010): a reminder about a program file with over 800 lines (tools\_\_contract (Drive only), section 16).
 
 Possible later rule sets, none built now: loose files in /tmp, direct edits of files that are exported from Google Docs, and edits in .github/workflows/. The user dropped another one on 2026-12-27: tags in each new file that say what it belongs to, because folders and names already say so.

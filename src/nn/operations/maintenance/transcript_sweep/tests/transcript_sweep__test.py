@@ -1298,6 +1298,25 @@ def test_a_record_exactly_as_old_as_the_window_counts(tmp_path, capsys, ts, coun
     assert datetime.fromisoformat(out["window"]["since"]) == NOW - timedelta(minutes=60)
 
 
+def test_a_result_whose_call_came_before_the_window_is_reported_with_that_call(tmp_path, capsys):
+    denial = "Permission for this action was denied"
+    lines = [
+        _command_line(f"T={TOKENS[0]} deploy --now", "old1", ts=TOO_OLD),
+        _command_line("git push --force origin main", "old2", ts=TOO_OLD),
+        json.dumps(_result("call-old1", denial, is_error=True)),
+        json.dumps(_result("call-old2", "pushed")),
+        _command_line("ls", "new"),
+    ]
+    _transcript(tmp_path, "s.jsonl", "\n".join(lines) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    (flag,) = out["flags"]
+    assert (code, flag["kind"]) == (1, DENIAL)
+    assert "Bash" in flag["what"] + flag["excerpt"] and "deploy --now" in flag["what"] + flag["excerpt"]
+    assert TOKENS[0] not in json.dumps(out)
+    (transcript,) = out["transcripts"]
+    assert (transcript["turns"], transcript["tool_calls"], transcript["tool_errors"]) == (1, 1, 1)
+
+
 def test_a_transcript_with_no_response_or_call_in_the_window_is_left_out_with_its_flags(tmp_path, capsys):
     call = _command_line("ls", "m1", ts=TOO_OLD)
     denied = json.dumps(_result("call-m1", "Permission for this action was denied", is_error=True))
