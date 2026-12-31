@@ -634,6 +634,7 @@ ANSWERED = {
     "a Question before another agent's words": (answered("accepted", ASKED, ANSWERED_BY_AGY), None),
     "a Deferred before another agent's words": (answered("accepted", {**ASKED, "content": "Deferred: waits for a yes."}, ANSWERED_BY_AGY), None),
     "a Question, the user's words, an agent's words": (answered("accepted", ASKED, post(HUMAN, "Yes.", 75, "r2"), ANSWERED_BY_AGY), "accepted_answer"),
+    "a Question, a deleted post, an agent's words": (answered("accepted", ASKED, {**DELETED_REPLY, "createTime": ago(75)}, ANSWERED_BY_AGY), None),
     "an agent's question mark": (answered("accepted", post(CLAUDE, "I cut it. Is that right?", 70, "last")), None),
     "the last post is deleted": (answered("accepted", OLD_DONE, DELETED_REPLY), None),
     "started by an agent": (answered("accepted", headPost=post(AGY, "Fix this.", 100, "head")), None),
