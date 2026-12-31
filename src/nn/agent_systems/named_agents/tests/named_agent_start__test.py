@@ -3884,6 +3884,69 @@ def test_the_prompt_names_the_file_with_the_last_messages_only_if_it_was_made(op
             assert case != "no note" or LAST_MESSAGES not in text
 
 
+# --- a note that is older than the last time its session was opened again
+
+
+def opens(minute, *, resumed, session_id=OLD_ID):
+    """A start line of the session list."""
+    at = (NOON + minute * MINUTE).isoformat()
+    return {"event": "start", "at": at, "session_id": session_id, "resumed": resumed, "previous_session_id": None}
+
+
+def parks_at(minute):
+    return {"event": "end", "at": (NOON + minute * MINUTE).isoformat(), "session_id": OLD_ID, "reason": "parked"}
+
+
+# The session is opened at minute 0 and talks with the user, and works from minute 21 to 29.
+REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True), parks_at(30)]
+REOPENED_TWICE = [opens(0, resumed=False), parks_at(3), opens(5, resumed=True), parks_at(11), opens(20, resumed=True), parks_at(30)]
+NEVER_REOPENED = [opens(20, resumed=False), parks_at(30)]
+ANOTHER_WAS_REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True, session_id=NEW_ID)]
+NOTES = {  # when the note was written, the session list, the option, and whether the note is outdated
+    "opened again later, --fresh": (10, REOPENED, "--fresh", True),
+    "opened again later, --previous_transcript": (10, REOPENED, "--previous_transcript", True),
+    "opened again later, --first_prompt_only": (10, REOPENED, FIRST_PROMPT_ONLY, True),
+    "written between two openings": (10, REOPENED_TWICE, "--fresh", True),
+    "changed after the last opening": (25, REOPENED, "--fresh", False),
+    "another session was opened again": (10, ANOTHER_WAS_REOPENED, "--previous_transcript", False),
+    "never opened again": (10, NEVER_REOPENED, "--fresh", False),
+    "no session list": (10, None, "--previous_transcript", False),
+    "a line of the session list is damaged": (10, [*REOPENED, "{damaged"], "--previous_transcript", False),
+}
+
+
+@A_CODER
+@pytest.mark.parametrize(("written_at", "session_list", "option", "is_outdated"), NOTES.values(), ids=NOTES)
+def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_dialog_holds_what_came_later(
+    opened, start, read_prompt, written_at, session_list, option, is_outdated
+):
+    """The test's name leaves out the word that the prompt must hold: the temporary folder has that name, and its path is in the prompt."""
+    records = [
+        *of_time(NOON + 1 * MINUTE, types("THE USER ASKED"), writes("THE ANSWER")),
+        *of_time(NOON + 21 * MINUTE, hears("A LATER MESSAGE", "other_manager"), works("LATER WORK")),
+        *of_time(NOON + 29 * MINUTE, writes("THE LATER END")),
+    ]
+    opened.transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+    note, moment = opened.write_note(OLD_ID, NOTE), (NOON + written_at * MINUTE).timestamp()
+    os.utime(note, (moment, moment))
+    opened.write_record(OLD_ID, parked=True)
+    if session_list:
+        opened.session_list_file.write_text("".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in session_list))
+
+    code, output, _ = start(option, *([str(opened.transcript)] if option == "--previous_transcript" else []))
+    assert code == 0
+    text = opened.first_prompt.read_text() if option == FIRST_PROMPT_ONLY else read_prompt(output["tmux_command"])
+    dialog, last_messages = opened.dialog.read_text(), opened.record.parent / LAST_MESSAGES
+    assert NOTE in text and "THE LATER END" not in text and str(opened.dialog) in text
+    assert bool(re.search(r"\boutdated\b", text)) is is_outdated
+    assert all(said in dialog for said in ("THE USER ASKED", "THE ANSWER"))
+    if is_outdated:
+        assert all(said in dialog for said in ("A LATER MESSAGE", "LATER WORK", "THE LATER END"))
+        assert not last_messages.exists() and str(last_messages) not in text
+    else:
+        assert "LATER WORK" not in dialog and "A LATER MESSAGE" in last_messages.read_text()
+
+
 # --- the trials whose share of the sessions is in the config
 
 
