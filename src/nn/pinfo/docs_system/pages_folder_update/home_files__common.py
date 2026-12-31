@@ -34,6 +34,8 @@ def read_pages_with_file_as_home(path: Path) -> dict[str, str]:
 @contextmanager
 def hold_folder_lock(folder: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
     """Never ask Google while you hold it: page_change waits for it."""
+    if not (folder / ".git" / "HEAD").is_file():  # the lock file would make a .git that looks like a repository
+        raise FileNotFoundError(f"{folder} is no Git repository, so its pages are missing. Tell docs_manager")
     with hold_lock(folder / ".git" / "nn_pages_lock", wait_s) as held:
         if not held:
             raise PagesFolderBusy(f"another program has been changing {folder} for {wait_s:g} seconds")

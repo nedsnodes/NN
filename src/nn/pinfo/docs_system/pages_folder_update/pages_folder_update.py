@@ -248,7 +248,7 @@ class PagesFolderUpdate:
         if asks_google:
             self._note_if_behind(done)
         done.reasons += [
-            f"{title}: its home, {self.path_of(title)}, is missing. Bring it back as file_restore__runbook, section 11, says"
+            f"{title}: its home, {self.path_of(title)}, is missing. docs_manager__runbook says how to bring it back"
             for title in self._home_pages
             if not self.path_of(title).is_file()
         ]
@@ -381,11 +381,18 @@ class PagesFolderUpdate:
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
+        home_docs = {self.path_of(title).name.casefold(): doc_id for title, doc_id in self._home_pages.items()}
         waiting: set[str] = set()
         self._state.left_out = []
         titles = {doc_id: page.title for doc_id, page in self._state.pages.items()}
         for file in sorted(files, key=lambda file: titles.get(file["id"]) != file["name"]):  # of two docs with one title, the one that has the file keeps it
             file_name = self.path_of(file["name"]).name.casefold()
+            if home_docs.get(file_name, file["id"]) != file["id"]:
+                self._state.left_out.append(
+                    f"the doc {file['id']} gets no file, because the home of {file['name']!r} is its file, and that page's Google Doc is {home_docs[file_name]}: give "
+                    "the doc another title or, if it replaces the other one, put its ID into pages_with_file_as_home.json"
+                )
+                continue
             if file_name in file_names:
                 self._state.left_out.append(
                     f"the doc {file['id']} gets no file, because another doc has its title, {file['name']!r}: give one of them a new title"
