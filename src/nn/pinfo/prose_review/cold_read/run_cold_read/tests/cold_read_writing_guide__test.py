@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 
 import pytest
 
@@ -31,8 +32,8 @@ PROMPT = "cold_read_writing_guide__prompt.md"
 EARLIER = json.dumps({"doc_id": "DOC9", "revision_id": "EARLIER", "readers": ["defect_hunt"], "findings": []})  # a snapshot
 
 
-def finding(anchor, problem):
-    return {"anchor": anchor, "problem": problem, "confidence": "sure"}
+def finding(anchor, problem, **harm):
+    return {"anchor": anchor, "problem": problem, "confidence": "sure", **harm}
 
 
 class Tool:
@@ -40,21 +41,26 @@ class Tool:
         self.root, self.home = root, home
         self.out = home / "cl.json"
         self.snapshot = home / "snapshots" / "DOC9.json"
+        self.review_log = home / ".local/state/NN_logs/pinfo/prose_review/review_results"
 
     def file(self, *argv, title=GUIDED, text=TEXT, answers=None):
         path = self.home / f"{title}.md"
         path.write_text(text, encoding="utf-8")
         return self.run("--file", str(path), *argv, answers=answers)
 
-    def doc(self, *argv, title=GUIDED, answers=None, snapshot_meanwhile=None):
-        read = {"text": TEXT, "title": title, "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
-        return self.run("--doc", "DOC9", *argv, read=read, answers=answers, snapshot_meanwhile=snapshot_meanwhile)
+    def doc(self, *argv, title=GUIDED, text=TEXT, answers=None, snapshot_meanwhile=None, env=None):
+        read = {"text": text, "title": title, "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
+        return self.run("--doc", "DOC9", *argv, read=read, answers=answers, snapshot_meanwhile=snapshot_meanwhile, env=env)
 
     def run(self, *argv, **fakes):
         return run_on_copy(self.root, self.home, *argv, "--doc_change_list_file", str(self.out), **fakes)
 
     def beside(self, reader, kind):
         return (self.home / f"cl__{reader}__{kind}.md").read_text(encoding="utf-8")
+
+    def run_lines(self):
+        file = self.review_log / "runs.jsonl"
+        return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()] if file.exists() else []
 
     def changes(self):
         return json.loads(self.out.read_text(encoding="utf-8"))
@@ -313,3 +319,54 @@ def test_context_and_pack_sha256_are_those_of_a_run_of_sentence_restater(tool, a
     dry, dry_restater = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide_checker", "sentence_restater"))
     assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_restater["pack_sha256"]
     assert dry["context"] == tool.file(*ONLY, *argv).result["context"] == context
+
+
+# The line in the log of reviews (section 11)
+
+LONG = TEXT + " ".join(["word"] * 1189) + "\n"  # 1,200 words
+IN_LAST_LINE = finding("[s4] Kappa lambda", "Nobody can tell what this is.", harm="wrong_action")
+
+
+def test_each_run_writes_one_line_to_the_log_of_reviews(tool):
+    run = tool.doc(text=LONG, answers={"defect_hunt": [IN_LAST_LINE]})
+    [line] = tool.run_lines()
+    assert run.code == 1 and (line["run_id"], line["kind"], line["settled_by"]) == (run.result["review_run_id"], "fast", "text")
+    assert [path.stat().st_mode & 0o077 for path in (tool.review_log, tool.review_log / "runs.jsonl")] == [0, 0], "another account has a right to it"
+    target = {"type": "google_doc", "id": "DOC9", "tab_id": "t.0", "title": GUIDED, "version": "REV", "words": 1200}
+    assert line["target"] == target
+    readers = {reader["reader"]: (reader["output_state"], reader["model"], reader["cost_usd"]) for reader in line["readers"]}
+    assert readers == {name: ("answered", run.rows[name]["model"], 0.1) for name in ("defect_hunt", "writing_guide_checker")}
+    found = {"id": "f1", "severity": "wrong_action", "found_by": ["defect_hunt"], "quote": "Kappa lambda", "quote_found": True, "repeats_judged": False}
+    assert line["findings"] == [found]
+
+    tool.doc(env={"NN_REVIEW_SETTLED_BY": "owner"})
+    assert tool.run_lines()[-1]["settled_by"] == "owner"
+    tool.file()
+    of_file = tool.run_lines()[-1]
+    assert (of_file["target"]["type"], of_file["target"]["id"], of_file["settled_by"]) == ("file", str(tool.home / f"{GUIDED}.md"), None)
+    failed = tool.doc(answers={"defect_hunt": [IN_LAST_LINE], "writing_guide_checker": None})
+    line = tool.run_lines()[-1]
+    assert failed.code == 2 and line["run_id"] == failed.result["review_run_id"]
+    assert {reader["reader"]: reader["output_state"] for reader in line["readers"]} == {"defect_hunt": "answered", "writing_guide_checker": "error"}
+    assert [found["repeats_judged"] for found in line["findings"]] == [False]
+    dry = tool.doc("--dry_run")
+    assert "review_run_id" not in dry.result and len(tool.run_lines()) == 4
+
+
+def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):
+    def read():
+        """What a first read of the doc gives and saves, without the times."""
+        tool.snapshot.parent.mkdir()
+        run = tool.doc(answers={"defect_hunt": [IN_LAST_LINE]})
+        for row in run.result["readers"]:
+            row.pop("wall_s")
+        snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+        assert snapshot.pop("read_at")
+        return run.result.pop("review_run_id"), (run.code, run.result, tool.changes(), snapshot)
+
+    run_id, with_log = read()
+    for path in tool.home.iterdir():
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    tool.review_log.parent.mkdir(parents=True)
+    tool.review_log.write_text("in the way", encoding="utf-8")
+    assert run_id and read() == (None, with_log)

@@ -74,6 +74,7 @@ class World:
         self.broken: str | None = None  # The program that fails.
         self.tested: list[tuple[int, str]] = []  # The pull request and its tester.
         self.messages: list[tuple[str, str]] = []
+        self.told_its_own_folder: dict[str, bool] = {}  # Whether each tester's brief names its own hand-in folder, and no other's.
         self.synced: set[str] = set()  # The versions that got an environment.
         self.docs_read = 0
         (home / ".config/nn-agents").mkdir(parents=True)
@@ -92,7 +93,9 @@ class World:
         name = next((name for name in ("gh", "git", "nn-gdocs") if Path(command[0]).name == name), None)
         assert name, command
         self.docs_read += name == "nn-gdocs"
-        if self.broken == name:
+        if self.broken == "slow fetch" and "fetch" in command:
+            raise subprocess.TimeoutExpired(command, 1)
+        if self.broken == ("fetch" if "fetch" in command else name):
             return self._done(command, 1, "", "zoo: it is down")
         if name == "gh":
             return self._done(command, 0, json.dumps(self._listed(command)))
@@ -144,6 +147,7 @@ class World:
             tester = {"codex": self.codex, "claude": self.claude}[name]
             folder = Path(command[command.index("--handin") + 1])
             self.tested.append((int(folder.parent.parent.name), name))
+            self.told_its_own_folder[name] = str(folder) in brief and str(folder.parent.parent / OTHER[name]) not in brief
             if tester.handed_in is not None:
                 (folder / "findings.json").write_text(json.dumps(tester.handed_in))
             for handed_in in tester.handed_in if isinstance(tester.handed_in, list) else ():
@@ -248,6 +252,7 @@ def test_the_findings_of_both_testers_go_out_in_one_message(world):
     out = world.start()
     assert (out["output_state"], out["shown"], out["sent_to"], out["cost_usd"]) == ("tested", 2, "zoo_coder", pytest.approx(0.02))
     assert sorted(world.tested) == [(FOR_BOTH, "claude"), (FOR_BOTH, "codex")]
+    assert world.told_its_own_folder == {"codex": True, "claude": True}
 
     ((_, text),) = world.messages
     assert "wrong-" not in text and "bad-" not in text
@@ -415,6 +420,8 @@ def test_a_tester_that_fails_costs_the_other_nothing_and_isnt_tried_again(world,
     ((receiver, text),) = world.messages
     shown, lost = ("fault", "slip") if works == "codex" else ("slip", "fault")
     assert receiver == "zoo_coder" and f"{shown}-title" in text and f"{lost}-title" not in text
+    words = text.replace(str(world.home), "").lower()
+    assert works in words and (name in words) == (state is None), "it names the testers that gave a list, and only these"
     lines = {line["tester"]: line for line in world.lines()}
     assert (len(world.lines()), lines[works]["output_state"], lines[works]["sent_to"]) == (2, "tested", "zoo_coder")
     assert (lines[name]["sent_to"], out["shown"], out["sent_to"]) == (None, 1, "zoo_coder")
@@ -436,10 +443,11 @@ def test_a_list_of_a_tester_that_was_stopped_at_its_limit_counts(world):
     assert line["output_state"] == "tested" and "ITS LIMIT IS USED UP" in "".join(line["reasons"])
 
 
-def test_without_the_list_of_pull_requests_the_next_run_tries_again(world):
-    world.broken = "gh"
+@pytest.mark.parametrize("program", ["gh", "fetch", "slow fetch"])
+def test_without_the_list_of_pull_requests_or_a_fetch_the_next_run_tries_again(world, program):
+    world.broken = program
     assert world.states(1) == ["error"]
-    assert (world.tested, world.lines()) == ([], [])
+    assert (world.tested, world.lines(), world.messages) == ([], [], [])
     world.broken = None
     assert world.states(1) == ["tested"]
 

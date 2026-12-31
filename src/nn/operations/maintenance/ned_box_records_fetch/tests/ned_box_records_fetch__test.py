@@ -6,7 +6,7 @@ import shutil
 import stat
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,7 @@ LEFT_OUT = [
     "archive/claude-projects-2026-12-08/a",
 ]
 PACIFIC = timezone(timedelta(hours=-8))
-Failure = int | Exception
+Failure = int | Exception | slice  # a slice: only this part of what ned-box sent arrives, and ssh exits 0
 Files = dict[str, tuple[int, int, bytes]]
 
 
@@ -72,6 +72,7 @@ class Records:
         self.runs = 0
         self.failing = ""  # a command whose script has this text fails
         self.failure: Failure = 255
+        self.meanwhile: Callable[[], object] | None = None  # done once, while a compressed archive of SESSIONS is being fetched
         # The real clock never reaches an hour before this, so a compressed archive of this time is newer than every file here.
         self.clock = datetime.now(PACIFIC) + timedelta(hours=3)
         self.home.mkdir()
@@ -109,15 +110,26 @@ class Records:
         assert command[0] == "ssh" and command[-2] == "ned-box", "not a command of the form ssh OPTIONS ned-box SCRIPT"
         assert options["stdin"] == subprocess.DEVNULL
         assert options["timeout"] == 6 * 60 * 60
-        if self.failing and self.failing in command[-1]:
+        if self.meanwhile and SESSIONS in command[-1] and hasattr(options.get("stdout"), "fileno"):
+            meanwhile, self.meanwhile = self.meanwhile, None
+            meanwhile()
+        # ned-box's local time isn't UTC.
+        environment = {"HOME": str(self.box), "PATH": f"{self.programs}:{os.environ['PATH']}", "TZ": "America/Los_Angeles"}
+        on_box: dict[str, Any] = {**options, "cwd": self.box, "env": environment, "timeout": 60}
+        is_failing = bool(self.failing) and self.failing in command[-1]
+        if is_failing and isinstance(self.failure, slice):
+            if hasattr(options.get("stdout"), "fileno"):
+                sent = subprocess.run(["bash", "-c", command[-1]], check=False, **{**on_box, "stdout": subprocess.PIPE})
+                assert sent.stdout, "ned-box sent nothing that could be cut off"
+                os.write(options["stdout"].fileno(), sent.stdout[self.failure])
+                return subprocess.CompletedProcess(command, sent.returncode, None, sent.stderr)
+        elif is_failing:
             if isinstance(self.failure, Exception):
                 raise self.failure
             if hasattr(options.get("stdout"), "fileno"):
                 os.write(options["stdout"].fileno(), b"half a compressed archive" * 100_000)
             return subprocess.CompletedProcess(command, self.failure, b"", b"ssh: connection lost")
-        # ned-box's local time isn't UTC.
-        environment = {"HOME": str(self.box), "PATH": f"{self.programs}:{os.environ['PATH']}", "TZ": "America/Los_Angeles"}
-        return subprocess.run(["bash", "-c", command[-1]], check=False, **{**options, "cwd": self.box, "env": environment, "timeout": 60})
+        return subprocess.run(["bash", "-c", command[-1]], check=False, **on_box)
 
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
         self.runs = 0
@@ -260,8 +272,10 @@ def test_item_of_old_logs_is_saved_once(records: Records) -> None:
         (SESSIONS, SESSIONS, subprocess.TimeoutExpired("ssh", 21600)),
         ("nedsnodes-logs", "nedsnodes-logs", 255),
         ("second.log", "nedsnodes-logs", 255),
+        (SESSIONS, SESSIONS, slice(0)),
+        ("second.log", "nedsnodes-logs", slice(-1)),
     ],
-    ids=["exit", "not started", "too long", "list of old logs", "item of old logs"],
+    ids=["exit", "not started", "too long", "list of old logs", "item of old logs", "nothing arrives", "last byte of an item is missing"],
 )
 def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, failing: str, folder: str, failure: Failure) -> None:
     if failing == "second.log":
@@ -285,6 +299,45 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
     else:
         assert records.compressed_archives(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
         assert records.unpack(folder, "second.log.tar.zst", "second.log") == records.on_box(f"{folder}/second.log")
+
+
+def test_second_run_at_the_same_time_does_nothing(records: Records) -> None:
+    second: list[tuple[int, dict[str, Any]]] = []
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(command)
+        raise OSError("no ssh")
+
+    def run_again() -> None:
+        later = records.clock + timedelta(seconds=1)
+        before = _files(records.home)
+        code = run_ned_box_records_fetch_cli(["--apply"], home=records.home, run=run, now=lambda: later, platform=lambda: "darwin")
+        second.append((code, read_command_output("ned_box_records_fetch", code, *records.capsys.readouterr())))
+        assert _files(records.home) == before
+
+    records.meanwhile = run_again
+    records.fetch()
+    ((code, output),) = second
+    assert (code, output["output_state"], commands) == (2, "error", []) and output["reasons"]
+    name = _compressed_archive_name(records.clock)
+    for folder in CHANGING:
+        assert records.compressed_archives(folder) == {name}
+        assert records.unpack(folder, name) == records.on_box(folder)
+
+
+def test_later_run_of_the_same_second_leaves_the_compressed_archive_as_it_is(records: Records) -> None:
+    records.clock = datetime.now(PACIFIC)  # so every file changed after an hour before TIME, and the later run packs it again
+    records.fetch()
+    saved = _files(records.target)
+    records.write(f"{SESSIONS}/a.jsonl", "longer than before")
+    code, output = records.run("--apply")
+    assert code == 2 and SESSIONS in " ".join(output["reasons"])
+    assert _files(records.target) == saved
+
+    records.clock += timedelta(seconds=1)
+    records.fetch()
+    assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == records.on_box(SESSIONS)
 
 
 def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(records: Records) -> None:

@@ -194,8 +194,9 @@ class Tool:
         return self.out.parent / f"cl__{reader}__{kind}.md"
 
     def tree(self):
-        """Every file but the context pack, with its content."""
-        return {str(p.relative_to(self.tmp_path)): p.read_bytes() for p in self.tmp_path.rglob("*") if p.is_file() and "packs" not in p.parts}
+        """Every file but the context pack and the log of reviews, with its content."""
+        files = [path for path in self.tmp_path.rglob("*") if path.is_file() and not {"packs", "review_results"} & set(path.parts)]
+        return {str(path.relative_to(self.tmp_path)): path.read_bytes() for path in files}
 
     def assert_stopped_before_the_readers(self, code, result):
         assert code == 2 and len(self.started) == 0

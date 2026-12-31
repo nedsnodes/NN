@@ -37,6 +37,7 @@ TABLE_HEAD = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings |
 LIMIT = "You've hit your 5-hour limit"
 FAILS = {"type": "result", "subtype": "success", "is_error": True, "result": LIMIT}
 FAILS_WITHOUT_RESULT = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [LIMIT]}
+NO_CLAUDE = FileNotFoundError(2, "No such file or directory", "claude")  # what subprocess.run raises when claude isn't on the PATH
 ENDS_WELL = {"type": "result", "subtype": "success", "is_error": False, "result": "Done."}
 CALLS, SUCCEEDS, IS_REFUSED = "a call of SendMessage", "its good answer", "its refusal"  # each stands for a line that a fake claude prints
 
@@ -243,14 +244,18 @@ def test_a_message_that_is_not_kept_leaves_nothing_behind(home, capsys, to, opti
 # --- when claude fails before it has sent the message
 
 
-@pytest.mark.parametrize("failure", [FAILS, FAILS_WITHOUT_RESULT], ids=["with a result", "with only errors"])
-def test_a_message_is_kept_when_claude_fails_before_it_has_sent_it(home, capsys, failure):
-    claude = fake_claude({"trial": [failure], "other": [CALLS, SUCCEEDS, ENDS_WELL], "trial_manager": [CALLS, IS_REFUSED, ENDS_WELL]})
+@pytest.mark.parametrize(
+    ("answer", "reason_text"),
+    [([FAILS], LIMIT), ([FAILS_WITHOUT_RESULT], LIMIT), (NO_CLAUDE, str(NO_CLAUDE))],
+    ids=["with a result", "with only errors", "claude can't be started"],
+)
+def test_a_message_is_kept_when_claude_fails_before_it_has_sent_it(home, capsys, answer, reason_text):
+    claude = fake_claude({"trial": answer, "other": [CALLS, SUCCEEDS, ENDS_WELL], "trial_manager": [CALLS, IS_REFUSED, ENDS_WELL]})
     code = home.send("--from", "sender_one", "--to", "trial,other", "A text", run=claude)
     output = json.loads(capsys.readouterr().out)
     assert (code, output["output_state"], output["kept"], output["sent"]) == (0, "kept", ["trial"], ["other"])
     assert (output["claude_failed"], output["refused"], output["unknown"]) == (["trial"], {}, {})
-    assert any("trial" in reason for reason in output["reasons"]) and LIMIT in " ".join(output["reasons"])
+    assert any("trial" in reason for reason in output["reasons"]) and reason_text in " ".join(output["reasons"])
     text = home.prompt()
     assert text.count("A text") == 1 and "sender_one" in text and home.prompt() == "" and home.prompt("other") == ""
 

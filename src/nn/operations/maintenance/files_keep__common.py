@@ -10,6 +10,8 @@ import tarfile
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
+from nn.common.file_lock__common import refuse_second_writer
+
 FOLDERS_NOT_KEPT = {".git", "node_modules", "__pycache__", ".cache", ".pytest_cache", ".ruff_cache"}
 _SIGN_IN_FILE = re.compile(r"\.credentials\.json|auth\.json|\.?claude\.json.*|.*\.(pem|key)")
 # Compressed at level 1: 5 to 10 times as fast as the default, 9, for files about 20% larger. An agent's call waits for session_state_save_hook.
@@ -47,11 +49,21 @@ def select_files_to_keep(paths: list[str], max_bytes: int, changed_since: float)
 
 
 def list_files_to_keep(folder: Path, max_bytes: int, changed_since: float = 0.0, left_out: AbstractSet[str] = frozenset()) -> tuple[list[str], list[str]]:
-    """The folder's files that can't be made again, and those of them that can't be read.
+    """The folder's files that can't be made again, and those files and folders that can't be read.
     changed_since is in seconds since 1970, and left_out names files and folders directly in the folder."""
     to_keep: list[str] = []
     unreadable: list[str] = []
-    for parent, folders, files in os.walk(folder):
+
+    def note_unreadable_folder(error: OSError) -> None:
+        # Not a folder that has gone since its parent was read, nor one without any permission: an overlay mount leaves an empty one like that.
+        if isinstance(error, PermissionError) and stat.S_IMODE(os.lstat(error.filename).st_mode):
+            unreadable.append(error.filename)
+
+    for parent, folders, files in os.walk(folder, onerror=note_unreadable_folder):
+        if not os.access(parent, os.X_OK) and os.path.lexists(parent):  # it can be listed, but not entered
+            unreadable.append(parent)
+            folders.clear()
+            continue
         if parent == str(folder):
             folders[:] = [name for name in folders if name not in left_out]
             files = [name for name in files if name not in left_out]
@@ -69,23 +81,24 @@ def save_kept_files(folder: Path, files: list[str], target: Path) -> set[str]:
     """Save the files, with their paths inside the folder, as the tar file target. A file that has gone meanwhile is left out.
     Returns the files that were saved."""
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    unfinished = target.parent / "unfinished"
     saved: set[str] = set()
-    try:
-        with (
-            open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file,
-            tarfile.open(fileobj=file, mode="w:gz", compresslevel=1) as tar,
-        ):
-            for path in files:
-                try:
-                    entry = tar.gettarinfo(path, arcname=os.path.relpath(path, folder))
-                    content = Path(path).read_bytes()
-                except FileNotFoundError:
-                    continue
-                entry.type, entry.linkname, entry.size = tarfile.REGTYPE, "", len(content)  # it may have grown, or be a hard link
-                tar.addfile(entry, io.BytesIO(content))
-                saved.add(path)
-        unfinished.rename(target)
-    finally:
-        unfinished.unlink(missing_ok=True)
+    with refuse_second_writer(target.parent):
+        unfinished = target.parent / "unfinished"
+        try:
+            with (
+                open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file,
+                tarfile.open(fileobj=file, mode="w:gz", compresslevel=1) as tar,
+            ):
+                for path in files:
+                    try:
+                        entry = tar.gettarinfo(path, arcname=os.path.relpath(path, folder))
+                        content = Path(path).read_bytes()
+                    except FileNotFoundError:
+                        continue
+                    entry.type, entry.linkname, entry.size = tarfile.REGTYPE, "", len(content)  # it may have grown, or be a hard link
+                    tar.addfile(entry, io.BytesIO(content))
+                    saved.add(path)
+            unfinished.rename(target)
+        finally:
+            unfinished.unlink(missing_ok=True)
     return saved

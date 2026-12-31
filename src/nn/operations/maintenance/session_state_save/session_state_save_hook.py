@@ -55,6 +55,17 @@ def find_session_start(call: dict[str, Any], now: datetime) -> float:
     return now.timestamp()
 
 
+def read_moment(line: str) -> dict[str, Any] | None:
+    """The saved moment, or None for a line that was cut off, as by a full disk."""
+    try:
+        return json.loads(line)
+    except ValueError as error:
+        from nn.common.program_run_log__common import log_unusual_event
+
+        log_unusual_event("9b078f5d085de78e7f4ff7db329b52c3", "data_in_wrong_form", "A damaged line of moments.jsonl was skipped", error)
+        return None
+
+
 def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, now: datetime) -> None:
     from nn.common.atomic_file_write__common import write_file_atomically
     from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files, select_files_to_keep
@@ -63,7 +74,8 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(os.open(folder / "moments.jsonl", os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "r+", encoding="utf-8") as moments:
         fcntl.flock(moments, fcntl.LOCK_EX)  # two calls of one session can start together
-        earlier = [json.loads(line) for line in moments]
+        lines = list(moments)
+        earlier = [moment for line in lines if (moment := read_moment(line))]
         saves = [moment for moment in earlier if moment["saved_new"]]
         since = datetime.fromisoformat(saves[-1]["time"]).timestamp() if saves else 0.0
         name_time = now
@@ -109,7 +121,9 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
             "uncommitted": uncommitted,
             "temp_gone": sorted(os.path.relpath(path, home) for path in old_temp_paths - temp_paths),
         }
-        moments.write(json.dumps(moment) + "\n")
+        was_cut_off = lines and not lines[-1].endswith("\n")
+        moments.write(("\n" if was_cut_off else "") + json.dumps(moment) + "\n")
+        moments.flush()  # if that fails, as on a full disk, temp_paths.json stays as it is, so the next moment names what is gone by then
         write_file_atomically(temp_paths_file, json.dumps(sorted(temp_paths)), 0o600)
 
 

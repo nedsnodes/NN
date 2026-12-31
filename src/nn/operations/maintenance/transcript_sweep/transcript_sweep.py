@@ -449,8 +449,12 @@ def sweep_transcript(path: Path, agent: str, since: datetime, seen: _Seen | None
             if not _has_readable_message(record):
                 summary.skipped_lines += 1
                 continue
+            if when < since:
+                if record.get("type") == "assistant":  # the result of its call may come within the window
+                    seen.calls |= {part.get("id"): (*_read_tool_use(part), []) for part in _find_tool_uses(record)}
+                continue
             uuid = record.get("uuid")
-            if when < since or uuid in seen.records:
+            if uuid in seen.records:
                 continue
             if uuid:
                 seen.records.add(uuid)
@@ -477,11 +481,20 @@ class _Request:
     text: list[Any] = field(default_factory=list)
 
 
+def _find_tool_uses(record: dict[str, Any]) -> list[dict[str, Any]]:
+    return [part for part in record["message"]["content"] if isinstance(part, dict) and part.get("type") == "tool_use"]
+
+
+def _read_tool_use(part: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The tool's name and input."""
+    return part.get("name") or "?", part["input"] if isinstance(part.get("input"), dict) else {}
+
+
 def _read_assistant(record, clock, summary, flags, calls, requests) -> None:
     message = record["message"]
     request_id = message.get("id") or record.get("requestId")
     content = [part for part in message["content"] if isinstance(part, dict)]
-    tool_uses = [part for part in content if part.get("type") == "tool_use"]
+    tool_uses = _find_tool_uses(record)
     if request_id and message.get("model") != "<synthetic>":
         request = requests.setdefault(request_id, _Request(model=message.get("model"), clock=clock))
         if message.get("usage"):
@@ -489,8 +502,7 @@ def _read_assistant(record, clock, summary, flags, calls, requests) -> None:
         request.has_tool_use |= bool(tool_uses)
         request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
-        tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
-        name = part.get("name") or "?"
+        name, tool_input = _read_tool_use(part)
         shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
         actions = find_actions_needing_user_approval(name, tool_input)
         approval_flags = [Flag(NEEDS_USER_APPROVAL, summary.agent, clock, action, excerpt(shown)) for action in actions]

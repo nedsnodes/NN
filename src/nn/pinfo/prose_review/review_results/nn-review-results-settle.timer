@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 4 hours, compare the docs with what cold reads found in them 3 to 48 hours ago
+
+[Timer]
+OnCalendar=*-*-* 03/4:15:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

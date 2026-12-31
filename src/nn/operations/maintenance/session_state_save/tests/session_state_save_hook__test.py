@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -396,6 +397,35 @@ def test_failed_save_is_logged_and_made_up_for_by_the_next(session: Session) -> 
     assert len(session.lines()) == 1
     session.write(notes, b"n2")
     assert session.saved(session.moment()["tar"]) == session.files(draft, notes, source)
+
+
+def test_moments_after_a_line_that_was_cut_off_are_saved(session: Session) -> None:
+    session.write(session.temp / "draft", b"1")
+    deleted = session.write(session.temp / "deleted", b"d")
+    for _ in range(8):  # so that moments.jsonl is larger than any other file that the hook or git writes
+        session.moment()
+    moments = session.kept / "moments.jsonl"
+    whole = moments.read_bytes()
+    deleted.unlink()
+    session.write(session.temp / "notes", b"n")
+    source = session.write(session.worktree / "src/nn/a.py", b"changed")
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (len(whole) + 50, limits[1]))  # the next line is cut off after 50 bytes, as on a full disk
+    try:
+        session.call()
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert session.errors.exists()
+    cut_off = moments.read_bytes()
+    assert cut_off.startswith(whole) and len(whole) < len(cut_off) <= len(whole) + 50, "no line was cut off"
+
+    session.call()
+    session.call()
+    added = moments.read_bytes().removeprefix(whole).splitlines(keepends=True)[-2:]
+    assert [json.loads(line)["tool_use_id"] for line in added] == ["call-10", "call-11"]
+    moments.write_bytes(whole + b"".join(added))  # a line that was cut off counts as not there
+    for line in session.lines()[-2:]:
+        assert session.reopened(line) == (session.temporary(), {"src/nn/a.py": source.read_bytes()})
 
 
 # As Claude Code runs it

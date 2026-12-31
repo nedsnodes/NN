@@ -318,7 +318,7 @@ def wait_until_ready_to_close(
                 return False
         return True
 
-    while automatic and find_live_session(name, paths.sessions_folder) is None:  # named_agent_start has only just started it
+    while automatic and find_live_session(name, paths.sessions_folder, paths.worktrees_folder) is None:  # named_agent_start has only just started it
         stop_if_session_is_gone(name, run, log)
         sleep(1)
     while True:
@@ -374,13 +374,23 @@ def choose_quiet_wait_s(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths
     if quiet_wait_s >= NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
         return quiet_wait_s
     try:
-        messages = [turn for turn in read_session_dialog(find_running_session_transcript(name, paths)).turns if not turn.speaker.startswith("AGENT")]
+        user_wrote = did_user_write_lately(find_running_session_transcript(name, paths), now_ts)
     except (OSError, ValueError, KeyError, TypeError) as error:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: can't tell whether the user wrote to {name}: {type(error).__name__}: {error}")
         return quiet_wait_s
-    earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
-    user_wrote = any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
     return NAMED_AGENT_PARK_USER_QUIET_WAIT_S if user_wrote else quiet_wait_s
+
+
+def did_user_write_lately(transcript: Path, now_ts: float) -> bool:
+    """Whether the user wrote the last message that the agent got, or any in the NAMED_AGENT_PARK_USER_QUIET_WAIT_S before now_ts.
+
+    Raises OSError or ValueError if the transcript can't be read."""
+    dialog = read_session_dialog(transcript)
+    messages = [turn for turn in dialog.turns if not turn.speaker.startswith("AGENT")]
+    earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
+    return any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages) or any(
+        turn.speaker == "USER" and was_sent_since(turn, earliest) for turn in dialog.unread
+    )
 
 
 def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths, transcripts: dict[str, Path]) -> bool:
@@ -406,7 +416,7 @@ def find_running_session_id(name: str, paths: NamedAgentParkPaths) -> str:
 
     Claude Code's own record comes first, because a /clear gives the session an ID that named_agent_start never recorded.
     """
-    live = find_live_session(name, paths.sessions_folder)
+    live = find_live_session(name, paths.sessions_folder, paths.worktrees_folder)
     session_id = live.get("sessionId") if live else None
     return str(uuid.UUID(str(session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"])))
 
@@ -453,7 +463,7 @@ def is_in_middle_of_job(name: str, run: Runner, log: Callable[[str], None]) -> b
 
 def read_session_status(name: str, paths: NamedAgentParkPaths) -> object:
     """Claude Code's status of NAME's live session, or None if it isn't live."""
-    session = find_live_session(name, paths.sessions_folder)
+    session = find_live_session(name, paths.sessions_folder, paths.worktrees_folder)
     return session.get("status") if session else None
 
 

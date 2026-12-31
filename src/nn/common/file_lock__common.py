@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,3 +31,19 @@ def hold_lock(lock_file: Path, wait_s: float = 0) -> Iterator[bool]:
             yield True
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+@contextmanager
+def refuse_second_writer(folder: Path) -> Iterator[None]:
+    """Hold the lock of the folder itself, for a program that writes each new file there under one unfinished name first.
+
+    Raises BlockingIOError, an OSError, if another process holds it."""
+    opened = os.open(folder, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise BlockingIOError(f"another run is still saving a file in {folder}") from error
+        yield
+    finally:
+        os.close(opened)

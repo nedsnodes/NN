@@ -8,6 +8,7 @@ own updates, which aren't a job of NN's: whether they still run, and whether the
 from __future__ import annotations
 
 import json
+import plistlib
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -239,6 +240,12 @@ class Check:
         status = read_mac_status(self.paths.mac_status)
         if status.unknown:
             yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {status.unknown[:300]}")
+        elif status.at:
+            for file in sorted((self.paths.repo / "src/nn").rglob("nn-*.plist")):
+                job = plistlib.loads(file.read_bytes())["Label"]
+                if job not in status.loaded_jobs:
+                    text = f"The Mac's job {job} isn't loaded, so it doesn't run. Ask nn-leader, who works on the Mac, to load it again: {file.name} says how."
+                    yield Problem(f"mac job not loaded {job}", text)
         for job, code in status.failed_jobs.items():
             log = f"Read its log in {self.paths.mac_logs}, or if it isn't copied there, ask nn-leader, who works on the Mac, to read it."
             yield Problem(f"mac job {job}", f"The last run of the Mac's job {job} ended with exit code {code}. {log}")

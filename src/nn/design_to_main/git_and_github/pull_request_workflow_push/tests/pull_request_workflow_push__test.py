@@ -210,6 +210,18 @@ def test_each_run_that_tries_to_push_adds_one_line_to_the_log(pr):
     assert TOKEN not in pr.log.read_text()
 
 
+def test_a_link_among_the_staged_files_of_the_commit_before_does_not_matter(pr):
+    link = pr.work / STAGED / "link.yml"
+    link.symlink_to("ci.yml")
+    pr.commit({})
+    link.unlink()
+    head = pr.commit({})
+    pr.push()
+    result = pr.move()
+    assert (result["output_state"], result["changed"], result["reviewed_head"]) == ("pushed", True, head), result["reasons"]
+    assert sorted(result["moved"]) == sorted(path.replace(STAGED, LIVE) for path in pr.staged)
+
+
 # A move that is already made
 
 
@@ -261,6 +273,25 @@ def test_a_pull_request_that_is_not_ready_is_blocked_before_its_files_are_checke
     head = pr.remote_head()
     assert_stopped(pr, pr.move(), "blocked")
     assert pr.remote_head() == head and not pr.log.exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_pull_request_closed_by_the_last_look_at_it_is_blocked(pr, dry_run):
+    looks = []
+    pr.on_gh = lambda path: looks.append(path) if path.endswith("/pulls/7") else None
+    assert pr.move(dry_run=True)["output_state"] == "pushed"
+    last = len(looks)
+    looks.clear()
+
+    def on_gh(path: str) -> None:
+        if path.endswith("/pulls/7"):
+            looks.append(path)
+            if len(looks) == last:
+                pr.state = "closed"
+
+    pr.on_gh = on_gh
+    assert_stopped(pr, pr.move(dry_run=dry_run), "blocked")
+    assert pr.state == "closed" and pr.remote_head() == pr.head
 
 
 def test_a_pull_request_on_which_no_check_ran_needs_no_checks_required(pr):
@@ -321,6 +352,16 @@ def test_a_new_commit_just_before_the_push_is_an_error_and_is_kept(pr):
     assert [line["output_state"] for line in pr.logged()] == ["error"]
 
 
+def test_a_branch_deleted_just_before_the_push_is_an_error_and_is_not_made_again(pr):
+    def git(args, env, cwd) -> str:
+        if "push" in args:
+            pr.git("update-ref", "-d", f"refs/heads/{BRANCH}", cwd=pr.bare)
+        return pr.run_git(args, env, cwd)
+
+    assert_stopped(pr, pr.move(git=git), "error")
+    assert pr.git("branch", "--list", BRANCH, cwd=pr.bare) == ""
+
+
 @pytest.mark.parametrize("failure", [GitError("git broke"), GitTimeoutError("git took too long")])
 def test_git_that_fails_or_times_out_before_the_push_is_an_error(pr, failure):
     def git(args, env, cwd) -> str:
@@ -329,15 +370,36 @@ def test_git_that_fails_or_times_out_before_the_push_is_an_error(pr, failure):
     assert_stopped(pr, pr.move(git=git), "error")
 
 
-@pytest.mark.parametrize(("failure", "changed"), [(GitError("git broke"), False), (GitTimeoutError("git took too long"), None)])
-def test_only_a_push_that_times_out_leaves_it_unknown_whether_something_changed(pr, failure, changed):
+@pytest.mark.parametrize(
+    ("failure", "arrives", "look_failure", "changed"),
+    [
+        (GitError("git broke"), False, None, False),
+        (GitTimeoutError("git took too long"), False, None, None),
+        (GitError("git broke"), True, None, True),
+        (GitTimeoutError("git took too long"), True, None, True),
+        (GitError("git broke"), False, GitError("no answer"), None),
+        (GitError("git broke"), True, GitTimeoutError("no answer in time"), None),
+        (GitTimeoutError("git took too long"), True, GitError("no answer"), None),
+    ],
+)
+def test_after_a_push_that_failed_or_timed_out_the_branch_on_github_decides(pr, failure, arrives, look_failure, changed):
+    pushed = []
+
     def git(args, env, cwd) -> str:
         if "push" in args:
+            pushed.append(args)
+            if arrives:
+                pr.run_git(args, env, cwd)
             raise failure
+        if pushed and look_failure and "ls-remote" in args:
+            raise look_failure
         return pr.run_git(args, env, cwd)
 
     result = pr.move(git=git)
-    assert_stopped(pr, result, "error", changed)
+    assert_stopped(pr, result, "pushed" if changed else "error", changed)
+    assert len(pushed) == 1 and (pr.remote_head() != pr.head) is arrives
+    if changed:
+        assert result["pushed_head"] == pr.remote_head()
     if changed is None:
         assert "git ls-remote" in " ".join(result["reasons"])
     assert [line["changed"] for line in pr.logged()] == [changed]

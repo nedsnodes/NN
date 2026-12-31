@@ -21,6 +21,7 @@
   "named_agent_session_handoff_note_reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_reopened__prompt.md",
   "named_agent_session_handoff_note_previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_previous_dialog__prompt.md",
   "named_agents_reconnect_and_continue_go_on__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_go_on__prompt.md",
+  "named_agents_reconnect_and_continue_park__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_park__prompt.md",
   "send_named_agent_message_sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_sender__prompt.md",
   "send_named_agent_message_recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient__prompt.md",
   "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
@@ -33,6 +34,8 @@
   "user_decision_check_role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md",
   "user_decision_check_message__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_message__prompt.md",
   "link_lines_message__prompt": "src/nn/pinfo/docs_system/doc_header_sweep/link_lines_message__prompt.md",
+  "user_typing_message__prompt": "src/nn/pinfo/docs_system/pages_folder_update/user_typing_message__prompt.md",
+  "user_edits_message__prompt": "src/nn/pinfo/docs_system/comment_thread_sweep/user_edits_message__prompt.md",
   "documentation_expert_system__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_system__prompt.md",
   "documentation_expert_warm__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_warm__prompt.md",
   "documentation_expert_refresh__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh__prompt.md",
@@ -96,5 +99,7 @@
   "page_corrections_second_reader__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_second_reader__prompt.md",
   "page_corrections_other_side__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_other_side__prompt.md",
   "page_corrections_question__prompt": "src/nn/pinfo/session_end_page_corrections/page_corrections_question__prompt.md",
-  "plain_tester__prompt": "src/nn/test_systems/plain_tester_timer_run/plain_tester__prompt.md"
+  "plain_tester__prompt": "src/nn/test_systems/plain_tester_timer_run/plain_tester__prompt.md",
+  "user_dialog_idea_reader__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_reader__prompt.md",
+  "user_dialog_idea_message__prompt": "src/nn/pinfo/user_dialog_idea_check/user_dialog_idea_message__prompt.md"
 }
