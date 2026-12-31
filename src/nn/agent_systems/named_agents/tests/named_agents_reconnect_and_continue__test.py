@@ -33,6 +33,7 @@ from nn.agent_systems.tests.claude_terminals__common import (
     claude_terminals,
     notification,
     session_owner,
+    type_line_to_go_on,
     user_wrote,
 )
 
@@ -638,7 +639,8 @@ NOT_ASKED = {  # NAME, the records of its transcript, what else is different, an
 
 
 def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
-    """assert_got calls the line that asks to park go_on too, because its wording isn't promised. asked_to_park and continued tell the two apart."""
+    """assert_got calls the line that asks to park go_on too, because its wording isn't promised. That it speaks of parking tells the two apart."""
+    assert "park" not in type_line_to_go_on()
     for fields, gets in (({}, ["reconnect", "go_on"]), ({"name": "Nice title"}, ["reconnect", "rename", "go_on"])):
         with claude_terminals() as machine:
             session = machine.add("trial_manager", *AN_HOUR_QUIET, **fields, **DISCONNECTED)
@@ -646,6 +648,7 @@ def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
             assert session.typed == [] and any("trial_manager" in str(action) for action in planned["planned_actions"])
             result = machine.check()
             assert_got(session, *gets)
+            assert "park" in session.texts()[-1]
             assert (result["asked_to_park"], result["continued"], result["reconnected"]) == (["trial_manager"], [], ["trial_manager"])
             assert machine.check(1)["asked_to_park"] == [] and len(session.sent) == len(gets)
 
