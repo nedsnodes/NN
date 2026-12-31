@@ -9,18 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
-from nn.pinfo.prose_review.tests.finding_repeats__common import JUDGE, join_problems
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LINKS_AND_MARKS, REPO, live_glossary, nn_gdocs_result
 
 STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "page_reader", "glossary_conflict_check", "new_names"}
-PLAN_FIELDS |= {"general_prompt_readers"}
-FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "cost_usd_by_reader", "wall_s"}
+FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
 NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
 PAGE_READER = "changed-paragraphs-page"
 CONFLICT_CHECK = "glossary_conflict_check"
-GENERAL_READER = "changed-paragraphs-general-prompt"
 KNOWN_NAMES = "my_big_lion, __init__, zebra_edit, walrus_manager and walrus_glossary"  # those in the texts of the tests that aren't about new names
 NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 
@@ -96,9 +93,7 @@ class Ran:
     code: int
     result: dict
     err: str
-    calls: list[str]  # the brief of each start of a place_reader
-    general_calls: list[str]  # the brief of each start of a general_prompt_reader
-    judge_calls: list[str]  # the brief of each start of the judge of repeats
+    calls: list[str]  # the brief of each start of a reader, without the name reader and the page reader
     name_calls: list[str]  # the brief of each start of the name reader
     page_calls: list[str]  # what the page reader gets at each start, with its context
     conflict_calls: list[str]  # the brief of each start of the glossary conflict check
@@ -138,8 +133,7 @@ def no_name_reader(brief, start):
 
 
 class Tool:
-    """answer(brief, start) is what the fake place_reader gives, general_answer what the general_prompt_reader gives, judge_answer what the judge of repeats
-    gives, name_answer what the name reader gives, page_answer what the page reader gives, and conflict_answer
+    """answer(brief, start) is what the fake reader gives, name_answer what the name reader gives, page_answer what the page reader gives, and conflict_answer
     what the glossary conflict check gives. start is 1
     at the first start with a brief, and 2 at the second. doc is the answer of check_cold_read for the Google Doc that --doc reads. read_text is its text
     as nn-gdocs read gives it, with heading marks and table rows, if that differs, and doc_argument is how a test names the doc. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
@@ -155,10 +149,6 @@ class Tool:
         self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.conflict_answer: Callable[[str, int], dict] = lambda brief, start: compared()
         self.conflict_check_fails = False  # both times, so that there is a warning
-        self.general_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
-        self.general_first = False  # whether the place_reader ends only after a general_prompt_reader, because otherwise that one may be dropped
-        self.judge_answer: Callable[[str, int], dict] = lambda brief, start: join_problems(brief, [])
-        self.judge_fails = False  # both times, so that there is a warning
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
         self.read_text: str | None = None
         self.code_block = ""  # the text of the doc's one Google code block, whose place nn-gdocs read gives
@@ -179,10 +169,7 @@ class Tool:
         self.conflict_calls: list[str] = []
         self.conflict_contexts: list[str] = []
         self.conflict_timeouts: list[float] = []  # timeout_s of the setup at each start
-        self.general_calls: list[str] = []
-        self.judge_calls: list[str] = []
-        self.general_ended = threading.Event()
-        self.running = self.most_running = 0  # without the general_prompt_readers, which have places of their own
+        self.running = self.most_running = 0
         self.lock = threading.Lock()
 
     def runner(self, cmd, **kwargs):
@@ -214,10 +201,7 @@ class Tool:
             NAME_READER: (self.name_calls, self.name_contexts, self.name_answer),
             PAGE_READER: (self.page_calls, self.page_contexts, self.page_answer),
             CONFLICT_CHECK: (self.conflict_calls, self.conflict_contexts, self.conflict_answer),
-            GENERAL_READER: (self.general_calls, [], self.general_answer),
-            JUDGE: (self.judge_calls, [], self.judge_answer),
         }
-        is_general = setup.kind == GENERAL_READER
         calls, contexts, answer = by_kind.get(setup.kind, (self.calls, self.contexts, self.answer))
         with self.lock:
             calls.append(brief)
@@ -225,17 +209,13 @@ class Tool:
             if setup.kind == CONFLICT_CHECK:
                 self.conflict_timeouts.append(setup.timeout_s)
             start = calls.count(brief)
-            self.running += not is_general
+            self.running += 1
             self.most_running = max(self.most_running, self.running)
         try:
-            if self.general_first and setup.kind not in by_kind:
-                assert self.general_ended.wait(10), "no general_prompt_reader ran"
             return answer(brief, start)
         finally:
             with self.lock:
-                self.running -= not is_general
-            if is_general:
-                self.general_ended.set()
+                self.running -= 1
 
     def log_files(self):
         return set(self.log_folder.iterdir()) if self.log_folder.is_dir() else set()
@@ -252,8 +232,6 @@ class Tool:
 
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
-        self.general_calls, self.judge_calls = [], []
-        self.general_ended.clear()
         self.page_calls, self.page_contexts, self.conflict_calls, self.conflict_contexts, self.conflict_timeouts = [], [], [], [], []
         before = self.log_files()
         outside = {"home": self.home, "runner": self.runner, "job_runner": self.job_runner} | ({"repo": self.repo} if self.repo else {})
@@ -263,16 +241,14 @@ class Tool:
         result = json.loads(shown.out)
         for_the_log = result.pop("review_run_id", None), [found.pop("id") for found in result.get("findings", []) if "id" in found]
         failures = [self.glossary_failure, self.git_failure, *(one for one in self.more_glossaries.values() if isinstance(one, Exception))]
-        fails = self.log_folder.is_file() or any(failure is not None for failure in failures) or self.conflict_check_fails or self.judge_fails
-        assert ("warnings" in result) == fails, result
+        assert ("warnings" in result) == (self.log_folder.is_file() or any(failure is not None for failure in failures) or self.conflict_check_fails), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] in STATES[code] and ("reasons" in result) == (code == 2 or result["output_state"] == "whole_read_due"), result
         if "reasons" in result:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
         page_calls = [context + brief for context, brief in zip(self.page_contexts, self.page_calls, strict=True)]
-        calls = self.calls, self.general_calls, self.judge_calls, self.name_calls, page_calls, self.conflict_calls
-        return Ran(code, result, shown.err, *calls, logs, *for_the_log)
+        return Ran(code, result, shown.err, self.calls, self.name_calls, page_calls, self.conflict_calls, logs, *for_the_log)
 
     def run_changes(self, paragraphs, changed, *options):
         """The paragraphs stand in NEW. In OLD, the changed ones, given by number, had other words."""

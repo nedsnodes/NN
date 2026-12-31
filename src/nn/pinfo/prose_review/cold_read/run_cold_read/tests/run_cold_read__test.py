@@ -1521,17 +1521,17 @@ def test_findings_that_the_judge_groups_become_one_and_found_by_json_names_both_
     """They quote the two sides of a contradiction. Each reader has another finding too, and defect_hunt one without a place, which the judge doesn't get."""
     tool.names_a_reader = False
     joined = {"defect_hunt": ("[s1] Alpha beta", "the first side"), GENERAL: ("Kappa lambda", "the second side")}
-    hunts = [("Eta theta", "of defect_hunt", "sure", "stuck"), ("nowhere", "without a place", "sure", "stuck")]
+    hunts = [("Eta theta", "the verb is missing", "sure", "stuck"), ("nowhere", "without a place", "sure", "stuck")]
     records = {
         "defect_hunt": answered(finding(*joined["defect_hunt"], of_hunt[1], harm=of_hunt[0]), *(finding(*one[:3], harm=one[3]) for one in hunts)),
-        GENERAL: answered(finding(*joined[GENERAL], of_general[1], harm=of_general[0]), finding("Delta", "of the general one", harm="lost_time")),
+        GENERAL: answered(finding(*joined[GENERAL], of_general[1], harm=of_general[0]), finding("Delta", "the unit is missing", harm="lost_time")),
     }
     tool.groups = [["the first side", "the second side"]]
     code, result = tool.file(records=records)
     [brief] = tool.judge_briefs
-    assert code == 1 and "without a place" not in brief and all(f": {problem}\n" in f"{brief}\n" for problem in ("of defect_hunt", "of the general one"))
+    assert code == 1 and "without a place" not in brief and all(f": {problem}\n" in f"{brief}\n" for problem in ("the verb is missing", "the unit is missing"))
     quote, problem = joined[stays]
-    changes = [(quote.removeprefix("[s1] "), problem + ending), ("Eta theta", "of defect_hunt"), ("Delta", "of the general one")]
+    changes = [(quote.removeprefix("[s1] "), problem + ending), ("Eta theta", "the verb is missing"), ("Delta", "the unit is missing")]
     assert [(change["find"], change["text"]) for change in tool.changes()] == [(find, f"Cold read: {text}") for find, text in changes]
     assert [item["problem"] for item in result["unplaced"]] == ["without a place"]
     assert not [reader for reader in (*FULL, GENERAL) if reader in tool.out.read_text(encoding="utf-8")]
@@ -1545,8 +1545,8 @@ def test_findings_that_the_judge_groups_become_one_and_found_by_json_names_both_
     assert sorted(both) == ["defect_hunt", GENERAL] and noted.pop("problem").removesuffix(UNSURE) == left_out.pop("problem") and noted == left_out
     assert listed == [
         {"anchor": quote, "problem": problem + ending, "joined": [noted]},
-        {"anchor": "Eta theta", "problem": "of defect_hunt", "found_by": ["defect_hunt"], "joined": []},
-        {"anchor": "Delta", "problem": "of the general one", "found_by": [GENERAL], "joined": []},
+        {"anchor": "Eta theta", "problem": "the verb is missing", "found_by": ["defect_hunt"], "joined": []},
+        {"anchor": "Delta", "problem": "the unit is missing", "found_by": [GENERAL], "joined": []},
         {"anchor": "nowhere", "problem": "without a place", "found_by": ["defect_hunt"], "joined": []},
     ]
     logged = {found["id"]: found for found in tool.run_line()["findings"]}

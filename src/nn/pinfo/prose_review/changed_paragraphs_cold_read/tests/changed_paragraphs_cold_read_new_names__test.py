@@ -176,7 +176,7 @@ def test_a_finding_stands_where_a_changed_paragraph_has_the_name(tool, written):
     assert ran.code == 1 and ran.counts == (3, 1, 1) and ran["new_names"] == ["#walrus_tusk"]
     [found] = ran["findings"]
     problem = found.pop("problem")
-    assert found == {"section": "Zebra two", "anchor": "#walrus_tusk", "anchor_found": True, "found_by": ["name_reader"]}
+    assert found == {"section": "Zebra two", "anchor": "#walrus_tusk", "anchor_found": True}
     assert all(part in problem for part in ("It says nothing of its size.", "long_walrus_tooth", "naming__AA"))
 
 

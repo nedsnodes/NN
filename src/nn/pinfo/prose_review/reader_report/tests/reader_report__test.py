@@ -346,7 +346,7 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
         ("code_review_system_manager", "task_to_pull_request", "keep  each WALRUS in its own small pool.", "B"),  # eight words, and no such doc
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
-        ("maintenance_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
+        ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
     ]
     check_messages(trial, reports)
 
@@ -355,11 +355,11 @@ def test_who_gets_a_report_on_a_test_on_common_code_or_with_an_odd_owner(trial):
     """This home has no code_writer_rules_trial.py, whose rules would otherwise be looked at first."""
     (trial.home / "NN" / RULES_FILE).unlink()
     reports = [
-        ("maintenance_manager", COMMON_PAGE, "A page of common code.", "A"),
+        ("nn-leader", COMMON_PAGE, "A page of common code.", "A"),
         ("nn-leader", LEADER_PAGE, "Its header says nn_leader.", "B"),
-        ("maintenance_manager", HYPHEN_OWNER, "Its header says maintenance-manager.", "B"),
+        ("docs_manager", HYPHEN_OWNER, "Its header says docs-manager.", "B"),
         ("pinfo_manager", UNLISTED_OWNER, "Its header names an agent that nn-agents.json doesn't list.", "A"),
-        ("maintenance_test_manager", COMMON_TEST, "A test of common code.", "A"),
+        ("nn-leader", COMMON_TEST, "A test of common code.", "A"),
         ("red_test_manager", RED_TEST, "The nearest page's agent has a test manager.", "A"),
         ("red_test_manager", WHEEL_TEST, "Only the agent of the next page further up has one.", "B"),
         ("test_systems_manager", GREY_TEST, "No page above gives one.", "B"),
