@@ -271,6 +271,63 @@ def test_a_row_is_deleted_by_its_first_cell(google, run_command, run_mcp_tool, t
     assert _rows(doc) == _all_but(row[0]) and _text_around_the_tables(doc) == "Start.\nBetween.\nEnd.\n"
 
 
+def _with_cells(cells, **more) -> dict:
+    return {"op": "table_row_delete", "cells": cells, **more}
+
+
+ERROR_ROWS = [["error", "2", "slow"], ["error", "3", "slow"]]  # one in each table
+BY_CELLS = {
+    "one_cell_differs_from_the_other_tables_row": (_with_cells(ERROR_ROWS[1]), "applied"),
+    "user_changed_the_last_cell_since_the_read": (_with_cells(ERROR_ROWS[0]), "not_found"),
+    "both_tables_have_the_row": (_with_cells(ERROR_ROWS[0]), "ambiguous"),
+    "too_few_cells": (_with_cells(["error", "2"]), "not_found"),
+    "too_many_cells": (_with_cells([*ERROR_ROWS[0], ""]), "not_found"),
+    "row_key_too": (_with_cells(ERROR_ROWS[0], row_key="error"), "invalid"),
+    "text_in_place_of_a_list": (_with_cells("error"), "invalid"),
+    "only_empty_cells": (_with_cells(["", "", ""]), "invalid"),
+    "neither_cells_nor_row_key": ({"op": "table_row_delete"}, "invalid"),
+    "users_open_comment": (_with_cells(ERROR_ROWS[0]), "refused"),
+}
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+@pytest.mark.parametrize("case", BY_CELLS)
+def test_a_row_is_deleted_by_all_its_cells_only_if_exactly_one_reads_so(google, run_command, run_mcp_tool, tmp_path, case, through_mcp) -> None:
+    change, status = BY_CELLS[case]
+    second = ERROR_ROWS[0] if case == "both_tables_have_the_row" else ERROR_ROWS[1]
+    rows = [["Name", "State", "Note"], ERROR_ROWS[0], ["", "", ""], ["Key", "Value", "Note"], second, ["last", "", ""]]
+    doc = google.add(google.text(HEADER), google.table(*rows[:3]), google.text("Between.\n"), google.table(*rows[3:]), google.text("End.\n"))
+    if case == "user_changed_the_last_cell_since_the_read":
+        doc.someone_inserts("slow", "very ")
+    if case == "users_open_comment":
+        doc.comment_on("slow", "comment.user", USER)
+    before = _rows(doc)
+    changes = [change, {"op": "replace", "find": "Between", "text": "Amid"}]
+    (tmp_path / "changes.json").write_text(json.dumps(changes))
+    if through_mcp:
+        out = _apply(run_mcp_tool, google, *changes)
+    else:
+        out = run_command("doc_change_list_apply", google.doc_id, "--changes", str(tmp_path / "changes.json")).out
+    assert [c["status"] for c in out["changes"]] == [status, "applied"], out
+    assert _rows(doc) == ([row for row in before if row != change["cells"]] if status == "applied" else before) and "Amid." in doc.text()
+
+
+def test_the_cells_that_a_read_shows_delete_a_row_and_put_it_back(google, run_command, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State", "Note"], ["above", "", ""], ["error", "", "see SITE"]), google.text("End.\n"))
+    doc.tokens[slice(*doc.find("SITE"))] = google.text("the site", link="https://example.com/")
+    for token in doc.tokens[slice(*doc.find("error"))]:
+        token["text_style"] = {"bold": True}
+    before = doc.view()
+    line = next(line for line in run_command("read", google.doc_id).out["text"].splitlines() if "error" in line)
+    cells = [cell.strip() for cell in line.strip("|").split("|")]
+    for _ in range(2):  # the second time, with the cells of the first result
+        out = _apply(run_mcp_tool, google, _with_cells(cells))
+        assert out["output_state"] == "applied" and "error" not in doc.text(), out
+        cells = out["changes"][0]["cells"]
+        out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
+        assert out["output_state"] == "applied" and doc.view() == before, (out, doc.view())
+
+
 def test_a_key_in_two_tables_and_a_tables_only_row_are_refused(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER))
     for rows in ([["Name"], ["one"]], [["Key"], ["one"]], [["alone"]]):
