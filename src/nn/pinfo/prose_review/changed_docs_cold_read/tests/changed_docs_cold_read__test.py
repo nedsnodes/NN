@@ -97,6 +97,7 @@ class World:
         self.unparsed: set[str] = set()  # those of them that give an unparsed_answer; the others give an error
         self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.anchors: dict[str, str] = {}  # by its problem: the quote of a finding whose comment covers the quotes of others too
         self.joined: dict[str, list[dict]] = {}  # by the problem of a finding: those that were joined into it
         self.without_run_line: set[str] = set()  # the docs whose reads can't write their line in the log of reviews
         self.settled_by: dict[str, str | None] = {}  # by doc: NN_REVIEW_SETTLED_BY in the environment of its last read
@@ -279,9 +280,10 @@ class World:
         """What stands in found_by.json (the contract, section 10): one object for each finding of the doc_change_list and of unplaced, in that order."""
         found = []
         for change in changes:
-            of_guide = COMMENT_START.match(change["text"])[1]
-            problems = COMMENT_START.sub("\0", change["text"]).removeprefix("\0").split("\n\n\0")
-            found += [(change["find"], problem, of_guide or "defect_hunt") for problem in problems]
+            for text in re.split(r"\n\n(?=Cold read)", change["text"]):
+                start = COMMENT_START.match(text)
+                problem = text[start.end() :]
+                found.append((self.anchors.get(problem, change["find"]), problem, start[1] or "defect_hunt"))
         found += [(one["anchor"], one["problem"], "writing_guide_checker" if one["from_writing_guide"] else "defect_hunt") for one in unplaced]
         return [
             {"id": found_id, "anchor": anchor, "problem": problem, "found_by": [reader], "joined": self.joined.get(problem, [])}
@@ -785,6 +787,24 @@ def test_a_finding_on_unchanged_text_is_sent_if_one_on_changed_text_was_joined_i
     world.joined["Which one is right?"] = [{"reader": "general_prompt_reader", "anchor": "New line a__notes 1.", "problem": "It says the opposite."}]
     world.command("run")
     assert world.run_next_day()[0] == 1 and world.sent_findings() == {"a__notes": ["Cold read: Which one is right?"]}
+
+
+def test_each_finding_in_one_comment_is_chosen_by_its_own_quote_and_reader(world):
+    """The comment covers unchanged and new text. The first finding quotes only unchanged text. So does the last one, but it is of writing_guide_checker."""
+    world.add_doc("a__notes", 120)
+    new_line = "New line a__notes 0."
+    of_guide = comment("", "A heading is missing.", start="Cold read (writing_guide_checker): ")["text"]
+    both = comment(f"{OLD_LINE}\n{new_line}", "Which old line?", "Which new line?")
+    world.findings["a__notes"] = ([both | {"text": f"{both['text']}\n\n{of_guide}"}], [])
+    world.anchors = {"Which old line?": OLD_LINE, "Which new line?": new_line, "A heading is missing.": OLD_LINE}
+    world.command("run")
+    assert world.run_next_day()[0] == 1
+    [file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
+    [sent] = json.loads(file.read_text())
+    assert sent["text"] == "[1] Cold read: Which new line?\n\n[2] Cold read (writing_guide_checker): A heading is missing."
+    assert world.command("record_findings_taken", "ID-a__notes", "--taken_numbers", "1", "--real_fault_numbers", "none")[0] == 0
+    [line] = world.outcome_lines()
+    assert line["results"] == {"f3": "not_sent", "f2": "taken", "f1": "declined"}
 
 
 def test_what_the_owner_records_goes_to_the_log_of_reviews_by_the_ids_of_the_run(world):
