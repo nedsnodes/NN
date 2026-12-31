@@ -1209,7 +1209,7 @@ def test_a_doc_whose_read_failed_is_tried_again_after_4_hours_and_the_others_go_
 
 
 def test_after_two_failed_reads_in_a_row_one_is_tried_every_4_hours_until_one_works(world):
-    """So that an AI account without credits doesn't cost a failed read an hour."""
+    """So that an AI account without credits doesn't cost a failed read an hour. Once the read of every doc has failed, the first one is tried again."""
     names = add_four_docs_of_which_some_fail(world, 1, 2, 3, 4)
     for name, hours_later in ((names[0], 0), (names[1], 1)):
         assert world.start(hours_later)[0] == 2 and world.reads == [(name, "fast")]
@@ -1218,18 +1218,15 @@ def test_after_two_failed_reads_in_a_row_one_is_tried_every_4_hours_until_one_wo
         answer = world.start(hours_later)
         assert left_out_because(answer) == "failed_reads" and world.reads == [] and answer[1]["queue_length"] == 4
 
-    for _ in range(3):
-        pause(1)
-    world.start(1)
-    assert len(world.reads) == 1
+    for name in names[2:]:
+        for _ in range(3):
+            pause(1)
+        assert world.start(1)[0] == 2 and world.reads == [(name, "fast")]
     for hours_later in (1, 2):
         pause(hours_later)
     world.failing = {}
-    reads = []
-    for _ in range(2):
-        assert left_out_because(world.start(1)) is None and len(world.reads) == 1
-        reads += world.reads
-    assert len({*reads}) == 2
+    for name in names[:2]:
+        assert left_out_because(world.start(1)) is None and world.reads == [(name, "fast")]
 
 
 def test_a_doc_that_goes_on_failing_does_not_keep_the_others_from_their_reads(world):
