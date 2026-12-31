@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_API_TIMEOUT_S, GITHUB_API_URL, GITHUB_ORGANIZATION
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -36,12 +37,16 @@ COMMAND = f"uv run --project ~/NN python -m {MODULE}"
 ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
 # nn-codex only posts reviews, so its token needs no write access to contents.
 ACCOUNTS_THAT_PUSH = ("nn-claude", "nn-agy")
+# Only the merge gate holds these accounts' tokens: the launcher's command that stores each.
+MERGE_GATE_STORE_COMMANDS = {"nn-codex": "store_codex_token", "nn-agy": "store_agy_token"}
+EXIT_CODES = {"stored": 0, "unused": 0, "refused": 1, "still_used": 1, "error": 2}
 REPOSITORY = f"{GITHUB_ORGANIZATION}/NN"
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
 GH_TIMEOUT_S = 60
-GH_ADVICE = "Check that gh is installed and on PATH, then run this again once; if it fails the same way, tell nn-leader."
+GH_ADVICE = "Check that gh is on PATH and that gh auth status works, then run this again once; if it fails the same way, tell nn-leader."
+GH_NOT_SIGNED_IN = "no oauth token found"
 SSH_TIMEOUT_S = 300  # the other machine's uv may have to install packages first
 
 # open_url(request, timeout) -> (HTTP status, headers, body bytes), for error statuses too; raises OSError when there is no answer.
@@ -156,7 +161,13 @@ def run_gh(arguments: Sequence[str], run: Runner, environment: Mapping[str, str]
 def read_gh_login(account: str, run: Runner, environment: Mapping[str, str]) -> str | None:
     """The token gh has saved for account, or None when account isn't signed in to gh."""
     done = run_gh(["auth", "token", "--hostname", "github.com", "--user", account], run, environment)
-    return done.stdout.strip() if done.returncode == 0 else None
+    if done.returncode == 0:
+        return done.stdout.strip()
+    # gh exits 1 for a damaged settings file too, and then it may still have a token of account.
+    if GH_NOT_SIGNED_IN in done.stderr:
+        return None
+    reason = TOKEN_PATTERN.sub("[token]", " ".join(done.stderr.split()))[-300:]
+    raise TokenStoreError(f"gh auth token failed (exit {done.returncode}: {reason or 'no message'})")
 
 
 def read_gh_hosts(account: str, environment: Mapping[str, str]) -> tuple[str | None, bool]:
@@ -317,7 +328,8 @@ def parse_destination(text: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
         prog=TOOL_NAME,
         usage=f"{COMMAND} [--dry-run | --check] [--also_on LOGIN@HOST | --token_file PATH] ACCOUNT",
         description=(
@@ -358,10 +370,8 @@ def run_github_account_token_store_cli(
         parser.error("--check looks only at the token stored on this machine, so keep --check and leave out --also_on and --token_file")
     if args.also_on and args.account != "nn-claude":  # every PR needs an approval by one of the others
         parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
-    if args.account != "nn-claude" and not (args.check or args.token_file):  # stored elsewhere, the reviews would go on with the old token
-        parser.error(
-            f"only the merge gate may hold {args.account}'s token: store it on ned-box with the launcher's store_{args.account.removeprefix('nn-')}_token"
-        )
+    if args.account in MERGE_GATE_STORE_COMMANDS and not (args.check or args.token_file):  # stored elsewhere, the reviews would go on with the old token
+        parser.error(f"only the merge gate may hold {args.account}'s token: store it on ned-box with the launcher's {MERGE_GATE_STORE_COMMANDS[args.account]}")
     if args.token_file and args.also_on:
         parser.error("--token_file stores on this machine only, so leave out --also_on or --token_file")
     environment = os.environ if environment is None else environment
@@ -372,7 +382,6 @@ def run_github_account_token_store_cli(
         if args.check:
             found = list_other_token_users(args.account, token_folder, process_folder, run, environment)
             result.update(output_state="still_used" if found else "unused", reasons=[f"{item} holds another token" for item in found])
-            exit_code = 1 if found else 0
         else:
             token = read_token(f"Paste {args.account}'s new GitHub token (it won't be shown), then press Return: ").strip()
             result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment, result["warnings"], args.token_file))
@@ -387,21 +396,14 @@ def run_github_account_token_store_cli(
                     ) from None
                 result.update(also_on={args.also_on: other}, changed=result["changed"] or bool(other.get("changed")))
             result["output_state"] = "stored"
-            exit_code = 0
     except TokenRefusedError as error:
         result.update(output_state="refused", changed=False, reasons=[str(error)])
-        exit_code = 1
     except TokenStoreError as error:
         result["reasons"] = [str(error)]
-        exit_code = 2
     except Exception as error:  # noqa: BLE001 (the one top-level catch every NN tool has)
         # Not the error's own text, which could quote the token.
         result["reasons"] = [f"unexpected {type(error).__name__}. Run this again once; if it fails the same way, tell nn-leader."]
-        exit_code = 2
-    print(json.dumps(result, indent=2))
-    if exit_code:
-        print(f"{TOOL_NAME}: {result['output_state']}: {result['reasons'][0]}", file=sys.stderr)
-    return exit_code
+    return print_tool_output(TOOL_NAME, result, EXIT_CODES)
 
 
 if __name__ == "__main__":

@@ -341,11 +341,12 @@ def test_a_cached_token_is_reused_with_at_least_10_minutes_left(mint, seconds_le
     assert second == first
 
 
-def test_a_refresh_returns_and_caches_the_new_token(mint):
+@pytest.mark.parametrize(("seconds_later", "options"), [(3600, {}), (0, {"always_mint": True})], ids=["expired", "always_mint"])
+def test_a_refresh_returns_and_caches_the_new_token(mint, seconds_later, options):
     mint.cached()
-    mint.now += 3600
+    mint.now += seconds_later
     mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, "token": "ghs_second", "expires_at": "2027-01-15T10:00:00Z"}})
-    assert [mint.cached().token for _ in range(2)] == ["ghs_second"] * 2
+    assert [mint.cached(**options).token, mint.cached().token] == ["ghs_second"] * 2
     assert len(mint.github.requests) == 2
 
 
@@ -495,11 +496,21 @@ def test_without_a_command_it_reports_what_was_granted(mint, capsys):
     )
 
 
-def test_a_cached_token_is_reported_as_minted_without_asking_github(mint, capsys):
-    for _ in range(2):
-        assert mint.cli(ROLE, "--cache-file", str(mint.cache)) == 0
-        assert output(capsys)[0]["output_state"] == "minted"
-    assert len(mint.github.requests) == 2
+def test_without_a_command_a_new_token_is_minted_and_cached_though_a_cached_one_fits(mint, capsys):
+    mint.cached()
+    mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, "token": "ghs_second"}})
+    assert mint.cli(ROLE, "--cache-file", str(mint.cache)) == 0
+    assert output(capsys)[0]["output_state"] == "minted"
+    mint.cli(ROLE, "--cache-file", str(mint.cache), "--", "gh", base_environment={})
+    assert mint.started == [(["gh"], {"GH_TOKEN": "ghs_second"})]
+    assert len(mint.github.requests) == 2  # both for the run without COMMAND
+
+
+def test_without_a_command_a_key_that_cannot_sign_is_an_error_though_a_cached_token_fits(mint, capsys):
+    mint.cached()
+    mint.openssl = FakeOpenssl(1, b"")
+    assert mint.cli(ROLE, "--cache-file", str(mint.cache)) == 2
+    assert output(capsys)[0]["output_state"] == "error"
 
 
 def test_command_gets_its_arguments_unchanged_and_the_token_only_in_its_environment(mint, capsys):

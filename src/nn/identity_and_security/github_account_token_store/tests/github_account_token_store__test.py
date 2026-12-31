@@ -118,7 +118,9 @@ class FakeGh:
             return subprocess.CompletedProcess(arguments, failure[0], stdout="", stderr=failure[1])
         user = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("--user", "-u")), None)
         stdout = getattr(self, f"auth_{subcommand}")(words, user, input)
-        return subprocess.CompletedProcess(arguments, 1 if stdout is None else 0, stdout=stdout or "", stderr="no such login" if stdout is None else "")
+        if stdout is None:
+            return subprocess.CompletedProcess(arguments, 1, stdout="", stderr=f"no oauth token found for github.com account {user}\n")
+        return subprocess.CompletedProcess(arguments, 0, stdout=stdout, stderr="")
 
     def auth_token(self, words, user, given) -> str | None:
         user = user or self.active
@@ -589,14 +591,21 @@ def test_a_failed_switch_back_is_an_error_that_a_second_run_does_not_repair(used
     assert used_machine.gh.active == ACCOUNT
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError("gh"), subprocess.TimeoutExpired(["gh"], 60)], ids=["no gh", "timeout"])
+DAMAGED_HOSTS_FILE = (1, "failed to create root command: failed to read configuration: invalid config file /somewhere/gh/hosts.yml: invalid yaml\n")
+
+
+@pytest.mark.parametrize(
+    "failure", [FileNotFoundError("gh"), subprocess.TimeoutExpired(["gh"], 60), DAMAGED_HOSTS_FILE], ids=["no gh", "timeout", "damaged hosts.yml"]
+)
 @pytest.mark.parametrize("option", [[], ["--dry-run"], ["--check"]], ids=["store", "dry run", "check"])
-def test_when_gh_does_not_answer_nothing_is_written(machine: Machine, option: list[str], failure: Exception):
-    """The first call, gh auth token, fails. In the case without gh, nothing shows that anyone is signed in to it."""
+def test_when_gh_auth_token_fails_nothing_is_written(machine: Machine, option: list[str], failure: Exception | tuple[int, str]):
+    """In the case without gh, nothing shows that anyone is signed in to it."""
     machine.write_token()
     write_other_files(machine)
-    if isinstance(failure, subprocess.TimeoutExpired):
+    if not isinstance(failure, FileNotFoundError):
         machine.gh.sign_in(ACCOUNT, OLD)
+    if failure == DAMAGED_HOSTS_FILE:
+        (machine.gh.folder / "hosts.yml").write_text("github.com:\n    users:\n  damaged: [\n", encoding="utf-8")
     machine.gh.failures["token"] = failure
     result = machine.run(*option, ACCOUNT)
     machine.assert_nothing_written()
@@ -1155,11 +1164,7 @@ def test_check_on_a_machine_without_proc_is_an_error(checked_machine: Machine):
     ids=" ".join,
 )
 def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str]):
-    code, out, err = used_machine.run_raw(*arguments)
-    assert (code, out) == (2, "")
-    assert "usage" in err.lower()
-    used_machine.assert_nothing_written()
-    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls, used_machine.ssh.calls) == (0, [], [], [])
+    assert_bad_arguments(used_machine, *arguments)
 
 
 def assert_bad_arguments(machine: Machine, *arguments: str) -> str:
