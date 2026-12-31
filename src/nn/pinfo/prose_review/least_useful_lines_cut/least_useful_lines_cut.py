@@ -76,7 +76,7 @@ LEFT_OUT_FILE = f"src/nn/pinfo/prose_review/{TOOL_NAME}/{TOOL_NAME}_left_out.jso
 FOLDER = Path(".local/state/nn-agents/prose_review_system_manager/least_useful_lines_cut")  # in the home folder, like the next one
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")
 MIN_PAGE_WORDS = 1000
-MIN_NEW_WORDS = 100
+MIN_NEW_SHARE = 0.1  # of the page's words
 MAX_PASSES = 10  # in A_DAY
 MAX_SUGGESTIONS = 10  # in one pass over a page of the user, so that the user can look through them
 A_DAY = timedelta(hours=20)  # under 24 hours, because a run can start a little earlier than the one before
@@ -288,17 +288,23 @@ def list_known_units(last_pass: Json | None) -> set[str]:
     return {form for form in forms if not any(form in words for words in left_over)}
 
 
+def count_new_words(run: Run, doc: Json, text: str) -> int:
+    """How many of the page's words stand in units that are new since the last pass. Words that were cut before, and put back, aren't new."""
+    last_pass = find_last_pass(run, doc)
+    if last_pass is None:
+        return count_words(text)
+    known, page = list_known_units(last_pass), split_into_units(doc["name"], text)
+    put_back = [compare_form(line["cut"]) for line in run.cut_lines if is_about(line, doc)]
+    units = [page.words_of(unit) for unit in page.units]
+    return sum(count_words(words) for words in units if (form := compare_form(words)) not in known and not any(form in old for old in put_back))
+
+
 def has_enough_to_read(run: Run, doc: Json, text: str) -> bool:
-    """Whether the page is long, and has had no pass, or the last one left cuts over, or it has much that is new since then."""
+    """Whether the page is long, and has had no pass, or the last one left cuts over, or much of it is new since then."""
     if count_words(text) <= MIN_PAGE_WORDS:
         return False
     last_pass = find_last_pass(run, doc)
-    if last_pass is None or last_pass.get("left_over"):
-        return True
-    known, page = list_known_units(last_pass), split_into_units(doc["name"], text)
-    put_back = [compare_form(line["cut"]) for line in run.cut_lines if is_about(line, doc)]
-    new_units = [words for unit in page.units if (form := compare_form(words := page.words_of(unit))) not in known and not any(form in old for old in put_back)]
-    return sum(map(count_words, new_units)) >= MIN_NEW_WORDS
+    return bool(last_pass and last_pass.get("left_over")) or count_new_words(run, doc, text) >= MIN_NEW_SHARE * count_words(text)
 
 
 def is_due(run: Run, doc: Json) -> bool:
@@ -509,6 +515,7 @@ def cut_page(run: Run, doc: Json, *, by_hand: bool) -> Json:
                 {"page": page.title, "owner": owner, "words": sum(cut.count_words(page) for cut in cuts), "cuts": len(cuts), "suggested": of_user}
             )
         line = {"at": at, "page": page.title, "doc_id": doc["id"], "words_before": count_words(page.text), "words_after": count_words(text_after)}
+        line["words_new"] = count_new_words(run, doc, page.text)
         line |= {"left_over": [cut.old_words(page) for cut in left_over]} if of_user else {}
         append_json_line(outside.passes_file, {**line, "text_after": text_after})
     return {
@@ -656,7 +663,7 @@ def build_parser() -> ToolArgumentParser:
         "run",
         help="cut the pages that are due, and tell their owners",
         description=f"Exit 0 if it ran, whether or not there was something to cut, 1 if --page names a page that is never cut or isn't there, 2 if something failed. "
-        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or has at least {MIN_NEW_WORDS} words of new units since its last one, and has been quiet for an hour. "
+        f"A page is due if it has more than {MIN_PAGE_WORDS} words, has had no pass or at least {MIN_NEW_SHARE:.0%} of its words are new since its last one, and has been quiet for an hour. "
         f"At most {MAX_PASSES} pages in 20 hours, those that agents open most first.",
     )
     run.add_argument("--page", metavar="TITLE", help="cut only the page with this title, whether or not it is due, and also if today's limit is used up")
