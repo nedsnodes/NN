@@ -1525,15 +1525,15 @@ def long_page(pages: Pages, title: str = "a__AA", owner: str | None = "a_manager
     pages.mark("A")
 
 
-def retype(pages: Pages, first: int, count: int, by: str = USER, *, marked: bool = False) -> Step:
-    """Someone replaces this many words of the long page, and Google reports it at once."""
+def retype(pages: Pages, first: int, count: int, by: str = USER, *, marked: bool = False, named: bool = True) -> Step:
+    """Someone replaces this many words of the long page, and Google reports it at once, unless named is False."""
 
     def step() -> None:
         text = pages.docs["A"]["text"]
         for number in range(first, first + count):
             assert f"old{number}." in text
             text = text.replace(f"old{number}.", f"new{number}.")
-        pages.put("A", text=text, by=by)
+        pages.put("A", text=text, by=by, named=named)
         if marked:
             pages.mark("A")
 
@@ -1602,6 +1602,42 @@ def test_words_from_before_a_full_review_do_not_count_and_an_owner_named_before_
     assert asked == [0, 0]
     ((recipient, message),) = review_requests(pages)
     assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b110\b", message)
+
+
+@pytest.mark.parametrize("start, asked", [(START, 1), (START.replace(hour=23, minute=55), 0)], ids=["on the day of the review", "on the day before"])
+def test_words_typed_on_the_day_of_a_full_review_count_when_drive_has_only_the_day(pages: Pages, start: datetime, asked: int) -> None:
+    pages.now = start
+    long_page(pages)
+    events = {
+        30: retype(pages, 0, 150),
+        500: lambda: pages.put("A", named=False, reviewed=pages.now.strftime("%Y-%m-%d")),
+        1500: change(pages, "old300.", "last."),
+    }
+    code, _ = pages.follow(events, until=1900)
+    assert code == 0 and "last." in pages.read("a__AA.md")  # the program goes on
+    assert [bool(re.search(r"\b150\b", message)) for _, message in review_requests(pages)] == [True] * asked
+
+
+@pytest.mark.parametrize("failing, reported", [("A", True), ("probe-doc", False)], ids=["its export fails", "its author is not known"])
+def test_a_request_for_a_review_waits_for_a_newer_version_and_goes_to_its_owner_with_its_words(pages: Pages, failing: str, reported: bool) -> None:
+    long_page(pages)
+    asked: list[int] = []
+
+    def type_on_while_it_fails() -> None:
+        pages.failing = {failing}
+        pages.put("A", named=False, owner="a_test_manager")
+        retype(pages, 150, 20, named=reported)()
+
+    def recover() -> None:
+        asked.append(len(review_requests(pages)))
+        pages.failing = set()
+
+    # Without the newer version, the request would go out after 630 seconds.
+    pages.follow({30: retype(pages, 0, 150), 600: type_on_while_it_fails, 1500: recover}, until=2600)
+    assert asked == [0]
+    ((recipient, message),) = review_requests(pages)
+    # 170 words of the user's. The contract doesn't say whether the new name in the page's Owner line counts as one more.
+    assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b17[01]\b", message)
 
 
 @pytest.mark.parametrize("failing, reviewed", [("first message", False), ("request", False), ("request", True)])
