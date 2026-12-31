@@ -106,6 +106,7 @@ class PullRequest:
     head: str
     created: datetime
     is_draft: bool = False
+    is_from_a_fork: bool = False
     merged: datetime | None = None
     merge_commit: str | None = None
     closed: datetime | None = None  # without a merge
@@ -118,6 +119,7 @@ class PullRequest:
             "headRefName": self.branch,
             "headRefOid": self.head,
             "isDraft": self.is_draft,
+            "isCrossRepository": self.is_from_a_fork,
             "createdAt": _github_time(self.created),
             "mergedAt": _github_time(self.merged),
             "closedAt": _github_time(self.merged or self.closed),

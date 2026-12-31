@@ -174,6 +174,17 @@ def test_the_finder_sees_the_code_and_no_tests(world: World) -> None:
     assert "PROMPT OF THE CHANGE" in seen[1].brief and "PROMPT" not in seen[2].brief
 
 
+def test_a_strangers_pull_request_is_left_alone(world: World) -> None:
+    """The repo is public, and a fork's branch can have the name of one of ours."""
+    before = world.log_path.read_text()
+    for number in (7, 8):
+        world.open(number, find()).is_from_a_fork = True
+    world.merge(8, at=-5)
+    for at in (0, 2 * HOUR):
+        assert state(world.start(at)) == (0, "nothing_to_check")
+    assert (world.searches, world.messages, world.log_path.read_text()) == ([], [], before)
+
+
 def test_a_pull_request_in_conflict_with_main_waits(world: World) -> None:
     pull_request = world.open(7, find(), files={CODE: "OF THE CHANGE\n"})
     main_sha = world.main_gets({CODE: "LATER ON MAIN\n"})
@@ -602,6 +613,8 @@ CORRECTIONS = {
     "a sentence put in after it": (SENTENCE, "Delta paints", "It also sings. Delta paints", True),
     "a sentence put in before it": (SENTENCE, "In tool.py", "It also sings. In tool.py", True),
     "a line put in below it": (LAST_SENTENCE, "- The third", "- A new item.\n- The third", True),
+    "a line put in at the end of the page": ("The fourth item stays.", "- The fourth item stays.\n", "- The fourth item stays.\n- A fifth one.\n", True),
+    "a line put in at the start of the page": ("# Notes", "# Notes", "Read this first.\n\n# Notes", True),
     "another sentence of the line": (SENTENCE, "Alpha opens", "Alpha shuts", False),
     "the neighbor reworded": (SENTENCE, "Delta paints", "Delta scrubs", False),
     "the neighbor taken out": (SENTENCE, "Delta paints the wall. ", "", False),
