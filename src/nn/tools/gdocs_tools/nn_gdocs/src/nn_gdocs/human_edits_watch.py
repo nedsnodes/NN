@@ -23,9 +23,10 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, TypeVar
 
 import httpx
 
@@ -42,12 +43,13 @@ from nn_gdocs.compare_human_edits import (
     _author_label,
     _diff_non_answer_lines,
     _match_comment_quote,
-    _reconcile_title_renames,
     _version_delta,
+    match_answers,
 )
 from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_header_edit import without_notified_entry
 from nn_gdocs.human_edits_doc_snapshot__common import (
+    AnswerEntry,
     DocSnapshot,
     SuggestionSnapshot,
     compute_comments_sha,
@@ -69,6 +71,8 @@ from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 DRIVE_MERGES_EDITS_S = 60.0
 # After this many failed ticks in a row the watcher stops, so that a dead one never looks like a quiet doc.
 MAX_ERRORS = 10
+
+T = TypeVar("T")
 
 READ_ERRORS = (RuntimeError, OSError, ValueError, TypeError, httpx.HTTPError)
 
@@ -97,15 +101,39 @@ def _list_persons_suggestions(current: DocSnapshot, known: dict[str, SuggestionS
     return [sug for sid, sug in current.suggestions_by_id.items() if not ignored_accounts.matches(sug.author) and sug != known.get(sid)]
 
 
-def _has_persons_text(before: DocSnapshot, current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None) -> bool:
+def _has_new_answer(before: DocSnapshot, current: DocSnapshot) -> bool:
+    """Whether a filled answer is new or has other words than before."""
+    old_keys = match_answers(before, current)
+    old_texts = {a.key: a.text for a in before.answers}
+    return any(a.text and a.text != old_texts.get(old_keys.get(a.key, "")) for a in current.answers)
+
+
+def _has_persons_text(
+    before: DocSnapshot, reported_before: dict[str, str], current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None
+) -> bool:
     """Whether text changed from ``before`` to ``current`` that the kept edits don't account for.
 
-    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out.
+    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out, nor one that is gone with its item and
+    that no event is due for: ``reported_before`` has the words of those reported by then or there at the first start.
     """
-    return not (
-        take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) == (current.non_answer_lines, [])
-        and {a.key: a.text for a in before.answers if a.text} == {a.key: a.text for a in current.answers if a.text}
+    if take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) != (current.non_answer_lines, []):
+        return True
+    new_keys = {old: new for new, old in match_answers(before, current).items()}
+    filled = {a.key for a in current.answers if a.text}
+    gone_items = Counter(before.item_titles) - Counter(current.item_titles)
+
+    def is_gone_with_item(a: AnswerEntry) -> bool:
+        return a.key not in new_keys and a.item_title in gone_items
+
+    is_cleared_or_dropped = any(
+        a.text and new_keys.get(a.key) not in filled and not (is_gone_with_item(a) and a.text == reported_before.get(a.key)) for a in before.answers
     )
+    return is_cleared_or_dropped or _has_new_answer(before, current)
+
+
+def _under_new_keys(by_old_key: dict[str, T], old_keys: dict[str, str]) -> dict[str, T]:
+    """What is kept for each answer, by its new key, without the answers that are gone. ``old_keys``: see match_answers."""
+    return {new: by_old_key[old] for new, old in old_keys.items() if old in by_old_key}
 
 
 def watch_human_edits(
@@ -190,8 +218,8 @@ def watch_human_edits(
     prose_dirty = False
     last_human_change_at = float("inf")  # none yet
     last_human_author: str | None = None
-    # A read can come between a write of nn-gdocs and the note of which lines it changed: the read before that one, and what was known then of a person's change.
-    before_agent_write: tuple[DocSnapshot, float, str | None, bool] | None = None
+    # A read can come between a write of nn-gdocs and the note of which lines it changed: the read before that one, the answers reported by then, and what was known then of a person's change.
+    before_agent_write: tuple[DocSnapshot, dict[str, str], float, str | None, bool] | None = None
     agent_write_time = last_agent_write_time(state_file)
     agent_write_seen_at = float("-inf")
     if agent_write_time and time.time() - agent_write_time <= DRIVE_MERGES_EDITS_S:
@@ -273,13 +301,13 @@ def watch_human_edits(
                 modified_time=reply.modified_time,
             )
 
-    def _track_answers(current: DocSnapshot, changed_at: float, texts_to_skip: dict[str, str], *, is_maybe_agents: bool) -> bool:
-        """Make each answer that differs from the last emitted one pending, unless ``texts_to_skip`` has it. Return whether one is new or changed."""
+    def _track_answers(old_keys: dict[str, str], current: DocSnapshot, changed_at: float, *, is_maybe_agents: bool) -> bool:
+        """Make each answer that differs from the last emitted one pending. ``old_keys``: see match_answers. Return whether one is new or changed."""
+        nonlocal emitted_answers, pending_answers, recent_human_answer_activity
         has_change = False
-        keys = {a.key for a in current.answers}
-        for answers in (pending_answers, emitted_answers):
-            for gone_key in answers.keys() - keys:
-                del answers[gone_key]
+        emitted_answers = _under_new_keys(emitted_answers, old_keys)
+        pending_answers = _under_new_keys(pending_answers, old_keys)
+        recent_human_answer_activity = _under_new_keys(recent_human_answer_activity, old_keys)
         for ans in current.answers:
             if not ans.text:
                 # Retracted/cleared answer: forget prior emission so retyping re-emits.
@@ -290,8 +318,6 @@ def watch_human_edits(
                 continue
             pending = pending_answers.get(ans.key)
             if pending is None:
-                if ans.text == texts_to_skip.get(ans.key):
-                    continue
                 pending = PendingAnswer(ans.item_title, ans.index, "", changed_at, emitted or None)
                 pending_answers[ans.key] = pending
             pending.index = ans.index
@@ -299,7 +325,7 @@ def watch_human_edits(
             if pending.text != ans.text:
                 pending.text = ans.text
                 pending.last_changed_at = changed_at
-                pending.coalesced_with_agent_edit |= is_maybe_agents
+                pending.coalesced_with_agent_edit = is_maybe_agents
                 has_change = True
         return has_change
 
@@ -308,7 +334,7 @@ def watch_human_edits(
             state_file,
             doc_id=doc_id,
             emitted_answers=emitted_answers,
-            answers=last_read.answers,
+            last_read=last_read,
             tracked_comments=tracked_comments,
             comment_watermark=comment_watermark,
             known_lines=known_lines,
@@ -331,8 +357,10 @@ def watch_human_edits(
         known_suggestion_replies = saved.get("suggestion_replies", known_suggestion_replies)
         startup_now = now()
         emitted_answers = {key: str(text) for key, text in saved.get("emitted_answers", {}).items()}
-        saved_body_shas = {key: str(sha) for key, sha in saved.get("answer_body_shas", {}).items()}
-        _reconcile_title_renames(saved_body_shas, init_snapshot.answers, emitted_answers, pending_answers, recent_human_answer_activity)
+        if "answers" in saved:
+            old_keys = match_answers(saved["answers"], init_snapshot)
+        else:  # the state file of an older nn-gdocs, which has only the keys
+            old_keys = {a.key: a.key for a in init_snapshot.answers}
         tracked_comments = {cid: _restore_tracked_comment(tracked) for cid, tracked in saved.get("tracked_comments", {}).items()}
         comment_watermark = str(saved.get("comment_watermark") or _utc_now_iso())
 
@@ -355,7 +383,7 @@ def watch_human_edits(
 
         # Reconcile answers present in the live doc against persisted emitted_answers so
         # answers typed before a restart / --once exit are never silently swallowed.
-        if _track_answers(init_snapshot, startup_now, {}, is_maybe_agents=False):
+        if _track_answers(old_keys, init_snapshot, startup_now, is_maybe_agents=False):
             last_human_change_at = startup_now
 
         _process_comments(init_comments, init_snapshot)
@@ -436,19 +464,16 @@ def watch_human_edits(
                 continue
 
             _process_suggestion_replies(current)
-            read_body_shas = {a.key: a.body_sha for a in last_read.answers}
-            _reconcile_title_renames(read_body_shas, current.answers, emitted_answers, pending_answers, recent_human_answer_activity)
-            prev_read_answers = {a.key: a.text for a in last_read.answers}
+            old_keys = match_answers(last_read, current)
             new_suggestions = _list_persons_suggestions(current, last_read.suggestions_by_id, ignored_accounts)
             known_lines, overwritten = take_over_agent_lines(known_lines, agent_edits, watched_tab_id)
             overwritten_lines += overwritten
             if agent_edits:
-                has_new_answer = any(a.text and a.text != prev_read_answers.get(a.key) for a in current.answers)
                 # If the last of them led to the doc as it was read, and nobody else changed it, they are a clean agent bump of any number of versions.
                 is_clean_agent = (
                     list(agent_edits.values())[-1]["revision_after"] == current.revision_id
                     and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
-                    and not has_new_answer
+                    and not _has_new_answer(last_read, current)
                     and not new_suggestions
                 )
             # An agent's version can hold a person's suggestion, which names its own author.
@@ -467,23 +492,23 @@ def watch_human_edits(
                     overwritten_lines += overwritten
                 agents_suggestions = {sid: sug for sid, sug in current.suggestions_by_id.items() if ignored_accounts.matches(sug.author)}
                 known_suggestions = {**known_suggestions, **agents_suggestions} if prose_dirty else current.suggestions_by_id
-                if _track_answers(current, tick_now, prev_read_answers, is_maybe_agents=True):
+                if _track_answers(old_keys, current, tick_now, is_maybe_agents=True):
                     last_human_change_at = tick_now
             else:
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                has_persons_text = _has_persons_text(last_read, current, agent_edits, watched_tab_id)
+                has_persons_text = _has_persons_text(last_read, emitted_answers, current, agent_edits, watched_tab_id)
                 if before_agent_write and agent_edits and has_persons_text and not (overwritten or new_suggestions):
-                    before, *known_before = before_agent_write
-                    has_persons_text = _has_persons_text(before, current, agent_edits, watched_tab_id)
+                    before, reported_before, *known_before = before_agent_write
+                    has_persons_text = _has_persons_text(before, reported_before, current, agent_edits, watched_tab_id)
                     if not has_persons_text:
                         last_human_change_at, last_human_author, prose_dirty = known_before
                 has_unkept_write = is_agents_version and is_near_agent_write and not agent_edits and not new_suggestions
                 if not has_unkept_write:
                     before_agent_write = None
                 elif not before_agent_write:
-                    before_agent_write = (last_read, last_human_change_at, last_human_author, prose_dirty)
+                    before_agent_write = (last_read, emitted_answers, last_human_change_at, last_human_author, prose_dirty)
                 if has_persons_text or new_suggestions:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
@@ -492,7 +517,7 @@ def watch_human_edits(
                     label = None if is_mixed_agent_modifier else _author_label(modifier)
                     last_human_author = label if not prose_dirty or label == last_human_author else None
 
-                _track_answers(current, tick_now, {}, is_maybe_agents=is_mixed_agent_modifier)
+                _track_answers(old_keys, current, tick_now, is_maybe_agents=is_mixed_agent_modifier)
                 if current.non_answer_lines != known_lines or _list_persons_suggestions(current, known_suggestions, ignored_accounts):
                     prose_dirty = True
 

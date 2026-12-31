@@ -8,7 +8,7 @@ import json
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from nn_gdocs.doc_body_elements__common import _has_insertion_marker, select_tab
@@ -28,7 +28,18 @@ class AnswerEntry:
     index: int
     item_title: str | None
     text: str
-    body_sha: str = ""
+    item_number: int  # among the items with the same title
+    number_in_item: int  # of its Answer: line, empty ones included
+    line_above: str = ""  # the nearest one in the item that is neither the title nor an Answer: line
+    item_sha: str = ""  # of the item's lines without its title and the words of its answers; empty if it has no other text
+
+
+@dataclass(frozen=True)
+class SavedAnswers:
+    """The answers of an earlier read, from the state file."""
+
+    answers: list[AnswerEntry]
+    item_titles: list[str]
 
 
 @dataclass(frozen=True)
@@ -71,6 +82,11 @@ class DocSnapshot:
     full_accepted_text: str
     suggestions_by_id: dict[str, SuggestionSnapshot]
     suggestion_replies: list[SuggestionReply]
+
+    @property
+    def item_titles(self) -> list[str]:
+        """The title of each item, also of those without an answer."""
+        return [title for title, _ in self.item_blocks]
 
 
 def _sha256_canonical(obj: Any) -> str:
@@ -232,20 +248,29 @@ def parse_doc_snapshot(
     non_answer_lines: list[str] = []
     answers: list[AnswerEntry] = []
     items: list[tuple[str | None, list[str]]] = []  # the lines of each item after its title, and of the text between items after None
+    lines_of_answers_item: list[list[str]] = []  # for each answer: the lines of its item without the title, with "" for each Answer: line
 
     current_item_title: str | None = None
     current_item_lines: list[str] = []
     current_item_body_lines: list[str] = []
+    current_line_above = ""
+    current_item_answers = 0
+    item_counts: Counter[str | None] = Counter({None: 1})
     title_counts: Counter[str] = Counter()
 
     def _start_item(title: str | None) -> None:
-        nonlocal current_item_title, current_item_lines, current_item_body_lines
+        nonlocal current_item_title, current_item_lines, current_item_body_lines, current_line_above, current_item_answers
         current_item_title = title
         current_item_lines = []
         current_item_body_lines = []
+        current_line_above = ""
+        current_item_answers = 0
+        item_counts[title] += 1
         items.append((title, current_item_lines))
 
     def _add_body_line(line: str) -> None:
+        nonlocal current_line_above
+        current_line_above = line
         non_answer_lines.append(line)
         current_item_lines.append(line)
         current_item_body_lines.append(line)
@@ -277,6 +302,8 @@ def parse_doc_snapshot(
         if is_break or is_bold_title:
             if style == "HEADING_3" or not is_break:  # user_tasks_list_updating__runbook gives each item a HEADING_3 as its title
                 _start_item(stripped)
+            else:
+                current_line_above = stripped
             non_answer_lines.append(stripped)
             current_item_lines.append(stripped)
             continue
@@ -292,9 +319,23 @@ def parse_doc_snapshot(
         title_counts[base_title] += 1
         occ = title_counts[base_title]
         key = base_title if occ == 1 else f"{base_title}#{occ}"
-        body_sha = _sha256_canonical(current_item_body_lines) if current_item_title and current_item_body_lines else ""
-        answers.append(AnswerEntry(key=key, index=len(answers), item_title=current_item_title, text=ans_match.group(1).strip(), body_sha=body_sha))
+        current_item_answers += 1
+        current_item_body_lines.append("")
+        lines_of_answers_item.append(current_item_body_lines)
+        answers.append(
+            AnswerEntry(
+                key=key,
+                index=len(answers),
+                item_title=current_item_title,
+                text=ans_match.group(1).strip(),
+                item_number=item_counts[current_item_title],
+                number_in_item=current_item_answers,
+                line_above=current_line_above,
+            )
+        )
         current_item_lines.append(stripped)
+
+    answers = [replace(answer, item_sha=_sha256_canonical(lines) if any(lines) else "") for answer, lines in zip(answers, lines_of_answers_item, strict=True)]
 
     # Extract inline suggestions + authors via render_document_markdown.
     rendered = render_document_markdown(raw_doc, tab_id=tab_id, tab_id_only=tab_id_only)
