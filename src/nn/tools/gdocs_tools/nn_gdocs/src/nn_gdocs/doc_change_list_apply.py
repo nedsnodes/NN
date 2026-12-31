@@ -127,7 +127,11 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
         state = "refused" if len(refused) == len(results) else "partly_applied"
     reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
     if refused:
-        reasons.append("Fix the refused changes and send only those in the next call; the others are already applied." if written else "Nothing was written.")
+        reasons.append(
+            "The others are already applied, so never send them again. Do with each refused change what its reason says: if that is to correct it, send only the corrected ones in the next call."
+            if written
+            else "Nothing was written."
+        )
     return state, reasons
 
 

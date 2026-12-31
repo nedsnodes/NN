@@ -314,8 +314,8 @@ def gdocs_doc_change_list_apply(
     A doc_change_list may span docs: give each change a "doc" (ID, URL or exact title); doc_id_or_url is the default.
     output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
-    Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
-    ones. Dry-run only when the changes must land all together or not at all.
+    Skip dry_run as a rule: a real run writes only the changes it can place, so do with each refused
+    one what its reason says. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading. Lines
     starting ``1. ``, ``2. `` and so on, right below each other, become a real numbered list, or items of the one right
     above or below them; warnings names those that stay as typed, and why.
