@@ -58,8 +58,7 @@ TOOL_NAME = "named_agent_message_wake_hook"
 # Long enough for a park helper to end an idle NAME (20 s) and for a start behind a few others.
 # A NAME still working on a late message can take longer to park; then the sender is told so.
 WAKE_DEADLINE_S = 180
-SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10
-HOOK_TIMEOUT_S = SSH_TIMEOUT_S + 10  # as in .claude/settings.json
+SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10  # the hook's timeout in .claude/settings.json is 10 more
 CHECK_EVERY_S = 0.5
 NN_LEADER = "nn-leader"
 # What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
@@ -102,13 +101,6 @@ class WakePaths:
     requests: Path = field(default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"))
     sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
     worktrees: Path = field(default_factory=lambda: Path.home() / "NN-worktrees")
-
-
-def build_hook_settings(python: str, paths: WakePaths, sender: str) -> dict:
-    """Claude Code settings that run this hook, for a headless claude outside the repo."""
-    options = ["--config", str(paths.config), "--requests-folder", str(paths.requests), "--sender", sender]
-    command = shlex.join([python, str(Path(__file__).resolve()), *options])
-    return {"hooks": {"PreToolUse": [{"matcher": "SendMessage", "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}]}}
 
 
 def write_json_atomically(path: Path, payload: dict) -> None:
@@ -381,18 +373,15 @@ def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_c
     return 0
 
 
-def main(arguments: list[str]) -> int:
-    defaults = WakePaths()
+def main(arguments: list[str], paths: WakePaths | None = None) -> int:
+    paths = paths or WakePaths()
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME, allow_abbrev=False, description="Exit 0 if NAME can receive a message (or, as a hook, always), 1 if it can't, 2 if it could not tell."
     )
     parser.add_argument("--wake", metavar="NAME", help="wake NAME and print the result, instead of reading a hook's input on stdin")
     parser.add_argument("--sender", help="who is sending, for the daemon's log (default: the name of the session's folder)")
     parser.add_argument("--over-remote-control", action="store_true", help="with --wake: also wait until NAME has joined Remote Control")
-    parser.add_argument("--config", type=Path, default=defaults.config)
-    parser.add_argument("--requests-folder", type=Path, default=defaults.requests)
     args = parser.parse_args(arguments)
-    paths = WakePaths(config=args.config, requests=args.requests_folder)
     if args.wake:
         return print_wake_result(args.wake, args.sender or "unknown", paths, over_remote_control=args.over_remote_control)
     decision = decide(json.load(sys.stdin), paths, sender=args.sender)

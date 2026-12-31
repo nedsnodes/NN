@@ -9,17 +9,11 @@ the first whose session has the message. It skips --about, the agent in trouble,
 list, so a test config's alerts never reach a real manager. Only a running wake daemon can start a parked manager, so an
 alert about the daemon's own exit reaches only a manager that is already running.
 
-If claude fails before it has sent the alert, as at a usage limit, the alert is kept for that manager (send_named_agent_message). The manager gets it at
-its next prompt or from due_agent_messages_send, which waits an hour after each failed try. A kept alert counts as sent, and the next manager isn't
-tried, because a message to it would need the same claude. On the Mac no alert can be kept: it then counts as not sent to that manager, and the next one
-is tried.
-
 --detach LOG does all that in a background process that logs to LOG. Programs send alerts that way, through
 start_named_agent_alert, because a send can take minutes: the wake daemon must stay free to start the manager that its
 own alert is for, and a park helper's session keeps its agent from being started for as long as it lives.
 
-Output is one JSON object on stdout: output_state "sent" (a manager has the alert, or it is kept for one) or "started" (exit 0), "not_sent" (exit 1)
-or "error" (exit 2).
+Output is one JSON object on stdout: output_state "sent" (a manager has the alert) or "started" (exit 0), "not_sent" (exit 1) or "error" (exit 2).
 --dry-run sends and writes nothing. It lists who would be tried, but can't tell which of them can be reached.
 """
 
@@ -115,9 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"uv run --project ~/NN python -m {MODULE}",
         allow_abbrev=False,
-        description="Exit 0 if a manager has the alert or it is kept for one, both with output_state sent (with --detach: if the send started), 1 if neither "
-        "is known, 2 on an error. If claude fails before it has sent the alert, the alert is kept, and the manager gets it at its next prompt or from "
-        "due_agent_messages_send, which waits an hour after each failed try. On the Mac no alert can be kept, so it then counts as not sent. "
+        description="Exit 0 if a manager has the alert (with --detach: if the send started), 1 if it isn't known that one has it, 2 on an error. "
         "Sends an alert from plain code to an agent who can act on it. Agents use SendMessage instead.",
     )
     parser.add_argument("--from", dest="sender", required=True, help="the program's name")

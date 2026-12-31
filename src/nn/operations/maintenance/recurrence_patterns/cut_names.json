@@ -18,5 +18,6 @@
   {"kind": "module", "name": "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find", "program": "", "cut": "2026-12-30T21:51:04Z", "report": "NN PR 1419", "owner": "agent_systems_manager"},
   {"kind": "option", "name": "--no-fetch", "program": "documentation_expert_refresh", "cut": "2026-12-31T03:55:23Z", "report": "NN PR 1492", "owner": "docs_manager"},
   {"kind": "module", "name": "nn.test_systems.end_to_end_test_timer_run", "program": "", "cut": "2026-12-31T05:40:00Z", "report": "NN PR 1502", "owner": "test_systems_manager"},
-  {"kind": "option", "name": "--if_due", "program": "changed_docs_cold_read", "cut": "2026-12-31T07:15:00Z", "report": "NN PR 1527", "owner": "prose_review_system_manager"}
+  {"kind": "option", "name": "--if_due", "program": "changed_docs_cold_read", "cut": "2026-12-31T07:15:00Z", "report": "NN PR 1527", "owner": "prose_review_system_manager"},
+  {"kind": "option", "name": "--never_keep", "program": "python -m nn.agent_systems.named_agents.send_named_agent_message", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"}
 ]

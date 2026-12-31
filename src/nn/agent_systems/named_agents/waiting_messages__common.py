@@ -1,8 +1,8 @@
 """Messages to named agents that are kept until the receiver's next prompt.
 
-send_named_agent_message keeps those that can wait (--can_wait), so that they start no turn of their own, and those that it couldn't send because
-claude failed. named_agent_context_handoff_hook gives them to their receiver at a prompt, and due_agent_messages_send sends what has waited a day
-and, at its next run, what claude failed to send. agent_systems__contract, section 17, has the promises.
+send_named_agent_message keeps those that can wait (--can_wait), so that they start no turn of their own. named_agent_context_handoff_hook
+gives them to their receiver at a prompt, and due_agent_messages_send sends what has waited a day. agent_systems__contract, section 17, has
+the promises.
 
 Each waiting message is one file in ~/.local/state/nn-agents/waiting_messages/NAME/ on ned-box. Whoever delivers it first deletes that
 file: only one of two programs that try at the same moment can, so the message is delivered once. The file that the sender's command
@@ -38,18 +38,19 @@ NN_LEADER = "nn-leader"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIRST_LINE_MAX_CHARACTERS = 200
 SEPARATOR = "\n\n"
-INTRODUCTION = (
-    "The messages below are from other agents. They were kept for this prompt, because they could wait or couldn't be sent at once. The user didn't type them."
+INTRODUCTION = "The messages below are from other agents and could wait, so they were kept for this prompt. The user didn't type them."
+AFTER_A_DAY_INTRODUCTION = "These messages from other agents could wait for a prompt of their receiver, but none came for a day. The user didn't type them."
+# With the wording of transcripts and message files from 2026-12-31.
+INTRODUCTIONS = (
+    INTRODUCTION,
+    "The messages below are from other agents. They were kept for this prompt, because they could wait or couldn't be sent at once. The user didn't type them.",
 )
-AFTER_A_DAY_INTRODUCTION = (
-    "These messages from other agents were kept, because they could wait for a prompt of their receiver, but none came for a day, "
-    "or because they couldn't be sent at once. The user didn't type them."
-)
-# With the wording of transcripts and message files from before 2026-12-31.
-INTRODUCTIONS = (INTRODUCTION, "The messages below are from other agents and could wait, so they were kept for this prompt. The user didn't type them.")
 AFTER_A_DAY_INTRODUCTIONS = (
     AFTER_A_DAY_INTRODUCTION,
-    "These messages from other agents could wait for a prompt of their receiver, but none came for a day. The user didn't type them.",
+    (
+        "These messages from other agents were kept, because they could wait for a prompt of their receiver, but none came for a day, "
+        "or because they couldn't be sent at once. The user didn't type them."
+    ),
 )
 STILL_WAITING_OPENING = "--- Still waiting, because there was no room left at this prompt: "
 # What WaitingMessage.show_whole and show_path put above a message, for read_shown_messages. due_agent_messages_send adds the line "For" when a name is gone.
@@ -68,7 +69,6 @@ class WaitingMessage:
     kept_at: datetime
     message_file: str  # the lasting file with the text
     text: str
-    is_due_at_once: bool = False  # claude failed to send it, so due_agent_messages_send needn't wait a day
 
     def describe_origin(self) -> str:
         return f"From {self.sender}, {self.kept_at.astimezone(PACIFIC):%Y-%m-%d %H:%M %Z}"
@@ -95,7 +95,6 @@ def find_waiting_folder(state_folder: Path, name: str) -> Path:
 def keep_message(message: WaitingMessage) -> None:
     """Let message wait in its file, which appears there complete."""
     fields = {"from": message.sender, "kept_at": message.kept_at.isoformat(), "message_file": message.message_file, "text": message.text}
-    fields |= {"is_due_at_once": True} if message.is_due_at_once else {}
     waiting_folder = message.file.parent
     waiting_folder.mkdir(parents=True, exist_ok=True)
     # In the state folder, because the waiting folder holds only waiting messages.
@@ -107,11 +106,9 @@ def keep_message(message: WaitingMessage) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def build_waiting_message(
-    state_folder: Path, sender: str, recipient: str, kept_at: datetime, message_file: Path, text: str, *, is_due_at_once: bool = False
-) -> WaitingMessage:
+def build_waiting_message(state_folder: Path, sender: str, recipient: str, kept_at: datetime, message_file: Path, text: str) -> WaitingMessage:
     file = find_waiting_folder(state_folder, recipient) / f"{kept_at.astimezone(UTC):%Y-%m-%d_%H%M%S_%f}_{uuid.uuid4().hex[:6]}.json"
-    return WaitingMessage(file, sender, recipient, kept_at, str(message_file), text, is_due_at_once)
+    return WaitingMessage(file, sender, recipient, kept_at, str(message_file), text)
 
 
 def read_waiting_messages(state_folder: Path, name: str) -> tuple[list[WaitingMessage], list[str]]:
@@ -121,8 +118,7 @@ def read_waiting_messages(state_folder: Path, name: str) -> tuple[list[WaitingMe
         try:
             fields = json.loads(file.read_text(encoding="utf-8"))
             kept_at = datetime.fromisoformat(fields["kept_at"]).astimezone()
-            is_due_at_once = fields.get("is_due_at_once") is True
-            messages.append(WaitingMessage(file, fields["from"], name, kept_at, fields["message_file"], fields["text"], is_due_at_once))
+            messages.append(WaitingMessage(file, fields["from"], name, kept_at, fields["message_file"], fields["text"]))
         except FileNotFoundError:
             continue  # somebody else has just delivered it
         except (OSError, ValueError, KeyError, TypeError) as error:
