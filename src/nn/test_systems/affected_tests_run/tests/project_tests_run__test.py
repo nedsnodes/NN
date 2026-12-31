@@ -132,7 +132,7 @@ def test_without_good_settings_no_command_runs(project, capfd, text, named):
 
 def test_real_commands_have_no_input_and_leave_the_output_to_the_result(project, capfd, monkeypatch):
     monkeypatch.setenv("VIRTUAL_ENV", "/zoo/.venv")
-    tests = [["inner", '[ -z "$VIRTUAL_ENV" ] && [ -z "$(cat)" ] && echo "ZOO-OUTPUT in $(basename "$PWD")"'], ["zoo_missing", "true"], ["", "zoo_no_program"]]
+    tests = [["inner", '[[ -z $VIRTUAL_ENV && -z $(cat) ]] && echo "ZOO-OUTPUT in $(basename "$PWD")"'], ["zoo_missing", "true"], ["", "zoo_no_program"]]
     (project / SETTINGS_FILE).write_text(_settings(tests), encoding="utf-8")
     exit_code = main([], folder=project)
     captured = capfd.readouterr()
