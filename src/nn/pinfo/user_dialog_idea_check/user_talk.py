@@ -37,11 +37,20 @@ class Stretch:
         return next(turn.session_id for turn in self.turns if turn.is_user)
 
 
-def find_ready_stretches(home: Path, agent: str, cursor: datetime, now: datetime) -> list[Stretch]:
-    """The stretches after the cursor that have ended, oldest first. Raises OSError if a transcript can't be read."""
-    transcripts = sorted(_list_transcripts(home, agent), key=lambda file: file.stat().st_mtime, reverse=True)
-    changed_since = [file for file in transcripts if file.stat().st_mtime >= cursor.timestamp()]
-    turns = {turn for file in changed_since for turn in _read_turns(file)}
+def find_ready_stretches(home: Path, agent: str, cursor: datetime, now: datetime, without_talk: dict[str, float]) -> list[Stretch]:
+    """The stretches after the cursor that have ended, oldest first. Raises OSError if a transcript can't be read.
+
+    without_talk: by its path, when a transcript in which the user said nothing was last changed. Most are such, and each run would read them all
+    again. Those that this call finds are added."""
+    changed_at = {file: file.stat().st_mtime for file in _list_transcripts(home, agent)}
+    transcripts = sorted((file for file, time in changed_at.items() if without_talk.get(str(file)) != time), key=changed_at.__getitem__, reverse=True)
+    changed_since = [file for file in transcripts if changed_at[file] >= cursor.timestamp()]
+    turns: set[TalkTurn] = set()
+    for file in changed_since:
+        if turns_of_file := _read_turns(file):
+            turns.update(turns_of_file)
+        else:
+            without_talk[str(file)] = changed_at[file]
     ready = cut_into_stretches(sorted((turn for turn in turns if turn.time > cursor), key=_by_time), now)
     if not ready:
         return []

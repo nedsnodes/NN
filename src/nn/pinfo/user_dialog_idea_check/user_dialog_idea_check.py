@@ -6,6 +6,7 @@ pinfo__contract, section 2, has the promises, and user_dialog_idea_check__HLD th
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import uuid
 from collections.abc import Sequence
@@ -16,12 +17,13 @@ from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import write_state_file
 from nn.common.nn_gdocs_run__common import Runner
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER, CorrectionsLog, Now, SettingsError
 from nn.pinfo.session_end_page_corrections.propose import add_prices_of_day, count_price
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import COMMAND, LOG_FOLDER, TOOL_NAME, Settings, read_settings, refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.idea_reader import ReaderAnswer, ask_idea_reader
-from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, group_due_reports, send_reports
+from nn.pinfo.user_dialog_idea_check.owner_messages import RecipientFinder, group_by_recipient, list_due_reports, send_reports
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, find_ready_stretches
 
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1, "over_daily_limit": 1}
@@ -47,35 +49,61 @@ class IdeaCheck:
     claude_failures: int = 0  # in a row
 
     def go(self) -> None:
-        ready = self.find_ready(log_new_agents=True)
+        ready = self.find_ready(writes=True)
         for agent, stretches in ready.items():
             for stretch in stretches:
-                if add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day:
-                    self.is_over_limit = True
-                    break
-                if not self._read(agent, stretch):
+                self.is_over_limit = self._has_reached_limit()
+                if self.is_over_limit or not self._read(agent, stretch) or self.claude_failures >= CLAUDE_FAILURES_THAT_END_A_RUN:
                     break
             if self.is_over_limit or self.claude_failures >= CLAUDE_FAILURES_THAT_END_A_RUN:
                 break
         self._send_due_reports()
 
-    def find_ready(self, *, log_new_agents: bool) -> dict[str, list[Stretch]]:
-        """By agent, nn-leader first, the stretches that can be read now."""
+    def plan(self) -> dict[str, Any]:
+        """The output of a dry run."""
+        ready = self.find_ready(writes=False)
+        self.is_over_limit = bool(ready) and self._has_reached_limit()
+        has_more_to_do = bool(self._list_new_agents() or list_due_reports(self.log.read(), self.log.now()))
+        self.changed = bool(ready) and not self.is_over_limit or has_more_to_do
+        output = self.build_output()
+        if output["output_state"] == "nothing_to_check" and ready:
+            output["output_state"] = "checked"
+        return {name: output[name] for name in ("output_state", "changed", "reasons")} | {
+            "dry_run": True,
+            "ready": {agent: len(stretches) for agent, stretches in ready.items()},
+        }
+
+    def _has_reached_limit(self) -> bool:
+        return add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day
+
+    def _list_new_agents(self) -> list[str]:
+        known = {line["agent"] for line in self.log.read() if line.get("taken_until")}
+        return [agent for agent in self._list_agents() if agent not in known]
+
+    def _list_agents(self) -> list[str]:
+        return [LEADER, *sorted(self.settings.agents - {LEADER})]
+
+    def find_ready(self, *, writes: bool) -> dict[str, list[Stretch]]:
+        """By agent, nn-leader first, the stretches that can be read now. With writes, it also logs the agents that are new."""
         cursors = {line["agent"]: datetime.fromisoformat(line["taken_until"]) for line in self.log.read() if line.get("taken_until")}
+        if writes:
+            for agent in self._list_new_agents():
+                self._add_line("first_seen", agent=agent, taken_until=self.log.now().isoformat())
         ready = {}
-        for agent in [LEADER, *sorted(self.settings.agents - {LEADER})]:
-            now = self.log.now()
+        cache = self.home / LOG_FOLDER / "transcripts_without_talk.json"  # only to save time: without it, each is read again
+        without_talk = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+        for agent in self._list_agents():
             if agent not in cursors:
-                if log_new_agents:
-                    self._add_line("first_seen", agent=agent, taken_until=now.isoformat())
                 continue
             try:
-                stretches = find_ready_stretches(self.home, agent, cursors[agent], now)
+                stretches = find_ready_stretches(self.home, agent, cursors[agent], self.log.now(), without_talk)
             except OSError as error:
                 self.reasons.append(f"a transcript of {agent} couldn't be read, so its talk waits for the next run: {error}")
                 continue
             if stretches:
                 ready[agent] = stretches
+        if writes:
+            write_state_file(cache, without_talk)
         return ready
 
     def _read(self, agent: str, stretch: Stretch) -> bool:
@@ -144,7 +172,7 @@ class IdeaCheck:
 
     def _send_due_reports(self) -> None:
         recipients = RecipientFinder(self.home, self.run, self.settings.agents, self.warnings)
-        for recipient, reports in group_due_reports(self.log.read(), recipients, self.log.now()).items():
+        for recipient, reports in group_by_recipient(list_due_reports(self.log.read(), self.log.now()), recipients).items():
             if problem := send_reports(recipient, reports, self.run):
                 self.reasons.append(f"the message to {recipient} failed, and the next run tries it again: {problem}")
                 continue
@@ -206,9 +234,7 @@ def run_command(home: Path, run: Runner, now: Now, *, dry_run: bool) -> dict[str
         return {"output_state": "switched_off"}
     check = IdeaCheck(home, run, settings, CorrectionsLog(home / LOG_FOLDER / "dialog_ideas.jsonl", now))
     if dry_run:
-        ready = {agent: len(stretches) for agent, stretches in check.find_ready(log_new_agents=False).items()}
-        state = "error" if check.reasons else "checked" if ready else "nothing_to_check"
-        return {"output_state": state, "dry_run": True, "changed": bool(ready), "ready": ready, "reasons": check.reasons}
+        return check.plan()
     with hold_lock(home / LOG_FOLDER / "lock") as is_held:
         if not is_held:
             return {"output_state": "busy", "reasons": ["another run is at work, so this one did nothing"]}

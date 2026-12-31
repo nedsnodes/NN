@@ -50,19 +50,26 @@ class RecipientFinder:
         return TEST_SYSTEMS_MANAGER if is_test_side(page.owner) else find_owner(page, self.agents)
 
 
-def group_due_reports(lines: list[dict[str, Any]], recipients: RecipientFinder, now: datetime) -> dict[str, list[dict[str, Any]]]:
-    """By recipient, the reports that no message had yet: each contradiction, and each idea logged before the last 08:00."""
+def list_due_reports(lines: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """The reports that no message had yet: each contradiction, and each idea logged before the last 08:00."""
     told = {report_id for line in lines if line["kind"] == "message" for report_id in line["report_ids"]}
     last_time = _find_last_idea_time(now)
-    due: dict[str, list[dict[str, Any]]] = {}
-    for line in lines:
-        if line["kind"] != "stretch":
-            continue
-        for report in line["reports"]:
-            is_due = report["id"] not in told and (report["kind"] == "contradiction" or datetime.fromisoformat(line["at"]) < last_time)
-            if is_due and (recipient := recipients.find(line["agent"], report["page"])):
-                due.setdefault(recipient, []).append({**report, "agent": line["agent"], "from": line["from"]})
-    return due
+    return [
+        {**report, "agent": line["agent"], "from": line["from"]}
+        for line in lines
+        if line["kind"] == "stretch"
+        for report in line["reports"]
+        if report["id"] not in told and (report["kind"] == "contradiction" or datetime.fromisoformat(line["at"]) < last_time)
+    ]
+
+
+def group_by_recipient(reports: list[dict[str, Any]], recipients: RecipientFinder) -> dict[str, list[dict[str, Any]]]:
+    """Without those whose page's owner can't be read now."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for report in reports:
+        if recipient := recipients.find(report["agent"], report["page"]):
+            grouped.setdefault(recipient, []).append(report)
+    return grouped
 
 
 def _find_last_idea_time(now: datetime) -> datetime:

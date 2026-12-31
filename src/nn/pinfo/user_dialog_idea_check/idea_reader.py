@@ -23,6 +23,7 @@ PROMPT_FILE = Path(__file__).with_name("user_dialog_idea_reader__prompt.md")
 MAX_CHARACTERS_BEFORE = 1500  # of each turn before the stretch
 MAX_QUOTE_CHARACTERS = 200  # the talks hold private matters
 LEFT_OUT_WORDS = re.compile(r"\[?(?:\.\.\.|…)\]?")
+ENDS_OF_PART = re.compile(r"\A(?:[\s,]|\.(?!\d))+|[\s.,]+\Z")  # but not the point of .5
 FIELDS = {
     "ideas": ("idea", "user_quote", "page", "sentence", "delete_or_change", "private"),
     "contradictions": ("talk", "user_quote", "page", "page_quote", "who_is_wrong", "sentence", "private"),
@@ -98,10 +99,20 @@ def parse_answer(answer: Any) -> dict[str, list[Any]] | None:
 
 
 def find_speaker(quote: str, stretch: Stretch) -> str | None:
-    """Who said it in the stretch, the user first, or None if nobody did. Dots stand for words left out: each part must be in the same turn."""
-    parts = [part for text in LEFT_OUT_WORDS.split(quote) if (part := text.strip(" \n.,"))]
-    said_by = {turn.is_user for turn in stretch.turns if parts and all(find_quote(part, turn.text, is_prose=True) for part in parts)}
+    """Who said it in the stretch, the user first, or None if nobody did. Dots stand for words left out: the parts must be in the same turn, in their order."""
+    parts = [part for text in LEFT_OUT_WORDS.split(quote) if (part := ENDS_OF_PART.sub("", text))]
+    said_by = {turn.is_user for turn in stretch.turns if parts and _holds_in_order(turn.text, parts)}
     return "user" if True in said_by else "agent" if said_by else None
+
+
+def _holds_in_order(text: str, parts: list[str]) -> bool:
+    end = 0
+    for part in parts:
+        ends = [there[1] for there in find_quote(part, text, is_prose=True) if there[0] >= end]
+        if not ends:
+            return False
+        end = min(ends)
+    return True
 
 
 def _complete_item(item: dict[str, Any], speaker: str) -> dict[str, Any]:
