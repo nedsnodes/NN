@@ -508,7 +508,7 @@ class PagesFolderUpdate:
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
         before, text = remove_copy_notice(path.read_text(encoding="utf-8")), remove_copy_notice(text)
         typing = state.user_typing.get(doc_id)
-        if is_marked and not is_users:
+        if not is_users:  # with or without a mark, it can hold words of the user that Google hasn't reported yet
             version = AgentsVersion(typing.text_without_it if typing else before, before, previous_read_at, self._read_at[doc_id].timestamp())
             state.agents_versions.setdefault(doc_id, []).append(version)
         typing = note_version(typing, before, text, is_users=is_users, changed_at=now)
