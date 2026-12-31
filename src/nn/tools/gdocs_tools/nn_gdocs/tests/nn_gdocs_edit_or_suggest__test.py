@@ -243,7 +243,7 @@ def test_read_gives_the_rules_for_changing_this_kind_of_doc(google, run_command,
     words = run_command("read", google.doc_id).out["how_to_change"]
     assert [rule for rule in RULES_FOR_EVERY_DOC + rules if not _has_rule(words, rule)] == [], words
     assert [rule for rule in rules_for_the_other_kind if _has_rule(words, rule)] == [], words
-    assert "Suggested" not in words  # a reply that starts with it is refused
+    assert not _has_rule(words, ("reply", "done", "suggested")), words  # Suggested isn't among the words that a reply starts with
 
 
 def test_on_a_suggest_doc_the_first_rule_is_to_sort_the_changes(google, run_command) -> None:
