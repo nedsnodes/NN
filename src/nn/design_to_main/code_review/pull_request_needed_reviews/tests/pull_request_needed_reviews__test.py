@@ -17,6 +17,7 @@ from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_need
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
+    DESCRIPTION,
     HEAD,
     NUMBER,
     OTHER_SHA,
@@ -291,7 +292,10 @@ WHO_MUST_REVIEW = {
     "the description changed after agy's request": ([was("claude", YES), was("codex", YES), was("agy", NO)], ["agy"]),
     "the description changed after three requests": ([was("claude", NO), was("codex", NO), was("agy", NO)], ["codex", "agy"]),
     "the description changed before agy had answered in the first round": ([was("claude", YES), was("codex", NO)], ["codex"]),
-    "only spaces and line breaks changed": ([posted("claude", YES), posted("codex", NO, read="Sets  x\nto 1.\n"), posted("agy", YES)], []),
+    "only spaces and line breaks changed": (
+        [posted("claude", YES), posted("codex", NO, read=DESCRIPTION.replace(" ", "  ").replace("\n\n", "\n")), posted("agy", YES)],
+        [],
+    ),
     "older reviews, which don't say what they read": ([posted(name, NO if name == "codex" else YES, read=None) for name in ACCOUNTS], ["codex"]),
     "the description changed after codex repeated its request": ([posted("codex", NO, OLD), was("claude", YES), was("codex", NO)], ["codex"]),
     "codex repeats its request on the same head, and agy approved before": (
@@ -543,61 +547,37 @@ def test_from_round_6_on_no_review_starts_without_a_decision(run, not_awaited_lo
     assert not not_awaited_log.exists()
 
 
-WORKFLOW = ".github/workflows/x.yml"
-IN_GIT_FOLDER = [{"filename": WORKFLOW, "status": "modified", "patch": "@@ -1 +1 @@\n-a: 0\n+a: 1"}]
-
-
-def patched(*lines: str, name: str = "src/nn/tools/x.py") -> dict:
-    """A file as GitHub lists it, in none of the Git folders, with these lines in its patch."""
-    return {"filename": name, "status": "modified", "patch": "\n".join(["@@ -1,3 +1,3 @@ def f():", *lines])}
-
-
-MANY_FILES = [patched("+x = 1", name="harmless.py"), *(patched("+git push", name=f"src/nn/tools/{letter}.sh") for letter in "abcdef")]
-NO_DOC_CHANGES = "No Git & GitHub doc changes:"
-# The PR on GitHub, the reviews it has, and the files that reasons may name if the run stops for the description, or None if it doesn't stop
-GIT_DOC_CASES: dict[str, tuple[dict, list[dict], list[str] | None]] = {
-    "a file in a Git folder": ({"files": IN_GIT_FOLDER}, [], [WORKFLOW]),
-    "an empty description": ({"files": IN_GIT_FOLDER, "body": None}, [], [WORKFLOW]),
-    "an added line runs git": ({"files": [patched(" x = 1", '+run(["git", "push"])')]}, [], ["src/nn/tools/x.py"]),
-    "a removed line runs git": ({"files": [patched(" x = 1", '-run(["git", "push"])')]}, [], ["src/nn/tools/x.py"]),
-    "only an unchanged line runs git": ({"files": [patched(' run(["git", "push"])', "-x = 0", "+x = 1")]}, [], None),
-    "renamed out of a Git folder": (
-        {"files": [{"filename": "docs/x.yml", "previous_filename": WORKFLOW, "status": "renamed"}]},
-        [],
-        [WORKFLOW, "docs/x.yml"],
-    ),
-    "on a later page": ({"files": [patched("+x = 1"), *IN_GIT_FOLDER], "page_size": 1}, [], [WORKFLOW]),
-    "more than five files": ({"files": MANY_FILES}, [], [file["filename"] for file in MANY_FILES[1:]]),
-    "a doc is named": ({"files": IN_GIT_FOLDER, "body": "I updated merge__HLD, section 2."}, [], None),
-    "a reason": ({"files": IN_GIT_FOLDER, "body": f"Sets x.\n\n{NO_DOC_CHANGES} only a comment moved.\n"}, [], None),
-    "a reason, in lower case and with and": ({"files": IN_GIT_FOLDER, "body": "no git and github doc changes: only a comment moved."}, [], None),
-    "a reason, in bold": ({"files": IN_GIT_FOLDER, "body": f"**{NO_DOC_CHANGES}** only a comment moved."}, [], None),
-    "a reason, in the middle of a line": ({"files": IN_GIT_FOLDER, "body": f"Sets x. {NO_DOC_CHANGES} only a comment moved."}, [], None),
-    "WHY for a reason": ({"files": IN_GIT_FOLDER, "body": f"{NO_DOC_CHANGES} WHY"}, [], [WORKFLOW]),
-    "no reason on the line": ({"files": IN_GIT_FOLDER, "body": f"{NO_DOC_CHANGES}\r\n\r\nSets x to 1."}, [], [WORKFLOW]),
-    "no reason on the line, in bold": ({"files": IN_GIT_FOLDER, "body": f"**{NO_DOC_CHANGES}**\n\nSets x to 1."}, [], [WORKFLOW]),
-    "an earlier commit was reviewed": ({"files": IN_GIT_FOLDER}, [posted("codex", NO, OLD)], None),
-    "an earlier commit was reviewed, and the push dismissed it": ({"files": IN_GIT_FOLDER}, [posted("claude", YES, OLD, state="DISMISSED")], None),
-    "the head was reviewed": ({"files": IN_GIT_FOLDER}, [posted("claude", YES)], None),
-    "only a dismissed review of the head": ({"files": IN_GIT_FOLDER}, [posted("claude", YES, state="DISMISSED")], [WORKFLOW]),
+NO_PAGES = "Sets x to 1."
+# The PR on GitHub, the reviews it has, and whether the run stops because the description has no Pages line
+PAGES_LINE_CASES: dict[str, tuple[dict, list[dict], bool]] = {
+    "no line": ({"body": NO_PAGES}, [], True),
+    "an empty description": ({"body": None}, [], True),
+    "a PR by codex": ({"body": NO_PAGES, "opened_by": "nn-codex"}, [], True),
+    "a title": ({"body": f"{NO_PAGES}\r\n\r\nPages: merge__HLD\r\n"}, [], False),
+    "none, with a reason, in bold and lower case": ({"body": "**pages:** none, because no page names x."}, [], False),
+    "none, without a reason": ({"body": f"Pages: none\r\n\r\n{NO_PAGES}"}, [], True),
+    "nothing after the colon": ({"body": f"Pages:\r\n\r\n{NO_PAGES}"}, [], True),
+    "in the middle of a line": ({"body": f"{NO_PAGES} Pages: merge__HLD"}, [], True),
+    "an earlier commit was reviewed": ({"body": NO_PAGES}, [posted("codex", NO, OLD)], False),
+    "an earlier commit was reviewed, and the push dismissed it": ({"body": NO_PAGES}, [posted("claude", YES, OLD, state="DISMISSED")], False),
+    "the head was reviewed": ({"body": NO_PAGES}, [posted("claude", YES)], False),
+    "only a dismissed review of the head": ({"body": NO_PAGES}, [posted("claude", YES, state="DISMISSED")], True),
 }
 
 
-@pytest.mark.parametrize("case", GIT_DOC_CASES)
-def test_no_review_starts_before_the_description_says_something_about_the_git_docs(run, not_awaited_log, case):
-    pr, reviews, causes = GIT_DOC_CASES[case]
+@pytest.mark.parametrize("case", PAGES_LINE_CASES)
+def test_no_first_review_starts_without_a_pages_line(run, not_awaited_log, case):
+    pr, reviews, stops = PAGES_LINE_CASES[case]
     code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=("--dry-run",))
-    if causes is None:
+    if not stops:
         assert (code, result["output_state"]) == (0, "planned") and result["planned"]
         return
     for argv in [(), ("--dry-run",)]:
         code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=argv)
-        assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "git_doc_needed", False, [])
-        docs = ["git_and_github_rules", "merge__hld", "code_review__hld", "github_accounts_and_tokens__hld"]
-        docs += ["github_accounts_and_tokens__runbook", "identity_and_security_manager__runbook"]
-        assert_says(result, "no git & github doc changes: why", *docs, "run this command again")
-        reasons = " ".join(result["reasons"])
-        assert 1 <= sum(name in reasons for name in causes) <= 5 and "harmless.py" not in reasons
+        assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "pages_line_needed", False, [])
+        edit = f"gh pr edit {NUMBER} --repo {REPO}".lower()
+        assert_says(result, "pages: title, title", "pages: none, because reason", edit, "run this command again")
+        assert_reasons_say(result, "Pages:")
     assert not not_awaited_log.exists()
 
 
@@ -1301,7 +1281,7 @@ def test_a_pr_that_changes_during_the_reviews_need_not_wait_for_agy(run):
 
 
 def test_a_closed_pr_gets_no_review(run):
-    code, result, launcher = run(github=FakeGitHub(state="closed"))
+    code, result, launcher = run(github=FakeGitHub(state="closed", body=NO_PAGES))
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
     assert result["round"] is None
 
@@ -1314,7 +1294,7 @@ def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
         assert_says(result, "git merge origin/stable", "run this command again")
     code, result, launcher = run(*before_round(6), github=FakeGitHub(mergeable=False))
     assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
-    code, result, launcher = run(github=FakeGitHub(mergeable=False, files=IN_GIT_FOLDER))
+    code, result, launcher = run(github=FakeGitHub(mergeable=False, body=NO_PAGES))
     assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
     github = FakeGitHub(mergeable=None)
     code, result, launcher = run(github=github, sleep=lambda _: setattr(github, "mergeable", False))

@@ -174,10 +174,10 @@ def _render_structural_content(
     return lines
 
 
-def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_short_link) -> str:
+def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_short_link, keeps_marks: bool = False) -> str:
     """The cell's text, with a chip's words and with the marks that read shows, such as links, so that it can be typed into a new cell.
 
-    Pending suggestions of a link or a format are left out, as if they were rejected.
+    Pending suggestions of a link or a format are left out, as if they were rejected. With keeps_marks, all pending suggestions have the marks of a read.
     """
 
     def without_suggestions(node: Any) -> Any:
@@ -185,7 +185,8 @@ def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_
             return [without_suggestions(item) for item in node]
         return {k: without_suggestions(v) for k, v in node.items() if not k.startswith("suggested")} if isinstance(node, dict) else node
 
-    content = without_suggestions(chips_as_text(cell.get("content") or []))
+    content = chips_as_text(cell.get("content") or [])
+    content = content if keeps_marks else without_suggestions(content)
     # One by one, because rendered together the empty lines are left out.
     return "\n".join("\n".join(_render_structural_content([part], [], [], inline=True, is_short_link=is_short_link)) for part in content)
 

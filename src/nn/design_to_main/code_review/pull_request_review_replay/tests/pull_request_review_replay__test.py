@@ -15,6 +15,7 @@ import pytest
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import CLAUDE_VERSION, ClaudeCall, ClaudeError, World
 from nn.design_to_main.code_review.pull_request_review_replay.pull_request_review_replay import run_pull_request_review_replay_cli
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
+    DESCRIPTION,
     DIFF_LIMIT_BYTES,
     GITHUB_TOKEN_NAMES,
     HEAD,
@@ -162,7 +163,7 @@ def test_a_case_holds_what_the_reviewer_could_know(world):
     world.github.title = "Today's title"
     code, result = world.build_case()
     assert (code, result["output_state"]) == (0, "built")
-    wanted = {"repo": REPO, "number": NUMBER, "title": "Today's title", "body": "Sets x to 1.", "branch": "some_agent/a-task", "base_ref": "main"}
+    wanted = {"repo": REPO, "number": NUMBER, "title": "Today's title", "body": DESCRIPTION, "branch": "some_agent/a-task", "base_ref": "main"}
     assert result["case"] == wanted | {"head_sha": world.head}
 
 
@@ -231,7 +232,7 @@ def test_a_case_whose_base_branch_is_gone_is_an_error_that_says_what_to_do(world
 
 def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     """The description was changed since, so today's would give another request."""
-    world.github.edits = [(world.began - timedelta(hours=1), "Sets x to 1."), (world.began + timedelta(hours=1), "Now it tells the answer.")]
+    world.github.edits = [(world.began - timedelta(hours=1), DESCRIPTION), (world.began + timedelta(hours=1), "Now it tells the answer.")]
     world.github.body = "Now it tells the answer."
     _, case = world.build_case()
     code, result = world.replay_case(case)

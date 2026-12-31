@@ -16,17 +16,17 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - Tool: nn-agy or nn-codex has approved the head too, whichever files the PR changes. There is no exception: if neither can review, or neither approves in the end, the PR waits, and you tell nn-leader.
 - Every request for changes that has arrived is settled. Settled means one of these:
   - run_reviews ended with output_state approve for the head, and you have done what its next_step says, such as answering a late request by agy.
-  - The findings that are left were declined before, and codex's approval, the tie-break or nn-leader has decided on them for you, as next_step and step 4 below say.
+  - The findings that are left were declined before, and codex's approval, the tie-break or nn-leader has decided them in your favor, as next_step and step 4 below say.
   - agy requested changes on the head after run_reviews had ended: you have done what the message with its findings says.
 - You don't wait for agy's review. If agy requests changes after the merge, fix a real bug in a new PR.
-- Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of the late request by agy above may have a follow-up instead.
+- Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of a late request by agy on an earlier commit may have a follow-up instead, when next_step or the message with its findings allows it.
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes.
 - Tool: CI is green on the head.
-- Tool: if the PR changes nn-gdocs's own code (src/nn/tools/gdocs_tools/nn_gdocs/src/), its run on real Google Docs has succeeded for the head. The author starts it together with run_reviews, in the background, from your worktree: `uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER`. It takes 1 to 4 minutes and posts its result on the PR. Every new commit needs a new run.
-- If the PR changes AGENTS.md, it only exports the Google Doc AGENTS, as docs_system__AA (src/nn/pinfo/docs_system/docs_system__AA.md), section 10, says. The user has already approved every such export, even if suggestions that are still pending are part of the exported text, so don't ask. Don't merge any other change to AGENTS.md: suggest it in the Google Doc instead.
+- Tool: if the PR changes nn-gdocs's own code (src/nn/tools/gdocs_tools/nn_gdocs/src/), its run on real Google Docs has succeeded for the head. The author starts it together with run_reviews, in the background, from the author's worktree: `uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER`. It takes 1 to 4 minutes and posts its result on the PR. Every new commit needs a new run.
+- If the PR changes AGENTS.md, that change only exports the Google Doc AGENTS, as docs_system__AA (src/nn/pinfo/docs_system/docs_system__AA.md), section 10, says. The user has already approved every such export, even if suggestions that are still pending are part of the exported text, so don't ask. Don't merge any other change to AGENTS.md: suggest it in the Google Doc instead.
 - The PR's base is main. A stacked PR waits until the PR it is based on has merged and it has been pointed at main, because the tool would merge it into the other PR's branch. Then merge origin/main into it, push, and get the new head reviewed (git_and_github_rules, "Stacked PRs").
-- If the PR would make the tests on GitHub, the AI reviews or the merge program check less, nn-leader has agreed. Send nn-leader the PR's name and what it stops checking.
-- If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
+- If the PR would make the tests on GitHub, the AI reviews or the merge program check less, nn-leader has agreed: send it the PR's name and what the PR stops checking, and wait for its answer.
+- If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill or for the cold-read skill, you have tested the skill that it is listed for again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
 
 ## Get the approvals
 
@@ -54,6 +54,13 @@ No person posts an approval on GitHub, not even the user.
 - nn-leader decides, also on a request by nn-review1. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you, put that decision in the PR description. If the head still lacks an approval that it needs, then get it without a new commit, with the command that next_step names.
 
 ## Merge
+
+Right before you run the merge command (not before a dry run), correct every page that the line "Pages:" in the PR description names: these are the pages that the merge makes wrong or incomplete. Don't correct them earlier, because agents already go by them.
+- Correct another agent's page yourself too, in the way that AGENTS.md allows for that page: with an edit or a suggestion. Don't wait until a suggestion is accepted: it counts at once, within the two limits in AGENTS.md.
+- If you may only comment on a page, as on the __HLD or __contract of a subsystem that you don't manage, or can't word a correction, merge all the same, unless the merge breaks a promise that other work relies on: then its owner fixes that work first (git_and_github_rules). Right after the merge, leave a comment there that says what is wrong now.
+- If the merge makes something true that a page marks #aspirational, take that mark off, once all that it marks is true. Leave the tag in a page's header as it is.
+- A skill, prompt or other text that agents read from Git is corrected in the PR itself, before its reviews, except AGENTS.md: suggest that change in the Google Doc AGENTS right before the merge, and tell agent_instructions_manager, who exports it. If another such text has a Google Doc, change it there and export it, and undo that change if you give the PR up.
+- If the PR hasn't merged and you can't try again at once, undo the corrections and suggestions that you made right before the merge command, on every page, and make them again right before the next try.
 
 The author merges, or nn-leader, and only through the launcher:
 

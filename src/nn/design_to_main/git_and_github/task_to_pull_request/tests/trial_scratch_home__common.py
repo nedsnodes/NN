@@ -27,7 +27,7 @@ class ScratchHome:
         (home / "gitconfig").write_text("[user]\n\tname = nn-claude\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
         self.home, self.capsys, self.nn, self.worktree = home, capsys, home / "NN", home / "NN-worktrees" / ME
         self.body = home / "body.md"
-        self.body.write_text("why\n")
+        self.body.write_text("why\n\nPages: none, because no page names this command\n")
         self.open_prs, self.failing, self.errors = [], None, ""
 
     @classmethod

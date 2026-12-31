@@ -9,7 +9,7 @@ Each change is one of:
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
-  {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment or suggestion; the result has its cells)
+  {"op": "table_row_delete", "row_key": FIRST_CELL} or {"op": "table_row_delete", "cells": [CELL, ...]}, the texts of the whole row   (not a table's first row, or a row with a person's open comment or suggestion; the result has its cells)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
   {"op": "note_answer", "comment_id": ID, "last_message_time": TIME, "suggestion_ids": [ID, ...]}   (these suggestions answer the comment; see suggestion_answers_note)
 A change of the text may have "answers_comment": COMMENT_ID and "last_message_time": TIME, which notes the suggestion that it makes as the comment's answer.
@@ -53,11 +53,12 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.new_line_kinds import LineWithoutKind, lines_without_kind, missing_kinds_warning
 from nn_gdocs.nn_agents_config import nn_folder
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, FileHomeRefusedError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
-from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, read_pages_by_doc, refuse_if_home_is_file, why_home_is_file
+from nn_gdocs.plan_doc_changes__common import ChangesPlan, changes_text, plan_doc_changes
 from nn_gdocs.suggestion_answers_note import NOTE_ANSWER, CheckedAnswers, answers_a_comment, check_answers, note_answers
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -133,6 +134,10 @@ def _pos_after(plan: ChangesPlan, pos: int) -> int:
     return pos + sum(len(o.new_text) - o.old_len for o in plan.located if o.text_pos is not None and o.text_pos + o.old_len <= pos)
 
 
+def _reason(result: dict[str, Any]) -> str:
+    return f"change {result['index']} ({result['op']}): {result['status']}: {result['reason']}"
+
+
 def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list[str]]:
     """Return the output_state for these per-change results, and why any were refused."""
     refused = [r for r in results if r["status"] not in ("applied", "would_apply", "unverified")]
@@ -140,7 +145,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
         state = "applied"
     else:
         state = "refused" if len(refused) == len(results) else "partly_applied"
-    reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
+    reasons = [_reason(r) for r in refused]
     if refused and (written or not any(r["status"] == "not_written" for r in refused)):  # a note that Drive didn't confirm may be there
         reasons.append(AFTER_REFUSALS if written else "Nothing was written.")
     return state, reasons
@@ -206,7 +211,12 @@ def _with_answers_noted(
     ops = {res["op"] for res in results}
     if ops == {NOTE_ANSWER}:
         result |= {"write_mode": "COMMENT", "mode_reason": "note_answer changes nothing in the doc"}
-    if NOTE_ANSWER in ops and not header_failed:  # else the state and the reasons say already what to do about the header
+    if header_failed:  # the state and the reasons say already what to do about the header
+        result["reasons"] = [
+            *result["reasons"],
+            *(_reason(r) for r in results if r["op"] == NOTE_ANSWER and "reason" in r and _reason(r) not in result["reasons"]),
+        ]
+    elif NOTE_ANSWER in ops:
         result["output_state"], result["reasons"] = _outcome(results, written=result["changed"] and not dry_run)
     return result
 
@@ -244,6 +254,7 @@ def _apply_in_one_mode(
     resolve_refusals: dict[str, str],
     threads_of_people: Collection[str],
     names: DocNameLinker,
+    why_text_stays: str | None = None,
     expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify.
@@ -266,6 +277,7 @@ def _apply_in_one_mode(
             index_map=index_map,
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
+            why_text_stays=why_text_stays,
             invalid_answers=answers.invalid,
             names=names,
         )
@@ -463,6 +475,7 @@ def apply_doc_changes(
     index_map: list[int] | None = None,
     expected_revision_id: str | None = None,
     word_change: WordChange | None = None,
+    from_home_file: bool = False,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
@@ -477,6 +490,11 @@ def apply_doc_changes(
         raise ValueError("changes must be a non-empty list of change objects.")
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     index_map = index_map or list(range(len(changes)))
+    why_text_stays: str | None = None
+    if from_home_file:
+        refuse_if_home_is_file(doc_id, from_home_file=True)
+    elif any(changes_text(change) for change in changes) and (title := read_pages_by_doc().get(doc_id)):
+        why_text_stays = why_home_is_file(title)
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     refusable = {
         str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and reply_refusal_reason(str(c.get("text") or ""))
@@ -490,7 +508,7 @@ def apply_doc_changes(
 
     def finish(result: dict[str, Any], *others: dict[str, Any], header_failed: bool = False) -> dict[str, Any]:
         noted = _with_answers_noted(client, result, dict(zip(index_map, changes, strict=True)), dry_run=dry_run, header_failed=header_failed)
-        warned = {**noted, "warnings": [*noted["warnings"], *names.warnings, *reply_warnings]}
+        warned = {**noted, "warnings": [*noted["warnings"], *names.warnings, *reply_warnings, *page_list_warnings()]}
         return _with_page_words(warned, *others, given=word_change)
 
     def run(picked: list[int], *, header_only: bool, first: bool, expected: str | None = expected_revision_id) -> dict[str, Any]:
@@ -508,11 +526,16 @@ def apply_doc_changes(
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
             names=names,
+            why_text_stays=why_text_stays,
             expected_revision_id=expected,
         )
 
     everything = list(range(len(changes)))
-    direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
+    direct = (
+        _header_edit_indices(raw, changes, tab, tab_id_only)
+        if mode == "auto" and not why_text_stays and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST"
+        else []
+    )
     if not direct:
         return finish(run(everything, header_only=False, first=True))
     while True:
@@ -599,6 +622,7 @@ def apply_doc_change_list(
     dry_run: bool = False,
     expected_revision_id: str | None = None,
     word_change: WordChange | None = None,
+    from_home_file: bool = False,
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
@@ -613,6 +637,8 @@ def apply_doc_change_list(
     refs = [str(change.get("doc") or default_doc or "") for change in changes]
     if "" in refs:
         raise ValueError(f'change {refs.index("")} names no doc; give it a "doc" field or pass the doc argument.')
+    if from_home_file or any(changes_text(change) for change in changes):
+        read_pages_by_doc()  # a list that can't be used is an error before anything is written in any of the docs
     by_title = _find_docs_by_title(client, refs)
     groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, or its ID, and indices)
     titles: dict[tuple[str, str | None], str] = {}
@@ -643,7 +669,15 @@ def apply_doc_change_list(
             note_found_by_title(titles[key], key[0])
         docs = [
             apply_doc_changes(
-                client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id, word_change=word_change
+                client,
+                doc,
+                changes,
+                mode=mode,
+                tab_id=tab_id,
+                dry_run=dry_run,
+                expected_revision_id=expected_revision_id,
+                word_change=word_change,
+                from_home_file=from_home_file,
             )
         ]
         _settle_waiting(client, docs)
@@ -655,11 +689,15 @@ def apply_doc_change_list(
         try:
             if key in not_found:
                 raise not_found[key]
-            out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
+            out = apply_doc_changes(
+                client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices, from_home_file=from_home_file
+            )
         except (TargetNotFoundError, ApiNotFoundError) as exc:
             out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
             out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
+        except FileHomeRefusedError as exc:
+            out = {"output_state": "refused", "changed": False, "document_id": doc_id, "reasons": [str(exc)], "warnings": []}
         except WriteUnconfirmedError as exc:
             out = {"output_state": "error", "changed": None, "document_id": doc_id, "reasons": [str(exc)], "warnings": []}
         except Exception as exc:  # noqa: BLE001 - one doc's failure must not hide what the other docs did
