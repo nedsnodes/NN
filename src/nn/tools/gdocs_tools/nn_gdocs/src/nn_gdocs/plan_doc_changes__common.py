@@ -36,6 +36,7 @@ from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
 from nn_gdocs.plan_replacement__common import Replacement, plan_replacement
 from nn_gdocs.plan_table_row_changes import _plan_table_cell_set, _plan_table_row_delete, _plan_table_row_insert
+from nn_gdocs.suggestion_answers_note import NOTE_ANSWER
 from nn_gdocs.write_mode__common import WriteMode
 
 CHANGE_OPS = (
@@ -49,6 +50,7 @@ CHANGE_OPS = (
     "table_row_insert",
     "table_row_delete",
     "table_cell_set",
+    NOTE_ANSWER,
 )
 
 
@@ -110,6 +112,7 @@ def plan_doc_changes(
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
     threads_of_people: Collection[str] = (),
+    invalid_answers: Mapping[int, str] | None = None,
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
@@ -118,6 +121,7 @@ def plan_doc_changes(
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
+    invalid_answers has the changes whose answer to a comment is invalid, each with the reason (suggestion_answers_note).
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
@@ -147,6 +151,12 @@ def plan_doc_changes(
         text = change.get("text")
         if op not in CHANGE_OPS:
             plan.results.append(_refuse(i, op, "invalid", f"op must be one of {', '.join(CHANGE_OPS)}"))
+            continue
+        if invalid_answers and i in invalid_answers:
+            plan.results.append(_refuse(i, op, "invalid", invalid_answers[i]))
+            continue
+        if op == NOTE_ANSWER:  # it writes nothing in the doc
+            plan.results.append({"index": i, "op": op, "status": "would_apply"})
             continue
         cells = change.get("cells")
         if not isinstance(change.get("ends_list", False), bool):

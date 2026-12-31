@@ -11,7 +11,9 @@ Each change is one of:
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
   {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment or suggestion; the result has its cells)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
-and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
+  {"op": "note_answer", "comment_id": ID, "last_message_time": TIME, "suggestion_ids": [ID, ...]}   (these suggestions answer the comment; see suggestion_answers_note)
+A change of the text may have "answers_comment": COMMENT_ID and "last_message_time": TIME, which notes the suggestion that it makes as the comment's answer.
+Each may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
 two when a #suggest doc gets both suggestions and header edits (see apply_doc_changes).
 
 Every change is located against the same read. A change that can't be placed safely (text not found,
@@ -48,6 +50,7 @@ from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, plan_doc_changes
+from nn_gdocs.suggestion_answers_note import NOTE_ANSWER, CheckedAnswers, answers_a_comment, check_answers, note_answers
 from nn_gdocs.write_mode__common import how_to_change
 
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
@@ -148,6 +151,7 @@ def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> 
         results[last[doc_id]] = note_calling_agent(client, results[last[doc_id]])
 
 
+_ANSWERS = "answers"  # in a result until apply_doc_changes has noted which suggestions answer which comments
 _WORDS = "words"  # in a result until apply_doc_changes makes page_words and page_growth of it
 
 
@@ -182,8 +186,25 @@ def _with_page_words(result: dict[str, Any], *others: dict[str, Any], given: Wor
     return {**kept, **page.fields(given or change, edits)} if result["changed"] else kept
 
 
+def _with_answers_noted(
+    client: GoogleDocsClient, result: dict[str, Any], changes: dict[int, dict[str, Any]], *, dry_run: bool, header_failed: bool
+) -> dict[str, Any]:
+    """The result after the notes of which suggestion answers which comment. ``changes`` has each change by its index in the result."""
+    checked: CheckedAnswers = result[_ANSWERS]
+    result = {key: value for key, value in result.items() if key != _ANSWERS}
+    results = result["changes"]
+    noted = note_answers(client, result["document_id"], results, changes, checked, write_mode=result["write_mode"], dry_run=dry_run)
+    result |= {"changed": result["changed"] or noted.has_changed, "warnings": [*result["warnings"], *noted.warnings]}
+    ops = {res["op"] for res in results}
+    if ops == {NOTE_ANSWER}:
+        result |= {"write_mode": "COMMENT", "mode_reason": "note_answer changes nothing in the doc"}
+    if NOTE_ANSWER in ops and not header_failed:  # else the state and the reasons say already what to do about the header
+        result["output_state"], result["reasons"] = _outcome(results, written=result["changed"] and not dry_run)
+    return result
+
+
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
-    return any(change.get("op") == "table_row_delete" for change in changes)
+    return any(change.get("op") == "table_row_delete" or answers_a_comment(change) for change in changes)
 
 
 def _conflict(doc_id: str, raw: dict[str, Any] | None = None) -> RevisionConflictError:
@@ -226,6 +247,7 @@ def _apply_in_one_mode(
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
         _check_revision(doc_id, raw, expected_revision_id)
+        answers = check_answers(raw, changes)
         plan = plan_doc_changes(
             raw,
             changes,
@@ -236,6 +258,7 @@ def _apply_in_one_mode(
             index_map=index_map,
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
+            invalid_answers=answers.invalid,
             names=names,
         )
         if dry_run or not plan.requests:
@@ -386,6 +409,7 @@ def _apply_in_one_mode(
         "warnings": warnings,
         "cold_read": cold_read_line(latest),
         _WORDS: words,
+        _ANSWERS: answers,
         WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
@@ -456,8 +480,9 @@ def apply_doc_changes(
     threads_of_people = {thread for thread in sorted(refusable) if is_thread_of_a_person(raw, thread, reply_warnings)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
-    def finish(result: dict[str, Any], *others: dict[str, Any]) -> dict[str, Any]:
-        warned = {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
+    def finish(result: dict[str, Any], *others: dict[str, Any], header_failed: bool = False) -> dict[str, Any]:
+        noted = _with_answers_noted(client, result, dict(zip(index_map, changes, strict=True)), dry_run=dry_run, header_failed=header_failed)
+        warned = {**noted, "warnings": [*noted["warnings"], *names.warnings, *reply_warnings]}
         return _with_page_words(warned, *others, given=word_change)
 
     def run(picked: list[int], *, header_only: bool, first: bool, expected: str | None = expected_revision_id) -> dict[str, Any]:
@@ -496,7 +521,7 @@ def apply_doc_changes(
         direct = still_direct  # a change that joins the suggestions may remove text too, so look again
     if all(changes[i]["op"] == "comment" for i in direct):
         return finish(run(everything, header_only=False, first=True))
-    if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
+    if all(changes[i].get("op") in ("reply", NOTE_ANSWER) for i in rest):  # these are the same in either mode, so they need no write of their own
         return finish(run(everything, header_only=True, first=True))
 
     suggested = run(rest, header_only=False, first=True)
@@ -538,7 +563,7 @@ def apply_doc_changes(
         "warnings": [*suggested["warnings"], *edited["warnings"]],
         WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
-    return finish(mixed, edited)
+    return finish(mixed, edited, header_failed=bool(failure))
 
 
 def _find_docs_by_title(client: GoogleDocsClient, doc_refs: list[str]) -> dict[str, tuple[str, str] | ValueError]:
