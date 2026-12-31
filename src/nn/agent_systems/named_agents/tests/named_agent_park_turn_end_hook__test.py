@@ -10,9 +10,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from nn.agent_systems.named_agents.named_agent_park_turn_end_hook import run_park_turn_end_hook
 
 from nn.agent_systems.named_agents.named_agent_park import main as park_main
+from nn.agent_systems.named_agents.named_agent_park_turn_end_hook import run_park_turn_end_hook
 from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
 from nn.agent_systems.named_agents.tests.waiting_messages_in_transcripts__common import deliver_at_a_prompt, keep
 
