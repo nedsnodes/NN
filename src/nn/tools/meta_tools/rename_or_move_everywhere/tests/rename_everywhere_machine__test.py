@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -167,13 +168,17 @@ def test_a_worktree_that_is_no_agents_gets_new_environments_too(machine: RenameT
     assert machine.run("undo")["changed"] is False
 
 
-@pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
-def test_undo_takes_back_a_run(machine: RenameTrial, *, stopped: bool) -> None:
+@pytest.mark.parametrize("run", ["complete", "stopped", "last_line_cut_off"])
+def test_undo_takes_back_a_run(machine: RenameTrial, run: str) -> None:
     before = snapshot(machine.home)
-    if stopped:
+    if run == "stopped":
         machine.uv_does(NO_NETWORK)
-    machine.run("apply_machine", exit_code=2 if stopped else 0)
+    machine.run("apply_machine", exit_code=2 if run == "stopped" else 0)
     machine.on_uv.unlink(missing_ok=True)
+    if run == "last_line_cut_off":
+        written = machine.journal.read_bytes()
+        last_line = written.splitlines(keepends=True)[-1]
+        machine.journal.write_bytes(written[: -(len(last_line) // 2)])
     assert machine.run("undo")["output_state"] == "undone"
     after = snapshot(machine.home)
     assert {path for path in before if before[path] != after.get(path)} == set()
@@ -204,13 +209,21 @@ def test_undo_is_refused_when_it_does_not_fit_the_rename(machine: RenameTrial, o
 
 def test_the_journal_is_for_its_owner_only_and_takes_any_text(machine: RenameTrial) -> None:
     put(machine.home / ".config/nn-agents/notes.txt", f"Ask {OLD}.\u2028Then {OLD} again.\n")
-    before = snapshot(machine.home / ".config/nn-agents")
+    not_utf_8 = os.fsdecode(b"\xff.txt")
+    put(machine.state_folder / f"{OLD}_{not_utf_8}", "a file\n")
+    put(machine.state_folder / OLD / not_utf_8, "a linked file\n")
+    link = machine.home / ".local/bin/odd_notes"
+    link.symlink_to(machine.state_folder / OLD / not_utf_8)
+    before = snapshot(machine.home / ".config/nn-agents", machine.state_folder, link.parent)
     put(machine.journal, "").chmod(0o644)
     machine.run("apply_machine")
+    assert (machine.state_folder / f"{NEW}_{not_utf_8}").read_text() == "a file\n"
+    assert link.readlink() == machine.state_folder / NEW / not_utf_8
+    assert link.read_text() == "a linked file\n"
     assert machine.journal.stat().st_mode & 0o777 == 0o600
     assert (machine.home / ".config/nn-agents/notes.txt").read_text() == f"Ask {NEW}.\u2028Then {NEW} again.\n"
     assert machine.run("undo")["output_state"] == "undone"
-    assert snapshot(machine.home / ".config/nn-agents") == before
+    assert snapshot(machine.home / ".config/nn-agents", machine.state_folder, link.parent) == before
 
 
 def test_undo_keeps_later_changes(machine: RenameTrial) -> None:

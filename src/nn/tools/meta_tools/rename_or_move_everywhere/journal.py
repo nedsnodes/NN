@@ -2,6 +2,8 @@
 
 One JSON object a line: a step with its number and kind, then {"done": NUMBER} once it is made, and {"undone": NUMBER} once it is taken back.
 A step can be done more than once: what a later line says about it replaces what an earlier one said.
+A last line without its line break was cut off while it was written, as by a full disk. It counts as not written, and the next line takes its place.
+Nothing stops two runs at once with one journal, because no such runs are known: their steps would get the same numbers.
 """
 
 from __future__ import annotations
@@ -20,7 +22,9 @@ class Journal:
         self._lock = threading.Lock()
         self.steps: dict[int, dict[str, Any]] = {}
         self.entries = 0  # it grows with whatever is written
-        for line in path.read_text(encoding="utf-8").removesuffix("\n").split("\n") if path.exists() and path.stat().st_size else ():
+        whole_lines, line_break, _ = (path.read_bytes() if path.exists() else b"").rpartition(b"\n")
+        self._size = len(whole_lines + line_break)  # in bytes, without a line that was cut off
+        for line in whole_lines.split(b"\n") if line_break else ():
             self._take_in(json.loads(line))
 
     def _take_in(self, entry: dict[str, Any]) -> None:
@@ -34,11 +38,14 @@ class Journal:
 
     def _write(self, entry: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as file:
+        line = json.dumps(entry).encode("ascii") + b"\n"  # as escapes, because a path can hold bytes that aren't UTF-8
+        with os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab") as file:
             os.fchmod(file.fileno(), 0o600)  # the file may be there already, and it holds whole docs and settings
-            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            os.ftruncate(file.fileno(), self._size)
+            file.write(line)
             file.flush()
             os.fsync(file.fileno())
+        self._size += len(line)
         self._take_in(entry)
 
     def start(self, kind: str, **what: Any) -> int:

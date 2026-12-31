@@ -17,7 +17,7 @@ For agents that change this setup, or review or test its code: the decisions, th
 Which GitHub identities NN uses, what each may do, how their credentials reach every machine (Mac, ned-box, and later a Windows box), and how the setup work can be automated.
 
 - Claude, Codex and Antigravity agents are symmetrical and interchangeable.
-- Agents never merge. One merge identity, used only by the merge tool, is the way into main, so every merge happens one tested way. The one exception is the user, whose admin role can bypass the restriction on main, but not the required review and check (section 4), for an emergency merge ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md) §5).
+- Agents never merge under their own identity: they run the merge tool. One merge identity, used only by the merge tool, is the way into main, so every merge happens one tested way. The one exception is the user, whose admin role can bypass the restriction on main, but not the required review and check (section 4), for an emergency merge ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md) §5).
 - The review tools (meta-tools) give the verdicts that count, not an agent's judgment in one session.
 - A tool that acts on its own decision acts under the tool's identity, whichever agent started it. An agent's own work (its branch, its PR, its comments) stays under the agent's identity.
 - Canary tests get a more restricted identity.
@@ -26,7 +26,7 @@ Which GitHub identities NN uses, what each may do, how their credentials reach e
 ## 2. Accounts, Tokens and Apps
 
 - An account is an identity. Every push, PR, comment and approval shows its name. Its repository access is the most that anything acting as it can do.
-- A token is a key that acts as one account or App. It can be narrowed below the account (fewer repositories, fewer permissions) but never widened. GitHub shows its actions under the account's name. One account can hold many tokens, each revocable on its own.
+- A token is a key that acts as one account or App. It can be narrowed below the account (fewer repositories, fewer permissions) but never widened. GitHub shows its actions under the name of that account or App. One account can hold many tokens, each revocable on its own.
 - A GitHub App is GitHub's built-in identity for software. It shows as NAME\[bot\] and needs no email address or password. One owner may create many. Its short-lived tokens are minted on demand from a private key, and each mint can ask for fewer permissions or repositories than the App has.
 
 Rule of thumb: accounts or Apps for who did it; tokens for what may be done.
@@ -49,7 +49,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 
 - nn-claude stays as the one machine account that GitHub allows, and still owns its agents' Apps.
 - Apps replace nn-codex and nn-agy, also for the second approval that every PR needs. That takes a reviewed change to the merge tool.
-- Once those Apps work, the `user` deletes the accounts nn-codex and nn-agy and the three spares.
+- Once no tool uses nn-codex or nn-agy any more, the `user` deletes these two accounts. The risk ends only if the three spares go too. That is a separate question for the `user`, who kept them because needs may change and a new account is hard to set up.
 - A business organization alone doesn't end the risk, because the accounts would still exist.
 
 ## 4. Roles and Rulesets
@@ -71,7 +71,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 - nn-codex's token has less than its role in the table: Pull requests write, but Contents only read, because nn-codex only posts reviews.
 - One App per named agent lets GitHub show which agent acted. Not built yet: Apps for named Codex and Antigravity agents.
 - Tools without an App of their own share nn-tools, so each tool writes its own name in what it posts, for example "Filed by failed\_calls\_digest".
-- Two programs that timers start, transcript\_sweep\_timer\_run and plain\_tester\_timer\_run, run gh with its saved sign-in on ned-box (nn-claude), and only to read. That sign-in can also write, so this is no model for new programs: whoever builds one asks identity\_and\_security\_manager which identity it should use.
+- Some programs that timers start, such as transcript\_sweep\_timer\_run, plain\_tester\_timer\_run, due\_agent\_messages\_send and pull\_request\_pages\_find, run gh with its saved sign-in on ned-box (nn-claude), and only to read. That sign-in can also write, so this is no model for new programs: whoever builds one asks identity\_and\_security\_manager which identity it should use.
 - Mini-agents hold no GitHub token. So none is in the sandboxes they run in. The common case is a mini-agent inside a meta-tool, for example those inside the Claude reviewer.
 - Read-only agents: if one ever needs the API, one shared read-only App, not built yet, is to cover all of them.
 - When Claude is down (steps in claude\_down\_\_runbook (Drive only)): this exception is for nedsnodes/NN only. It starts when the `user` has said that our Claude agents can't work, and lasts until one works again. agy and Codex may then push, open PRs and comment from ned-box as nn-claude, with gh's saved sign-in there. They never approve or merge.
@@ -109,7 +109,7 @@ The gate is a launcher on ned-box that runs as a Unix `user` of its own, nn-merg
 - What it holds: the nn-merge and `nn-review1` keys, and its own clone of `NN`. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
 - How it is reached: through its root-owned launcher, for which a sudoers rule exists.
 - Each run has a clean environment. Each run except validate\_agy\_sign\_in also fetches origin/main and uses a fresh worktree of it. Only claude\_review and review\_replay need the gate's own claude login.
-- What it shares: its home is private (700). Only its review cost logs, its merge log and its log of unusual events are shared.
+- What it shares: its home is private (700). Only its review cost logs, its log of review results, its merge log and its log of unusual events are shared.
 - nn-codex's token is read only by the launcher's codex\_review and run\_reviews verbs. run\_reviews only reads the PR on GitHub with it.
 
 ### The Reviewers' Jails
@@ -133,9 +133,9 @@ Accepted risk: nothing prevents another use of an nn-tools token on .github/, si
 ### Other Accepted Risks
 
 - Accepted risk: all agents on a machine run as one OS user, so any process of theirs can read any key file of that `user`. Separate identities make actions traceable and limit mistakes; they do not stop a misbehaving agent. The `merge gate` narrows this risk for nn-merge and `nn-review1`.
-- The gate can be bypassed on ned-box. Agents still have passwordless sudo, so the gate guards against accidents, not a determined agent. Full isolation would need agents to lose sudo, a later decision for the `user`.
+- The gate can be bypassed on ned-box. Agents still have passwordless sudo, so the gate guards against accidents, not a determined agent. Full isolation would need agents to lose sudo. They keep it for now: so nn-leader reported the `user`'s answer on 2026-12-24.
 - The gate can be bypassed from the Mac, which also holds the nn-merge and `nn-review1` keys. Accepted.
-- nn-agy's token files are still on the Mac. Any agent there could use them to forge nn-agy's approval. The marker that pull\_request\_second\_family\_review puts on the approval doesn't prevent this. It opens no new way around the gate, because the Mac also holds the nn-merge key.
+- nn-agy's token files are still on the Mac. Any agent there could use them to forge nn-agy's approval. The marker that pull\_request\_second\_family\_review puts on the approval doesn't prevent this. It opens no new way around the gate, because the Mac also holds the `nn-review1` and nn-merge keys, which are enough to approve a PR and merge it.
 - Planning and coordination run on free Gmail accounts and Google Docs, with the docs export in nedsnodes/NN as the durable backup. Accepted. Revisit if NN outgrows consumer Google accounts or adds outside collaborators.
 
 ## 6. The Canary Test (Not Done)

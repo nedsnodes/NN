@@ -42,10 +42,9 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     find_reviewer,
     finding,
     make_codex_environ,
-    once_codex_is_not_spared,
+    once_codex_has_high_effort,
     read_fake_codex_version,
     read_run_lines,
-    while_codex_is_spared,
     write_nn_files,
 )
 
@@ -78,7 +77,7 @@ class Setting:
 
     def run(self, family: str, runner=None, github=None, **more) -> PullRequestReviewResult:
         fakes = {"gh": github or FakeGitHub(), "runner": runner or FakeReviewers(), "environ": self.environ, "log_path": self.log}
-        fakes |= {"read_codex_version": read_fake_codex_version, "now": once_codex_is_not_spared}
+        fakes |= {"read_codex_version": read_fake_codex_version, "now": once_codex_has_high_effort}
         reviewers = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
         return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes | more)
 
@@ -378,16 +377,20 @@ def values_after(argv: list[str], option: str, count: int = 1) -> list:
     return [value[0] for value in found] if count == 1 else found
 
 
+def before_codex_has_high_effort() -> datetime:
+    return once_codex_has_high_effort() - timedelta(seconds=1)
+
+
 def in_california(now: Callable[[], datetime]) -> Callable[[], datetime]:
     return lambda: now().astimezone(timezone(timedelta(hours=-8)))
 
 
 @pytest.mark.parametrize(
     ("now", "effort"),
-    [(while_codex_is_spared, "medium"), (in_california(while_codex_is_spared), "medium"), (in_california(once_codex_is_not_spared), "high")],
-    ids=["spared", "spared, in another time zone", "no longer spared, in another time zone"],
+    [(before_codex_has_high_effort, "medium"), (in_california(before_codex_has_high_effort), "medium"), (in_california(once_codex_has_high_effort), "high")],
+    ids=["before", "before, in another time zone", "from then on, in another time zone"],
 )
-def test_codexs_effort_is_medium_in_both_runs_until_its_limit_starts_anew(setting, now, effort):
+def test_codexs_effort_is_medium_in_both_runs_until_the_promised_minute(setting, now, effort):
     reviewers = FakeReviewers(gpt=answer("approve", finding()))
     setting.run("gpt", reviewers, now=now)
     assert len(reviewers.calls) == 2

@@ -27,11 +27,14 @@ Until codex's weekly limit starts anew (CODEX_SPARED_UNTIL), codex doesn't revie
 in codex's place, as if codex had written the PR, and codex only if agy fails twice. The exceptions are pages that agents get in their first
 prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
+Until agy's weekly limit starts anew (AGY_SPARED_UNTIL in agy_sparing__common), agy isn't among those who review in the first round, unless codex doesn't
+review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties.
+
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
 
-A round is one reviewed commit. After round REWORK_ROUND or a later one, next_step asks what the findings have in common.
+A round is one reviewed commit. After round REWORK_ROUND or a later one, next_step asks which part most findings are about, and what the author does with it.
 Round DECISION_ROUND, and every DECISION_HOLDS_ROUNDS rounds after it, starts only once the PR's description has the line
 "Round N decision by AGENT: DECISION: REASON" (DECISION_LINE) from the author's manager. It isn't needed if no request
 for changes was left open on the commit that was reviewed last, nor for a commit whose reviews have begun.
@@ -64,6 +67,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.design_to_main.code_review.agy_sparing__common import AGY_SPARED_UNTIL, changes_risky_program, is_agy_spared
 from nn.design_to_main.code_review.codex_sparing__common import CODEX_SPARED_UNTIL, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
@@ -106,7 +110,7 @@ MERGEABLE_READ_WAIT_S = 3
 REWORK_ROUND = 4  # of 576 PRs merged from 2026-12-26 to 12-28, 70 got this far
 DECISION_ROUND = 6  # 27 of them got this far
 DECISION_HOLDS_ROUNDS = 3
-DECISIONS = ("take out", "split", "rewrite", "go on")
+DECISIONS = ("take out", "split", "rewrite", "simpler promise", "count", "go on")
 DECISION_LINE = re.compile(
     rf"^[^\w\n]*Round (\d+) decision by [\w-]+[^\w\n]+(?:{'|'.join(DECISIONS)})[^\w\n]+\w", re.IGNORECASE | re.MULTILINE
 )  # all on one line, with a reason
@@ -222,6 +226,7 @@ class ReviewState:
     last_round: ReviewState | None = None  # what the reviews said about the earlier commit that was reviewed last
     # Who requests changes on the head and must look again, because the description has changed. They are in before, not in on_head.
     second_looks: tuple[str, ...] = ()
+    is_agy_left_out: bool = False  # of the first round, if codex reviews in it
 
     def asked_before(self, name: str) -> bool:
         return name in self.before and self.before[name].verdict == "request_changes"
@@ -231,7 +236,7 @@ class ReviewState:
         """Who must review the head, whether or not they have."""
         # On a first commit, before can hold Claude's request, if Claude's review was started alone and the description has changed since.
         if not self.before or (self.round == 1 and not any(n in self.on_head or n in self.before for n in self.seconds)):
-            return ["claude", *self.seconds]
+            return ["claude", *(self.seconds[:1] if self.is_agy_left_out else self.seconds)]
         asked_for_changes = [n for n in self.seconds if self.asked_before(n)]
         already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
         if not asked_for_changes:
@@ -332,11 +337,18 @@ def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, 
 
 
 def build_review_state(
-    pr: dict, reviews: list[dict], description_at_start: str | None = None, known: int | None = None, *, without_codex: bool = False
+    pr: dict,
+    reviews: list[dict],
+    description_at_start: str | None = None,
+    known: int | None = None,
+    *,
+    without_codex: bool = False,
+    is_agy_left_out: bool = False,
 ) -> ReviewState:
     """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
     the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one.
-    without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the PR: then only codex, or whoever decides in its place, settles its requests."""
+    without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the PR: then only codex, or whoever decides in its place, settles its requests.
+    is_agy_left_out: agy doesn't have to review in the first round if codex does."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
@@ -347,7 +359,7 @@ def build_review_state(
     last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
-    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round)
+    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round, is_agy_left_out=is_agy_left_out)
     asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date and (known is None or on_head[name].order < known)}
     others = {name: review for name, review in on_head.items() if name not in asked}
     return replace(state, on_head=others, before=before | asked, second_looks=tuple(asked))
@@ -497,10 +509,12 @@ def build_root_cause_step(number: int) -> str:
 def build_decision_step(review_round: int, number: int, *, has_open_findings: bool) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
-        f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
-        "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
+        f"{'' if has_open_findings else build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
+        "1. Send it the PR's link, your lines 'Common part after round ...', what you propose, and, if there is a common part, the simplest promise that it could keep with the input it gets, also if you propose something else. A coder or test_coder asks its manager. "
         "A manager asks the manager one level up in the list at the top of agents_roster, or nn-leader if it is at the top level itself.\n"
-        f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
+        f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. "
+        "(take out: the part that draws the findings leaves this PR. split: the PR is divided into several. simpler promise: the contract or the description promises less there, and the code follows it. "
+        "count: count in the logs or files how often the rare cases occur, and handle only those that do.) "
         "Put its answer in the PR description, on a line of its own, in this form:\n"
         f"Round {review_round} decision by AGENT: DECISION: REASON\n"
         f"3. {'Do what it decided, but push only once, together with the answers to the findings as said below' if has_open_findings else 'Do what it decided, push if that changed the code, and run this command again'}. "
@@ -510,8 +524,16 @@ def build_decision_step(review_round: int, number: int, *, has_open_findings: bo
 
 def build_rework_step(review_round: int, number: int) -> str:
     return (
-        f"{build_root_cause_step(number)}This was round {review_round} of reviews, so don't just patch again. First write in the PR description, in one line, what the findings of all rounds have in common. "
-        "If most of them are about one part, take that part out of this PR if the job didn't ask for it, or else have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
+        f"{build_root_cause_step(number)}This was round {review_round} of reviews, so don't just patch again. First name the part of this PR that most findings of all rounds are about, "
+        "and what the contract or the description promises of it. Choose one answer for that part:\n"
+        "- taken out: the job didn't ask for it.\n"
+        "- simpler promise: it can't keep its promise with the input it gets, for example because it has to guess. Put the simplest promise that it can keep into the contract or the description, and rewrite the part to that.\n"
+        "- counted: each finding names one more rare case. Count in the logs or files how often such cases occur, handle only those that do, and let the program stop at the others with a message that names a way on.\n"
+        "- rewritten: the promise is right, but the code is tangled. Have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
+        "- unchanged: none of these fits.\n"
+        "Write the answer in the PR description, on a line of its own, in this form:\n"
+        f"Common part after round {review_round}: PART: ANSWER: REASON\n"
+        f"If the findings have no part in common, write only: Common part after round {review_round}: none\n"
     )
 
 
@@ -551,10 +573,11 @@ def build_open_request_step(state: ReviewState, number: int, failed: list[str], 
         "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
     )
     fix = "put all fixes in one new commit, push, and run this command again."
+    rework = build_rework_step(state.round, number) if state.round >= REWORK_ROUND else ""
     if is_decision_missing(description, state.round + 1):
-        fix = f"{build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
-    elif state.round >= REWORK_ROUND:
-        fix = f"{build_rework_step(state.round, number)}Then {fix}"
+        fix = f"{rework}Don't act on that answer yet. {build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+    elif rework:
+        fix = f"{rework}Then {fix}"
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
     when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
     return "\n".join([*without_push, decline, f"{when}: {fix}"])
@@ -614,12 +637,22 @@ def run_needed_reviews(
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
-    without_codex = is_codex_spared(now()) and can_spare_codex(read_changed_files(gh, repo, number)[1])
-    state, known = build_review_state(pr, reviews, without_codex=without_codex), len(reviews)
+    started_at = now()
+    changed = read_changed_files(gh, repo, number)[1] if is_codex_spared(started_at) or is_agy_spared(started_at) else []
+    spared = {
+        "without_codex": is_codex_spared(started_at) and can_spare_codex(changed),
+        "is_agy_left_out": is_agy_spared(started_at) and not changes_risky_program(changed),
+    }
+    without_codex = spared["without_codex"]
+    state, known = build_review_state(pr, reviews, **spared), len(reviews)
     result.round = state.round
     if without_codex and "codex" not in state.seconds and find_author(pr) != "codex":
         result.reasons.append(
             f"codex doesn't review this PR: it changes only pages of docs, and codex is spared until {CODEX_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. agy reviews it in its place, and codex only if agy can't"
+        )
+    if state.is_agy_left_out and state.round == 1 and "agy" in state.seconds and "agy" not in state.needed and "agy" not in state.on_head:
+        result.reasons.append(
+            f"agy doesn't review this PR's first commit: it is spared until {AGY_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. It reviews only if codex can't, or to break a tie"
         )
     if mergeable is False:
         result.output_state = "incomplete"
@@ -669,7 +702,7 @@ def run_needed_reviews(
     if state.is_claude_waiting:
         pr, reviews = read_pull_request(gh, repo, number)
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
-        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, without_codex=without_codex).is_claude_waiting):
+        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, **spared).is_claude_waiting):
             second_batch.append("claude")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)
     for name, answer in later_answers.items():
@@ -698,7 +731,7 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
-    state = build_review_state(pr, reviews, description, known, without_codex=without_codex)
+    state = build_review_state(pr, reviews, description, known, **spared)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)

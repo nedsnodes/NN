@@ -30,9 +30,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     github_review,
     make_codex_environ,
+    once_agy_is_not_spared,
     once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
+    while_agy_is_spared,
     while_codex_is_spared,
     write_nn_files,
 )
@@ -438,6 +440,62 @@ def test_codex_reviews_plain_pages_that_agy_wrote_or_that_it_has_reviewed_before
     assert result["output_state"] == NO
 
 
+# While agy is spared, and codex too: files that the PR changes, and whether agy reviews in the first round all the same
+RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
+    "an ordinary program": (["src/nn/operations/x.py", "docs/a.md"], False),
+    "a workflow": ([".github/workflows/x.yml"], True),
+    "a staged workflow": ([".github/workflows-staged/x.yml"], True),
+    "a program that gives named agents their GitHub tokens": (["src/nn/agent_systems/named_agents/named_agent_git_credential.py"], True),
+    "another program of named agents": (["src/nn/agent_systems/named_agents/named_agent_start.py"], False),
+    "the program for the agents' Google tokens": (["src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/agent_oauth_tokens.py"], True),
+    "the code of reviews": (["src/nn/design_to_main/code_review/x.py"], True),
+    "the code of Git and GitHub, on the second page of GitHub's list": ([*(f"{i}.py" for i in range(30)), "src/nn/design_to_main/git_and_github/a/x.py"], True),
+    "the code of merges": (["src/nn/design_to_main/merge/x.json"], True),
+    "the code of identities": (["src/nn/identity_and_security/x.py"], True),
+    "a program moved out of a risky folder": ([("src/nn/design_to_main/merge/x.py", "src/nn/operations/x.py")], True),
+    "a program moved into a risky folder": ([("src/nn/operations/x.py", "src/nn/design_to_main/merge/x.py")], True),
+    "another folder of design_to_main": (["src/nn/design_to_main/other/x.py"], False),
+    "tests in a risky folder": (["src/nn/design_to_main/merge/a/tests/x__test.py"], False),
+    "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
+    "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
+}
+
+
+@pytest.mark.parametrize("case", RISKY_PROGRAMS)
+def test_while_agy_is_spared_it_reviews_only_risky_programs_in_the_first_round(run, case):
+    names, is_risky = RISKY_PROGRAMS[case]
+    for now, reviews in ((while_agy_is_spared, is_risky), (once_agy_is_not_spared, True)):
+        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        assert sorted(result["planned"]) == (["agy", "codex"] if reviews else ["codex"])
+
+
+# The reviews before the run, the PR, and who reviews at once while agy is spared
+AGY_IS_SPARED = {
+    "codex wrote it": ([], FakeGitHub(branch="codex/a-task"), ["agy", "claude"]),
+    "plain pages": ([], pr_that_changes("docs/a.md"), ["agy", "claude"]),
+    "codex has approved": ([posted("codex", YES)], FakeGitHub(), ["claude"]),
+    "a first request by codex, which the author has answered": ([was("codex", NO)], FakeGitHub(), ["codex"]),
+    "codex repeats its request on the same head": ([was("codex", NO), posted("codex", NO)], FakeGitHub(), ["agy"]),
+    "a first request by claude, whose review was started alone, which the author has answered": ([was("claude", NO)], FakeGitHub(), ["codex"]),
+    "the same, on a risky program": ([was("claude", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
+    "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), ["agy", "codex"]),
+}
+
+
+@pytest.mark.parametrize("case", AGY_IS_SPARED)
+def test_while_agy_is_spared_it_still_stands_in_for_codex_and_breaks_ties(run, case):
+    reviews, github, wanted = AGY_IS_SPARED[case]
+    _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_agy_is_spared)
+    assert sorted(result["planned"]) == wanted
+
+
+@pytest.mark.parametrize(("codex", "ran"), [(YES, ["claude", "codex"]), (FAILS, ["agy", "claude", "codex", "codex"])], ids=["codex approves", "codex fails"])
+def test_a_first_round_without_agy_approves_and_agy_runs_only_if_codex_fails_twice(run, not_awaited_log, codex, ran):
+    code, result, launcher = run(now=while_agy_is_spared, codex=codex, agy_works=LATE)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (0, YES, ran)
+    assert result["not_awaited"] == [] and not not_awaited_log.exists()
+
+
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
     """The reviews before this round: by requested changes on each earlier commit, or on the last one there is only the review last."""
     reviews = [posted(by, NO, str(commit) * 40) for commit in range(1, number)]
@@ -459,6 +517,8 @@ DECISIONS = {
     "take out": (6, before_round(6), {"body": decided(6, "take out")}, False),
     "split": (6, before_round(6), {"body": decided(6, "split")}, False),
     "rewrite": (6, before_round(6), {"body": decided(6, "rewrite")}, False),
+    "simpler promise": (6, before_round(6), {"body": decided(6, "simpler promise")}, False),
+    "count": (6, before_round(6), {"body": decided(6, "count")}, False),
     "go on": (6, before_round(6), {"body": decided(6)}, False),
     "another decision": (6, before_round(6), {"body": decided(6, "wait")}, True),
     "without a reason": (6, before_round(6), {"body": "Round 6 decision by some_manager: go on\n\nThe design: code_review__HLD"}, True),
@@ -1325,7 +1385,7 @@ def test_when_github_cannot_be_read_the_result_is_an_error(run):
 # What the author does next
 
 
-THE_DECISIONS = ["take out", "split", "rewrite", "go on"]
+THE_DECISIONS = ["take out", "split", "rewrite", "simpler promise", "count", "go on"]
 
 
 def says(result: dict, words: str) -> bool:
@@ -1371,23 +1431,23 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
     assert says(result, AGY_AGREES) == (case == LOST_TIE_BREAK), result["next_step"]
 
 
-STEP_BACK = ["in common", "take that part out", "rewritten"]
-# The head's round, the PR's description, who requests changes on the head, and the round that next_step wants a decision for or steps back in
+COMMON_PART_ANSWERS = ["taken out", "simpler promise", "counted", "rewritten", "unchanged"]
+# The head's round, the PR's description, who requests changes on the head, and the round that next_step wants a decision for
 ROUNDS_OF_AN_OPEN_REQUEST = {
-    "round 3": (3, "", "codex", None, None),
-    "round 4": (4, "", "codex", None, 4),
-    "round 5": (5, "", "codex", 6, None),
-    "round 5, claude requests changes": (5, "", "claude", 6, None),
-    "round 5, already decided for round 6": (5, decided(6), "codex", None, 5),
-    "round 5, only agy requests changes": (5, "", "agy", 6, None),
-    "round 6, decided": (6, decided(6), "codex", None, 6),
-    "round 8, decided in round 6": (8, decided(6), "codex", 9, None),
+    "round 3": (3, "", "codex", None),
+    "round 4": (4, "", "codex", None),
+    "round 5": (5, "", "codex", 6),
+    "round 5, claude requests changes": (5, "", "claude", 6),
+    "round 5, already decided for round 6": (5, decided(6), "codex", None),
+    "round 5, only agy requests changes": (5, "", "agy", 6),
+    "round 6, decided": (6, decided(6), "codex", None),
+    "round 8, decided in round 6": (8, decided(6), "codex", 9),
 }
 
 
 @pytest.mark.parametrize("case", ROUNDS_OF_AN_OPEN_REQUEST)
-def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_a_step_back(run, case):
-    number, body, asks, decision_for, steps_back_in = ROUNDS_OF_AN_OPEN_REQUEST[case]
+def test_beside_an_open_request_the_next_step_asks_for_a_decision_and_the_common_part(run, case):
+    number, body, asks, decision_for = ROUNDS_OF_AN_OPEN_REQUEST[case]
     earlier = before_round(number, by="claude" if asks == "codex" else "codex")  # so that the request on the head is a first one
     code, result, _ = run(*earlier, *(posted(name, NO if name == asks else YES) for name in ACCOUNTS), github=FakeGitHub(body=body))
     assert (code, result["output_state"], result["round"]) == (1, NO, number)
@@ -1396,10 +1456,11 @@ def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_a_step_back
         assert_says(result, f"round {decision_for} decision by", *THE_DECISIONS, "manager")
     else:
         assert not says(result, "decision by")
-    if steps_back_in:
-        assert_says(result, f"round {steps_back_in}", *STEP_BACK)
-    elif not decision_for:
-        assert not any(says(result, words) for words in STEP_BACK)
+    if number >= 4:
+        line = f"common part after round {number}: "
+        assert_says(result, line + "part: answer: reason", line + "none", *COMMON_PART_ANSWERS)
+    else:
+        assert not any(says(result, words) for words in ["common part after", *COMMON_PART_ANSWERS])
 
 
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])

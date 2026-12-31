@@ -465,7 +465,8 @@ def test_after_each_commit_the_google_doc_is_brought_up_to_date_and_trouble_is_o
 def program(tmp_path: Path, text: str) -> list[str]:
     """A command that stands for google_docs_from_files_update."""
     path = tmp_path / "program.py"
-    path.write_text(text)
+    with path.open("x") as file:  # fails if the test has made one already, which this one would replace
+        file.write(text)
     return [sys.executable, str(path)]
 
 
@@ -489,9 +490,10 @@ def test_the_agent_hears_why_the_google_doc_may_lack_its_change(
     assert bool(why) == warned and (not warned or reasons[0] in why)
 
 
-def test_the_agent_hears_of_a_program_that_gives_no_answer_or_cannot_start(tmp_path: Path) -> None:
-    for command in (program(tmp_path, "print('Traceback')"), program(tmp_path, "raise SystemExit(1)"), [str(tmp_path / "missing")]):
-        assert page_change.update_google_docs("a__contract", command=command, wait_s=30)
+@pytest.mark.parametrize("text", ["print('Traceback')", "raise SystemExit(1)", None], ids=["no JSON", "no output", "cannot start"])
+def test_the_agent_hears_of_a_program_that_gives_no_answer_or_cannot_start(tmp_path: Path, text: str | None) -> None:
+    command = program(tmp_path, text) if text else [str(tmp_path / "missing")]
+    assert page_change.update_google_docs("a__contract", command=command, wait_s=30)
 
 
 REPORT_ENVIRONMENT = """

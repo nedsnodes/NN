@@ -44,6 +44,26 @@ def while_codex_is_spared() -> datetime:
     return CODEX_LIMIT_RESET - timedelta(seconds=1)
 
 
+# codex has medium effort before this minute, and high effort from it on
+CODEX_HIGH_EFFORT_START = datetime(2027, 1, 8, 8, 0, tzinfo=UTC)
+
+
+def once_codex_has_high_effort() -> datetime:
+    return CODEX_HIGH_EFFORT_START
+
+
+# agy is spared before this minute
+AGY_SPARED_UNTIL = datetime(2027, 1, 4, 21, 40, tzinfo=UTC)
+
+
+def once_agy_is_not_spared() -> datetime:
+    return AGY_SPARED_UNTIL
+
+
+def while_agy_is_spared() -> datetime:
+    return AGY_SPARED_UNTIL - timedelta(seconds=1)
+
+
 # Running a command
 
 
