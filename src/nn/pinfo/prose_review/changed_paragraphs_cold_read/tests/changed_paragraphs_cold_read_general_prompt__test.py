@@ -48,6 +48,8 @@ def test_the_findings_of_a_general_prompt_reader_in_a_read_by_hand(tool, of_plac
     ran = tool.run_changes(TWO, [1])
     assert (ran.code, ran["output_state"]) == (1, "findings_listed") and found_by(ran) == sorted(expected) and ran.judge_calls == []
     assert ran["readers"] == 1 and ran["general_prompt_readers"] == {"started": 1, "answered": 1}
+    if len(expected) == 2:  # nobody compared them, so neither counts as named by one reader alone
+        assert [found["repeats_judged"] for found in tool.run_line()["findings"]] == [False, False]
 
 
 @pytest.mark.parametrize(
@@ -119,6 +121,9 @@ def test_a_read_by_hand_ends_without_waiting_for_a_general_prompt_reader_and_lea
     result = json.loads(done.stdout)
     assert [(found["problem"], found["found_by"]) for found in result["findings"]] == [(OTHER, [PLACE])]
     assert result["general_prompt_readers"] == {"started": 1, "answered": 0} and took < 20
+    log = home / ".local/state/NN_logs/pinfo/prose_review/review_results/runs.jsonl"
+    [in_log] = json.loads(log.read_text(encoding="utf-8"))["findings"]
+    assert in_log["repeats_judged"] is False  # the one that was dropped could have named it too
     until = time.monotonic() + 3
     while is_running(started.read_text()) and time.monotonic() < until:
         time.sleep(0.05)
