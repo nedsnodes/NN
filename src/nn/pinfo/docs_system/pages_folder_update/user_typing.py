@@ -21,6 +21,7 @@ MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
 LEFT_OUT_TITLES = ("user_tasks__list",)
 _HEADING_RE = re.compile(r"#{1,6} ")
+_FENCE_RE = re.compile(r"(`{3,})[^`]*$")
 
 
 @dataclass
@@ -55,17 +56,46 @@ def is_quiet(watched: WatchedPage, now: datetime) -> bool:
     return now - datetime.fromisoformat(watched.changed_at) >= QUIET_TIME
 
 
-def list_passages(before: str, after: str) -> list[str]:
-    """Each changed passage with the heading above it, as it was and as it is."""
+def list_passages(before: str, after: str, shown_of_known_line: int | None = None) -> list[str]:
+    """Each changed passage with the heading above it, as it was and as it is.
+
+    shown_of_known_line: for a reader who has the text before. It gets so many characters of each old line, and of the line above the passage,
+    which tells two alike apart. None: the whole old lines, and not the line above."""
+
+    def shorten(line: str) -> str:
+        return line if shown_of_known_line is None or len(line) <= shown_of_known_line else f"{line[:shown_of_known_line]}…"
+
     old, new = before.splitlines(), after.splitlines()
+    headings = _list_headings_above(new)
     passages = []
     for kind, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-        was, is_now = ("\n".join(line for line in lines if line.strip()) for lines in (old[i1:i2], new[j1:j2]))
-        if kind == "equal" or was == is_now:
+        if kind == "equal" or [line for line in old[i1:i2] if line.strip()] == [line for line in new[j1:j2] if line.strip()]:
             continue
-        heading = next((line.lstrip("# ") for line in reversed(new[:j1]) if _HEADING_RE.match(line)), "the start of the page")
-        passages.append(f"Under: {heading}\nBefore: {was or '(nothing)'}\nNow: {is_now or '(taken out)'}")
+        was = "\n".join(map(shorten, old[i1:i2])).strip("\n")
+        is_now = "\n".join(new[j1:j2]).strip("\n")
+        line_above = next((line for line in reversed(new[:j1]) if line.strip()), None) if shown_of_known_line is not None else None
+        passages.append(
+            f"Under: {headings[j1]}\n"
+            + (f"After the line: {shorten(line_above)}\n" if line_above else "")
+            + f"Before: {was or '(nothing)'}\nNow: {is_now or '(taken out)'}"
+        )
     return passages
+
+
+def _list_headings_above(lines: list[str]) -> list[str]:
+    """For each line, and for the end, the last heading above it. A line in a code block is none."""
+    headings, fence = ["the start of the page"], ""
+    for line in lines:
+        heading = headings[-1]
+        if mark := _FENCE_RE.match(line):
+            if not fence:
+                fence = mark[1]
+            elif line.rstrip() == mark[1] and mark[1].startswith(fence):
+                fence = ""
+        elif not fence and _HEADING_RE.match(line):
+            heading = line.lstrip("# ")
+        headings.append(heading)
+    return headings
 
 
 def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str, show_versions: str) -> str:
