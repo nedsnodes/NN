@@ -24,13 +24,12 @@ def log_cold_read(
     """Write the line and return its run_id. text: that of the page, if possible as check_cold_read gives it, because settle compares with that. records: with the answer records of all tries of a job as calls."""
     text_form = compare_form(text).replace(compare_form(header or ""), "", 1)  # a quote in the header doesn't count, because settle doesn't see it
     answers = {job: None if why_reader_failed(record) else kept_findings(record["answer"]) for job, record in records.items()}
-    findings = []
-    for job, given in answers.items():
-        found_all = all(others == [] for other, others in answers.items() if other is not job and other.section == job.section)
-        for finding in given or []:
-            findings.append(build_finding(len(findings) + 1, finding, job.reader, text_form, repeats_judged=found_all))
+    names = list(dict.fromkeys(job.reader for job in records))
+    given = [(job.reader, finding) for job, found in answers.items() for finding in found or []]
+    # Nothing compares the findings of several readers yet.
+    findings = [build_finding(number, finding, name, text_form, repeats_judged=len(names) == 1) for number, (name, finding) in enumerate(given, 1)]
     readers = []
-    for name in dict.fromkeys(job.reader for job in records):
+    for name in names:
         jobs = [job for job in records if job.reader == name]
         calls = [call for job in jobs for call in records[job]["calls"]]
         readers.append(add_up_reader(name, jobs[0].setup, jobs[0].prompt_files, calls, answered=all(answers[job] is not None for job in jobs)))

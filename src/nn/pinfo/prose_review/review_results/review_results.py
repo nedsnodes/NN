@@ -83,19 +83,22 @@ def settle(home: Path, gate_folder: Path, now: datetime, runner: Callable[..., s
         warnings.append(f"the doc {doc_id} couldn't be read, so its reads are tried again until they are {TOO_OLD // timedelta(hours=1)} hours old: {why}")
         return None
 
-    settled = 0
     with ThreadPoolExecutor(DOCS_AT_ONCE) as pool:
-        for runs, text in zip(due.values(), pool.map(read_text, due), strict=True):
-            if text is None:
-                left += len(runs)
-                continue
-            text_form = compare_form(text)
-            for run in runs:
-                results = {finding["id"]: compare_quote(finding, text_form) for finding in run["findings"]}
-                outcome = ReviewOutcome(run_id=run["run_id"], at=now.isoformat(timespec="seconds"), source="text", results=results)
-                if not dry_run and not log_review_outcome(outcome, home=home):
-                    raise OSError(f"{home / LOG_FOLDER / OUTCOMES_FILE} couldn't be written, so only {settled} runs are settled")
-                settled += 1
+        texts = list(pool.map(read_text, due))
+    if len(texts) >= 2 and not any(texts):  # one alone can be in the trash
+        raise OSError(f"none of the {len(texts)} docs could be read, so nothing is settled, and the next start tries it again. {warnings[-1]}")
+    settled = 0
+    for runs, text in zip(due.values(), texts, strict=True):
+        if text is None:
+            left += len(runs)
+            continue
+        text_form = compare_form(text)
+        for run in runs:
+            results = {finding["id"]: compare_quote(finding, text_form) for finding in run["findings"]}
+            outcome = ReviewOutcome(run_id=run["run_id"], at=now.isoformat(timespec="seconds"), source="text", results=results)
+            if not dry_run and not log_review_outcome(outcome, home=home):
+                raise OSError(f"{home / LOG_FOLDER / OUTCOMES_FILE} couldn't be written, so only {settled} runs are settled")
+            settled += 1
     return {"output_state": "settled", **({"dry_run": True} if dry_run else {}), "runs_settled": settled, "runs_left": left, "warnings": warnings}
 
 
@@ -126,7 +129,7 @@ def build_parser() -> ToolArgumentParser:
     settle_parser = commands.add_parser(
         "settle",
         help="for each cold read of a Google Doc that ended 3 to 48 hours ago, write whether the quotes of its findings still stand in the doc",
-        description="A timer runs this every 4 hours. Exit 0 if it ran, also if there was nothing to settle, 2 if the log can't be read or written.",
+        description="A timer runs this every 4 hours. Exit 0 if it ran, also if there was nothing to settle, 2 if the log can't be read or written, or if none of several docs could be read.",
     )
     settle_parser.add_argument("--dry_run", action="store_true", help="read the docs and count, but write nothing")
     report_parser = commands.add_parser(
