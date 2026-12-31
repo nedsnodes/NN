@@ -97,6 +97,15 @@ def _list_persons_suggestions(current: DocSnapshot, known: dict[str, SuggestionS
     return [sug for sid, sug in current.suggestions_by_id.items() if not ignored_accounts.matches(sug.author) and sug != known.get(sid)]
 
 
+def _is_agents_text(before: DocSnapshot, current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None) -> bool:
+    """Whether the kept edits alone made the text of ``current`` out of that of ``before``. An answer is a person's."""
+    return (
+        bool(agent_edits)
+        and take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) == (current.non_answer_lines, [])
+        and [(a.key, a.text) for a in before.answers] == [(a.key, a.text) for a in current.answers]
+    )
+
+
 def watch_human_edits(
     *,
     probe_version: Callable[[], dict[str, Any]],
@@ -179,6 +188,8 @@ def watch_human_edits(
     prose_dirty = False
     last_human_change_at = float("inf")  # none yet
     last_human_author: str | None = None
+    # A read can come between a write of nn-gdocs and the note of which lines it changed: the read before that one, and what was known then of a person's change.
+    before_agent_write: tuple[DocSnapshot, float, str | None, bool] | None = None
     agent_write_time = last_agent_write_time(state_file)
     agent_write_seen_at = float("-inf")
     if agent_write_time and time.time() - agent_write_time <= DRIVE_MERGES_EDITS_S:
@@ -429,13 +440,14 @@ def watch_human_edits(
             new_suggestions = _list_persons_suggestions(current, last_read.suggestions_by_id, ignored_accounts)
             known_lines, overwritten = take_over_agent_lines(known_lines, agent_edits, watched_tab_id)
             overwritten_lines += overwritten
-            is_agents_text = False  # whether all text that is new since the last read is that of the kept edits
             if agent_edits:
                 has_new_answer = any(a.text and a.text != prev_read_answers.get(a.key) for a in current.answers)
-                is_agents_text = take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
                 # If the last of them led to the doc as it was read, and nobody else changed it, they are a clean agent bump of any number of versions.
                 is_clean_agent = (
-                    list(agent_edits.values())[-1]["revision_after"] == current.revision_id and is_agents_text and not has_new_answer and not new_suggestions
+                    list(agent_edits.values())[-1]["revision_after"] == current.revision_id
+                    and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
+                    and not has_new_answer
+                    and not new_suggestions
                 )
             # An agent's version can hold a person's suggestion, which names its own author.
             if overwritten or (is_clean_agent and new_suggestions):
@@ -447,6 +459,7 @@ def watch_human_edits(
                 # and blank Answer: lines, but NEVER swallow a new or changed non-empty Answer: line
                 # into emitted_answers (live Drive coalesces rapid human+agent edits within ~15-30s
                 # into a single +1 version bump attributed to the agent).
+                before_agent_write = None
                 if not agent_edits:  # with kept edits, the lines are taken over already
                     known_lines, overwritten = take_over_changes_between(known_lines, last_read.non_answer_lines, current.non_answer_lines)
                     overwritten_lines += overwritten
@@ -458,7 +471,16 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                is_agents_text &= {a.key: a.text for a in current.answers} == prev_read_answers
+                is_agents_text = _is_agents_text(last_read, current, agent_edits, watched_tab_id)
+                if before_agent_write and not (is_agents_text or overwritten or new_suggestions):
+                    before, *known_before = before_agent_write
+                    if is_agents_text := _is_agents_text(before, current, agent_edits, watched_tab_id):
+                        last_human_change_at, last_human_author, prose_dirty = known_before
+                has_unkept_write = is_agents_version and is_near_agent_write and not agent_edits and not new_suggestions
+                if not has_unkept_write:
+                    before_agent_write = None
+                elif not before_agent_write:
+                    before_agent_write = (last_read, last_human_change_at, last_human_author, prose_dirty)
                 has_persons_text = not is_agents_text and (bool(agent_edits) or current.text_sha != last_read.text_sha)
                 if has_persons_text or new_suggestions:
                     last_human_change_at = tick_now
@@ -507,6 +529,7 @@ def watch_human_edits(
             known_suggestions = last_read.suggestions_by_id
             overwritten_lines = []
             prose_dirty = False
+            before_agent_write = None
             # The next window names its own editor; never carry this one's over.
             last_human_author = None
             state_changed = True

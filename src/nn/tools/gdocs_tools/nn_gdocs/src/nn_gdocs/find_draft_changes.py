@@ -33,7 +33,7 @@ from nn_gdocs.compare_draft_lines__common import (
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab, utf16_len
 from nn_gdocs.doc_header_edit import is_header_only
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
-from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, fence_after, shown_list_marks
+from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, fence_after, shown_marks
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at, text_around
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, find_needle_positions
 from nn_gdocs.doc_text_styles__common import has_code_font
@@ -135,7 +135,7 @@ class _ChangeFinder:
         self.text, self.starts, *_, self.links = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
         self.position_of = {index: pos for pos, index in enumerate(self.starts)}  # without what is pending deletion, which the draft shows
         self.body = body
-        self.list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
+        self.marks = shown_marks(body, doc_tab.get("lists") or {})
         self.place_at = functools.cache(lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only))  # it walks the whole doc
         self.settle_at = functools.partial(settle_insertion, raw, tab_id=tab_id, tab_id_only=tab_id_only)
         self.names = names
@@ -657,7 +657,7 @@ class _ChangeFinder:
 
     def places_of(self, words: str) -> list[int]:
         """The doc index of each match that doc_change_list_apply counts."""
-        return [self.starts[pos] for pos, _ in find_needle_positions(self.text, self.starts, words, self.list_marks)]
+        return [self.starts[pos] for pos, _ in find_needle_positions(self.text, self.starts, words, self.marks)]
 
     def _end_before(self, pos: int) -> int:
         """The doc index just behind the character before this one."""
@@ -726,7 +726,7 @@ class _ChangeFinder:
             self.found.refuse(line, _NO_SUCH_CHIP)
             return
         # "- x" is found only as a real bullet when there is one. Then other text around the same place has to do.
-        while pos not in (hits := [at for at, _ in find_needle_positions(self.text, self.starts, found, self.list_marks)]):
+        while pos not in (hits := [at for at, _ in find_needle_positions(self.text, self.starts, found, self.marks)]):
             if op == "insert_after" and end - pos > 1:
                 pos += 1
             elif op in ("insert_before", "paragraph_kind_set", "table_row_insert") and end - pos > 1:
@@ -742,7 +742,7 @@ class _ChangeFinder:
         if op == "replace" and len(hits) > 1 and not self.is_edit and is_header_only(self.body, self.starts[pos], self.starts[end], ""):
             # With an occurrence, a change to the header would only be suggested, so more of the line in front goes with it.
             def is_only_match(first: int) -> bool:
-                return find_needle_positions(self.text, self.starts, self.text[first:end], self.list_marks) == [(first, end - first)]
+                return find_needle_positions(self.text, self.starts, self.text[first:end], self.marks) == [(first, end - first)]
 
             first = pos
             while not is_only_match(first) and first and self.text[first - 1] != "\n" and not self.links[first - 1] and self._is_unbroken(first - 1, first + 1):

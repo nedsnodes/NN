@@ -11,10 +11,9 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _has_insertion_marker, select_tab, utf16_len
 from nn_gdocs.doc_chips__common import chip_mark
-from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, shown_list_marks
+from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, SHOWN_HEADING_MARKS, shown_list_marks
 from nn_gdocs.render_doc_read__common import IsShortLink
 
-_HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _NUMBER = "\ue9f1. "  # stands for the number of a real list item while lines are compared: only Google counts, so another number is no change
 _MARK_RE = re.compile(rf"^(?:#{{1,6}} |- |{_NUMBER})")
 _RULE_LINE = "---"  # as nn-gdocs read shows a horizontal line
@@ -128,7 +127,7 @@ def _paragraph_lines(content: list[dict[str, Any]], marks: Mapping[int, str], is
         bullet = paragraph.get("bullet") or {}
         kind = f"{(paragraph.get('paragraphStyle') or {}).get('namedStyleType')} {bullet.get('listId')} {bullet.get('nestingLevel', 0)}"
         runs = []
-        mark = "" if in_cell else _HEADING_MARKS.get(paragraph.get("paragraphStyle", {}).get("namedStyleType", ""), "")
+        mark = "" if in_cell else SHOWN_HEADING_MARKS.get(paragraph.get("paragraphStyle", {}).get("namedStyleType", ""), "")
         number = ""
         if not mark and not in_cell and (shown := marks.get(element.get("startIndex", -1), "")):
             mark = shown if shown == LIST_MARKER else _NUMBER

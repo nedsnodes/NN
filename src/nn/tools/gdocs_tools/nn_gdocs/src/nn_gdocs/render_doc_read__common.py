@@ -9,7 +9,7 @@ from typing import Any
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _flatten_tabs, select_tab
 from nn_gdocs.doc_chips__common import _chip, chips_as_text
 from nn_gdocs.doc_header_lines__common import _first_horizontal_rule_index
-from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, shown_list_marks
+from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, SHOWN_HEADING_MARKS, shown_list_marks
 
 # Says whether read may show the link with these words and this address as [[WORDS]].
 IsShortLink = Callable[[str, str], bool]
@@ -124,16 +124,7 @@ def _render_structural_content(
             p_del_ids = p.get("suggestedDeletionIds") or inherited_deletion_ids
             prefix = ""
             if not inline:
-                style = p.get("paragraphStyle", {}).get("namedStyleType", "NORMAL_TEXT")
-                prefix = {
-                    "TITLE": "# ",
-                    "HEADING_1": "# ",
-                    "HEADING_2": "## ",
-                    "HEADING_3": "### ",
-                    "HEADING_4": "#### ",
-                    "HEADING_5": "##### ",
-                    "HEADING_6": "###### ",
-                }.get(style, "")
+                prefix = SHOWN_HEADING_MARKS.get(p.get("paragraphStyle", {}).get("namedStyleType", ""), "")
             rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
             if not inline and not prefix and rendered and (mark := (marks or {}).get(structural.get("startIndex", -1))):
                 prefix = mark

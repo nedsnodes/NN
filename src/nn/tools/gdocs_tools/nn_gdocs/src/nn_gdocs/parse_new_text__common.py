@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from nn_gdocs.doc_body_elements__common import TextRange, utf16_len
 from nn_gdocs.doc_name_links import InlineLinkSpan
-from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, split_heading_marks, split_list_markers
+from nn_gdocs.doc_paragraph_marks__common import HEADING_LEVEL_MARKS, LIST_MARKER, split_heading_level_marks, split_heading_marks, split_list_markers
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace
 from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.numbered_lines import NUMBER_MARKS, NumberMarks, split_number_marks
@@ -18,10 +18,13 @@ _INLINE_LINK_HEAD_RE = re.compile(r"\[([^\[\]\n]+)\]\((https?://)")
 _DOCS_STRIPPED_CTRL_RE = re.compile(r"[\x00-\x08\x0c\x0e-\x1f\x7f\ue000-\uf8ff]")
 
 
-def _normalize_docs_text(text: str, *, keeps_number_marks: bool = False) -> str:
-    """Normalize newlines and strip control chars that Google Docs drops on ``insertText``."""
+def _normalize_docs_text(text: str, *, keeps_line_marks: bool = False) -> str:
+    """Normalize newlines and strip control chars that Google Docs drops on ``insertText``.
+
+    ``keeps_line_marks`` keeps those that our own code puts in front of a line: NUMBER_MARKS and HEADING_LEVEL_MARKS.
+    """
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return _DOCS_STRIPPED_CTRL_RE.sub(lambda char: char[0] if keeps_number_marks and char[0] in NUMBER_MARKS else "", normalized)
+    return _DOCS_STRIPPED_CTRL_RE.sub(lambda char: char[0] if keeps_line_marks and char[0] in NUMBER_MARKS + HEADING_LEVEL_MARKS else "", normalized)
 
 
 def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
@@ -110,16 +113,18 @@ class NewText(NamedTuple):
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> NewText:
-    """Parse text written at ``place``: its links, ``- `` lines, ``# `` lines and the marks of numbered_lines.py.
+    """Parse text written at ``place``: its links, ``- `` lines, ``# `` lines, HEADING_LEVEL_MARKS and the marks of numbered_lines.py.
 
     ``at_start`` says whether the text starts its paragraph: for a replacement that is where the old text starts, while
     ``place`` is where it ends, since the new text goes in there. Then ``- `` stays literal in a first line that lands
     mid-paragraph, in a code fence (``place.fence`` is the one open there), in a table and without ``lists``.
     """
-    normalized = _normalize_docs_text(text, keeps_number_marks=True)
+    normalized = _normalize_docs_text(text, keeps_line_marks=True)
+    normalized, levels = split_heading_level_marks(normalized)
     headings: dict[int, int] = {}
     if place.takes_headings:
         normalized, headings = split_heading_marks(normalized, first_line=at_start, last_line=place.at_text_end, fence=place.fence)
+    headings |= levels
     list_lines: frozenset[int] = frozenset()
     if lists and not (place.in_table or place.in_code_block):
         normalized, list_lines = split_list_markers(normalized, headings=headings, fence=place.fence)
