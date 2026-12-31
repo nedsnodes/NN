@@ -147,7 +147,8 @@ def _ask_all(
 def _read_entries(answer: Json, list_name: str, number_name: str, numbers: Sequence[int]) -> dict[int, Json]:
     """The entries of a usable answer by their numbers. One can be missing, but none may have a number that wasn't in the call, or that another has too."""
     items = answer.get(list_name)
-    if answer.get("output_state") != "answered" or not isinstance(items, list) or not items:
+    may_be_empty = list_name == "jobs"  # the job writer is told to leave out a cut for which it can write no fair job
+    if answer.get("output_state") != "answered" or not isinstance(items, list) or not (items or may_be_empty):
         raise UnusableAnswerError(f"a reader's answer has no list of {list_name}")
     if not all(isinstance(item, dict) and type(item.get(number_name)) is int for item in items):  # True is no number
         raise UnusableAnswerError(f"one of a reader's {list_name} has no number of a {number_name}")
