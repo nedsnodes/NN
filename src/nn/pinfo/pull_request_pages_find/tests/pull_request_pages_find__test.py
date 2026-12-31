@@ -691,11 +691,16 @@ def test_a_sentence_that_stands_on_its_page_twice(world: World, old: str, new: s
     assert (world.outcomes(), world.told("other_manager") == "") == ((["corrected_before_owner"], True) if corrected else ([], False))
 
 
-def test_a_page_that_is_gone_or_was_reordered(world: World) -> None:
+@pytest.mark.parametrize("has_record", [False, True])
+def test_a_page_that_is_gone_or_was_reordered(world: World, has_record: bool) -> None:
+    if has_record:
+        world.write_page_ids({"id-1": PAGE, "id-2": OTHER_PAGE})
     world.open(7, find(), find(OTHER_PAGE, OTHER_SENTENCE))
     world.merge(7, at=0)
     world.start(0)
     world.page_path(OTHER_PAGE).unlink()
+    if has_record:
+        world.write_page_ids({"id-1": PAGE})
     heading, blank, first, paragraph, *rest = PAGE_TEXT.splitlines()
     world.write_page(PAGE, "\n".join([heading, blank, first, *rest, paragraph]) + "\n")
     world.start(2 * HOUR)
