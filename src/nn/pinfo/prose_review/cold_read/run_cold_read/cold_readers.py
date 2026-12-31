@@ -128,7 +128,7 @@ def list_prompt_files(reader: str, *, zero_context: bool, is_one_message: bool, 
     The writing guide isn't among them, because it differs with the kind of page.
     """
     if reader in TERM_READERS:
-        return [find_own_prompt(reader), *([ONE_MESSAGE_FILE] if is_one_message else [])]
+        return [find_own_prompt(reader)]
     prompt = (COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)]
     no_context = [COLD_READ_ZERO_CONTEXT_READER_FILE] if zero_context or reader == WRITING_GUIDE_READER else []
     if reader == GENERAL_READER:
@@ -151,7 +151,9 @@ def build_cold_read_brief(
 ) -> str:
     """contract: what read_own_contract gave, for a reader that gets it."""
     if reader in READERS_WITH_ONLY_THEIR_PROMPT:
-        parts = [read_reader_prompt(find_own_prompt(reader)), *([read_prompt_file(ONE_MESSAGE_FILE)] if is_one_message else [])]
+        # What a message leaves out is no question for the readers of terms.
+        about_message = [read_prompt_file(ONE_MESSAGE_FILE)] if is_one_message and reader not in TERM_READERS else []
+        parts = [read_reader_prompt(find_own_prompt(reader)), *about_message]
         return "\n\n".join([*parts, f"===== TEXT: {target.title} =====\n{target.text.rstrip()}\n===== END OF TEXT ====="]) + "\n"
     reader = _prompt_name(reader)
     if reader == WRITING_GUIDE_READER:
