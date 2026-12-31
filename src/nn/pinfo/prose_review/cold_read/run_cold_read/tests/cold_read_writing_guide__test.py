@@ -111,6 +111,23 @@ def test_which_readers_run(tool, source, argv, title, readers):
     assert run.code == 0 and sorted(run.rows) == readers and run.started == [reader.removesuffix("_2") for reader in readers]
 
 
+def test_without_codex_sentence_restater_reads_in_place_of_defect_hunt_and_the_read_counts(tool):
+    readers = [GENERAL, "sentence_restater", "writing_guide_checker"]
+    tool.snapshot.parent.mkdir()
+    run = tool.doc("--without_codex", answers={"sentence_restater": [finding("Kappa lambda", "kept")]})
+    assert run.code == 1 and run.started == sorted(run.rows) == readers and [change["text"] for change in tool.changes()] == ["Cold read: kept"]
+    assert not [call["model"] for call in run.calls if call["model"].startswith("gpt-")]
+    assert tool.snapshot.exists() and "codex" in " ".join(run.result["warnings"]).lower() and tool.run_lines()[-1]["kind"] == "fast"
+    run = tool.doc("--without_codex")
+    assert run.code == 0 and run.started == readers
+    messages = "Notes for the editor.\n\n## Ask the heron\n\nIt answers at noon.\n\n## Stop the crab\n\nIt stops at a wall.\n"
+    run = tool.file("--without_codex", title="sea__messages", text=messages)
+    assert run.code == 0 and run.started == sorted([GENERAL, "sentence_restater"] * 2)
+
+    run = tool.doc("--without_codex", answers={"sentence_restater": None})
+    assert run.code == 2 and run.started == readers and names("sentence_restater", " ".join(run.result["reasons"]))
+
+
 def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
     said = json.dumps(tool.file(title=UNGUIDED).result)
     assert "writing_guide" not in said and "writing__runbook" not in said

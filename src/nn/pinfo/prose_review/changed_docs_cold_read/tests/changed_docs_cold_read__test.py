@@ -112,6 +112,7 @@ class World:
         self.failing_changed_paragraphs: set[str] = set()  # the docs whose changed_paragraphs_cold_read fails
         self.unreadable: set[str] = set()  # the docs for which nn-gdocs read fails
         self.reads: list[tuple[str, str]] = []  # each doc, and changed_paragraphs, fast or full
+        self.without_codex: list[str] = []  # the docs whose fast read was started with --without_codex
         self.notices: list[tuple[str, str]] = []
         self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
@@ -252,10 +253,13 @@ class World:
         name = command[command.index("--doc") + 1].removeprefix("ID-")
         kind = "full" if "--full" in command else "fast"
         self.reads.append((name, kind))
+        spares_codex = "--without_codex" in command
+        assert not (spares_codex and kind == "full"), "a bad argument"
+        self.without_codex += [name] * spares_codex
         self.while_reading.pop(name, lambda: None)()
         no_read = self.failing.get((name, kind), [])
         failed = no_read or self.failed_readers
-        answered = [reader for reader in (FULL if kind == "full" else self.readers) if reader not in failed]
+        answered = [reader for reader in (FULL if kind == "full" else ["sentence_restater"] if spares_codex else self.readers) if reader not in failed]
         changes, unplaced = self.findings.get(name, ([], []))
         out = Path(command[command.index("--doc_change_list_file") + 1])
         out.write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
@@ -273,7 +277,8 @@ class World:
         if no_read:
             return 2, {"output_state": "error", "reasons": [f"the {reader} reader failed (error): it broke." for reader in no_read], **output}
         self._save_read(name, kind, answered)
-        warnings = {"warnings": self.cold_read_warnings} if self.cold_read_warnings else {}
+        said = [*self.cold_read_warnings, *(["codex was left out on request"] if spares_codex else [])]
+        warnings = {"warnings": said} if said else {}
         return int(bool(changes)), {"output_state": "findings_listed" if changes else "clean", **output, **warnings}
 
     def _found_by(self, changes: list[dict], unplaced: list[dict]) -> list[dict]:
@@ -1289,6 +1294,40 @@ def test_after_a_full_read_without_any_defect_hunt_the_starts_make_no_full_read_
         code, output = world.start(hours_later)
         assert code == 0 and world.reads == [] and output["reads_left_out_because"] == "nothing_to_read"
     assert world.start(4)[0] == 0 and world.docs_read("full") == names
+
+
+def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_codex(world):
+    """The doc that is due only for a full read keeps its place, and the one that got its fast read instead is still due for the full one. The round of
+    fast reads is empty, so the wait after it is 40 hours, and it is over at each of the two last starts."""
+    end = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
+    options = ("--if_due", "--without_codex_until", "2027-01-06T01:48Z")
+
+    def start(hours_before_the_end: float, *more: str) -> dict:
+        world.now, world.reads, world.without_codex = end - timedelta(hours=hours_before_the_end), [], []
+        code, output = world.command("run", *more, *options)
+        assert code == 0 and output["without_codex"] is (hours_before_the_end > 0)
+        assert "only_full__HLD" not in " ".join([*output.get("reasons", []), *output.get("warnings", [])])
+        return output
+
+    world.add_doc("a__notes", 120)
+    world.add_doc("both__HLD", 160, full_read_text=OLD_LINE)
+    only_full = add_doc_due_for_full_only(world)
+    fast = ["a__notes", "both__HLD"]
+    start(70)
+    assert world.reads == []
+    plan = start(48, "--dry_run")
+    assert sorted((doc["doc"], doc["read"]) for doc in plan["to_read"]) == [(name, "fast") for name in fast]
+    start(48)
+    assert sorted(world.reads) == [(name, "fast") for name in fast] and sorted(world.without_codex) == fast
+    assert start(4)["reads_left_out_because"] == "nothing_to_read" and world.reads == []
+    start(0)
+    assert sorted(world.reads) == [("both__HLD", "full"), (only_full, "full")] and world.without_codex == []
+
+    world.reads = []
+    for wrong in ("2027-01-06", "2027-01-06T01:48"):
+        with pytest.raises(SystemExit) as stopped:
+            world.command("run", "--without_codex_until", wrong)
+        assert stopped.value.code == 2 and world.capsys.readouterr().out == "" and world.reads == []
 
 
 def test_a_round_that_left_the_full_reads_out_for_want_of_a_defect_hunt_is_not_empty(world):
