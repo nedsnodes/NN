@@ -42,7 +42,7 @@ def apply_symbolic_mode(path: Path, change: str) -> int:
 class FakeMachine:
     """A machine inside one folder. It is the installer's runner, and does what its commands would do, but as this user.
 
-    owners maps each path to the user who would own it. before_call, if set, gets each command first, and may raise or
+    owners maps each path to the user who would own it, and groups what install made to its group. before_call, if set, gets each command first, and may raise or
     return a result in its place."""
 
     def __init__(self, folder: Path) -> None:
@@ -50,9 +50,11 @@ class FakeMachine:
         self.caller, self.gate, self.test = folder / "caller", folder / "gate", folder / "test"
         self.launcher, self.sudoers = folder / "bin" / "nn-merge-gate", folder / "sudoers.d" / "nn-merge-gate"
         self.limits = folder / "limits.d" / "nn-merge-test.conf"
+        self.settings = folder / "etc_nn" / "installation_settings.json"
         self.shared = folder / "shared"
         self.users: set[str] = set()
         self.owners: dict[Path, str] = {}
+        self.groups: dict[Path, str] = {}
         self.calls: list[tuple[list[str], dict]] = []
         self.locked: set[str] = set()
         self.visudo_exit = 0
@@ -79,6 +81,7 @@ class FakeMachine:
             launcher_path=self.launcher,
             sudoers_path=self.sudoers,
             limits_path=self.limits,
+            installation_settings_path=self.settings,
             shared_folder=self.shared,
             test_home=self.test,
             is_user_present=lambda user: user in self.users,
@@ -159,7 +162,7 @@ class FakeMachine:
             target.unlink(missing_ok=True)
             target.write_bytes(content)
         target.chmod(int(values.get("-m", "755"), 8))
-        self.owners[target] = values.get("-o", user)
+        self.owners[target], self.groups[target] = values.get("-o", user), values.get("-g", user)
 
 
 @pytest.fixture(autouse=True)
@@ -203,6 +206,10 @@ def assert_installed(machine):
     assert mode(machine.sudoers) == 0o440 and list(machine.sudoers.parent.iterdir()) == [machine.sudoers]
     limits = [line for line in machine.limits.read_text().splitlines() if line.strip() and not line.startswith("#")]
     assert limits == [f"{TESTER} - priority -10"] and mode(machine.limits) == 0o644 and list(machine.limits.parent.iterdir()) == [machine.limits]
+    # It names private projects, so only root and the gate may read it.
+    assert json.loads(machine.settings.read_text()) == {"repos": {"nedsnodes/NN": {"companies": ["openai", "google"]}}}
+    assert (machine.owners[machine.settings], machine.groups[machine.settings], mode(machine.settings)) == ("root", GATE, 0o640)
+    assert machine.owners[machine.settings.parent] == "root" and mode(machine.settings.parent) == 0o755
     assert mode(machine.shared) & 0o055 == 0o055 and not mode(machine.shared) & 0o022
     for link, name in LOG_LINKS.items():
         logs = machine.shared / name
@@ -241,6 +248,16 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
     again.install()
     assert len(again.done) == (2 if changed == "uv" else 1)  # both users have a copy of uv
     assert_installed(machine)
+
+
+@pytest.mark.parametrize("text", ['{"repos": {}}', "{not json", ""])
+def test_installation_settings_that_are_there_are_never_changed(machine, text):
+    """They say which companies may read a project, so replacing them could give a private one away."""
+    machine.settings.parent.mkdir()
+    machine.settings.write_text(text)
+    machine.settings.chmod(0o600)
+    machine.installer().install()
+    assert machine.settings.read_text() == text and mode(machine.settings) == 0o600
 
 
 @pytest.mark.parametrize(("link", "name"), LOG_LINKS.items())
