@@ -12,6 +12,8 @@ The user must approve all marketing text before it is published. Agents ask thro
 
 Never draft in the first tab of ned\_lerner\_biography (Drive only), even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers `PAC` and cold-read fixes too, whatever `#suggest` allows elsewhere, except a link fix that leaves the words as they are, so leave that Doc out of cold-read runs and cold-read the draft instead. That tab’s only tag is the line `#suggest` below its title, in the paragraph style Subtitle, which the script skips. Keep it that way, and add no other header or tag. For each change to its words, make a new draft Google Doc in the marketing folder of the NN Drive folder, kept in Drive only. Once the user approves it, check whether the first tab has changed since you made the draft. If it has, update the draft and ask for approval again. If not, make the approved changes in the tab.
 
+The manifesto is written for people: first for developers who work with AI agents, and beyond them for as wide an audience as possible. Agents get `NN`’s goals and principles from [NN\_\_AA](../../../NN__AA.md) instead. The manifesto should persuade, and be crisp, tightly structured, and neither long nor hard to read. Humor, interesting asides, and credits to the people whose work `NN` builds on are welcome. Hold every draft of it, and every suggested change to it, to this.
+
 NN’s image, the one to use wherever we show a picture for NN itself, such as on its website, is balloons.png (Drive only), in the marketing folder of the NN Drive folder. Don’t propose another image, and don’t trash the file.
 
 | **Doc** | **What it covers** |

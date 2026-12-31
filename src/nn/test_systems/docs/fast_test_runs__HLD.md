@@ -10,7 +10,7 @@ Read to change: [test\_systems\_\_HLD](./test_systems__HLD.md) · test\_systems\
 
 How NN runs its unit tests fast, and why it does it this way: the design
 
-For whoever changes how the unit tests run. If you only run them, [test\_systems\_\_AA](../test_systems__AA.md) is enough. All of this is built.
+All of this is built.
 
 ## 1. What Runs Where
 
@@ -24,27 +24,27 @@ The commands before a merge stand in .github/workflows/ci.yml, and in pull\_requ
 ## 2. Rules and Their Reasons
 
 - Before a change reaches main, test it together with the newest main. In the old project, two changes that each passed alone broke main together.
-- Six test processes at most in one pytest run (-n 6), and four for nn\_gdocs. ned-box has 16 CPUs, which the agents need too. All tests took 223 seconds in 1 process, 44 in 6 and 35 in 14 (2026-12-25). The number is AFFECTED\_TESTS\_MAX\_PROCESSES in affected\_tests\_run.py, and all\_tests\_timer\_run uses it too. nn\_gdocs sets its number in its pyproject.toml. Its tests took 32.6 seconds in 1 process, 9.8 in 4 and 8.1 in 6 (2026-12-26), so 4 save nearly as much and leave more CPUs to others.
-- A process that has finished takes over tests that the others haven't started (--dist=worksteal). A full run took 46 and 51 seconds with it, and 59 and 60 without (2026-12-26).
-- Temporary files go into memory (/dev/shm) if at least 1 GB is free there. A full run makes about 260,000 small files, and on 2026-12-26 runs that shared the disk waited for its file system's locks: full runs took up to 429 seconds, with CPUs free. During one such spell, 216 tests were timed twice each way, by turns: 37 and 11 seconds on disk, 8 and 6 in memory. A run needed at most 50 MB. src/conftest.py makes the choice, on GitHub too.
+- Six test processes at most in one pytest run (-n 6), and four for nn\_gdocs. ned-box has 16 CPUs, which the agents need too. All tests took 223 seconds in 1 process, 44 in 6 and 35 in 14 (2026-12-25). The number is AFFECTED\_TESTS\_MAX\_PROCESSES in affected\_tests\_run.py, and all\_tests\_timer\_run uses it too. nn\_gdocs sets its number in its pyproject.toml: its tests took 9.8 seconds in 4 processes and 8.1 in 6, so 4 save nearly as much and leave more CPUs to others.
+- A process that has finished takes over tests that the others haven't started (--dist=worksteal). This cut a full run from about 60 seconds to about 50.
+- Temporary files go into memory (/dev/shm) if at least 1 GB is free there. A full run makes about 260,000 small files, and runs that shared the disk waited for its file system's locks: full runs took up to 429 seconds, with CPUs free. A run needed at most 50 MB. src/conftest.py makes the choice, on GitHub too.
 - Tests that run at the same time share nothing that a test changes or occupies: no such file, port or tmux session. src/nn/conftest.py gives each of `NN`'s test processes an empty home folder and blocks tmux. No code checks for shared ports or other files.
-- When a test ends, nothing that it started still runs. On the first GitHub run with 6 processes, git was still tidying a test's repository, and the test failed. So git's automatic maintenance is off in tests.
+- When a test ends, nothing that it started still runs. On GitHub, git was once still tidying a test's repository, and the test failed, so git's automatic maintenance is off in tests.
 - A test must not fail because the machine is busy: it gives up only after many times the time needed on an idle machine. No code checks this.
-- A test that fails only sometimes is a bug, in the test or in the code. Its subsystem's manager has the cause fixed. all\_tests\_timer\_run reports those that it sees.
+- A test that fails only sometimes is a bug: its subsystem's manager has the cause fixed. all\_tests\_timer\_run reports those that it sees.
 
 ## 3. How Far to Trust affected\_tests\_run
 
 test\_systems\_\_contract (Drive only), section 7, says which changes it counts, how it finds their tests, and when it leaves out one that has passed. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs of all tests, it left out no failure that the change had caused (2026-12-25 and 26). What it misses shows as a rule only in the run of all tests on main, after the merge. That is enough, because the time for all tests keeps growing.
 
-Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). In 21 of 1,349 replayed commits, it ran all of `NN`'s tests, because it couldn't connect one of the changed files to any (2026-12-27).
+Replayed on 150 merges, the affected tests held 27% of the test time in the median. If it can't connect a changed file to any test, it runs all of `NN`'s tests.
 
 ## 4. Decisions
 
 - The merge gate tests up to 8 waiting pull requests together. If that fails, each is tested and merged alone, on the newest main. In a simulated day with 10 times as many merges, this kept 9 of 10 under 5 minutes, and testing one at a time left half waiting for over an hour. [merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md), section 2.5, has the design and the time limits.
-- No waiting for free CPU or memory. The old project did that, and its tests mostly waited, because the agents' own work kept the machine above the limit. In `NN`, only one test command was running for 69% of the testing time, and a full run took 48 seconds alone, 47 beside one other and 70 beside two (2026-12-24 to 26). Memory never ran short.
+- No waiting for free CPU or memory. The old project did that, and its tests mostly waited, because the agents' own work kept the machine above the limit. In `NN`, a full run took 48 seconds alone, 47 beside one other and 70 beside two, and memory never ran short.
 - No low priority for tests that somebody waits for. (The scheduled run of all tests has it.) With every CPU busy, low priority for the busy programs saved another, short one at most a few seconds.
 - No limit on the number of runs at once. It was tried when runs waited for the disk (section 2), and would only have hidden that.
-- An agent's worktree remembers which test files have passed, to save CPU time. Replayed on 30 pull requests with 222 commits, with one passed run assumed at each commit, this saved 55% of the CPU time of `NN`'s tests (2026-12-28; nn\_gdocs left out).
+- An agent's worktree remembers which test files have passed, to save CPU time: 55% of that of `NN`'s tests, in a replay of 30 pull requests.
 - An affected test that has passed also runs again when any file was added, deleted or renamed. Not doing so would save up to 63%, but miss a test that lists a folder, and one that uses a JSON file which names the added or deleted file.
 - The passes are kept in the worktree's own Git folder. GitHub and the `merge gate` keep none, so they run every affected test, also one that an agent's run wrongly left out.
 
