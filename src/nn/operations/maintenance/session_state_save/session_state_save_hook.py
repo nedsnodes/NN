@@ -59,7 +59,10 @@ def read_moment(line: str) -> dict[str, Any] | None:
     """The saved moment, or None for a line that was cut off, as by a full disk."""
     try:
         return json.loads(line)
-    except ValueError:
+    except ValueError as error:
+        from nn.common.program_run_log__common import log_unusual_event
+
+        log_unusual_event("9b078f5d085de78e7f4ff7db329b52c3", "data_in_wrong_form", "A damaged line of moments.jsonl was skipped", error)
         return None
 
 
