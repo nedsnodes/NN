@@ -7,7 +7,7 @@ description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is appro
 
 The user approves at the design-doc level, not per PR.
 
-Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background.
+Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background. Don't stop a run_reviews that is going: it goes on as the merge gate's own user, and a new one for the same pull request is refused until it ends.
 
 ## When a PR may merge
 
@@ -57,9 +57,9 @@ No person posts an approval on GitHub, not even the user.
 
 Right before you run the merge command (not before a dry run), correct every page that the line "Pages:" in the PR description names: these are the pages that the merge makes wrong or incomplete. Don't correct them earlier, because agents already go by them.
 - Correct another agent's page yourself too, in the way that AGENTS.md allows for that page: with an edit or a suggestion. Don't wait until a suggestion is accepted: it counts at once, within the two limits in AGENTS.md.
-- If you may only comment on a page, as on the __HLD or __contract of a subsystem that you don't manage, or can't word a correction, merge all the same, unless the merge breaks a promise that other work relies on: then its owner fixes that work first (git_and_github_rules). Right after the merge, leave a comment there that says what is wrong now.
+- If you may only comment on a page, as on the __HLD or __contract of a subsystem that you don't manage, or can't word a correction, merge all the same. One exception: if the merge breaks a promise that other work relies on, don't merge yet, whether you may edit the page or not. Message the owner of that other work, and merge once it has adapted its work (git_and_github_rules). Right after the merge, leave a comment there that says what is wrong now.
 - If the merge makes something true that a page marks #aspirational, take that mark off, once all that it marks is true. Leave the tag in a page's header as it is.
-- A skill, prompt or other text that agents read from Git is corrected in the PR itself, before its reviews, except AGENTS.md: suggest that change in the Google Doc AGENTS right before the merge, and tell agent_instructions_manager, who exports it. If another such text has a Google Doc, change it there and export it, and undo that change if you give the PR up.
+- A skill, prompt or other text that agents read from Git is corrected in the PR itself, before its reviews, except AGENTS.md: suggest that change in the Google Doc AGENTS right before the merge, and right after the merge tell agent_instructions_manager, who exports it. If another such text has a Google Doc, change it there and export it, and undo that change if you give the PR up. After a revert, undo all corrections, suggestions and comments that were made for the reverted PR, because they are wrong again.
 - If the PR hasn't merged and you can't try again at once, undo the corrections and suggestions that you made right before the merge command, on every page, and make them again right before the next try.
 
 The author merges, or nn-leader, and only through the launcher:
@@ -72,7 +72,7 @@ Add `--dry-run` to check without merging. Just before merging, the tool runs the
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": run `git fetch origin && git merge origin/main` in the branch, fix the failure or the conflict, and get the new head reviewed.
-- The reason says that pull_request_combined_test_commands.json has no command that runs the tests: fix that list in the PR and get the new head reviewed.
+- The reason names project_settings.json: fix that file in the PR and get the new head reviewed.
 - uv sync failed, and not because of a failed download: run `git fetch origin && git merge origin/main` in the branch, fix the dependencies there, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If it fails that way a second time, tell design_to_main_manager.
 - `changed` in the JSON is null: the PR may have merged. Before you run the merge again, check with `gh pr view NUMBER --json state`. If it says MERGED, go on to "After merging"; if it still says OPEN after a minute, run the merge again.
