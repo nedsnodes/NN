@@ -18,6 +18,8 @@ It does each step that isn't done yet (a rerun with everything in place changes 
      home where the tools write.
   7. Creates nn-merge-test (own group, home 700, locked password, no sudo), with its own copy of uv. The combined test
      runs a PR's code as this user, who can't read the gate's keys (merge__HLD §2.5).
+  8. Writes /etc/security/limits.d/nn-merge-test.conf (0644), by which all that sudo starts as nn-merge-test has nice -10.
+     The merge gate's tests have a time limit and hold up every merge, so they go before the agents' programs.
 It doesn't handle the gate Apps' keys (nn-merge and nn-review1, each a .pem and a .json, mode 600). The gate's copies are
 in its ~/.config/nedsnodes/github-apps, with backups in its ~/.local/share/nn-merge-gate/key-backup and in
 /root/nn-app-keys.
@@ -53,6 +55,8 @@ MERGE_GATE_USER = "nn-merge-gate"
 MERGE_TEST_USER = "nn-merge-test"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_SUDOERS_PATH = Path("/etc/sudoers.d/nn-merge-gate")
+MERGE_TEST_LIMITS_PATH = Path("/etc/security/limits.d/nn-merge-test.conf")
+MERGE_TEST_LIMITS_TEXT = f"# Written by merge_gate_install (NN): the merge gate's tests go before the agents' programs.\n{MERGE_TEST_USER} - priority -10\n"
 MERGE_GATE_SHARED_FOLDER = Path("/var/lib/nn-merge-gate")
 # Folder in MERGE_GATE_SHARED_FOLDER: the path in the gate's home where the tools, run as the gate, write these logs.
 MERGE_GATE_SHARED_LOGS = {
@@ -109,6 +113,7 @@ class MergeGateInstaller:
         gate_home: Path = Path("/home") / MERGE_GATE_USER,
         launcher_path: Path = MERGE_GATE_LAUNCHER_PATH,
         sudoers_path: Path = MERGE_GATE_SUDOERS_PATH,
+        limits_path: Path = MERGE_TEST_LIMITS_PATH,
         shared_folder: Path = MERGE_GATE_SHARED_FOLDER,
         test_home: Path = Path("/home") / MERGE_TEST_USER,
         is_user_present: Callable[[str], bool] = is_unix_user_present,
@@ -118,6 +123,7 @@ class MergeGateInstaller:
         self.gate_home = gate_home
         self.launcher_path = launcher_path
         self.sudoers_path = sudoers_path
+        self.limits_path = limits_path
         self.shared_folder = shared_folder
         self.test_home = test_home
         self.is_user_present = is_user_present
@@ -153,6 +159,7 @@ class MergeGateInstaller:
             self.run(["git", "clone", "--quiet", MERGE_GATE_REPO_URL, str(clone)], f"clone {MERGE_GATE_REPO_URL} into {clone}", as_user=MERGE_GATE_USER)
         self.copy_file(self.launcher_source, self.launcher_path, "root", "755")
         self.install_sudoers()
+        self.install_limits()
         for name, path_in_home in MERGE_GATE_SHARED_LOGS.items():
             self.share_logs(self.shared_folder / name, self.gate_home / path_in_home)
 
@@ -203,6 +210,14 @@ class MergeGateInstaller:
         finally:
             staged.unlink(missing_ok=True)
         self.done.append(what)
+
+    def install_limits(self) -> None:
+        if self.limits_path.is_file() and self.limits_path.read_text(encoding="utf-8") == MERGE_TEST_LIMITS_TEXT:
+            return
+        if not self.dry_run:
+            self.limits_path.write_text(MERGE_TEST_LIMITS_TEXT, encoding="utf-8")
+            self.limits_path.chmod(0o644)
+        self.done.append(f"write {self.limits_path}, which gives {MERGE_TEST_USER}'s programs nice -10")
 
 
 def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = subprocess.run) -> int:
