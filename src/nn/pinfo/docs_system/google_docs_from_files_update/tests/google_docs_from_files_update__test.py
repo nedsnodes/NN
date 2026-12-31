@@ -73,6 +73,8 @@ class World:
         self.undelivered = 0
         self.failing: set[str] = set()  # commands of nn-gdocs
         self.shown_as: dict[str, str] = {}  # what Google makes of text that is written into a doc
+        self.typed_rows: set[str] = set()  # lines of a doc that only look like table rows
+        self.unknown: set[str] = set()  # docs that pages_folder_update doesn't know yet
         self.calls: list[str] = []
         self.step: Callable[[int, str], None] = lambda number, when: None  # called before and after each call of nn-gdocs and Git
         self.steps = 0
@@ -187,7 +189,8 @@ class World:
         assert not any("**" in line for line in added), "Google would show the asterisks"
         old_lines, new_lines = base.splitlines(), new.splitlines()
         for _, start, end, new_start, new_end in SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes():
-            if len(rows("\n".join(old_lines[start:end]))) > len(rows("\n".join(new_lines[new_start:new_end]))):
+            lost = [line for line in old_lines[start:end] if line not in self.typed_rows]
+            if len(rows("\n".join(lost))) > len(rows("\n".join(new_lines[new_start:new_end]))):
                 self.refuse(not_made=[{"line": line, "reason": "a draft can't delete a table row"} for line in old_lines[start:end]], conflicts=[])
         if sum(line.startswith("| ---") for line in new.splitlines()) > sum(line.startswith("| ---") for line in base.splitlines()):
             self.refuse(not_made=[{"line": line, "reason": "a draft can't add a table"} for line in added], conflicts=[])
@@ -213,7 +216,7 @@ class World:
         (change,) = changes
         assert change["op"] == "table_row_delete"
         row = f"| {' | '.join(as_draft(cell) for cell in change['cells'])} |"
-        if lines.count(row) != 1:
+        if lines.count(row) != 1 or row in self.typed_rows:
             self.refuse(changes=[{"status": "ambiguous" if row in lines else "not_found"}])
         lines.remove(row)
         self.write(doc, "\n".join(lines) + "\n")
@@ -237,6 +240,7 @@ class World:
         pages = {
             doc_id: {"title": doc["title"], "changed_at": doc["changed"].strftime("%Y-%m-%dT%H:%M:%S.000Z"), "owner": doc["owner"]}
             for doc_id, doc in self.docs.items()
+            if doc_id not in self.unknown
         }
         self.pages_state.write_text(json.dumps({"pages": pages}))
         self.steps = 0
@@ -297,7 +301,10 @@ def test_a_page_moves_and_then_its_doc_gets_each_change_of_the_file(world: World
     assert world.calls == world.messages == []  # nothing is new, so nothing is asked of Google
 
 
-@pytest.mark.parametrize("title, words", [(PLAN, ["test_manager", "test_coder"]), ("it's a page__contract", ["'it'\"'\"'s a page__contract'"])])
+@pytest.mark.parametrize(
+    "title, words",
+    [(PLAN, ["test_manager", "test_coder"]), ("a_risky_cases__list", ["test_manager"]), ("it's a page__contract", ["'it'\"'\"'s a page__contract'"])],
+)
 def test_the_first_line_names_the_readers_of_a_test_plan_and_quotes_the_title(world: World, title: str, words: list[str]) -> None:
     world.add_moved(title)
     first = world.path(title).read_text(encoding="utf-8").split("\n")[0]
@@ -328,8 +335,8 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
 
 
 def test_a_link_to_a_doc_that_is_no_page_keeps_no_page_from_moving(world: World) -> None:
-    world.add(doc_text=as_draft(BODY).replace("Middle.", "See [[some doc]]."))
-    world.edit("Middle.", "See [some doc](https://docs.google.com/document/d/SOME_DOC/edit).")
+    world.add(doc_text=as_draft(BODY).replace("Middle.", "See [[some doc]], or ask ann@example.com."))
+    world.edit("Middle.", "See [some doc](https://docs.google.com/document/d/SOME_DOC/edit), or ask [ann@example.com](mailto:ann@example.com).")
     assert world.run()[0] == 0 and "page_change a__contract" in world.path().read_text(encoding="utf-8")
 
 
@@ -373,6 +380,25 @@ def test_a_row_whose_first_cell_stands_twice_never_takes_another_row_with_it(wor
     assert world.run()[0] == 0
     world.edit("| good | 7 |\n", "")
     assert world.run()[0] == 0 and world.is_up_to_date()
+
+
+def test_typed_text_that_only_looks_like_a_row_goes_with_a_real_row(world: World) -> None:
+    body = BODY.replace("Middle.", "Middle.\n\n| error | 2 |\n| report | 0 |")
+    world.typed_rows = {"| error | 2 |", "| report | 0 |"}
+    world.add(doc_text=as_draft(body))
+    world.edit(BODY, body)
+    assert world.run()[0] == 0
+    world.edit("| ugly | 2 |\n", "")
+    world.edit("| error | 2 |\n", "")
+    assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
+
+
+def test_a_doc_that_pages_folder_update_does_not_know_yet_stops_no_other_page(world: World) -> None:
+    world.add_moved()
+    world.add("b__contract")
+    world.unknown = {"ID_b__contract"}
+    world.edit("Middle.", "Center.")
+    assert world.run()[0] != 2 and world.is_up_to_date()
 
 
 # Somebody typed in the doc (15.3)
