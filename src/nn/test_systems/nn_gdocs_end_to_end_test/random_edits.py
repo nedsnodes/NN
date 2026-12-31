@@ -162,6 +162,8 @@ class Episode:
             done = subprocess.run([*self.nn_gdocs, *arguments], capture_output=True, text=True, timeout=COMMAND_LIMIT_S, check=False)
         except subprocess.TimeoutExpired:
             raise GoogleUnavailableError(f"nn-gdocs {arguments[0]} timed out after {COMMAND_LIMIT_S} seconds") from None
+        except OSError as error:  # says nothing about what nn-gdocs does; whether the pull request is at fault shows when main's is tried
+            raise GoogleUnavailableError(f"nn-gdocs couldn't be started: {error}") from None
         answer = done.stdout.strip() or done.stderr.strip()
         if done.returncode not in exit_codes:
             kind = GoogleUnavailableError if done.returncode == 2 and GOOGLE_UNAVAILABLE.search(done.stdout + done.stderr) else MismatchError
@@ -323,7 +325,7 @@ class Episode:
             return
         for change in changes:
             change.edit.pending = suggest
-        before = pending_suggestions(self.google.read()) if suggest else set()
+        before = set(pending_suggestions(self.google.read())) if suggest else set()
         command = self.command_of(changes[0].listed, suggest=suggest) if len(changes) == 1 and self.random.random() < 0.6 else None
         if command:
             self.call(*command)
@@ -335,7 +337,7 @@ class Episode:
         raw = self.check()
         if not suggest:
             return
-        new = pending_suggestions(raw) - before
+        new = set(pending_suggestions(raw)) - before
         if command:  # its result names no suggestions
             changes[0].edit.suggestion_ids = new
         elif not_named := new.difference(*(change.edit.suggestion_ids for change in changes)):
@@ -361,11 +363,11 @@ class Episode:
             return
         kind, mark = self.random.choice((("bullet", "- "), ("h2", "## "), ("normal", "")))
         new = self.paragraph(kind)
-        before = pending_suggestions(self.google.read())
+        before = set(pending_suggestions(self.google.read()))
         self.call("edit-append", self.google.doc_id, "--text", f"\n{mark}{new.words}", *(["--suggest"] if suggest else []))
         edit = Edit(put_beside(last.key, [new], below=True), {last.key, new.key}, pending=suggest)
         self.edits.append(edit)
-        edit.suggestion_ids = pending_suggestions(self.check()) - before
+        edit.suggestion_ids = set(pending_suggestions(self.check())) - before
 
     def step_comment(self) -> None:
         paragraph = self.free(lambda one: one.key not in self.commented)
@@ -390,7 +392,8 @@ class Episode:
         while more := [edit for edit in self.edits if edit.pending and edit not in together and edit.suggestion_ids & ids]:
             together += more
             ids = ids.union(*(edit.suggestion_ids for edit in more))
-        for suggestion_id in self.random.sample(sorted(ids), len(ids)):
+        waiting = [suggestion_id for suggestion_id in pending_suggestions(self.google.read()) if suggestion_id in ids]
+        for suggestion_id in self.random.sample(waiting, len(waiting)):
             if suggestion_id in pending_suggestions(self.google.read()):
                 self.call("accept-suggestion" if accept else "reject-suggestion", self.google.doc_id, "--suggestion-id", suggestion_id)
         for edit in together:
@@ -456,11 +459,11 @@ class Episode:
         if self.random.random() < 0.6:
             self.delete_as_somebody_else(others)
             self.edits.append(Edit(put_in_place(others.key, []), set()))
-        before = pending_suggestions(self.google.read())
+        before = set(pending_suggestions(self.google.read()))
         self.call("doc_draft_apply", str(draft), "--mode", "suggest" if suggest else "edit")
         edit = Edit(in_order(*applies), touched | {added.key}, pending=suggest)
         self.edits.append(edit)
-        edit.suggestion_ids = pending_suggestions(self.check()) - before
+        edit.suggestion_ids = set(pending_suggestions(self.check())) - before
 
     def delete_as_somebody_else(self, paragraph: Paragraph) -> None:
         for element in tab_of(self.google.read())["body"]["content"]:

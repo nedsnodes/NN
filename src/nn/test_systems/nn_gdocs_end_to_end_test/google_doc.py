@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -47,7 +48,7 @@ class GoogleDoc:
                 at_rate_limit = error.code == 429 or (error.code == 403 and RATE_LIMIT_REASON.search(problem) is not None)
                 if error.code < 500 and not at_rate_limit:
                     raise RuntimeError(f"Google refused a request of the test itself: {problem}") from None
-            except (OSError, ValueError) as error:
+            except (OSError, http.client.HTTPException, ValueError) as error:
                 problem, at_rate_limit = f"{type(error).__name__}: {error}", False
             if wait_s is None or not (can_repeat or at_rate_limit):
                 break
@@ -79,7 +80,7 @@ class GoogleDoc:
     def write_page(self, page: Page, table: Table) -> None:
         """Replace all that the doc holds by the header, the table and the page."""
         old = self.read()
-        if left := sorted(pending_suggestions(old)):  # one on the last line break would outlive the text
+        if left := pending_suggestions(old):  # one on the last line break would outlive the text
             self.write([{"rejectSuggestion": {"suggestionId": suggestion_id}} for suggestion_id in left])
             old = self.read()
         old_end = tab_of(old)["body"]["content"][-1]["endIndex"] - 1
@@ -205,8 +206,9 @@ def text_at(raw: dict, start: int, end: int) -> str:
     return "".join(found)
 
 
-def pending_suggestions(raw: dict) -> set[str]:
-    return set(re.findall(r'"(suggest\.[^"]+)"', json.dumps(tab_of(raw)["body"])))
+def pending_suggestions(raw: dict) -> list[str]:
+    """The IDs in the order in which they stand in the doc. Google draws the IDs anew each time, so only their places are the same in a second run."""
+    return list(dict.fromkeys(re.findall(r'"(suggest\.[^"]+)"', json.dumps(tab_of(raw)["body"]))))
 
 
 def check_no_stray_format(raw: dict) -> None:

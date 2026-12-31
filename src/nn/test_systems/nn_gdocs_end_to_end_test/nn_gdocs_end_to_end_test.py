@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import tarfile
 import tempfile
@@ -32,6 +33,7 @@ from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsRep
 from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import CHECK_NAME, COMMAND, build_result_line
 
 GITHUB_REPO = "nedsnodes/NN"
+REPO = Path(__file__).resolve().parents[4]  # the checkout that this code is in
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 LINKED_FROM_NN_GDOCS = "src/nn/common/program_run_log__common.py"  # nn-gdocs has a link to it, and drops its logging without a word if it isn't there
 MAIN = "origin/main"
@@ -75,16 +77,18 @@ def read_head(number: int, run: Runner) -> str:
     return pull_request["headRefOid"]
 
 
-def install_nn_gdocs(repo: Path, commit: str, folder: Path, run: Runner) -> list[str]:
+def install_nn_gdocs(commit: str, folder: Path, run: Runner) -> list[str]:
     """Put the commit's nn-gdocs in folder and return the command that runs it."""
     folder.mkdir()
-    archive = run(["git", "-C", str(repo), "archive", commit, NN_GDOCS_PROJECT, LINKED_FROM_NN_GDOCS], capture_output=True, timeout=60)
+    archive = run(["git", "-C", str(REPO), "archive", commit, NN_GDOCS_PROJECT, LINKED_FROM_NN_GDOCS], capture_output=True, timeout=60)
     if archive.returncode != 0:
         raise EndToEndTestError(f"git archive {commit} exited {archive.returncode}: {archive.stderr.decode(errors='replace')[-300:]}")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:
         files.extractall(folder, filter="data")
     project = folder / NN_GDOCS_PROJECT
-    run_command(["uv", "sync", "--quiet", "--frozen", "--no-dev", "--project", str(project)], run, timeout=300, error=EndToEndTestError)
+    # With this variable, uv would put the pull request's nn-gdocs in place of the one that everybody uses.
+    environment = {name: value for name, value in os.environ.items() if name != "UV_PROJECT_ENVIRONMENT"}
+    run_command(["uv", "sync", "--quiet", "--frozen", "--no-dev", "--project", str(project)], run, timeout=300, error=EndToEndTestError, env=environment)
     return [str(project / ".venv" / "bin" / "nn-gdocs")]
 
 
@@ -111,7 +115,7 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
     failed = {failure["episode"]: failure for failure in first.failures}
     second = try_twice(nn_gdocs, sorted(failed))
     again = {failure["episode"] for failure in second.failures}
-    on_main = try_twice(install(MAIN), sorted(again)) if again else second
+    on_main = try_twice(install(MAIN), sorted(again)) if again and not second.unavailable else second
     if unavailable := second.unavailable or on_main.unavailable:
         raise EndToEndTestError(f"episodes {sorted(failed)} failed, and Google was unavailable when they were to be run again: {unavailable}. Run this again")
     main_too = {failure["episode"] for failure in on_main.failures} & again
@@ -147,20 +151,19 @@ def tell_owner(number: int, output: dict, log: Path, run: Runner) -> str:
 
 def run_end_to_end_test(number: int, home: Path, run: Runner, edits: Callable[..., RandomEditsReport], *, no_comment: bool) -> dict:
     head = read_head(number, run)
-    repo = Path.cwd()
-    run_command(["git", "-C", str(repo), "fetch", "--quiet", "origin", "main", head], run, timeout=120, error=EndToEndTestError)
+    run_command(["git", "-C", str(REPO), "fetch", "--quiet", "origin", "main", head], run, timeout=120, error=EndToEndTestError)
     log = home / ".local/state/NN_logs/test_systems" / f"{CHECK_NAME}.jsonl"
     with hold_lock(lock_file(home), LOCK_WAIT_S) as is_mine:
         if not is_mine:
             raise EndToEndTestError(f"another run has held the scratch docs for {LOCK_WAIT_S // 60} minutes; run this again")
         with tempfile.TemporaryDirectory(prefix="nn-gdocs-end-to-end-test-") as folder:
-            output = judge(edits, lambda commit: install_nn_gdocs(repo, commit, Path(folder) / commit.replace("/", "_"), run), head)
+            output = judge(edits, lambda commit: install_nn_gdocs(commit, Path(folder) / commit.replace("/", "_"), run), head)
     output = {"pull_request": number, "head": head, "seed": head[:12], **output, "log": str(log), "warnings": []}
+    if warning := tell_owner(number, output, log, run):
+        output["warnings"].append(warning)
     append_json_line(log, {"at": datetime.now().astimezone().isoformat(timespec="seconds"), **output})
     if not no_comment:
         post_result(number, head, output, run)
-    if warning := tell_owner(number, output, log, run):
-        output["warnings"].append(warning)
     return output
 
 
