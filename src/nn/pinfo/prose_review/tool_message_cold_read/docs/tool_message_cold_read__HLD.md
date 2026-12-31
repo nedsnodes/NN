@@ -62,13 +62,15 @@ Why it doesn't read each change at once:
 
 ## 6. Cost, and What Ends or Slows It
 
-A batch costs about $0.50 to $0.80 (Sonnet 5.6, December 2026), the most for large programs, because call 1 gets their whole code. The limits in section 2 keep a run under about $8.
+A batch costs about $0.50 to $0.80 (Sonnet 5.6, December 2026), the most for large programs, because call 1 gets their whole code. About $0.25 of it is for the readers of about 28 messages. The old pieces that are left on December 28, 2026, about 1,700, cost about $40, spread over about four weeks. New ones cost at most about $6 a day. The limits in section 2 keep a run under about $8.
 
 - The old pieces end by themselves.
 - The job stays: by 2026-12-29 owners had accepted 36 of the first 57 findings that they decided on. Under one in three, or over half left undecided, would have changed, slowed or ended it.
 - If the output of a run warns about pieces that are set aside, prose\_review\_system\_manager tries their programs (section 2).
 
 ## 7. The Trial, and How to Try a Change
+
+The trial of December 26, 2026 gave the numbers on this page that have no other date. Its scripts, prompts and results are on ned-box, in \~/.local/state/nn-agents/prose\_review\_system\_manager/message\_cold\_read\_pilot\_2026-12-26. pilot3.py has the prompts to start from.
 
 Before a change to the prompts merges, run the trial, from the worktree that has the changed prompts and without --project \~/NN, which would load the old prompts from main: uv run python -m nn.pinfo.prose\_review.tool\_message\_cold\_read run --program PATH, which sends nothing and marks nothing as read, on the Python files of pull\_request\_merge, doc\_change\_list\_apply of nn-gdocs and named\_agent\_park. prose\_review\_system\_manager judges each finding against the code. Of all misled verdicts together, at least half must be real faults, and there must be some. If not, it changes the prompts and tries again. After three tries without success, it asks nn-leader whether to drop the change.
 
