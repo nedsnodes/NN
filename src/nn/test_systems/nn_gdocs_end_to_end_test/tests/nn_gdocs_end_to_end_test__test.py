@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import io
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -153,6 +154,23 @@ def test_a_message_that_cant_be_sent_is_a_warning(tmp_path, capsys) -> None:
     world = FakeWorld(tmp_path, head=[{3}], broken="send_named_agent_message")
     code, out = world.start(capsys)
     assert (code, out["output_state"], len(world.comments)) == (0, "passed", 1) and out["warnings"], out
+    [line] = (tmp_path / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["warnings"] == out["warnings"]
+
+
+def test_uv_never_gets_the_environment_of_the_nn_gdocs_that_everybody_uses(tmp_path, capsys, monkeypatch) -> None:
+    shared = str(tmp_path / "nn-gdocs-venv")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", shared)
+    world, uv_calls = FakeWorld(tmp_path, head=[{3}, {3}]), []
+
+    def run(cmd, **kwargs):
+        if "uv" in map(str, cmd):
+            uv_calls.append((cmd, kwargs.get("env") or dict(os.environ)))
+        return world.run(cmd, **kwargs)
+
+    assert main(["7"], home=tmp_path, run=run, edits=world.edits) == 1, capsys.readouterr().out
+    assert len(uv_calls) == 2, "one for the head and one for main"
+    assert [cmd for cmd, environment in uv_calls if environment.get("UV_PROJECT_ENVIRONMENT") == shared] == []
 
 
 @pytest.mark.parametrize("change", [{"isCrossRepository": True}, {"state": "MERGED"}, {"state": "CLOSED"}], ids=str)
