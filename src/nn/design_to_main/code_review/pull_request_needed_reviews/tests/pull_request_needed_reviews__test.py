@@ -21,6 +21,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     NUMBER,
     OTHER_SHA,
     REPO,
+    SETUP_PATH,
     FakeGitHub,
     FakeReviewers,
     answer,
@@ -31,6 +32,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
+    while_codex_is_spared,
     write_nn_files,
 )
 
@@ -344,6 +346,72 @@ def test_codex_and_agy_never_review_their_own_pr(run, pr, author, other):
     assert planned() == at_once
     assert planned(posted("claude", YES, OLD), posted(other, YES, OLD)) == at_once
     assert planned(posted(other, NO, OLD), posted("claude", YES), posted(other, NO)) == []
+
+
+# While codex is spared: files that the PR changes, old name first if there are two, and whether agy reviews them in codex's place
+LISTED = next(name for name in json.loads((Path(__file__).resolve().parents[6] / SETUP_PATH).read_text())["files"] if name.endswith("_rules.md"))
+EXPORT_LIST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
+    "a page": (["docs/a.md"], True),
+    "two pages and the export list": (["docs/a.md", EXPORT_LIST, "README.md"], True),
+    "a renamed page": ([("docs/a.md", "docs/b.md")], True),
+    "an export list in another folder": (["docs/a.md", "src/nn/docs_export_manifest.json"], False),
+    "code on the second page of GitHub's list": ([*(f"docs/{i}.md" for i in range(30)), "x.py"], False),
+    "code renamed to a page": ([("x.py", "docs/x.md")], False),
+    "a prompt renamed to a page": ([("docs/a__prompt.md", "docs/a.md")], False),
+    **{
+        name: (["docs/a.md", name], False)
+        for name in (
+            "skills/some-skill/SKILL.md",
+            "AGENTS.md",
+            "docs/CLAUDE.md",
+            "docs/a__prompt.md",
+            "docs/a__messages.md",
+            "docs/a__instructions.md",
+            "docs/a__skills.md",
+            "docs/a__path_scoped_rules.md",
+            LISTED,
+        )
+    },
+}
+NO_CODEX = "codex is spared"  # in reasons
+
+
+def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
+    pairs = [(name, name) if isinstance(name, str) else name for name in names]
+    files = [{"filename": new, "additions": 1, "deletions": 1} | ({} if old == new else {"previous_filename": old, "status": "renamed"}) for old, new in pairs]
+    return FakeGitHub(files=files, **more)
+
+
+@pytest.mark.parametrize("case", PLAIN_PAGES)
+def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
+    names, is_plain = PLAIN_PAGES[case]
+    for now, spares in ((while_codex_is_spared, is_plain), (once_codex_is_not_spared, False)):
+        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
+        assert (NO_CODEX in " ".join(result["reasons"])) is spares
+
+
+def test_plain_pages_merge_without_codex_after_a_new_commit_too(run):
+    reviews = [posted(name, YES, OLD) for name in ACCOUNTS]
+    code, result, launcher = run(*reviews, github=pr_that_changes("docs/a.md"), now=while_codex_is_spared)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (0, YES, ["agy", "claude"])
+    assert_reasons_say(result, NO_CODEX)
+
+
+# The reviews before the run, who opened the PR, and who reviews at once
+CODEX_REVIEWS_PLAIN_PAGES = {
+    "agy wrote it": ([], "nn-agy", ["codex"]),
+    "codex requested changes on the head, and the author has answered": ([was("claude", YES), was("codex", NO), was("agy", YES)], "nn-claude", ["codex"]),
+}
+
+
+@pytest.mark.parametrize("case", CODEX_REVIEWS_PLAIN_PAGES)
+def test_codex_reviews_plain_pages_that_agy_wrote_or_whose_head_it_has_reviewed(run, case):
+    reviews, opened_by, wanted = CODEX_REVIEWS_PLAIN_PAGES[case]
+    github = pr_that_changes("docs/a.md", opened_by=opened_by)
+    _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_codex_is_spared)
+    assert result["planned"] == wanted and NO_CODEX not in " ".join(result["reasons"])
 
 
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:

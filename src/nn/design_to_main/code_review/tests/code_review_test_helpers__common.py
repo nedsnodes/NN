@@ -231,7 +231,7 @@ class FakeGitHub:
         self.posts.append(post)
         if self.post_problem != "refused":
             state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[post["event"]]
-            review = github_review(self.login, self.user_type, state, post["body"], "2026-12-20T10:00:00Z")
+            review = github_review(self.login, self.user_type, state, post["body"], f"2026-12-20T10:{len(self.posts):02}:00Z")
             self.reviews.append(review | {"html_url": REVIEW_URL})
         if self.post_problem:
             raise PullRequestReviewError("gh failed: HTTP 502")
