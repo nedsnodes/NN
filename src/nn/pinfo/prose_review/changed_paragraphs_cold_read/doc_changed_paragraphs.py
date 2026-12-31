@@ -96,7 +96,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         headings=find_headings(page),
         message_headings=find_headings(page, MESSAGE_HEADING),
         page_text=accept_suggestions(page["text"], None if page.get("suggestions") is None else [suggestion["text"] for suggestion in page["suggestions"]]),
-        header_before_rule=page.get("header_before_first_hr"),
+        header_before_rule=page.get("header_before_first_hr") or None,  # empty if the doc has a typed line in place of Google's own
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
         cold_read_snapshot_file=cold_read_snapshot_file,
