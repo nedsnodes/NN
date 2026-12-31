@@ -87,7 +87,7 @@ def world(tmp_path: Path) -> World:
 
 
 def test_from_the_question_to_the_answer(world: World) -> None:
-    transcript = world.talk(user("Yes, use public names.", 0), agent("I'll name them.", 1), user("No, take the names back.", DAY - 60))
+    transcript = world.talk(user("Yes, use public names.", 0), agent("I'll name them.", 1), agent("Done.", 8 * 60), user("No, take the names back.", DAY - 60))
     before = transcript.read_bytes()
     quotes = [quote("Yes, use public names.", holds="replaced"), quote("take the names back", "2027-01-13 11:00")]
     question = """Does "public names" hold, for $HOME
@@ -106,7 +106,7 @@ and `all`?"""
     assert brief.rstrip().endswith(question)
     assert sorted(world.files) == ["dialog_2027-01-12.md", "dialog_2027-01-13.md"]
     first = world.files["dialog_2027-01-12.md"]
-    parts = ("### 2027-01-12 12:00 USER\n", "Yes, use public names.", "### 2027-01-12 12:01 LEADER\n", "I'll name them.")
+    parts = ("### 2027-01-12 12:00 USER\n", "Yes, use public names.", "### 2027-01-12 12:01 LEADER\n", "I'll name them.", "### 2027-01-12 20:00 LEADER\n")
     places = [first.find(part) for part in parts]
     assert -1 not in places and places == sorted(places)
     assert "### 2027-01-13 11:00 USER\n" in world.files["dialog_2027-01-13.md"]
