@@ -86,6 +86,9 @@ class KnownPage:
     doc_changed_at: str = ""  # Drive's time of the doc's newest change, when the doc was last found to be up to date
     our_texts: list[str] = field(default_factory=list)  # digests of the doc's texts that this program wrote, the last one and any that a stop can have left
     unlike_file: str = ""  # digest of a text of the doc that still differed from the file right after a write; docs_manager looks at it
+    is_write_open: bool = False  # whether a write was begun whose end the program doesn't know, because it was stopped or got no answer
+    typed_text: str = ""  # digest of the text that somebody typed and that waits for the owner
+    typed_text_seen_at: str = ""  # when the program first saw it
     told: str = ""  # digest of the last message, so that a problem is told once
     failing_since: str = ""  # since when nn-gdocs has failed for the page, without a success in between
 
@@ -149,10 +152,10 @@ class GoogleDocsFromFiles:
             is_replaced_text = digest == replaced_text
             if not is_same_text(doc.text, page):
                 if digest not in [*known.our_texts, replaced_text]:
-                    if digest == known.unlike_file:
+                    if digest == known.unlike_file or known.is_write_open:
+                        known.is_write_open, known.unlike_file = False, digest
                         raise self._describe_unlike(title, doc_id, digest)
-                    is_reported = doc_changed_at != known.doc_changed_at  # else Google hasn't said yet when the last change was
-                    is_quiet = not doc_changed_at or (is_reported and self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME)
+                    is_quiet = self._is_typing_over(known, digest, doc_changed_at)
                     old_page = self._read_page(folder, name, known.commit)
                     raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, doc.text, is_quiet=is_quiet)
                 if (
@@ -162,11 +165,20 @@ class GoogleDocsFromFiles:
                     text = self._read_text(title, doc_id)
                     if not is_same_text(text, page) and self._read_version(doc_id) != written:
                         # Somebody changed the doc during the write. Only a look can tell whether that was typing, so nothing more is written.
-                        known.our_texts, known.unlike_file = [], build_digest(text)
+                        known.our_texts, known.unlike_file, known.is_write_open = [], build_digest(text), False
                         raise self._describe_unlike(title, doc_id, known.unlike_file)
         self.has_replaced_typed_text |= is_replaced_text
         known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(text)], ""
+        known.is_write_open, known.typed_text = False, ""
         return has_new_header or was_written
+
+    def _is_typing_over(self, known: KnownPage, digest: str, doc_changed_at: str) -> bool:
+        """Whether the doc's text has been the same for 10 minutes, by Google's report or by what the program saw itself: Google reports a change up to
+        3 minutes late, and none if only a linked page got a new title."""
+        if known.typed_text != digest:
+            known.typed_text, known.typed_text_seen_at = digest, self._now().isoformat()
+        since = [known.typed_text_seen_at, *([doc_changed_at] if doc_changed_at and doc_changed_at != known.doc_changed_at else [])]
+        return any(self._now() - datetime.fromisoformat(time) >= QUIET_TIME for time in since)
 
     def _read_last_commit(self, folder: Path, name: str) -> str:
         return self._run_git(["log", "-1", "--format=%H", "--", name], folder).strip()
@@ -232,9 +244,8 @@ class GoogleDocsFromFiles:
     def _write_doc(self, title: str, doc_id: str, doc: SavedDoc, page: str, known: KnownPage, keep: Callable[[], None]) -> str | None:
         """What _apply_draft returns."""
         known.remember_texts(build_digest(doc.text), build_digest(page))
-        keep()  # before each write, else after a stop the doc's new text would count as typed by somebody
         try:
-            return self._apply_draft(doc, page)
+            return self._apply_draft(doc, page, known, keep)
         except NnGdocsError as error:
             if not (error.output or {}).get("not_made"):  # Google failed, or somebody changed the doc in just that moment: the next run tries again
                 raise
@@ -247,20 +258,26 @@ class GoogleDocsFromFiles:
                 known.unlike_file = build_digest(new_doc.text)
                 raise self._describe_unlike(title, doc_id, known.unlike_file) from error
             try:
-                return self._apply_draft(new_doc, page)
+                return self._apply_draft(new_doc, page, known, keep)
             except NnGdocsError as error_without_rows:
                 if not (error_without_rows.output or {}).get("not_made"):
                     raise
                 raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
 
-    def _apply_draft(self, doc: SavedDoc, page: str) -> str | None:
+    def _apply_draft(self, doc: SavedDoc, page: str, known: KnownPage, keep: Callable[[], None]) -> str | None:
         """The version that it wrote, or None if somebody changed the doc since it was read: nn-gdocs keeps such a change and writes the rest."""
         try:
             new_draft = bring_changes_into_draft(doc.draft, doc.text, page)
         except LinesDiffer as error:
             raise NotUpToDate(f"the Google Doc behind {doc.draft_path.name} couldn't be brought up to date from its file: {error}") from error
         doc.draft_path.write_text(new_draft, encoding="utf-8")
-        applied = self._run_gdocs(["doc_draft_apply", str(doc.draft_path), "--from_home_file"])
+        known.is_write_open = True
+        keep()  # before the write, else after a stop the doc's new text would count as typed by somebody
+        try:
+            applied = self._run_gdocs(["doc_draft_apply", str(doc.draft_path), "--from_home_file"])
+        except NnGdocsError as error:
+            known.is_write_open = error.exit_code != 1  # with 1, nn-gdocs refused, and wrote nothing
+            raise
         if not applied["changed"]:  # then it names no version
             return doc.version
         return applied["revision_id"] if applied["read_revision_id"] == doc.version else None
@@ -291,8 +308,8 @@ class GoogleDocsFromFiles:
 
     def _describe_unlike(self, title: str, doc_id: str, digest: str) -> NotUpToDate:
         return NotUpToDate(
-            f"somebody changed the Google Doc {doc_id} of {title} in the seconds in which it was brought up to date, perhaps only with a comment, and its text isn't "
-            "the file's. Compare the two, carry what somebody typed into the file, and then run this on ned-box: "
+            f"the text of the Google Doc {doc_id} of {title} isn't the file's, and the program can't tell whose it is: somebody changed the doc in the seconds in which it was "
+            "brought up to date, perhaps only with a comment, or the program was stopped or got no answer while it wrote. Compare the two, carry what somebody typed into the file, and then run this on ned-box: "
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )
 
