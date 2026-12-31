@@ -53,7 +53,7 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_home_is_file_if_listed
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
@@ -161,7 +161,7 @@ def _change(
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         new, find_header_edits = plan(raw, old)
-        header_is_left = why_home_is_file_if_listed(doc_id)
+        header_is_left = why_text_stays(doc_id)
         warnings = page_list_warnings()
         try:
             edits = find_header_edits()
@@ -323,12 +323,12 @@ def change_notified_agents(
     staying: list[str] = []  # in the header of a doc whose header isn't changed
 
     def is_gone(name: str) -> bool:
-        return name not in staying and (remove_all or (bool(remove) and is_same_agent(name, remove)))
+        return remove_all or (bool(remove) and is_same_agent(name, remove))
 
     def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, FindHeaderEdits]:
         nonlocal names, times, staying
         names, times = all_notified_agents(raw, old), old.notified_agent_times
-        staying = (notified_agents(raw) or []) if why_home_is_file_if_listed(str(raw.get("documentId"))) else []
+        staying = (notified_agents(raw) or []) if why_text_stays(str(raw.get("documentId"))) else []
         if agent:
             is_told = any(is_same_agent(agent, name) for name in [*names, old.owner or doc_owner(raw) or ""])
             return (old if is_told else replace(old, notified_agent_times={**old.notified_agent_times, agent: _now()})), list
@@ -345,7 +345,7 @@ def change_notified_agents(
         except (RuntimeError, httpx.HTTPError) as exc:
             has_changed, failure = True, exc
         if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
-            gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
+            gone = {name: times.get(name) or _now() for name in names if is_gone(name) and (name in times or name not in staying)}
             entry = {"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone}
             try:
                 client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
@@ -362,7 +362,7 @@ def change_notified_agents(
             restored = {"changed": bool(done["header_changes"]), "notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
             return {**done, **restored, "output_state": "conflict", "reasons": ["the doc changed during the removal, so the names are in Drive again"]}
     if done["output_state"] == "ok":
-        names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]
+        names = [*(name for name in names if not is_gone(name) or name in staying), *([agent] if agent and done["changed"] else [])]
     return {**done, "notified_agents": names}
 
 

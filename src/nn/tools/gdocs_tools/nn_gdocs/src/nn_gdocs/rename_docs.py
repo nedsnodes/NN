@@ -23,7 +23,7 @@ from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_l
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
-from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_home_is_file_if_listed
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
 
 if TYPE_CHECKING:
@@ -112,7 +112,7 @@ def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _
         ]
         if not links:
             continue
-        if home := why_home_is_file_if_listed(doc_id):
+        if home := why_text_stays(doc_id):
             left += [{**about_doc, "words": t.old, "new_title": t.new, "context": text_snippet(text, pos, len(t.old)), "why": home} for pos, t in links]
             continue
         pending = _spans_with_suggestion(body, "suggestedTextStyleChanges")

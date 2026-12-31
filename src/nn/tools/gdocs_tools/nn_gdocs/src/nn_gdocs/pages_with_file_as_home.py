@@ -64,14 +64,21 @@ def why_home_is_file_if_listed(doc_id: str) -> str | None:
     return None if title is None else why_home_is_file(title)
 
 
+def why_text_stays(doc_id: str) -> str | None:
+    """Why a command whose main job is another one leaves the doc's text alone: the page's home is a file, or the list can't say. Else None."""
+    try:
+        title = read_pages_by_doc().get(doc_id)
+    except PageListError as exc:
+        return str(exc)
+    return None if title is None else why_home_is_file(title)
+
+
 def page_list_warnings() -> list[str]:
-    """The warning that goes with ``why_home_is_file_if_listed`` when the list can't be used."""
+    """The warning for a command that goes on although the list can't be used."""
     try:
         read_pages_by_doc()
     except PageListError as exc:
-        return [
-            f"{exc}. This command took no doc for one that is written from a file; those whose job is to change a doc's text are an error until the list is mended."
-        ]
+        return [f"{exc}. Until then, nn-gdocs changes no doc's text."]
     return []
 
 

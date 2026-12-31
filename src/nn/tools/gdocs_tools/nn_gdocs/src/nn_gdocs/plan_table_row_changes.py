@@ -20,7 +20,7 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links, build_char
 from nn_gdocs.google_docs_client import threads_of_people_refusals
 from nn_gdocs.parse_new_text__common import parse_inline_links
 from nn_gdocs.plan_replacement__common import build_replace_requests
-from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
+from nn_gdocs.render_doc_read__common import IsShortLink, not_in_rendered_cell, render_table_cell
 
 
 def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], list[dict[str, Any] | None]]:
@@ -73,16 +73,15 @@ class _Reading(NamedTuple):
     names: frozenset[str]  # what stands in [[ ]], the title of a linked doc
     chips: frozenset[str]  # what a mark <chip: WORDS> gives as words; a file's chip is a link
 
-    def is_of(self, cell: _Reading) -> bool:
-        """Whether this is a way to write the cell. Links must agree, but a name or a chip has no address."""
+    def is_of(self, cell: _Reading, is_short_link: IsShortLink) -> bool:
+        """Whether this is a way to write the cell. Links must agree: [[TITLE]] stands only for a link to the doc of that title. A chip has no address."""
         addresses = {url for _, url in self.links}
-        named = {words for words, _ in cell.links}
-        others = {(words, url) for words, url in cell.links if url not in addresses}
+        named = {(words, url) for words, url in cell.links if words in self.names and is_short_link(words, url)}
         return (
             self.words == cell.words
             and addresses <= {url for _, url in cell.links}
-            and self.names <= named
-            and {words for words, _ in others} <= self.names | self.chips
+            and self.names <= {words for words, _ in named}
+            and all(url in addresses or (words, url) in named or words in self.chips for words, url in cell.links)
         )
 
 
@@ -123,14 +122,18 @@ def _with_suggestions_settled(node: Any, *, accepted: bool) -> Any:
     return settled
 
 
-def _rows_with_cells(body: list[dict[str, Any]], cells: list[str]) -> list[tuple[dict[str, Any], int]]:
+def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNameLinker | None) -> list[tuple[dict[str, Any], int]]:
     """Each table row whose cells all read so, as _rows_with_key gives it, with the pending suggestions accepted, as read shows them, or rejected."""
     typed = [_reading(cell) for cell in cells]
+    is_short_link = names.is_short_link if names else lambda _words, _url: True  # without names, the plan only shows where changes land
 
     def reads_so(row: dict[str, Any]) -> bool:
         found = row.get("tableCells") or []
         return len(found) == len(typed) and any(
-            all(given.is_of(_reading(render_table_cell(_with_suggestions_settled(cell, accepted=accepted)))) for given, cell in zip(typed, found, strict=True))
+            all(
+                given.is_of(_reading(render_table_cell(_with_suggestions_settled(cell, accepted=accepted))), is_short_link)
+                for given, cell in zip(typed, found, strict=True)
+            )
             for accepted in (True, False)
         )
 
@@ -215,7 +218,7 @@ def _plan_table_row_delete(
     body = doc_tab.get("body", {}).get("content", [])
     # A row that is itself pending may read as empty: it is found too, and then refused for its suggestion.
     if isinstance(key, list):
-        found, which = _rows_with_cells(body, key), f"with the cells {key!r}"
+        found, which = _rows_with_cells(body, key, names), f"with the cells {key!r}"
     else:
         found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
         which = f"with first cell {key!r}"
