@@ -107,6 +107,10 @@ class World:
         self.thread()["headPost"] |= {"content": "Please say how much, in euros.", "updateTime": _ago(0.5)}
         self.doc.revision += 1
 
+    def edit_first_reply(self) -> None:
+        self.thread()["replies"][0] |= {"content": "It is for June.", "updateTime": _ago(2)}
+        self.doc.revision += 1
+
     def close_and_reopen(self) -> None:
         self.post(content="", hours_ago=2, commentAction="RESOLVE")
         self.post(content="", hours_ago=1, commentAction="REOPEN")
@@ -146,6 +150,12 @@ SITUATIONS: dict[str, tuple[list[dict[str, Any]], Callable[[World, list[str]], A
     "one_rejected_and_one_accepted": (TWO, lambda w, ids: _in_turn(lambda: w.reject(ids[0]), lambda: w.accept(ids[1], 1)), "void", True),
     "user_writes_again": (ONE, lambda w, ids: w.post(), "void", True),
     "user_edits_the_first_post": (ONE, lambda w, ids: w.edit_first_post(), "void", True),
+    "user_edits_a_reply_and_an_agent_replies": (
+        ONE,
+        lambda w, ids: _in_turn(w.edit_first_reply, lambda: w.post(AGENT, "I looked at the bill.")),
+        "void",
+        False,
+    ),
     "user_closes_and_reopens_it": (ONE, lambda w, ids: w.close_and_reopen(), "void", True),
     "rejected_after_an_agents_question": (ONE, lambda w, ids: _in_turn(lambda: w.post(AGENT, "Question: which?"), lambda: w.reject(ids[0])), "void", False),
     "agent_replies": (ONE, lambda w, ids: w.post(AGENT, "I looked at the bill."), "pending", False),
@@ -157,6 +167,7 @@ SITUATIONS: dict[str, tuple[list[dict[str, Any]], Callable[[World, list[str]], A
 
 @pytest.mark.parametrize(("changes", "happens", "state", "waits"), SITUATIONS.values(), ids=SITUATIONS)
 def test_a_comment_waits_for_an_agent_unless_a_suggestion_that_still_counts_answers_it(world, changes, happens, state, waits) -> None:
+    world.post(USER, "It is for May.", 90)
     ids = world.answer(*changes, options=("--tab", "t.second") if changes is IN_SECOND_TAB else ())
     happens(world, ids)
     answers, waiting = world.read()
