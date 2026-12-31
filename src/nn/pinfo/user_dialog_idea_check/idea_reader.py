@@ -13,6 +13,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
+from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import refuse_direct_run
 from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, TalkTurn
@@ -65,7 +66,7 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
         return ReaderAnswer(0 if claude_failed and cost is None else cost, seconds, problem="; ".join(record["reasons"]), claude_failed=claude_failed)
     answer = parse_answer(record["result"])
     if answer is None:
-        return ReaderAnswer(cost, seconds, problem="its answer isn't the JSON object that was asked for")
+        return ReaderAnswer(cost, seconds, problem=_describe_unusable_answer(record["result"]))
     items = {
         name: [_complete_item(item, speaker) for item in answer[name] if _is_usable(name, item) and (speaker := find_speaker(item["user_quote"], stretch))]
         for name in FIELDS
@@ -73,12 +74,24 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     return ReaderAnswer(cost, seconds, items, sum(len(answer[name]) - len(items[name]) for name in FIELDS))
 
 
-def parse_answer(text: str) -> dict[str, list[Any]] | None:
-    """The three lists of the object that goes from the first { to the last }, or None if there is no such object."""
+def _read_object(text: str) -> Any:
+    """What stands from the first { to the last }, or None if that isn't JSON."""
     try:
-        answer = json.loads(text[text.index("{") : text.rindex("}") + 1])
+        return json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         return None
+
+
+def _describe_unusable_answer(text: str) -> str:
+    answer = _read_object(text)
+    if isinstance(answer, dict) and answer.get("problem"):
+        return f"it couldn't do its work: {hide_secrets(str(answer['problem']))}"
+    return "its answer isn't the JSON object that was asked for"
+
+
+def parse_answer(text: str) -> dict[str, list[Any]] | None:
+    """The three lists of the reader's answer, or None if it isn't usable."""
+    answer = _read_object(text)
     if not isinstance(answer, dict) or answer.get("output_state", "read") != "read" or not any(name in answer for name in FIELDS):
         return None  # such as one that says that it couldn't read the pages
     lists = {name: answer.get(name, []) for name in FIELDS}

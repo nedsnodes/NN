@@ -17,6 +17,9 @@ from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import TOOL_NAME, refu
 
 MESSAGE_FILE = Path(__file__).with_name("user_dialog_idea_message__prompt.md")
 IDEAS_GO_OUT_AT_HOUR = 8  # Pacific time
+SIDES_STAY_APART = (
+    "Before you pass this on, take out what tells the code side about tests, or the test side about the code: you get it because it may hold such things."
+)
 
 
 @dataclass
@@ -70,7 +73,8 @@ def _find_last_idea_time(now: datetime) -> datetime:
 
 def send_reports(recipient: str, reports: list[dict[str, Any]], run: Runner) -> str | None:
     """Why it failed, or None if the message is on its way."""
-    text = read_prompt_file(MESSAGE_FILE, count=len(reports), reports="\n\n".join(map(describe_report, reports)))
+    described = [describe_report(report) + (f"\n{SIDES_STAY_APART}" if recipient == TEST_SYSTEMS_MANAGER else "") for report in reports]
+    text = read_prompt_file(MESSAGE_FILE, count=len(reports), reports="\n\n".join(described))
     return run_send_named_agent_message(TOOL_NAME, recipient, text, run, can_wait=True).problem
 
 
