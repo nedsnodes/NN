@@ -17,6 +17,7 @@ from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_need
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
+    DESCRIPTION,
     HEAD,
     NUMBER,
     OTHER_SHA,
@@ -279,7 +280,10 @@ WHO_MUST_REVIEW = {
     "the description changed after agy's request": ([was("claude", YES), was("codex", YES), was("agy", NO)], ["agy"]),
     "the description changed after three requests": ([was("claude", NO), was("codex", NO), was("agy", NO)], ["codex", "agy"]),
     "the description changed before agy had answered in the first round": ([was("claude", YES), was("codex", NO)], ["codex"]),
-    "only spaces and line breaks changed": ([posted("claude", YES), posted("codex", NO, read="Sets  x\nto 1.\n"), posted("agy", YES)], []),
+    "only spaces and line breaks changed": (
+        [posted("claude", YES), posted("codex", NO, read=DESCRIPTION.replace(" ", "  ").replace("\n\n", "\n")), posted("agy", YES)],
+        [],
+    ),
     "older reviews, which don't say what they read": ([posted(name, NO if name == "codex" else YES, read=None) for name in ACCOUNTS], ["codex"]),
     "the description changed after codex repeated its request": ([posted("codex", NO, OLD), was("claude", YES), was("codex", NO)], ["codex"]),
     "codex repeats its request on the same head, and agy approved before": (

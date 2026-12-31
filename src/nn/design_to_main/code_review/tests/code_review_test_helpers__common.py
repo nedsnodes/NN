@@ -127,6 +127,9 @@ def tarball(files: dict[str, str | bytes], links: dict[str, str] | None = None) 
     return buffer.getvalue()
 
 
+DESCRIPTION = "Sets x to 1.\n\nPages: none, because no page names x."  # with the line that a first review needs
+
+
 @dataclass
 class FakeGitHub:
     """One pull request on GitHub. Call it as a gh: arguments without the word gh, stdout as bytes."""
@@ -143,7 +146,7 @@ class FakeGitHub:
     mergeable: bool | None = True  # None while GitHub works it out
     draft: bool = False
     title: str = "Set x to 1"
-    body: str | None = "Sets x to 1."
+    body: str | None = DESCRIPTION
     diff: bytes = SMALL_DIFF
     files: list[dict] = field(default_factory=lambda: [{"filename": "x.py", "additions": 1, "deletions": 1}])
     tree: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 1\n", "docs/a.md": "A.\n"})
