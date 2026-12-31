@@ -423,6 +423,11 @@ def words_of_the_page(text: str) -> set[str]:
     return {words for words in ("Middle", "Center", "Second rule", "Rule two", "Last rule", "very last", "worse", "ugly", "good") if words in text}
 
 
+def says_to_take_the_page_out(message: str) -> bool:
+    """Out of the list. If the page has moved before, pages_folder_update would then write the doc's older text over the file."""
+    return "out of pages_with_file_as_home" in message
+
+
 def replacement_id(message: str) -> str:
     (found,) = set(re.findall(r"--replace_typed_text[ =]([\w.:-]*\w)", message))
     return found
@@ -479,7 +484,7 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
         assert world.run(minutes_later=11)[0] == 1
         assert (world.path().read_text(encoding="utf-8"), world.doc()) == before
     ((recipient, message),) = world.messages
-    assert recipient == "docs_manager" and (PAGE in message or f"ID_{PAGE}" in message)
+    assert recipient == "docs_manager" and (PAGE in message or f"ID_{PAGE}" in message) and says_to_take_the_page_out(message)
     assert "page_change b__contract" in world.path("b__contract").read_text(encoding="utf-8")  # the other page has moved
     doc["suggestions"] = 0
     world.write(doc, text)
@@ -522,13 +527,19 @@ def test_a_line_with_a_link_gets_its_own_new_words_or_target_into_the_doc(world:
     assert f"Go by [the rules]({first})." in world.doc() and world.messages == []
 
 
-def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: World) -> None:
+@pytest.mark.parametrize("file_changes_too", [False, True])
+def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: World, file_changes_too: bool) -> None:
     address = world.add_linked("b__AA")
-    add_with(world, "Go by [[b__AA]].", f"Go by [b__AA]({address}).")
+    never_a_page = "Never write [[no_such_page]]."
+    add_with(world, f"Go by [[b__AA]].\n\n{never_a_page}", f"Go by [b__AA]({address}).\n\n{never_a_page}")
+    world.run()
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
     world.linked["ID_b__AA"] = "c__AA"
     git(world.folder, "mv", "b__AA.md", "c__AA.md")
     git(world.folder, "commit", "-q", "-m", "A new title")
-    world.edit("Last rule.", "The very last rule.")
+    if file_changes_too:
+        world.edit("Last rule.", "The very last rule.")
     before = world.doc()
     assert world.run()[0] == 1 and world.messages == []
     for _ in range(2):
@@ -536,8 +547,13 @@ def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: Worl
     ((recipient, message),) = world.messages
     assert recipient == "a_manager" and "c__AA" in message and world.doc() == before
     world.edit("[[b__AA]]", "b__AA ([[c__AA]])")
-    world.run("--replace_typed_text", replacement_id(message))
-    assert world.run()[0] == 0 and "The very last rule." in world.doc() and address in world.doc() and len(world.messages) == 1
+    if file_changes_too:
+        world.run("--replace_typed_text", replacement_id(message))
+    assert world.run()[0] == 0 and address in world.doc() and never_a_page in world.doc()
+    assert ("The very last rule." in world.doc()) == file_changes_too
+    world.run()
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == [] and len(world.messages) == 1
 
 
 TABLE_AT_THE_END = "| Key | Value |\n| --- | --- |\n| x | y |\n"
@@ -616,11 +632,16 @@ def test_a_reference_that_the_file_gets_after_a_sentence_gets_into_the_doc(world
     assert world.run()[0] == 0 and address in world.doc() and world.is_up_to_date() and world.messages == []
 
 
-def test_a_page_that_gets_another_doc_moves_anew(world: World) -> None:
+@pytest.mark.parametrize("why", ["other text", "an open suggestion", "a second tab", "a picture"])
+def test_a_page_that_gets_another_doc_moves_anew(world: World, why: str) -> None:
     world.add_moved()
     old = world.docs[f"ID_{PAGE}"]
     world.type("Middle.", "Middle, typed in the old doc.")
-    new = world.docs["NEW"] = {**old, "text": BODY.replace("Last rule.", "Other words.")}
+    same = BODY.replace("Middle.", "Center.")
+    new = world.docs["NEW"] = {**old, "text": BODY.replace("Last rule.", "Other words.") if why == "other text" else same}
+    new |= {"suggestions": int(why == "an open suggestion"), "tabs": [{"tab_id": "t.1", "title": "Second"}] if why == "a second tab" else []}
+    if why == "a picture":
+        world.draft_shows = ("Center.\n", "Center.\n<!-- something that the draft can't show -->\n")
     world.titles[PAGE] = "NEW"
     world.list.write_text(json.dumps(world.titles))
     world.edit("Middle.", "Center.")
@@ -628,7 +649,10 @@ def test_a_page_that_gets_another_doc_moves_anew(world: World) -> None:
     for _ in range(2):
         assert world.run(minutes_later=11)[0] == 1
     assert (old["text"], new["text"]) == before and world.told() == ["docs_manager"]
-    world.write(new, BODY.replace("Middle.", "Center."))
+    assert not says_to_take_the_page_out(world.messages[0][1])
+    new |= {"suggestions": 0, "tabs": []}
+    world.draft_shows = ("\0", "")
+    world.write(new, same)
     assert world.run()[0] == 0
     world.edit("Last rule.", "The very last rule.")
     assert world.run()[0] == 0 and "The very last rule." in new["text"] and old["text"] == before[0]
@@ -811,6 +835,19 @@ def test_an_id_that_nobody_was_given_replaces_nothing(world: World) -> None:
     typed = world.doc()
     assert world.run("--replace_typed_text", "0123456789abcdef")[0] == 1
     assert world.doc() == typed
+
+
+@pytest.mark.parametrize("command", ["read", "doc_draft_save", "export", "doc_draft_apply"])
+def test_an_id_given_while_nn_gdocs_fails_replaces_the_text_when_it_is_given_again(world: World, command: str) -> None:
+    world.add_moved()
+    world.type("Middle.", "Center.")
+    world.run(minutes_later=11)
+    typed, given = world.doc(), ("--replace_typed_text", replacement_id(world.messages[0][1]))
+    world.failing = {command}
+    code, output = world.run(*given)
+    assert code == 1 and world.doc() == typed and "again" in " ".join(output["reasons"])
+    world.failing = set()
+    assert world.run(*given)[0] == 0 and world.is_up_to_date() and len(world.messages) == 1
 
 
 @pytest.mark.parametrize("timer_ran_first", [False, True])
@@ -1061,15 +1098,26 @@ def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after
     assert world.run()[0] == 0 and "The very last rule." in world.doc() and shown in world.doc() and world.messages == []
 
 
-@pytest.mark.parametrize("killed", [False, True], ids=["nn-gdocs's answer is lost", "the program is killed"])
-def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(world: World, killed: bool) -> None:
+@pytest.mark.parametrize(
+    "stopped_by",
+    [
+        NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]}),
+        NnGdocsError("not checked", exit_code=1, output={"output_state": "partly_applied", "changed": True, "not_made": [], "reasons": ["not checked"]}),
+        Killed(),
+    ],
+    ids=["nn-gdocs's answer is lost", "nn-gdocs could not check the write", "the program is killed"],
+)
+def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(world: World, stopped_by: BaseException) -> None:
     world.add_moved()
     shown = change_in_another_form(world)
 
     def step(_number: int, when: str) -> None:
         if (world.calls[-1:], when) == (["doc_draft_apply"], "after"):
             world.step = lambda *_: None
-            raise Killed if killed else NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]})
+            if isinstance(stopped_by, NnGdocsError) and stopped_by.output.get("changed"):  # true versions, which are no proof with exit 1
+                doc = world.docs[f"ID_{PAGE}"]
+                stopped_by.output |= {"read_revision_id": revision_id(doc | {"version": doc["version"] - 1}), "revision_id": revision_id(doc)}
+            raise stopped_by
 
     world.step = step
     try:
