@@ -15,10 +15,12 @@ from typing import Any
 from nn import log_unusual_event
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MINI_AGENT_START_PROMPT_FILE  # the head of the second pass's rules
 from nn.common.review_results_log__common import ReviewFinding, ReviewReader, ReviewRun, ReviewTarget, hash_prompt_files, log_review_run, new_run_id
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import SETUP_FILE, ReviewFocus
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import ReviewFocus
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
+    SETUP_FILE,
+    ReviewPrompts,
 )
 
 REVIEW_RESULTS_FOLDER = "review_results"  # beside the review tools' own logs, where review_results looks for it
@@ -50,17 +52,20 @@ def read_cited_line(finding: Mapping[str, Any], head_dir: Path) -> str | None:
     return lines[finding["line"] - 1].strip() or None if finding["line"] <= len(lines) else None
 
 
-def list_prompt_files(focus: ReviewFocus, *, find_opening: Path, check_opening: Path | None = None, check_role: Path) -> tuple[list[Path], list[Path]]:
+def list_prompt_files(
+    focus: ReviewFocus, prompts: ReviewPrompts, *, find_opening: Path, check_opening: Path | None = None, check_role: Path
+) -> tuple[list[Path], list[Path]]:
     """The files that the first pass's prompt is made from, and those of the second. The openings: what a pass is told before its brief, if anything."""
     folder = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER
     brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH
     rules = [folder / focus.rules_prompt] if focus.rules_prompt else []
     check_openings = [check_opening] if check_opening else []
-    return [find_opening, brief, folder / focus.find_prompt], [
+    return [find_opening, brief, *prompts.parts_files, folder / focus.find_prompt], [
         *check_openings,
         MINI_AGENT_START_PROMPT_FILE,
         SETUP_FILE,
         brief,
+        *prompts.parts_files,
         *rules,
         folder / focus.check_prompt,
         check_role,

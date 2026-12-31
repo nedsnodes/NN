@@ -8,7 +8,7 @@ import json
 import subprocess
 import sys
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -17,8 +17,10 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentSetup,
     MiniAgentStartError,
     build_mini_agent_context_pack,
+    check_mini_agent_setup_file_path,
     read_mini_agent_setup,
 )
+from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, ReviewSettings, parse_review_settings
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     build_code_fence,
@@ -31,9 +33,13 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__
     ReviewFocus,
     choose_review_focus,
 )
+from nn.design_to_main.git_and_github.git_and_github_messages__common import read_messages
 
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
-# A one-week trial: the real reviews of pull requests with an even number get only these files in place of the setup's.
+SETUP_FILE = Path(__file__).parent.parent / "code_review__mini_agent_setup.json"
+# What stands in the prompts' {slots}, for every project that has no words of its own there.
+GENERAL_BRIEF_PARTS_FILE = SETUP_FILE.with_name("review_brief_parts__messages.md")
+# A one-week trial: the real reviews of pull requests with an even number get only these files in place of the project's review_rules.
 SMALL_PACK_FILES = ("src/nn/test_systems/docs/tests_worth_writing_rules.md", "src/nn/tools/tool_rules_4_to_6__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER = Path(__file__).parent
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / "pull_request_mini_agent_review__prompt.md"
@@ -91,17 +97,70 @@ def read_pull_request_mini_agent_review_prompt(path: Path, **fields: object) -> 
         raise PullRequestMiniAgentReviewError(str(exc)) from exc
 
 
-def replace_brief_rules(template: str, prompt_name: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
-    """The brief's template with the named prompt in place of its reporting rules. prompts is the folder to read it from."""
+@dataclass(frozen=True)
+class ReviewPrompts:
+    """The reviewers' prompts, for one project."""
+
+    parts: Mapping[str, str]  # what stands in the prompts' {slots}
+    parts_files: tuple[Path, ...]  # where it comes from
+    folder: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER
+
+    def read(self, name: str, **fields: object) -> str:
+        return read_pull_request_mini_agent_review_prompt(self.folder / name, **self.parts, **fields)
+
+
+@dataclass(frozen=True)
+class ProjectReview:
+    """What a project's default branch says about its reviews."""
+
+    settings: ReviewSettings
+    pack: MiniAgentContextPack  # the rules
+    prompts: ReviewPrompts
+    is_small_pack: bool
+
+
+def read_project_review(
+    read_file: Callable[[str], bytes],
+    repo: str,
+    pr: dict,
+    folder: Path,
+    *,
+    setup: MiniAgentSetup | None = None,
+    use_small_pack: bool = False,
+    prompt_folder: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+) -> ProjectReview:
+    """Read the project's settings, rules and words for the prompts into folder. read_file gives a file of the default branch by its path."""
+    try:
+        settings = parse_review_settings(read_file(PROJECT_SETTINGS_FILE_NAME).decode("utf-8"))
+        is_small_pack = use_small_pack and settings.review_trials
+        rules = SMALL_PACK_FILES if is_small_pack else settings.review_rules
+        for name in {*rules, *filter(None, [settings.review_brief_parts])}:
+            if problem := check_mini_agent_setup_file_path(name):
+                raise MiniAgentStartError(problem)
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(read_file(name))
+        pack = build_mini_agent_context_pack(replace(setup or read_mini_agent_setup(SETUP_FILE), files=rules), folder)
+    except (ProjectSettingsError, MiniAgentStartError, UnicodeDecodeError) as exc:
+        raise PullRequestMiniAgentReviewError(f"the review settings or rules on the default branch of {repo} are unusable: {exc}") from exc
+    parts_files = (GENERAL_BRIEF_PARTS_FILE, *([folder / settings.review_brief_parts] if settings.review_brief_parts else []))
+    parts = {name: text for file in parts_files for name, text in read_messages(file).items()}
+    private_note = parts.pop("private_repository_note")
+    parts["repository_note"] = f" {private_note}" if pr["base"]["repo"]["private"] else ""
+    parts["project"] = repo.rpartition("/")[2]
+    return ProjectReview(settings, pack, ReviewPrompts(parts, parts_files, prompt_folder), is_small_pack)
+
+
+def replace_brief_rules(template: str, prompt_name: str, prompts: ReviewPrompts) -> str:
+    """The brief's template with the named prompt in place of its reporting rules."""
     start = template.find(BRIEF_RULES_START)
     end = template.find(BRIEF_RULES_END, start)
     if start < 0 or end < 0:
         raise PullRequestMiniAgentReviewError(
-            f"{prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name} doesn't have {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
+            f"{prompts.folder / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name} doesn't have {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
             "so the rules between them can't be replaced. Put both phrases back into that file. To change them for good, change "
             f"BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name} in the same pull request"
         )
-    rules = read_pull_request_mini_agent_review_prompt(prompts / prompt_name).replace("{", "{{").replace("}", "}}")
+    rules = prompts.read(prompt_name).replace("{", "{{").replace("}", "}}")
     return f"{template[:start]}{rules.rstrip()}\n\n{template[end:]}"
 
 
@@ -110,20 +169,20 @@ def build_candidates(findings: list[dict]) -> list[dict]:
     return [{key: finding.get(key) for key in REVIEW_FINDING_KEYS if key != "severity"} for finding in findings]
 
 
-def build_check_brief(brief: str, findings: list[dict], role: str, focus: ReviewFocus, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
+def build_check_brief(brief: str, findings: list[dict], role: str, focus: ReviewFocus, prompts: ReviewPrompts) -> str:
     """The second pass's brief: the whole brief, then the first pass's findings to check, and role, what this reviewer does beyond that."""
     candidates = json.dumps(build_candidates(findings), indent=1)
-    check = read_pull_request_mini_agent_review_prompt(prompts / focus.check_prompt, candidates=candidates, role=role)
+    check = prompts.read(focus.check_prompt, candidates=candidates, role=role)
     return f"{brief}\n\n{check}"
 
 
 @dataclass(frozen=True)
 class ReviewJob:
-    """All that the two passes need: what to look for, the setup, the rules, both briefs, and the folder with the PR's files."""
+    """All that the two passes need: what to look for, the setup, the project's rules and prompts, both briefs, and the folder with the PR's files."""
 
     focus: ReviewFocus
     setup: MiniAgentSetup
-    pack: MiniAgentContextPack
+    project: ProjectReview
     find_brief: str
     brief: str
     head_dir: Path
@@ -143,11 +202,11 @@ def build_review_briefs(
     diff: str,
     diff_stat: str,
     focus: ReviewFocus,
-    prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    prompts: ReviewPrompts,
 ) -> tuple[str, str]:
     """The first and the second pass's brief, for every reviewer: claude, codex and agy."""
     description = (pr.get("body") or "").strip() or "(none)"
-    prompt_path = prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
+    prompt_name = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
     fields = {
         "number": pr["number"],
         "repo": repo,
@@ -164,8 +223,9 @@ def build_review_briefs(
         "diff": diff.rstrip(),
         "diff_fence": build_code_fence(diff),
     }
-    brief = read_pull_request_mini_agent_review_prompt(prompt_path, **fields)  # first, because its error names the file and the fault
-    template = prompt_path.read_text(encoding="utf-8")
+    brief = prompts.read(prompt_name, **fields)  # first, because its error names the file and the fault
+    template = (prompts.folder / prompt_name).read_text(encoding="utf-8")
+    fields |= prompts.parts
     if focus.rules_prompt:
         brief = replace_brief_rules(template, focus.rules_prompt, prompts).format(**fields)
     return replace_brief_rules(template, focus.find_prompt, prompts).format(**fields), brief
@@ -182,33 +242,36 @@ def build_review_job(
     folder: Path,
     repo_dir: Path,
     nn_dir: Path,
-    rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
-    prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
-    small_pack: bool = False,
+    project_commit: str,
+    setup_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
+    prompt_folder: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    use_small_pack: bool = False,
     focus: ReviewFocus | None = None,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit, prompts and focus."""
+    """Write the PR's files into folder, and build the rules and the briefs. project_commit: the commit of repo_dir
+    that the project's settings and rules come from. setup_commit: that of nn_dir for the model, effort, tools and time limit. Only a replay passes it, prompt_folder and focus."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
     extract_git_tree(runner, repo_dir, head_sha, head_dir)
-    extract_git_tree(runner, nn_dir, rules_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
+    extract_git_tree(runner, nn_dir, setup_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
     try:
         setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
-        if small_pack:
-            setup = replace(setup, files=SMALL_PACK_FILES)
-        extract_git_tree(runner, nn_dir, rules_commit, base_dir, list(setup.files))
-        pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
-        raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
-    focus = focus or choose_review_focus(diff, "claude")
-    find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, focus, prompts)
-    return ReviewJob(focus, setup, pack, find_brief, brief, head_dir)
+        raise PullRequestMiniAgentReviewError(f"the code_review setup on {setup_commit} in {nn_dir} is unusable: {exc}") from exc
+
+    def read_file(path: str) -> bytes:
+        return run_command(runner, ["git", "-C", str(repo_dir), "show", f"{project_commit}:{path}"], binary=True).stdout
+
+    project = read_project_review(read_file, repo, pr, base_dir, setup=setup, use_small_pack=use_small_pack, prompt_folder=prompt_folder)
+    focus = focus or choose_review_focus(diff, "claude", project.settings.review_rules)
+    find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, focus, project.prompts)
+    return ReviewJob(focus, setup, project, find_brief, brief, head_dir)
 
 
-def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> dict:
+def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: ReviewPrompts) -> dict:
     """Run the first pass and return its record, as an error if its answer has the wrong shape."""
-    opening = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH.name)
+    opening = prompts.read(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH.name)
     first = run_job(MiniAgentContextPack(text=opening, sha256=hashlib.sha256(opening.encode("utf-8")).hexdigest()), find_brief)
     if first["output_state"] == "answered" and (problems := validate_pull_request_mini_agent_review_answer(first["answer"])):
         return {
@@ -222,31 +285,28 @@ def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_bri
 
 def run_check_pass(
     run_job: Callable[[MiniAgentContextPack, str], dict],
-    pack: MiniAgentContextPack,
+    project: ProjectReview,
     brief: str,
     candidates: list[dict],
     focus: ReviewFocus,
-    prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
 ) -> dict:
     """Run the second pass on the first one's findings and return its record."""
-    role = read_pull_request_mini_agent_review_prompt(prompts / focus.check_role_prompt)
-    return run_job(pack, build_check_brief(brief, candidates, role, focus, prompts))
+    role = project.prompts.read(focus.check_role_prompt)
+    return run_job(project.pack, build_check_brief(brief, candidates, role, focus, project.prompts))
 
 
-def run_two_pass_review(
-    run_job: Callable[[MiniAgentContextPack, str], dict], pack: MiniAgentContextPack, find_brief: str, brief: str, focus: ReviewFocus
-) -> dict:
+def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], project: ProjectReview, find_brief: str, brief: str, focus: ReviewFocus) -> dict:
     """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs
     and suspected, the find pass's findings. Where the focus says so, a find pass that found nothing is the whole review.
 
     A pass that fails ends the review with its record, so unchecked findings are never returned as an answer."""
-    first = run_find_pass(run_job, find_brief)
+    first = run_find_pass(run_job, find_brief, project.prompts)
     if first["output_state"] != "answered":
         return first
     candidates = first["answer"]["findings"]
     if not candidates and focus.ends_if_nothing_found:
         return {**first, "answer": {**first["answer"], "output_state": "approve"}, "candidates": 0, "suspected": []}
-    second = run_check_pass(run_job, pack, brief, candidates, focus)
+    second = run_check_pass(run_job, project, brief, candidates, focus)
     totals = {k: (first.get(k) or 0) + (second.get(k) or 0) for k in PASS_TOTAL_KEYS if first.get(k) is not None or second.get(k) is not None}
     return {**second, **totals, "candidates": len(candidates), "suspected": build_candidates(candidates)}
 

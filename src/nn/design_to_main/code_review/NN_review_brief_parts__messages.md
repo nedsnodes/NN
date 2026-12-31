@@ -1,0 +1,41 @@
+What the reviewers' prompts say in NN's own pull requests in place of the words in {braces}. review_brief_parts__messages.md has the sections for every other project. If you change a text, read the prompts that name its section, to see what stands around it.
+
+## names_of_rules
+
+AGENTS.md, code_review__runbook, tool_and_meta_tool_writing__AA
+
+## tests_worth_asking_for
+
+only a test that tests_worth_writing_rules asks for and that is not there, also where another page asks for more
+
+## missing_test_kind
+
+behavior that the PR adds or changes lacks a test that tests_worth_writing_rules asks for. Name the behavior, and which harm on that page breaking it would do, or the command that has no ordinary test.
+
+## kinds_of_broken_rules
+
+tool output and exit codes, names, Python run without uv run.
+
+## git_docs_rule
+
+the PR changes how NN uses Git or GitHub (branches, worktrees, merging, the review or merge tools, CI, GitHub accounts, Apps, tokens or rulesets), and after it a passage in git_and_github_rules, merge__HLD, code_review__HLD, github_accounts_and_tokens__HLD, github_accounts_and_tokens__runbook or identity_and_security_manager__runbook, all in Google Drive, no longer holds in every case, for example because the change adds an exception that the passage doesn't mention. Don't report it if the description names that doc as one to correct or already corrected, in its line "Pages: ..." or in an older line about Git & GitHub docs: the author corrects the doc just before the merge, so it may still have the old text. A doc that is named only to say that it doesn't change doesn't count as named. Don't report it either if the diff updates the merge skill or the git-and-github skill. Whether the description has a Pages line isn't your job: run_reviews checks that. Name the doc and the passage in the finding. This is always blocking; say in the finding that the author adds the doc to the description's Pages line and then runs run_reviews again, without a new commit.
+
+## cheap_failures
+
+NN is a few trusted agents and one user on two machines, and a failure that a rerun or a one-line repair fixes is cheap.
+
+## guard_rule
+
+the 2-condition guard rule (tool_and_meta_tool_writing__AA, section 6)
+
+## git_docs_to_find
+
+, including a change to how we use Git, GitHub or the review and merge tools after which a passage in git_and_github_rules, merge__HLD, code_review__HLD, github_accounts_and_tokens__HLD, github_accounts_and_tokens__runbook or identity_and_security_manager__runbook no longer holds in every case, unless the description names that doc as one to correct or already corrected, in its line "Pages: ..." or in an older line about Git & GitHub docs
+
+## git_docs_to_find_beside_agent_texts
+
+If the pull request changes how NN uses Git, GitHub or the review and merge tools, also report each passage in git_and_github_rules, merge__HLD, code_review__HLD, github_accounts_and_tokens__HLD, github_accounts_and_tokens__runbook or identity_and_security_manager__runbook that no longer holds in every case after it. Leave it out if the description names that doc as one to correct or already corrected, in its line "Pages: ..." or in an older line about Git & GitHub docs, or if the diff updates the merge skill or the git-and-github skill.
+
+## a_project_rule
+
+an NN rule

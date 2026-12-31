@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from itertools import pairwise
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-SETUP_FILE = Path(__file__).parent.parent / "code_review__mini_agent_setup.json"
 # Texts that agents act on from the moment they are merged: skills, prompts and instructions.
 AGENT_TEXT_FILE_NAMES = ("SKILL.md", "AGENTS.md", "CLAUDE.md")
 AGENT_TEXT_ENDINGS = ("__prompt.md", "__messages.md", "__instructions.md", "__skills.md", "__path_scoped_rules.md")
@@ -78,10 +77,10 @@ def read_changed_paths(diff: str) -> list[str] | None:
     return paths
 
 
-def is_agent_text(path: str) -> bool:
+def is_agent_text(path: str, review_rules: Collection[str]) -> bool:
     """Whether agents act on this file: a skill, prompt or instruction, or a page that is one of the reviewers' own rules."""
     name = PurePosixPath(path).name
-    return name in AGENT_TEXT_FILE_NAMES or name.endswith(AGENT_TEXT_ENDINGS) or path in json.loads(SETUP_FILE.read_text(encoding="utf-8"))["files"]
+    return name in AGENT_TEXT_FILE_NAMES or name.endswith(AGENT_TEXT_ENDINGS) or path in review_rules
 
 
 def changes_only_pages(paths: list[str]) -> bool:
@@ -89,25 +88,25 @@ def changes_only_pages(paths: list[str]) -> bool:
     return bool(pages) and all(path.endswith(".md") for path in pages)
 
 
-def changes_only_plain_pages(paths: list[str]) -> bool:
+def changes_only_plain_pages(paths: list[str], review_rules: Collection[str]) -> bool:
     """Whether only pages of docs change, and no agent text."""
-    return changes_only_pages(paths) and not any(is_agent_text(path) for path in paths)
+    return changes_only_pages(paths) and not any(is_agent_text(path, review_rules) for path in paths)
 
 
-def read_agent_texts_beside_code(diff: str) -> str:
+def read_agent_texts_beside_code(diff: str, review_rules: Collection[str]) -> str:
     """The parts of the diff that change agent texts, or "" if there are none or if only prose changes."""
     if changes_only_pages(read_changed_paths(diff) or []):
         return ""
     starts = [*(match.start() for match in DIFF_FILE_LINE.finditer(diff)), len(diff)]
     parts = [diff[start:end] for start, end in pairwise(starts)]
-    return "".join(part for part in parts if any(is_agent_text(path) for path in read_changed_paths(part) or []))
+    return "".join(part for part in parts if any(is_agent_text(path, review_rules) for path in read_changed_paths(part) or []))
 
 
-def choose_review_focus(diff: str, family: str) -> ReviewFocus:
+def choose_review_focus(diff: str, family: str, review_rules: Collection[str]) -> ReviewFocus:
     """code if anything but prose changes. Otherwise agent_text if an agent text is among it. For pages of docs only, codex
-    (gpt) looks for all that it looks for in code, and claude and gemini only for private data."""
+    (gpt) looks for all that it looks for in code, and claude and gemini only for private data. review_rules: the paths of the project's."""
     paths = read_changed_paths(diff) or []
-    if changes_only_plain_pages(paths):
+    if changes_only_plain_pages(paths, review_rules):
         return CODE_FOCUS if family == "gpt" else PRIVATE_DATA_FOCUS
     return AGENT_TEXT_FOCUS if changes_only_pages(paths) else CODE_FOCUS
 
