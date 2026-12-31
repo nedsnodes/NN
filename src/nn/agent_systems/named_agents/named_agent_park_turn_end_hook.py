@@ -37,14 +37,21 @@ def find_JSON_objects(text: str) -> Iterator[dict[str, Any]]:
         start = text.find("{", end)
 
 
-def has_parked(name: str, stdout: str) -> bool:
-    """Whether named_agent_park for NAME says in stdout that a park with a saved note has begun, and nothing in stdout gives reasons for a failure."""
+def has_parked(name: str, session_id: str, stdout: str) -> bool:
+    """Whether named_agent_park for NAME says in stdout that a park has begun with the note of this session saved, and nothing in stdout gives reasons for a failure.
+
+    An earlier session's output, which the agent may only be reading, names that session's note."""
     outputs = list(find_JSON_objects(stdout))
     parks = [output for output in outputs if output.get("name") == name and "hand_off" in output]
     if not parks or any(output.get("reasons") for output in outputs):
         return False
     park = parks[-1]
-    return park.get("output_state") == "parking" and park.get("dry_run") is False and bool(park.get("note_file")) and park.get("warnings") == []
+    return (
+        park.get("output_state") == "parking"
+        and park.get("dry_run") is False
+        and park.get("warnings") == []
+        and Path(park.get("note_file") or "").stem == session_id
+    )
 
 
 def is_only_tool_call(tool_use_id: object, transcript: Path) -> bool:
@@ -67,7 +74,9 @@ def run_park_turn_end_hook(hook_input: Mapping[str, Any], environment: Mapping[s
     name = environment.get("NN_AGENT_NAME")
     if not name or hook_input.get("agent_id") or not is_own_session(hook_input.get("session_id"), paths.session_record(name)):
         return None
-    if NAMED_AGENT_PARK_TOOL_NAME not in hook_input["tool_input"]["command"] or not has_parked(name, hook_input["tool_response"]["stdout"]):
+    if NAMED_AGENT_PARK_TOOL_NAME not in hook_input["tool_input"]["command"] or not has_parked(
+        name, hook_input["session_id"], hook_input["tool_response"]["stdout"]
+    ):
         return None
     transcript = Path(hook_input["transcript_path"])
     try:
