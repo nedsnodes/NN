@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import re
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -14,16 +12,14 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.transcript_read__common import hide_secrets
-from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 from nn.pinfo.user_dialog_idea_check.dialog_ideas__common import refuse_direct_run
-from nn.pinfo.user_dialog_idea_check.user_talk import Stretch, TalkTurn
+from nn.pinfo.user_dialog_idea_check.user_talk import Stretch
+from nn.pinfo.user_talk__common import TalkTurn, holds_quote, read_last_object
 
 SETUP_FILE = Path(__file__).with_name("user_dialog_idea_reader__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("user_dialog_idea_reader__prompt.md")
 MAX_CHARACTERS_BEFORE = 1500  # of each turn before the stretch
 MAX_QUOTE_CHARACTERS = 200  # the talks hold private matters
-LEFT_OUT_WORDS = re.compile(r"\[?(?:\.\.\.|…)\]?")
-ENDS_OF_PART = re.compile(r"\A(?:[\s,]|\.(?!\d))+|[\s.,]+\Z")  # but not the point of .5
 FIELDS = {
     "ideas": ("idea", "user_quote", "page", "sentence", "delete_or_change", "private"),
     "contradictions": ("talk", "user_quote", "page", "page_quote", "who_is_wrong", "sentence", "private"),
@@ -76,21 +72,6 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     return ReaderAnswer(cost, seconds, items, sum(len(answer[name]) - len(items[name]) for name in FIELDS))
 
 
-def read_last_object(text: str, names: Collection[str]) -> dict[str, Any] | None:
-    """The last JSON object in the text that has one of these fields: sentences, also with braces, can stand around it."""
-    found, start = None, text.find("{")
-    while start != -1:
-        try:
-            value, end = json.JSONDecoder().raw_decode(text, start)
-        except ValueError:
-            end = start + 1
-        else:
-            if any(name in value for name in names):
-                found = value
-        start = text.find("{", end)
-    return found
-
-
 def _describe_unusable_answer(answer: Any) -> str:
     if isinstance(answer, dict) and answer.get("problem"):
         return f"it couldn't do its work: {hide_secrets(str(answer['problem']))}"
@@ -109,18 +90,6 @@ def find_speaker(quote: str, stretch: Stretch) -> str | None:
     """Who said it in the stretch, the user first, or None if nobody did."""
     said_by = {turn.is_user for turn in stretch.turns if holds_quote(turn.text, quote)}
     return "user" if True in said_by else "agent" if said_by else None
-
-
-def holds_quote(text: str, quote: str) -> bool:
-    """Dots stand for words left out: the parts between them must be in the text, in their order."""
-    parts = [part for piece in LEFT_OUT_WORDS.split(quote) if (part := ENDS_OF_PART.sub("", piece))]
-    end = 0
-    for part in parts:
-        ends = [there[1] for there in find_quote(part, text, is_prose=True) if there[0] >= end]
-        if not ends:
-            return False
-        end = min(ends)
-    return bool(parts)
 
 
 def _complete_item(item: dict[str, Any], speaker: str) -> dict[str, Any]:

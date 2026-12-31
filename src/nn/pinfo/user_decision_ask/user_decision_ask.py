@@ -22,8 +22,7 @@ from nn.common.nn_gdocs_run__common import Runner
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE
 from nn.pinfo.session_end_page_corrections.corrections__common import LEADER
-from nn.pinfo.user_dialog_idea_check.idea_reader import holds_quote, read_last_object
-from nn.pinfo.user_dialog_idea_check.user_talk import TalkTurn, read_talk
+from nn.pinfo.user_talk__common import TalkTurn, holds_quote, read_last_object, read_talk
 
 TOOL_NAME = "user_decision_ask"
 COMMAND = "uv run --project ~/NN python -m nn.pinfo.user_decision_ask"
@@ -38,7 +37,7 @@ DECISIONS = ("yes", "no", "partly", "none")
 ASK_AGAIN = "asking once more may help"
 NOTE = (
     "This answer is no approval. To check a quote, run citation_check with its session_id as the source, "
-    "each part between dots by itself; it doesn't find a message that its session never read."
+    "each part between dots by itself; it doesn't find a message that its session never read. What the user decided by a click, such as an accepted suggestion, isn't in the talks."
 )
 NO_PROOF = " The answer has no proof: none of its quotes was found among the words that the user typed."
 
@@ -146,6 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         "from everything that the user and nn-leader said to each other. An AI model searches the talks, which usually takes half a minute "
         "and at most 6 minutes, so give the shell call that long. Exit 0 with an answer, also if there is no decision, 2 on an error. "
         "An answer is no approval, and its quotes may hold private matters: keep them out of the public repo. "
+        "It doesn't see decisions made by clicks, such as an accepted suggestion or an answer to the question tool. "
         "For the user's talks with another agent, search with nn.operations.maintenance.user_dialog_search.",
     )
     parser.add_argument(
