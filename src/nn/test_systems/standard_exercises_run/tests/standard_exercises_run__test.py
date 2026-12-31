@@ -352,7 +352,7 @@ def test_a_wrong_change_of_the_page_fails(world: World, change: Callable[[FakePa
     assert (exit_code, output["output_state"], output["exercises"]) == (0, "failed", {"doc": "failed"})
     assert world.jobs == ["doc_change"], "the second agent runs only if all is right so far"
     [(recipient, text)] = world.messages
-    assert recipient == "test_systems_manager" and "doc" in text and str(world.home / ".local/state/nn-tests/standard_exercises/doc") in text
+    assert recipient == "test_systems_manager" and "doc" in text and str(world.home / ".cache/nn-tests/standard_exercises/doc") in text
     [line] = world.log()
     assert line["output_state"] == "failed" and line["reasons"]
     assert all(reason in text for reason in line["reasons"])
@@ -410,7 +410,7 @@ def test_wrong_code_fails(world: World, faults: dict[str, Any]) -> None:
     exit_code, output = world.start("--only", "code")
     assert (exit_code, output["output_state"], output["exercises"]) == (0, "failed", {"code": "failed"})
     [(recipient, text)] = world.messages
-    assert recipient == "test_systems_manager" and str(world.home / ".local/state/nn-tests/standard_exercises/code") in text
+    assert recipient == "test_systems_manager" and str(world.home / ".cache/nn-tests/standard_exercises/code") in text
 
 
 def claude_ends(**fields: Any) -> Completed:
@@ -503,7 +503,7 @@ def test_one_message_names_all_that_failed(world: World) -> None:
     exit_code, output = world.start()
     assert (exit_code, output["output_state"]) == (2, "error")
     [(_, text)] = world.messages
-    folder = world.home / ".local/state/nn-tests/standard_exercises"
+    folder = world.home / ".cache/nn-tests/standard_exercises"
     assert str(folder / "doc") in text and str(folder / "code") in text and str(folder / "lifecycle") not in text
     assert text.strip() in "\n".join(output["reasons"]), "a message that may be lost stands in the output"
     assert sorted(line["output_state"] for line in world.log()) == ["failed", "failed", "passed"]
