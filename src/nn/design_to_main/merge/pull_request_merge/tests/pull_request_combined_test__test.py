@@ -79,6 +79,9 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     assert NN_SETTINGS["tests"] == [["", f"{tests[1]} >/dev/null"]]
     assert sorted([setup[0], *NN_SETTINGS["checks"], tests]) == sorted(in_ci)
     assert NN_SETTINGS["required_test"] == AFFECTED
+    assert (NN_SETTINGS["main_branch"], NN_SETTINGS["worktrees"]) == ("main", "../NN-worktrees")
+    # What only NN has. A setting that is missing counts as false.
+    assert all(NN_SETTINGS[name] is True for name in ("branch_owner_from_session_name", "pages_line", "trials"))
     # The gate tests a PR with main's reader. If a PR's new reader refused NN's file, it would block every later merge, its repair too.
     read = parse_project_settings((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
     assert has_required_test(read.tests, read.required_test)
