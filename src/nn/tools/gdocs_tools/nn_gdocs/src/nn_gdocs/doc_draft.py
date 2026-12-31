@@ -36,6 +36,7 @@ from nn_gdocs.find_draft_changes import _ChangeFinder
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.page_words__common import words_changed_between
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file, why_home_is_file_if_listed
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -81,11 +82,12 @@ def save_draft(
         "open_comments": len(threads["comments"]),
         "open_suggestions": len(threads["suggestions"]),
         "cold_read": cold_read_line(raw),
-        "next": (
+        "next": why_home_is_file_if_listed(doc_id)
+        or (
             f"Edit {draft}, then run nn-gdocs --account {client.account} doc_draft_apply {shlex.quote(str(draft))}. The draft leaves pending suggestions out. To comment or "
             f"reply too, first write {comments_file}: a JSON list of the comment and reply changes that doc_change_list_apply --help describes."
         ),
-        "warnings": names.warnings,
+        "warnings": [*names.warnings, *page_list_warnings()],
         **({"text": text} if with_text else {}),
     }
 
@@ -146,7 +148,7 @@ def _write_alike(lines: Iterable[str]) -> list[str]:
     return [" | ".join(("", *_row_cells(line), "")) if _is_row(line) else _TYPED_NUMBER_RE.sub("1. ", line.replace(_NUMBER, "1. ")) for line in lines]
 
 
-def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False) -> dict[str, Any]:
+def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False, from_home_file: bool = False) -> dict[str, Any]:
     """Make the changes that were made in a draft, all of them or none, and keep what others have changed in the doc since it was saved.
 
     The changes are found against one read of the doc, and the write is tied to it. If the doc changes in between, all of it is done again.
@@ -155,6 +157,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if not base_file.exists():
         raise FileNotFoundError(f"{base_file} isn't there, so the draft can't be compared with the doc. Save a new one with doc_draft_save.")
     base = json.loads(base_file.read_text(encoding="utf-8"))
+    refuse_if_home_is_file(base["document_id"], from_home_file=from_home_file)
     comments = _load_comments(comments_file)
     this_doc = base["document_id"] + (f" --tab {base['tab_id']}" if base["tab_id"] else "")
     save_again = f"nn-gdocs --account {client.account} doc_draft_save {this_doc} --dir NEW-FOLDER"
@@ -182,6 +185,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             mode=mode,
             tab_id=tab,
             expected_revision_id=str(raw.get("revisionId") or ""),
+            from_home_file=from_home_file,
         )
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}

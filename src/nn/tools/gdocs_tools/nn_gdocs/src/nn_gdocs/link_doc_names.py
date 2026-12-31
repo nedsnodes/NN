@@ -22,6 +22,7 @@ from nn_gdocs.doc_text_styles__common import _is_monospace_font
 from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
 from nn_gdocs.nn_agents_config import nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
+from nn_gdocs.pages_with_file_as_home import read_pages_by_doc, refuse_if_home_is_file, why_home_is_file
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -74,6 +75,8 @@ def _find_links(body: list[dict[str, Any]], names: DocNameLinker, tab_id: str | 
 
 def _why_left_alone(doc_id: str, names: DocNameLinker, *, is_suggest: bool) -> str | None:
     """Why an unattended run mustn't touch the doc, or None."""
+    if title := read_pages_by_doc().get(doc_id):
+        return why_home_is_file(title)
     if doc_id in website_docs():
         return "it is published on a website (website_docs in nn-agents.json)"
     if not names.knows_doc(doc_id):
@@ -91,7 +94,9 @@ def link_doc_names(
     A #suggest doc is refused. Unattended, that and the other docs to leave alone give a result with output_state refused.
     """
     doc_id, effective_tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
-    if unattended:
+    if not unattended:
+        refuse_if_home_is_file(doc_id)
+    else:
         effective_tab, tab_id_only = None, False
     raw = client.get_raw_doc(doc_id, include_comments=False)
     is_suggest = resolve_write_mode(raw, "auto", effective_tab, tab_id_only)[0] == "SUGGEST"

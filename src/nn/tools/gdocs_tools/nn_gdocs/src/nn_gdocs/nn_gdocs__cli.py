@@ -35,6 +35,7 @@ from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
+    FileHomeRefusedError,
     HeaderLossRefusedError,
     PendingSuggestionRefusedError,
     RenameRefusedError,
@@ -47,6 +48,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ThreadSettleRefusedError,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
+from nn_gdocs.pages_with_file_as_home import why_home_is_file_if_listed
 from nn_gdocs.print_cli_result__common import (
     _TOOL_NAME,
     _is_plain_text_read,
@@ -86,9 +88,9 @@ def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
     _print_notes_on_text(trimmed)
     if warning := trimmed.get("threads_awaiting_agent_warning"):
         print(f"{_TOOL_NAME}: {warning}", file=sys.stderr)
-    tag = read["how_to_change"].split()[0]
+    kind = why_home_is_file_if_listed(read["document_id"]) or f"{read['how_to_change'].split()[0]} doc"
     waiting = len(trimmed["threads_awaiting_agent"])
-    print(f"{_TOOL_NAME}: {tag} doc" + (f"; threads_awaiting_agent: {waiting} (read without --format gives them)" if waiting else ""), file=sys.stderr)
+    print(f"{_TOOL_NAME}: {_one_line(kind)}" + (f"; threads_awaiting_agent: {waiting} (read without --format gives them)" if waiting else ""), file=sys.stderr)
 
 
 def _edit_write_mode(mode: str) -> str:
@@ -309,7 +311,14 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 )
             changes = _load_json_list(file)
             out = apply_doc_change_list(
-                client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
+                client,
+                changes,
+                default_doc=args.doc,
+                mode=args.mode,
+                tab_id=args.tab,
+                dry_run=args.dry_run,
+                expected_revision_id=args.expected_revision_id,
+                from_home_file=args.from_home_file,
             )
             _print_json(out)
             if out["output_state"] in ("refused", "conflict", "not_found", "error"):
@@ -327,7 +336,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 )
             )
         elif args.command == "doc_draft_apply":
-            out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
+            out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run, from_home_file=args.from_home_file)
             _print_json(out)
             if out["output_state"] != "applied":
                 print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
@@ -509,6 +518,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         return fail("conflict", exc, 1, changed=False, **dry_run)
     except (
         AmbiguousTextError,
+        FileHomeRefusedError,
         SoleEditorRefusedError,
         HeaderLossRefusedError,
         RenameRefusedError,

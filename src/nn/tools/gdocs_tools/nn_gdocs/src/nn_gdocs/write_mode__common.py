@@ -8,6 +8,7 @@ from typing import Any, Literal
 from nn_gdocs.doc_header_edit import notified_agents
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
+from nn_gdocs.pages_with_file_as_home import why_home_is_file_if_listed
 
 WriteMode = Literal["EDIT", "SUGGEST"]
 # "AUTO" reads the doc's header tag on the write's own read: #suggest gives SUGGEST, anything else EDIT.
@@ -41,6 +42,14 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     The command prints it with a read, and with each write that places a change in a doc's text, for agents that haven't
     read the doc. The MCP tools leave it out, because their server's instructions say the same.
     """
+    before_other_changes = (
+        "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
+    )
+    if why := why_home_is_file_if_listed(str(raw.get("documentId"))):
+        return (
+            f"Written from a file: {why}\nComment and reply here as in any doc. In every thread you act on, reply, starting with Done, Question, Deferred or Answered. "
+            f"Never resolve the user's threads. {before_other_changes}"
+        )
     is_suggest = resolve_write_mode(raw, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
     tag = (
         "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
@@ -53,7 +62,7 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
         "If a suggestion of yours answers a comment, don't reply there. In every other thread you act on, reply, starting with Done, Question, Deferred or Answered. Never resolve the user's threads. "
-        "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
+        f"{before_other_changes}"
         f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
     )
 

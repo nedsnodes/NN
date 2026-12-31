@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import bisect
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from nn_gdocs.build_text_requests__common import _build_inline_link_style_requests
+from nn_gdocs.compare_draft_lines__common import _is_row, _row_cells
 from nn_gdocs.doc_body_elements__common import TextRange
 from nn_gdocs.doc_change_parts__common import _Located, _overlaps, _refuse
 from nn_gdocs.doc_chips__common import chips_as_text
 from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES
-from nn_gdocs.doc_paragraph_place__common import TextAround, text_around
+from nn_gdocs.doc_paragraph_place__common import TextAround, _paragraph_text, text_around
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, build_char_index_map, short_links_as_words
 from nn_gdocs.google_docs_client import threads_of_people_refusals
 from nn_gdocs.parse_new_text__common import parse_inline_links
@@ -63,6 +65,41 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
     return [rows[n][:2] for n in found]
 
 
+def _as_compared(cell_text: str) -> str:
+    """A cell's text without what differs between read, a draft and the cells of a result: an escaped |, the mark of a smart chip, and spaces."""
+    return " ".join(re.sub(r"<chip: (.*?)>", r"\1", cell_text.replace(r"\|", "|")).split())
+
+
+def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNameLinker | None) -> list[tuple[dict[str, Any], int]]:
+    """Each table row whose cells all read so, as _rows_with_key gives it. The text can be the one with the pending suggestions accepted or rejected."""
+    typed = [_as_compared(cell) for cell in cells]
+    short = {"is_short_link": names.is_short_link} if names else {}
+
+    def without(node: Any, key: str) -> Any:
+        if isinstance(node, list):
+            return [without(item, key) for item in node if not (isinstance(item, dict) and (item.get("textRun") or {}).get(key))]
+        return {k: without(v, key) for k, v in node.items()} if isinstance(node, dict) else node
+
+    def reads_so(row: dict[str, Any]) -> bool:
+        found = row.get("tableCells") or []
+        return len(found) == len(typed) and any(
+            [_as_compared(render_table_cell(without(cell, key), **short)) for cell in found] == typed
+            for key in ("", "suggestedDeletionIds", "suggestedInsertionIds")
+        )
+
+    return [(el, r) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if reads_so(row)]
+
+
+def _typed_row_hint(body: list[dict[str, Any]], key: str | list[str]) -> str:
+    """What to do if a line of ordinary text that is typed like a table row has the key or the cells; else ""."""
+    lines = [line for el in body for line in _paragraph_text(el).replace("\x0b", "\n").split("\n") if _is_row(line)]
+    for line in lines:
+        cells = [_as_compared(cell) for cell in _row_cells(line)]
+        if cells[:1] == [_as_compared(key)] if isinstance(key, str) else cells == [_as_compared(cell) for cell in key]:
+            return f". The line {line.strip()!r} has it, but it is ordinary text, not a row of a table: change or delete it with replace"
+    return ""
+
+
 def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
     """Refuse a key that no row has, and name the rows that have it but for a smart chip."""
     first_cells = [row["tableCells"][0] for el in body for row in (el.get("table") or {}).get("tableRows") or [] if row.get("tableCells")]
@@ -71,7 +108,8 @@ def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_ed
         for cell in first_cells
         if _reads_as(key, _cell_text(cell, is_edit=is_edit)[0]) and not _reads_as(key, shown := _text_with_chips(cell, is_edit=is_edit))
     ]
-    hint = f"; with its smart chip, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
+    hint = _typed_row_hint(body, key)
+    hint = f"; with its smart chip, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else hint
     return _refuse(i, op, "not_found", f"no table row has first cell {key!r}{hint}")
 
 
@@ -114,19 +152,41 @@ def _several_rows(i: int, op: str, key: str, count: int, *, is_edit: bool) -> di
 
 
 def _plan_table_row_delete(
-    raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int], names: DocNameLinker | None
+    raw: dict[str, Any],
+    doc_tab: dict[str, Any],
+    key: str | list[str],
+    i: int,
+    *,
+    is_edit: bool,
+    tab: str | None,
+    char_starts: list[int],
+    names: DocNameLinker | None,
 ) -> _Located | dict[str, Any]:
-    """Plan deleting the one table row whose first cell is key. raw must be read with comments."""
+    """Plan deleting the one table row whose first cell is key or, if key is a list, whose cells are all of these. raw must be read with comments."""
     op = "table_row_delete"
     body = doc_tab.get("body", {}).get("content", [])
     # A row that is itself pending may read as empty: it is found too, and then refused for its suggestion.
-    found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
+    if isinstance(key, list):
+        found, which = _rows_with_cells(body, key, names), f"with the cells {key!r}"
+    else:
+        found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
+        which = f"with first cell {key!r}"
     hits = [(el, r) for el, r in found if r > 0]
     if len(hits) > 1:
+        if isinstance(key, list):
+            return _refuse(
+                i,
+                op,
+                "ambiguous",
+                f"{len(hits)} table rows have just the cells {key!r}. First change a word in the row that you mean, and then give its new cells",
+            )
         return _several_rows(i, op, key, len(hits), is_edit=is_edit)
     if not hits:
         if found:
-            return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
+            return _refuse(i, op, "refused", f"the row {which} is the first row of its table, which holds the column headings")
+        if isinstance(key, list):
+            hint = _typed_row_hint(body, key) or ". If it was there, someone has changed it since: read the doc again"
+            return _refuse(i, op, "not_found", f"no table row has just the cells {key!r}{hint}")
         return _no_such_row(i, op, body, key, is_edit=is_edit)
     [(el, r)] = hits
     row = el["table"]["tableRows"][r]

@@ -629,6 +629,11 @@ def build_parser() -> argparse.ArgumentParser:
     da.add_argument("draft", type=Path, help="The TITLE.md or PATH.md that doc_draft_save wrote.")
     da.add_argument("--mode", choices=("auto", "edit", "suggest"), default="auto", help="As in doc_change_list_apply.")
     da.add_argument("--dry-run", action="store_true", help="Say what would be done, and write nothing.")
+    da.add_argument(
+        "--from_home_file",
+        action="store_true",
+        help="Only for docs_manager's program that writes a Google Doc from the file that is its page's home: changes such a doc, and refuses any other.",
+    )
 
     # doc_change_list_apply
     ca = sub.add_parser(
@@ -646,7 +651,8 @@ def build_parser() -> argparse.ArgumentParser:
             "normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again and detaches their comments), "
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
-            '{"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
+            '{"op": "table_row_delete", "row_key": FIRST_CELL} or, with the texts of the whole row as read shows them, so that a row that someone has changed stays, '
+            '{"op": "table_row_delete", "cells": [CELL, ...]} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?} (with expect, refused unless the cell reads OLD). '
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
@@ -681,6 +687,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     ca.add_argument("--tab", help="Optional tab ID or title.")
+    ca.add_argument(
+        "--from_home_file",
+        action="store_true",
+        help="Only for docs_manager's program that writes a Google Doc from the file that is its page's home: changes such a doc, and refuses any other.",
+    )
     ca.add_argument(
         "--dry-run",
         action="store_true",
