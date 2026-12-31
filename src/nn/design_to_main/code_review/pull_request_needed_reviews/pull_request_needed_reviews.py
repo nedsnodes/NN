@@ -31,7 +31,7 @@ If GitHub says that the PR conflicts with its base branch, it starts no review: 
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
 
-A round is one reviewed commit. After round REWORK_ROUND or a later one, next_step asks what the findings have in common.
+A round is one reviewed commit. After round REWORK_ROUND or a later one, next_step asks which part most findings are about, and what the author does with it.
 Round DECISION_ROUND, and every DECISION_HOLDS_ROUNDS rounds after it, starts only once the PR's description has the line
 "Round N decision by AGENT: DECISION: REASON" (DECISION_LINE) from the author's manager. It isn't needed if no request
 for changes was left open on the commit that was reviewed last, nor for a commit whose reviews have begun.
@@ -106,7 +106,7 @@ MERGEABLE_READ_WAIT_S = 3
 REWORK_ROUND = 4  # of 576 PRs merged from 2026-12-26 to 12-28, 70 got this far
 DECISION_ROUND = 6  # 27 of them got this far
 DECISION_HOLDS_ROUNDS = 3
-DECISIONS = ("take out", "split", "rewrite", "go on")
+DECISIONS = ("take out", "split", "rewrite", "simpler promise", "count", "go on")
 DECISION_LINE = re.compile(
     rf"^[^\w\n]*Round (\d+) decision by [\w-]+[^\w\n]+(?:{'|'.join(DECISIONS)})[^\w\n]+\w", re.IGNORECASE | re.MULTILINE
 )  # all on one line, with a reason
@@ -497,10 +497,12 @@ def build_root_cause_step(number: int) -> str:
 def build_decision_step(review_round: int, number: int, *, has_open_findings: bool) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
-        f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
-        "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
+        f"{'' if has_open_findings else build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
+        "1. Send it the PR's link, your lines 'Common part after round ...', what you propose, and, if there is a common part, the simplest promise that it could keep with the input it gets, also if you propose something else. A coder or test_coder asks its manager. "
         "A manager asks the manager one level up in the list at the top of agents_roster, or nn-leader if it is at the top level itself.\n"
-        f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
+        f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. "
+        "(take out: the part that draws the findings leaves this PR. split: the PR is divided into several. simpler promise: the contract or the description promises less there, and the code follows it. "
+        "count: count in the logs or files how often the rare cases occur, and handle only those that do.) "
         "Put its answer in the PR description, on a line of its own, in this form:\n"
         f"Round {review_round} decision by AGENT: DECISION: REASON\n"
         f"3. {'Do what it decided, but push only once, together with the answers to the findings as said below' if has_open_findings else 'Do what it decided, push if that changed the code, and run this command again'}. "
@@ -510,8 +512,16 @@ def build_decision_step(review_round: int, number: int, *, has_open_findings: bo
 
 def build_rework_step(review_round: int, number: int) -> str:
     return (
-        f"{build_root_cause_step(number)}This was round {review_round} of reviews, so don't just patch again. First write in the PR description, in one line, what the findings of all rounds have in common. "
-        "If most of them are about one part, take that part out of this PR if the job didn't ask for it, or else have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
+        f"{build_root_cause_step(number)}This was round {review_round} of reviews, so don't just patch again. First name the part of this PR that most findings of all rounds are about, "
+        "and what the contract or the description promises of it. Choose one answer for that part:\n"
+        "- taken out: the job didn't ask for it.\n"
+        "- simpler promise: it can't keep its promise with the input it gets, for example because it has to guess. Put the simplest promise that it can keep into the contract or the description, and rewrite the part to that.\n"
+        "- counted: each finding names one more rare case. Count in the logs or files how often such cases occur, handle only those that do, and let the program stop at the others with a message that names a way on.\n"
+        "- rewritten: the promise is right, but the code is tangled. Have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
+        "- unchanged: none of these fits.\n"
+        "Write the answer in the PR description, on a line of its own, in this form:\n"
+        f"Common part after round {review_round}: PART: ANSWER: REASON\n"
+        f"If the findings have no part in common, write only: Common part after round {review_round}: none\n"
     )
 
 
@@ -551,10 +561,11 @@ def build_open_request_step(state: ReviewState, number: int, failed: list[str], 
         "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
     )
     fix = "put all fixes in one new commit, push, and run this command again."
+    rework = build_rework_step(state.round, number) if state.round >= REWORK_ROUND else ""
     if is_decision_missing(description, state.round + 1):
-        fix = f"{build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
-    elif state.round >= REWORK_ROUND:
-        fix = f"{build_rework_step(state.round, number)}Then {fix}"
+        fix = f"{rework}Don't act on that answer yet. {build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+    elif rework:
+        fix = f"{rework}Then {fix}"
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
     when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
     return "\n".join([*without_push, decline, f"{when}: {fix}"])
