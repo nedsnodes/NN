@@ -70,9 +70,9 @@ src/nn/identity_and_security/github_account_token_store/__main__.py
 src/nn/identity_and_security/github_account_token_store/github_account_token_store.py
 src/nn/identity_and_security/github_account_token_store/tests/github_account_token_store__test.py
 src/nn/identity_and_security/mac_requests/nn-leader-open.plist
-src/nn/identity_and_security/mac_requests/nn_leader_open_job.py
+src/nn/identity_and_security/mac_requests/nn_leader_start_on_message.py
 src/nn/identity_and_security/mac_requests/open_nn_leader_on_mac.py
-src/nn/identity_and_security/mac_requests/tests/nn_leader_open_job__test.py
+src/nn/identity_and_security/mac_requests/tests/nn_leader_start_on_message__test.py
 src/nn/identity_and_security/mac_requests/tests/open_nn_leader__test.py
 src/nn/agent_systems/named_agents/named_agent_instructions_export.py
 src/nn/pinfo/docs_system/dead_thread_sweep/__init__.py

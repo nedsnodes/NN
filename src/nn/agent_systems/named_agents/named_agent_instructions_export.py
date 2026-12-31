@@ -26,7 +26,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
 # Marks a trial's instructions doc as throwaway.
 TRIAL_DOC_TITLE_PREFIX = "trial_"
-# For the folder listing and the export together. nn_leader_open_job gives a whole start 75 s, and a slow git fetch and author check may use 60 of them.
+# For the folder listing and the export together. nn_leader_start_on_message gives a whole start 75 s, and a slow git fetch and author check may use 60 of them.
 INSTRUCTIONS_EXPORT_TIMEOUT_S = 10
 # Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
 # Code spans and fenced blocks are left as they are: their backslashes are meant.

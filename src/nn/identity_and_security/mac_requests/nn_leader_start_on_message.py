@@ -134,7 +134,7 @@ def add_answer(answers: Path, line: str) -> None:
         file.write(line + "\n")
 
 
-def run_nn_leader_open_job(
+def run_nn_leader_start_on_message(
     *,
     home: Path | None = None,
     run: Runner = subprocess.run,
@@ -154,7 +154,7 @@ def run_nn_leader_open_job(
     try:
         add_answer(home / ANSWERS, line)
     except OSError as error:
-        print(f"nn_leader_open_job: the answer couldn't be added to {home / ANSWERS} ({type(error).__name__})", file=sys.stderr)
+        print(f"nn_leader_start_on_message: the answer couldn't be added to {home / ANSWERS} ({type(error).__name__})", file=sys.stderr)
         return 2
     return exit_code
 
@@ -164,6 +164,6 @@ if __name__ == "__main__":
         print(__doc__)
         sys.exit(0)
     if sys.argv[1:]:
-        print("nn_leader_open_job: usage: nn_leader_open_job, with no arguments", file=sys.stderr)
+        print("nn_leader_start_on_message: usage: nn_leader_start_on_message, with no arguments", file=sys.stderr)
         sys.exit(2)
-    sys.exit(run_nn_leader_open_job())
+    sys.exit(run_nn_leader_start_on_message())
