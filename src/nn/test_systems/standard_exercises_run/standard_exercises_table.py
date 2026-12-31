@@ -5,12 +5,12 @@ Usage: uv run --project ~/NN python -m nn.test_systems.standard_exercises_run.st
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import read_JSON_lines
 from nn.test_systems.standard_exercises_run.standard_exercises_run import EXERCISES
 
 TOKENS = ("new_input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
@@ -42,10 +42,9 @@ def main(arguments: Sequence[str], home: Path | None = None) -> int:
     options = parser.parse_args(arguments)
     log = (home or Path.home()) / ".local/state/NN_logs/test_systems/standard_exercises.jsonl"
     try:
-        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        table = build_table([json.loads(line) for line in lines], options.days)
+        table = build_table(read_JSON_lines(log), options.days)
     except Exception as error:  # noqa: BLE001 - whatever goes wrong, the caller gets a reason and exit code 2
-        return print_tool_output("standard_exercises_table", {"output_state": "error", "reasons": [f"{log}: {type(error).__name__}: {error}"]}, {})
+        return print_tool_output("standard_exercises_table", {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}, {})
     print(table)
     return 0
 

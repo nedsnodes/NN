@@ -23,10 +23,11 @@ from pathlib import Path
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.claude_api_price__common import price_turn
+from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
-from nn.common.json_file__common import append_json_line
+from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.common.prompt_file__common import read_prompt_file
 from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError, HarnessLogReading
@@ -144,20 +145,23 @@ def ask_agent(exercise: Exercise, prompt_file: str, clone: Path) -> str:
     exercise.cost_usd, known_cost = None, exercise.cost_usd
     try:
         done = exercise.run(command, input=prompt, cwd=clone, env=environment, capture_output=True, text=True, timeout=AGENT_LIMIT_S)
-        answer = json.loads(done.stdout)
     except subprocess.TimeoutExpired as error:
         raise AgentStoppedError(f"the agent was stopped after {AGENT_LIMIT_S // 60} minutes") from error
-    except (OSError, ValueError) as error:
-        raise NoResultError(f"claude gave no result: {type(error).__name__}: {str(error)[:300]}") from error
+    except OSError as error:
+        raise NoResultError(f"claude couldn't be started: {error}") from error
     finally:
         exercise.transcripts += (exercise.home / ".claude/projects").glob(f"*/{session_id}.jsonl")
     (exercise.folder / f"{prompt_file.removesuffix('__prompt.md')}.json").write_text(done.stdout, encoding="utf-8")
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError as error:
+        raise NoResultError(f"claude ended with exit code {done.returncode} and no JSON: {describe_claude_failure(done.stdout, done.stderr)}") from error
     if known_cost is not None and answer.get("total_cost_usd") is not None:
         exercise.cost_usd = known_cost + answer["total_cost_usd"]
     if answer.get("subtype") == "error_max_budget_usd":
         raise AgentStoppedError(f"the agent was stopped at {AGENT_LIMIT_USD} dollars")
     if answer["is_error"]:
-        raise NoResultError(f"claude stopped with an error: {str(answer.get('result') or answer.get('errors'))[:300]}")
+        raise NoResultError(f"claude stopped with an error: {describe_claude_failure(done.stdout, done.stderr)}")
     return answer["result"]
 
 
@@ -335,7 +339,7 @@ def run_exercise(exercise: Exercise, claude_version: str | None, now: Callable[[
 
 
 def tell_owner(lines: list[dict], log_file: Path, folder: Path, run: Runner) -> None:
-    log = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    log = read_JSON_lines(log_file)
     texts = []
     for line in lines:
         name, last = line["exercise"], [one["output_state"] for one in log if one["exercise"] == line["exercise"]][-NO_RESULT_IN_A_ROW - 1 :]
