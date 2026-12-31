@@ -18,6 +18,7 @@ class PagePlace:
     place: list[str]
     before: str | None
     after: str | None
+    count: int  # how often the page has these sentences
 
 
 def find_place(page_text: str, sentence: str) -> PagePlace | None:
@@ -36,14 +37,18 @@ def find_place(page_text: str, sentence: str) -> PagePlace | None:
             held.append(number)
         position += len(text)
     first, last = held[0], held[-1]
-    return PagePlace(sentences[first : last + 1], sentences[first - 1] if first else None, sentences[last + 1] if last + 1 < len(sentences) else None)
+    keys = [_key(text) for text in sentences]
+    count = len(_list_starts(keys, keys[first : last + 1]))
+    return PagePlace(sentences[first : last + 1], sentences[first - 1] if first else None, sentences[last + 1] if last + 1 < len(sentences) else None, count)
 
 
 def is_corrected(page_text: str | None, place: PagePlace) -> bool:
     """Whether the page or the sentences are gone, or something was put in directly before or after them."""
     sentences = [_key(text) for text in _list_sentences(page_text or "")]
     held = [_key(text) for text in place.place]
-    starts = [start for start in range(len(sentences) - len(held) + 1) if sentences[start : start + len(held)] == held]
+    starts = _list_starts(sentences, held)
+    if place.count > 1:  # which of them was meant isn't known
+        return len(starts) < place.count
 
     def is_beside(neighbor: str | None, number: int) -> bool:
         is_on_page = 0 <= number < len(sentences)
@@ -54,6 +59,10 @@ def is_corrected(page_text: str | None, place: PagePlace) -> bool:
         return is_on_page and sentences[number] == _key(neighbor)
 
     return not any(is_beside(place.before, start - 1) and is_beside(place.after, start + len(held)) for start in starts)
+
+
+def _list_starts(sentences: list[str], held: list[str]) -> list[int]:
+    return [start for start in range(len(sentences) - len(held) + 1) if sentences[start : start + len(held)] == held]
 
 
 def _list_sentences(text: str) -> list[str]:

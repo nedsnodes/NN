@@ -138,7 +138,7 @@ class PagesFind:
         for searched, find in self.log.list_open_finds():
             if not (end := ends.get(searched["number"])) or not end.is_final:
                 continue
-            place = PagePlace(find["place"], find["before"], find["after"])
+            place = PagePlace(find["place"], find["before"], find["after"], find["count"])
             if end.state == "closed":
                 yield (searched, find), "closed"
             elif find["id"] not in told:
