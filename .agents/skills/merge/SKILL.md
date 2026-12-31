@@ -19,7 +19,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
   - The findings that are left were declined before, and codex's approval, the tie-break or nn-leader has decided them in your favor, as next_step and step 4 below say.
   - agy requested changes on the head after run_reviews had ended: you have done what the message with its findings says.
 - You don't wait for agy's review. If agy requests changes after the merge, fix a real bug in a new PR.
-- Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of a request for changes that agy sent after run_reviews had ended may have a follow-up instead.
+- Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of a late request by agy on an earlier commit may have a follow-up instead, when next_step or the message with its findings allows it.
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes.
 - Tool: CI is green on the head.
 - Tool: if the PR changes nn-gdocs's own code (src/nn/tools/gdocs_tools/nn_gdocs/src/), its run on real Google Docs has succeeded for the head. The author starts it together with run_reviews, in the background, from the author's worktree: `uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER`. It takes 1 to 4 minutes and posts its result on the PR. Every new commit needs a new run.
@@ -57,9 +57,9 @@ No person posts an approval on GitHub, not even the user.
 
 Right before you run the merge command (not before a dry run), correct every page that the line "Pages:" in the PR description names: these are the pages that the merge makes wrong or incomplete. Don't correct them earlier, because agents already go by them.
 - Correct another agent's page yourself too, in the way that AGENTS.md allows for that page: with an edit or a suggestion. Don't wait until a suggestion is accepted: it counts at once, within the two limits in AGENTS.md.
-- If you may only comment on a page, as on the __HLD or __contract of a subsystem that you don't manage, or can't word a correction, merge all the same. Right after the merge, leave a comment there that says what is wrong now.
+- If you may only comment on a page, as on the __HLD or __contract of a subsystem that you don't manage, or can't word a correction, merge all the same, unless the merge breaks a promise that other work relies on: then its owner fixes that work first (git_and_github_rules). Right after the merge, leave a comment there that says what is wrong now.
 - If the merge makes something true that a page marks #aspirational, take that mark off, once all that it marks is true. Leave the tag in a page's header as it is.
-- A skill, prompt or other text that agents read from Git is corrected in the PR itself, before its reviews. If it has a Google Doc, change it there and export it, and undo that change if you give the PR up.
+- A skill, prompt or other text that agents read from Git is corrected in the PR itself, before its reviews, except AGENTS.md: suggest that change in the Google Doc AGENTS right before the merge, and tell agent_instructions_manager, who exports it. If another such text has a Google Doc, change it there and export it, and undo that change if you give the PR up.
 - If the PR hasn't merged and you can't try again at once, undo the corrections and suggestions that you made right before the merge command, on every page, and make them again right before the next try.
 
 The author merges, or nn-leader, and only through the launcher:
