@@ -14,7 +14,7 @@ COPY_NOTICE = (
     "Changes made with nn-gdocs on ned-box show here within seconds, others after about 3 minutes.{readers})"
 )
 _CODE_RE = re.compile(r"(^```.*?^```[^\n]*$|(?<![`\\])`[^`\n]+`(?!`))", re.DOTALL | re.MULTILINE)
-_NEEDLESS_ESCAPE_RE = re.compile(r"\\([_~`])")
+_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 
 def find_linked_doc(address: str) -> str | None:
@@ -42,9 +42,23 @@ def link_titles(markdown: str, titles: Mapping[str, str]) -> str:
 
 
 def remove_needless_escapes(markdown: str) -> str:
-    """The export writes naming\\_\\_AA, which a search for naming__AA would miss. Code has no escapes, so it stays as it is."""
+    """The export writes naming\\_\\_AA and 2\\> FILE. A search would miss the first, and a copied command would write no file with the second.
+    Code has no escapes, so it stays as it is, and a table row keeps those of its bars, which would end the cell."""
     parts = _CODE_RE.split(markdown)
-    return "".join(part if place % 2 else _NEEDLESS_ESCAPE_RE.sub(r"\1", part) for place, part in enumerate(parts))
+    line = ""  # the line so far
+    for place, part in enumerate(parts):
+        if place % 2 == 0:
+            pieces = part.split("\n")
+            pieces[0] = _remove_escapes(pieces[0], line + pieces[0])
+            pieces[1:] = [_remove_escapes(piece, piece) for piece in pieces[1:]]
+            parts[place] = "\n".join(pieces)
+        line = (line + part).rpartition("\n")[2]
+    return "".join(parts)
+
+
+def _remove_escapes(text: str, line: str) -> str:
+    is_table_row = line.lstrip().startswith("|")
+    return _ESCAPE_RE.sub(lambda escape: escape[0] if is_table_row and escape[1] == "|" else escape[1], text)
 
 
 def build_page_text(markdown: str, title: str, owner: str | None, titles: Mapping[str, str], readers: str = "") -> str:
