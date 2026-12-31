@@ -55,6 +55,10 @@ from nn_gdocs.write_mode__common import how_to_change
 
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
 _PARAGRAPH_CLIP = 240
+AFTER_REFUSALS = (
+    "Don't send a change again whose status is applied. Do with each refused change what its reason says: "
+    "if that is to correct it, send only the corrected ones in the next call."
+)
 
 
 def _paragraph_at(text: str, pos: int) -> str:
@@ -130,11 +134,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
         state = "refused" if len(refused) == len(results) else "partly_applied"
     reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
     if refused:
-        reasons.append(
-            "Don't send a change again whose status is applied. Do with each refused change what its reason says: if that is to correct it, send only the corrected ones in the next call."
-            if written
-            else "Nothing was written."
-        )
+        reasons.append(AFTER_REFUSALS if written else "Nothing was written.")
     return state, reasons
 
 
