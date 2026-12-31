@@ -1646,7 +1646,8 @@ def test_another_doc_with_the_title_of_a_page_whose_home_is_a_file_gets_no_file(
     assert pages.messages == [] and undone(pages) == {}
 
 
-def test_a_page_that_gets_its_home_in_its_file_while_google_is_asked_keeps_what_page_change_wrote(pages: Pages) -> None:
+@pytest.mark.parametrize("change", [{"text": "New words in Google.\n"}, {"title": "d__AA"}], ids=["text", "title"])
+def test_a_page_that_gets_its_home_in_its_file_while_google_is_asked_keeps_what_page_change_wrote(pages: Pages, change: dict[str, str]) -> None:
     pages.put("A", "a__AA", "Old a.\n")
     pages.put("B", "b__AA", "Old b.\n")
     codes: list[int] = []
@@ -1657,7 +1658,7 @@ def test_a_page_that_gets_its_home_in_its_file_while_google_is_asked_keeps_what_
         pages.capsys.readouterr()
 
     def change_in_google() -> None:
-        pages.put("A", text="New words in Google.\n")
+        pages.put("A", **change)
         pages.during_export = move_home
 
     pages.run(change_in_google, nothing)
