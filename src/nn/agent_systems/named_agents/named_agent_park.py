@@ -221,7 +221,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             output["planned_actions"] = [
                 f"start a helper tmux session, which ends session {args.name} "
                 + (
-                    f"once it has been quiet for {quiet_wait_s}s, or longer if the user wrote to it lately"
+                    f"once it has been quiet for {quiet_wait_s}s, or longer if the user wrote to it lately or, for a manager, if the trial long_park_wait keeps it open"
                     if quiet_wait_s
                     else f"in {NAMED_AGENT_PARK_HELPER_DELAY_S}s"
                 )
