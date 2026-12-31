@@ -18,6 +18,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
 import tempfile
 from collections.abc import Callable, Sequence
@@ -30,7 +31,7 @@ from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import append_json_line
 from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, run_random_edits
-from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import CHECK_NAME, COMMAND, build_result_line
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import CHECK_NAME, COMMAND, build_result_line
 
 GITHUB_REPO = "nedsnodes/NN"
 REPO = Path(__file__).resolve().parents[4]  # the checkout that this code is in
@@ -103,7 +104,7 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
 
     nn_gdocs = install(head)
     first = try_twice(nn_gdocs, range(EPISODES))
-    output = {"episodes": first.episodes, "seconds": first.seconds, "failures": [], "also_on_main": [], "only_once": []}
+    output = {"episodes": first.episodes, "seconds": first.seconds, "failures": [], "also_on_main": [], "only_once": [], "interrupted": first.interrupted}
     if first.unavailable:  # is it Google, or a head that hangs or sends what Google can't answer?
         reasons = [first.unavailable]
         if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S * EPISODES_TO_REACH_GOOGLE / EPISODES).unavailable:
@@ -187,3 +188,8 @@ def main(
     options = parser.parse_args(arguments)
     work = lambda: run_end_to_end_test(options.number, home or Path.home(), run, edits, no_comment=options.no_comment)
     return run_and_print_tool_output(CHECK_NAME, work, EXIT_CODES)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn_gdocs_end_to_end_test: run it as a package: uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER\n")
+    sys.exit(2)

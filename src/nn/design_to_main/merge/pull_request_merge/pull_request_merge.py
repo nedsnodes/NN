@@ -75,9 +75,9 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
-from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import CHECK_NAME as NN_GDOCS_CHECK_NAME
-from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import COMMAND as NN_GDOCS_CHECK_COMMAND
-from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import changes_nn_gdocs, find_result
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import CHECK_NAME as NN_GDOCS_CHECK_NAME
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import COMMAND as NN_GDOCS_CHECK_COMMAND
+from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import changes_nn_gdocs, find_result
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")

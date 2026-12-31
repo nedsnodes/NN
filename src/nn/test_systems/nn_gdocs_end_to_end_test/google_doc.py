@@ -6,13 +6,14 @@ import http.client
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from nn.test_systems.nn_gdocs_end_to_end_test.page_record import HEADER_LINES, Look, Page, Table, describe_runs
+from nn.test_systems.nn_gdocs_end_to_end_test.page_record__common import HEADER_LINES, Look, Page, Table, describe_runs
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
@@ -224,3 +225,8 @@ def check_no_stray_format(raw: dict) -> None:
             stray = set(run.get("suggestedTextStyleChanges", {})) - of_the_kind
             if words and stray and not run.get("suggestedInsertionIds") and not run.get("suggestedDeletionIds"):
                 raise MismatchError(f"a format is suggested for {words!r}, which nobody asked for: {json.dumps(run['suggestedTextStyleChanges'])[:300]}")
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn_gdocs_end_to_end_test: run it as a package: uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER\n")
+    sys.exit(2)

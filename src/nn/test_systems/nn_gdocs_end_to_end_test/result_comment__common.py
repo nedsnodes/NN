@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Sequence
 
 NN_GDOCS_CODE = "src/nn/tools/gdocs_tools/nn_gdocs/src/"
@@ -28,3 +29,8 @@ def find_result(comments: Sequence[dict], head: str) -> str | None:
         if found and found[2] == head:
             return found[1]
     return None
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn_gdocs_end_to_end_test: run it as a package: uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER\n")
+    sys.exit(2)

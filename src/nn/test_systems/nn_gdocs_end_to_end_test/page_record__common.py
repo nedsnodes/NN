@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -140,3 +141,8 @@ def in_order(*applies: Callable[[Page], None]) -> Callable[[Page], None]:
             one(page)
 
     return apply
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn_gdocs_end_to_end_test: run it as a package: uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER\n")
+    sys.exit(2)

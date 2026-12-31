@@ -17,6 +17,7 @@ import queue
 import random
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -37,7 +38,7 @@ from nn.test_systems.nn_gdocs_end_to_end_test.google_doc import (
     tab_of,
     text_at,
 )
-from nn.test_systems.nn_gdocs_end_to_end_test.page_record import (
+from nn.test_systems.nn_gdocs_end_to_end_test.page_record__common import (
     HEADER_LINES,
     PLAIN,
     TERM,
@@ -515,6 +516,7 @@ class RandomEditsReport:
     episodes: int = 0
     seconds: float = 0
     failures: list[dict] = field(default_factory=list)  # each has episode, reason and steps
+    interrupted: list[dict] = field(default_factory=list)  # like failures: the episodes that Google or the network, or a hanging nn-gdocs, cut short
     unavailable: str = ""  # why the run wasn't done to its end, if so: then it says nothing about nn-gdocs
 
 
@@ -544,6 +546,7 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
                 except MismatchError as error:
                     report.failures.append({"episode": number, "reason": str(error), "steps": episode.log})
                 except GoogleUnavailableError as error:
+                    report.interrupted.append({"episode": number, "reason": str(error), "steps": episode.log})
                     report.unavailable = str(error)
                     return
             report.episodes += 1
@@ -559,3 +562,8 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
     report.failures.sort(key=lambda failure: failure["episode"])
     report.seconds = round(time.monotonic() - began, 1)
     return report
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn_gdocs_end_to_end_test: run it as a package: uv run python -m nn.test_systems.nn_gdocs_end_to_end_test NUMBER\n")
+    sys.exit(2)
