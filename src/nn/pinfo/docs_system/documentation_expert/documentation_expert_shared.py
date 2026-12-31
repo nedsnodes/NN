@@ -308,7 +308,9 @@ def list_changed_corpus_files(paths: DocumentationExpertPaths, config: SystemExp
         return []
     before, after = set(list_corpus_files(paths, config, old, run)), set(list_corpus_files(paths, config, new, run))
     edited = set(run_git(paths, ["diff", "-z", "--name-only", "--no-renames", old, new], run).split("\0"))
-    statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(before & after & edited, "M")}
+    # In some, only the line that read_file_at_commit takes out has changed.
+    rewritten = [path for path in before & after & edited if read_file_at_commit(paths, old, path, run) != read_file_at_commit(paths, new, path, run)]
+    statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(rewritten, "M")}
     return [(statuses[path], path) for path in sorted(statuses)]
 
 
