@@ -488,10 +488,11 @@ def test_the_time_of_the_last_message_decides_whether_a_note_counts(google, worl
     assert ("20 dollars" in world.doc.text()) is (status == "applied")
 
 
-def test_without_a_usable_list_of_agents_nothing_in_the_list_is_written(world) -> None:
+def test_without_a_usable_list_of_agents_nothing_in_the_list_is_written(google, world) -> None:
     """Whether a message is a person's can't be told then."""
-    changes = [world.answering(ONE[0]), TWO[1]]
+    other = google.add(google.text(EDIT_HEADER + "It starts soon.\n"), doc_id="IdOther_0123456789-abcdefghijklmnopqrstuvwxy")
+    changes = [TWO[1] | {"doc": other.doc_id}, world.answering(ONE[0])]
     Path(os.environ["HOME"], ".config/nedsnodes/human-edits-watch.json").write_text("not JSON")
-    before = world.doc.snapshot()
+    before = world.doc.snapshot(), other.snapshot()
     result = world.apply(*changes)
-    assert (result.state, result.exit_code) == ("error", 2) and world.doc.snapshot() == before, result
+    assert (result.state, result.exit_code) == ("error", 2) and (world.doc.snapshot(), other.snapshot()) == before, result
