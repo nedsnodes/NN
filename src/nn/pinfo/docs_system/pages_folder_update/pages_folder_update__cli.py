@@ -23,6 +23,7 @@ from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.docs_system.pages_folder_update.home_files import PAGES_WITH_FILE_AS_HOME
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
@@ -122,6 +123,12 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         default=HOME / ".local/state/nn-gdocs/doc_writes",
         help="Where nn-gdocs marks each doc that it changed (default: %(default)s).",
     )
+    parser.add_argument(
+        "--pages_with_file_as_home",
+        type=Path,
+        default=PAGES_WITH_FILE_AS_HOME,
+        help="The JSON file that lists the pages whose home is their file (default: %(default)s). Only page_change changes those.",
+    )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     return parser
 
@@ -164,6 +171,7 @@ def run_pages_folder_update_cli(
                 user_permission_ids=read_user_permission_ids(args.people_config),
                 find_recipient=find_owner_recipient,
                 pause=sleep,
+                pages_with_file_as_home=args.pages_with_file_as_home,
             )
             seconds_to_question = 0.0
             while True:
