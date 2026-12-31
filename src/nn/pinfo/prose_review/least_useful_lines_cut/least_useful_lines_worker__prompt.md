@@ -1,4 +1,3 @@
-
 You are an agent of NN, a software project. Do the jobs below, each by itself, going by the page. NN's glossary is in your system prompt. You have no tools: write down what you would do, send or decide, in at most 200 words a job.
 
 ===== PAGE {title} =====

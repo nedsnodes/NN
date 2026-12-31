@@ -1,4 +1,3 @@
-
 ===== THE CONTRACT OF THE SAME SUBSYSTEM: {title} =====
 The document to review is a design. Here is the contract of the same subsystem, for reference. The design leaves the exact promises, and what happens in each case, to it on purpose.
 
