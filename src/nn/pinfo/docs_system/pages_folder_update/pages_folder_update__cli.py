@@ -15,13 +15,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive, with_sign_of_life
+from nn.common.json_file__common import read_JSON_file
+from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
+from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
 HOME = Path.home()
+LOOK_INTERVAL_S = 5.0
 EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
 
@@ -39,6 +44,22 @@ def send_to_named_agent(recipient: str, text: str, can_wait: bool) -> None:
 
 def print_json(value: dict[str, Any]) -> None:
     print(json.dumps(value, ensure_ascii=False), flush=True)
+
+
+def read_user_permission_ids(config: Path) -> frozenset[str]:
+    """As list-changes gives them in last_modifying_user.permission_id."""
+    if not config.is_file():
+        print(f"{TOOL_NAME}: there is no {config}, so nobody is told what the user types", file=sys.stderr, flush=True)
+        return frozenset()
+    what_to_do = 'give it "human_permission_ids": the list of the user\'s permission IDs, as nn-gdocs probe-doc shows them'
+    ids = read_JSON_file(config, dict, what_to_do).get("human_permission_ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(one, str) for one in ids):
+        raise ValueError(f"human_permission_ids in {config} isn't a list with at least one text; {what_to_do}")
+    return frozenset(ids)
+
+
+def find_live_recipient(owner: str) -> str:
+    return find_recipient(owner, read_nn_agents_config(WakePaths().config)["agents"])
 
 
 @contextmanager
@@ -83,7 +104,24 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         default=HOME / ".local/state/NN_logs/pinfo/docs_system/pages_folder_update.jsonl",
         help="Gets one line for each page that was written, with when it changed and when it was written (default: %(default)s).",
     )
-    parser.add_argument("--interval_s", type=float, default=20.0, help="Seconds between two rounds (default: %(default)s).")
+    parser.add_argument(
+        "--people_config",
+        type=Path,
+        default=HOME / ".config/nedsnodes/comment-thread-sweep.json",
+        help="The JSON file whose human_permission_ids lists the user's Google accounts (default: %(default)s). A page's owner is told what they typed.",
+    )
+    parser.add_argument(
+        "--interval_s",
+        type=float,
+        default=20.0,
+        help="Seconds between two questions to Google (default: %(default)s). In between, it looks every 5 seconds for docs that nn-gdocs changed on this machine.",
+    )
+    parser.add_argument(
+        "--marks_folder",
+        type=Path,
+        default=HOME / ".local/state/nn-gdocs/doc_writes",
+        help="Where nn-gdocs marks each doc that it changed (default: %(default)s).",
+    )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     return parser
 
@@ -95,6 +133,7 @@ def run_pages_folder_update_cli(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     send_message: Callable[[str, str, bool], None] = send_to_named_agent,
+    find_owner_recipient: Callable[[str], str] = find_live_recipient,
     tell_alive: Callable[[], None] = tell_systemd_alive,
     loaded_code: LoadedCode | None = None,
     replace: Callable[[str], NoReturn] = replace_this_program,
@@ -121,10 +160,16 @@ def run_pages_folder_update_cli(
                 run_git=with_sign_of_life(run_git, tell_alive),
                 now=now,
                 send_message=with_sign_of_life(send_message, tell_alive),
+                marks_folder=args.marks_folder,
+                user_permission_ids=read_user_permission_ids(args.people_config),
+                find_recipient=find_owner_recipient,
+                pause=sleep,
             )
+            seconds_to_question = 0.0
             while True:
                 tell_alive()
-                done = update.run_round()
+                asks_google = seconds_to_question <= 0
+                done = update.run_round(asks_google=asks_google)
                 state = "incomplete" if done.reasons else "up_to_date"
                 changed = bool(done.written or done.removed or done.restored)
                 output = {
@@ -137,11 +182,17 @@ def run_pages_folder_update_cli(
                 }
                 if args.once:
                     return print_tool_output(TOOL_NAME, output if done.knows_changes else {**output, "output_state": "error"}, EXIT_CODES, one_line=True)
-                if changed or done.reasons:
+                if changed or done.new_failures or (done.reasons and asks_google):
                     print_json(output)
+                    if done.reasons:
+                        print(f"{TOOL_NAME}: incomplete: {' '.join('; '.join(done.reasons).split())}", file=sys.stderr, flush=True)
                 if loaded_code.is_new_code_ready():
                     replace(TOOL_NAME)
-                sleep(args.interval_s)
+                if asks_google:
+                    seconds_to_question = args.interval_s
+                pause = min(LOOK_INTERVAL_S, seconds_to_question) if args.marks_folder.is_dir() else seconds_to_question
+                seconds_to_question -= pause
+                sleep(pause)
     except KeyboardInterrupt:  # Ctrl-C, or systemd's SIGTERM: the next start does what this round left
         return 0
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)

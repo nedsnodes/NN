@@ -20,6 +20,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment, measure_fork_own_usage
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.file_lock__common import hold_lock
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_visible_text
@@ -337,7 +338,9 @@ def run_warm_session_build(
     except json.JSONDecodeError:
         result = {}
     if done.returncode != 0 or result.get("is_error") or not result.get("session_id"):
-        raise DocumentationExpertError(f"building the warm session failed: claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+        raise DocumentationExpertError(
+            f"building the warm session failed: claude exited {done.returncode}: {describe_claude_failure(done.stdout, done.stderr)}"
+        )
     return result
 
 
