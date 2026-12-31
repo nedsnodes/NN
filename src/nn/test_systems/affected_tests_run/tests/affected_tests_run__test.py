@@ -151,10 +151,12 @@ class Repo:
 class FakeRun:
     """Passes git on to the real one. nn, gdocs and others are what each pytest run does: an exit code, or an exception to raise.
 
-    others is the run of NN's tests that leaves some out with --ignore.
+    others is the run of NN's tests that leaves some out with --ignore. failing has the names that each pytest run records as failed.
+    commands leaves out -o cache_dir=FOLDER, which is checked here for every pytest run.
     """
 
-    def __init__(self, nn: int | Exception = 0, gdocs: int | Exception = 0, others: int | Exception = 0):
+    def __init__(self, nn: int | Exception = 0, gdocs: int | Exception = 0, others: int | Exception = 0, failing: dict[str, list[str]] | None = None):
+        self.failing = failing or {}
         self.outcomes = {"nn": nn, "gdocs": gdocs, "others": others}
         self.started: list[str] = []
         self.commands: dict[str, list[str]] = {}
@@ -175,10 +177,19 @@ class FakeRun:
         assert "pytest" in command, command
         which = self.which(command)
         self.started.append(which)
-        self.commands[which] = command
+        after_pytest = command.index("pytest") + 1
+        option, cache = command[after_pytest : after_pytest + 2]
+        assert option == "-o" and cache.startswith("cache_dir="), command
+        self.commands[which] = command[:after_pytest] + command[after_pytest + 2 :]
         self.folders[which] = Path(kwargs["cwd"])
         self.temporary[which] = Path(kwargs["env"]["PYTEST_DEBUG_TEMPROOT"])
         assert self.temporary[which].is_dir()
+        cache_folder = Path(cache.removeprefix("cache_dir="))
+        assert cache_folder.is_relative_to(self.temporary[which])
+        if which in self.failing:
+            record = cache_folder / "v" / "cache" / "lastfailed"
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps(dict.fromkeys(self.failing[which], True)), encoding="utf-8")
         (self.temporary[which] / "left_behind").write_text("x", encoding="utf-8")
         assert kwargs["timeout"] == 20 * 60
         outcome = self.outcomes[which]
@@ -226,7 +237,9 @@ def start(repo: Repo, capsys):
         exit_code = main(list(arguments), folder=folder or repo.top, code=code or repo.top / CODE, run=fake or FakeRun(), **turn)
         captured = capsys.readouterr()
         out = json.loads(captured.out)
-        assert ("warnings" in out) == ("results" in out), out
+        assert all((field in out) == ("results" in out) for field in ("warnings", "failed_test_count", "failed_tests")), out
+        if out["output_state"] == "passed":
+            assert (out["failed_test_count"], out["failed_tests"]) == (0, [])
         states = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1, "error": 2}
         assert exit_code == states[out["output_state"]], out
         if exit_code:
@@ -791,6 +804,28 @@ def test_the_result_of_two_pytest_runs(repo, start, nn, gdocs, state, results):
     assert fake.started == (["nn"] if "not_run" in results else ["nn", "gdocs"])
     assert (out["test_files"], out["nn_gdocs_tests"], out["changed_file_count"]) == (_names("named"), True, 1)
     assert not any(path.exists() for path in fake.temporary.values())
+
+
+FAILED = [TESTS + "whole__test.py::test_b[a b]", TESTS + "whole__test.py::test_a", TESTS + "named__test.py"]  # The last can't be imported.
+MANY = [f"tests/zoo__test.py::test_{number}" for number in range(10, 32)]
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "failing", "count", "names"),
+    [
+        ({"nn": 1, "gdocs": 1}, {"nn": FAILED, "gdocs": MANY[1::-1]}, 5, [*sorted(FAILED), *(GDOCS + name for name in MANY[:2])]),
+        ({"nn": 2, "gdocs": 1}, {"nn": FAILED, "gdocs": MANY}, 25, [*sorted(FAILED), *(GDOCS + name for name in MANY[:17])]),
+        ({"nn": 1, "gdocs": SLOW}, {"nn": FAILED}, 3, sorted(FAILED)),
+        ({"nn": 1, "gdocs": 1}, {"gdocs": MANY[:1]}, 1, [GDOCS + MANY[0]]),
+        ({"others": 1}, {"others": FAILED}, 3, sorted(FAILED)),
+    ],
+    ids=["both", "more than 20", "an error after a failure", "a failure without a record", "one of the others"],
+)
+def test_the_names_of_the_failed_tests(repo, start, outcomes, failing, count, names):
+    repo.write(BOTH)
+    _, out = start(*(["--then-others"] if "others" in outcomes else []), fake=FakeRun(**outcomes, failing=failing))
+    assert out["output_state"] == ("error" if SLOW in outcomes.values() else "failed")
+    assert (out["failed_test_count"], out["failed_tests"]) == (count, names)
 
 
 def test_after_an_error_reasons_name_the_error_and_then_each_cause(repo, start):
