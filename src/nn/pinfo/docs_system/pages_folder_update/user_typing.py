@@ -38,7 +38,7 @@ class UserTyping:
 
 @dataclass
 class AgentsVersion:
-    """A version with a mark. If Google reports it under the user's name, it holds words of the user too."""
+    """A version that wasn't taken for the user's. If Google reports a change of theirs that it holds, it has words of the user too."""
 
     text_before: str  # without the user's typing that the owner hasn't heard of
     file_before: str  # with it
