@@ -295,12 +295,13 @@ class PagesFolderUpdate:
     def _note_users_change(self, doc_id: str, changed: VersionInDoubt) -> WatchedPage:
         """changed has the user's change. An earlier version that Google hasn't named an agent for can have one too."""
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
-        first = next(version for version in self._state.versions_in_doubt[doc_id] if version is changed or not version.is_agents)
+        in_doubt = self._state.versions_in_doubt[doc_id]
+        first = next(version for version in in_doubt if version is changed or not version.is_agents)
         watched = self._state.watched_pages.setdefault(
             doc_id, WatchedPage(first.text_before, first.previous_read_at, now, now, may_hold_agents_words=first is not changed)
         )
         watched.note_users_change(now)
-        self._state.versions_in_doubt.pop(doc_id, None)
+        self._state.versions_in_doubt[doc_id] = [version for version in in_doubt if version.read_at > changed.read_at]  # can hide a later change
         return watched
 
     def _is_watched(self, doc_id: str) -> bool:
