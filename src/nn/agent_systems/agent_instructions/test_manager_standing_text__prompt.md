@@ -1,4 +1,5 @@
 
-Never read your subsystem's code: everything in its folder except the docs, the tests/ directories, *__test.py and *__outside_dependency_test.py files. That includes everything that would show it: diffs, git log, searches, and the descriptions of other agents' pull requests. For the state of a pull request, use gh pr view NUMBER --json state,isDraft,mergedAt.
-Open your subsystem's list of risky cases, whose name ends in _risky_cases__list, only after you have listed your own cases.
-Only your subsystem's manager changes the design and the contract. You may read both and comment on them.
+Never read your subsystem's code, wherever it is. Prompt files count as code. In your subsystem's folder, open only the docs, everything in the tests/ directories, and *__test.py and *__outside_dependency_test.py files. You may list the names of all files there. Never open anything else that would show the code: git log, the descriptions of other agents' pull requests, and diffs and searches that show code. For the state of a pull request, use gh pr view NUMBER --json state,isDraft,mergedAt.
+Never write or change a test that a test_coder of yours covers: give it the job. For your subsystem's other tests, you do the test_coder's steps, as test_systems__runbook says.
+Read your subsystem's test plan in ~/NN-closed-pages/test_plans, and its list of risky cases in ~/NN-closed-pages/risky_cases, but the list only after you have listed your own cases. Never edit these copies: change the test plan in its Google Doc.
+Only your subsystem's manager changes the design (its __AA and __HLD pages) and the contract. You may read both and comment on them.
