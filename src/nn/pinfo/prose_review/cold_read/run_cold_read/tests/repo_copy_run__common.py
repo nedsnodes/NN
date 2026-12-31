@@ -34,7 +34,7 @@ def says_not_to_run_again(text):
 class CopyRun:
     code: int
     result: dict
-    calls: list  # One for each start of claude for a reader: reader, context and input. The judge of repeats is none, and finds none.
+    calls: list  # One for each start of claude for a reader: reader, model, context and input. The judge of repeats is none, and finds none.
     nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs, or "glossary" for the read of NN_glossary.
 
     @property
@@ -81,7 +81,7 @@ def main():
         check = {"output_state": "never", "doc_id": read["document_id"], "revision_id": read["revision_id"], "text": read["text"]}
         return nn_gdocs_result(cmd, check if "check_cold_read" in cmd else read)
 
-    def claude(cmd, *, kind, **kwargs):
+    def claude(cmd, *, kind, model, **kwargs):
         if kind == "finding-repeats":
             return subprocess.CompletedProcess(cmd, 0, claude_output(json.dumps({"output_state": "answered", "groups": []}), total_cost_usd=0.1), "")
         context = ""
@@ -92,7 +92,7 @@ def main():
         reader = "general_prompt_reader" if kind == "general-prompt-reader" else by_brief
         with lock:
             is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
-            calls.append({"reader": reader, "context": context, "input": given})
+            calls.append({"reader": reader, "model": model, "context": context, "input": given})
         if case["snapshot_meanwhile"]:
             (home / "snapshots" / "DOC9.json").write_text(case["snapshot_meanwhile"], encoding="utf-8")
         findings = case["answers"].get(reader, [])
@@ -104,7 +104,7 @@ def main():
         return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
 
     def job_runner(setup, *args, **kwargs):
-        return run_mini_agent_job(setup, *args, runner=functools.partial(claude, kind=setup.kind), **kwargs)
+        return run_mini_agent_job(setup, *args, runner=functools.partial(claude, kind=setup.kind, model=setup.model), **kwargs)
 
     code = run_cold_read_cli(
         case["argv"],

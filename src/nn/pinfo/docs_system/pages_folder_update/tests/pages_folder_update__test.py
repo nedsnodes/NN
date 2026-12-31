@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from urllib.parse import quote
 import pytest
 
 from nn.common.nn_gdocs_run__common import NnGdocsError
+from nn.pinfo.docs_system.page_change import page_change
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import run_pages_folder_update_cli
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
@@ -62,10 +64,15 @@ class Pages:
         self.git_calls, self.failing_git_call, self.git_failed = 0, 0, False
         self.killed_by_git_call = False  # whether the failing Git command kills the program instead
         self.undelivered = 0  # how many of the next messages don't arrive
+        self.around_git: Step | None = None  # called before and after each Git command of the program
+        self.home_files = tmp_path / "home_files.json"  # the pages whose home is a file
+        self.lock_wait_s = 30.0
+        self.other_has_lock = False  # whether another program has the lock of a folder
         self.lock = threading.RLock()
         self.marks, self.people = tmp_path / "marks", tmp_path / "people.json"  # there is no marks folder until the first mark
         tmp_path.mkdir(exist_ok=True)
         self.people.write_text(json.dumps({"human_permission_ids": [USER]}))
+        self.home_files.write_text("{}")
 
     # Google
 
@@ -107,6 +114,10 @@ class Pages:
         with self.lock:
             arguments = [str(argument) for argument in arguments]
             self.calls.append(arguments)
+            for lock in (self.folder / ".git/nn_pages_lock", self.closed / ".git/nn_pages_lock"):
+                if lock.exists() and not self.other_has_lock:
+                    with lock.open("a") as file:
+                        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)  # fails if the program has the lock while it asks Google
             command = arguments[0]
             if command in self.failing:
                 raise NnGdocsError(f"no answer to {command}", exit_code=2)
@@ -167,15 +178,20 @@ class Pages:
             if self.killed_by_git_call:
                 raise Killed
             raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
+        if self.around_git:
+            self.around_git()
         dates = {"GIT_AUTHOR_DATE": self.now.isoformat(), "GIT_COMMITTER_DATE": self.now.isoformat()}  # as if Git had the program's clock
-        return subprocess.run(
+        done = subprocess.run(
             ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments],
             cwd=folder,
             capture_output=True,
             text=True,
             check=True,
             env=os.environ | dates,
-        ).stdout
+        )
+        if self.around_git:
+            self.around_git()
+        return done.stdout
 
     def send(self, recipient: str, text: str, can_wait: bool) -> None:
         if self.undelivered:
@@ -223,6 +239,7 @@ class Pages:
             "--log": self.log,
             "--marks_folder": self.marks,
             "--people_config": self.people,
+            "--pages_with_file_as_home": self.home_files,
         }
         arguments = [part for name, path in paths.items() for part in (name, str(path))]
         code = run_pages_folder_update_cli(
@@ -240,6 +257,7 @@ class Pages:
                 "": "pinfo_manager",
             }.__getitem__,
             tell_alive=lambda: None,
+            lock_wait_s=self.lock_wait_s,
             loaded_code=NotNewCode(),
             replace=lambda *_: pytest.fail("no new code is ready"),
         )
@@ -647,10 +665,10 @@ def test_when_a_git_command_fails_an_edit_is_still_kept_and_the_programs_own_pag
     assert failing_call > 1
 
 
-def kill_while_a_page_is_written(pages: Pages, failing_call: int) -> tuple[bool, bool]:
+def kill_while_a_page_is_written(pages: Pages, failing_call: int, page_change_between: bool) -> tuple[bool, bool]:
     """Kills the program at one Git command of a round that writes a page, and starts it again. Returns whether it was killed, and whether the page was then written but in no commit."""
+    move_home_to_file(pages)
     pages.fake_git = pages.killed_by_git_call = True
-    pages.put("B", "b__AA", "Old b.\n")
 
     def change() -> None:
         pages.put("B", text="New b.\n")
@@ -662,17 +680,25 @@ def kill_while_a_page_is_written(pages: Pages, failing_call: int) -> tuple[bool,
         pass
     pages.failing_git_call = 0
     uncommitted = "New b." in pages.read("b__AA.md") and "New b." not in pages.versions("b__AA.md")[0]
+    if page_change_between:
+        assert change_page(pages, "Words between.") == 0
+        assert git(pages.folder, "show", "--format=", "--name-only", "HEAD").split() == ["a__AA.md"]
+        pages.capsys.readouterr()
     code, _ = pages.run(nothing)
+    assert ("Words between." in pages.read("a__AA.md")) == page_change_between
     assert code == 0 and "New b." in pages.read("b__AA.md") and "New b." in pages.versions("b__AA.md")[0]
     assert pages.messages == [] and undone(pages, "b__AA.md") == {}
     assert git(pages.folder, "status", "--porcelain") == ""
     return pages.git_failed, uncommitted
 
 
-def test_a_page_written_just_before_the_program_was_killed_stays_and_is_no_edit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    results = []
+@pytest.mark.parametrize("page_change_between", [False, True])
+def test_a_page_written_just_before_the_program_was_killed_stays_and_is_no_edit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], page_change_between: bool
+) -> None:
+    results: list[tuple[bool, bool]] = []
     while not results or results[-1][0]:
-        results.append(kill_while_a_page_is_written(Pages(tmp_path / str(len(results)), capsys), len(results) + 1))
+        results.append(kill_while_a_page_is_written(Pages(tmp_path / str(len(results)), capsys), len(results) + 1, page_change_between))
         assert len(results) < 60, "the program calls Git without end"
     assert any(uncommitted for _, uncommitted in results)
 
@@ -1523,3 +1549,195 @@ def test_without_the_users_accounts_the_program_says_that_nobody_is_told(pages: 
     code, _ = pages.follow({30: change(pages, "short", "plain")}, until=400)
     assert code == 0 and len(pages.messages) == 1 and "plain" in pages.read("a__AA.md")
     assert str(pages.people) in pages.errors.err or "people" in pages.errors.err
+
+
+def change_page(pages: Pages, words: str) -> int:
+    """Runs page_change, which adds the words to the page a__AA. Returns its exit code."""
+    changes = pages.home_files.with_name("changes.json")
+    changes.write_text(json.dumps([{"op": "append", "text": f"{words}\n"}]))
+    return page_change.main(
+        ["a__AA", "--changes", str(changes)],
+        pages_folder=pages.folder,
+        closed_folder=pages.closed,
+        pages_with_file_as_home=pages.home_files,
+        environment={**os.environ, "NN_AGENT_NAME": "a_manager"},
+        machine="ned-box",
+        lock_wait_s=0,
+        send_message=pages.send,
+    )
+
+
+def move_home_to_file(pages: Pages) -> None:
+    """The page a__AA, which links to b__AA, gets its home in its file, and page_change has changed it."""
+    pages.put("A", "a__AA", f"See {link('B', 'b__AA')}.\n")
+    pages.put("B", "b__AA", "Old b.\n")
+    pages.run(once=True)
+    pages.home_files.write_text(json.dumps({"a__AA": "A"}))
+    assert change_page(pages, "An agent's words.") == 0
+    pages.capsys.readouterr()
+
+
+def test_a_page_whose_home_is_a_file_never_changes_with_google(pages: Pages) -> None:
+    move_home_to_file(pages)
+    text = pages.read("a__AA.md")
+    links: list[str] = []
+    steps: list[Step] = [
+        lambda: pages.put("A", text="Other words in Google.\n"),
+        lambda: pages.put("B", "c__AA"),
+        lambda: pages.put("A", "d__AA"),
+        lambda: pages.put("B", text=f"See {link('A', 'the page')}.\n"),
+        lambda: links.append(pages.read("c__AA.md")),
+        lambda: pages.trash("A"),
+        lambda: pages.later(minutes=61),
+    ]
+    pages.run(*steps, nothing)
+    assert pages.read("a__AA.md") == text and pages.files() == {"a__AA.md", "c__AA.md"}
+    pages.put("A", "d__AA", "Other words in Google.\n")
+    pages.state.unlink()
+    pages.run(nothing)
+    links.append(pages.read("c__AA.md"))
+    assert ["the page ([[a__AA]])" in shown for shown in links] == [True, True]
+    assert pages.read("a__AA.md") == text == git(pages.folder, "show", "HEAD:a__AA.md")
+    assert pages.messages == [] and undone(pages) == {}
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_page_whose_home_is_a_file_is_put_back_as_page_change_left_it(pages: Pages, deleted: bool) -> None:
+    move_home_to_file(pages)
+    text = pages.read("a__AA.md")
+    if deleted:
+        (pages.folder / "a__AA.md").unlink()
+    else:
+        edit(pages, "Work by hand.\n")
+    (pages.folder / ".git/index.lock").touch()  # as a killed Git leaves it
+    pages.run(nothing)
+    assert pages.read("a__AA.md") == text and stat.S_IMODE((pages.folder / "a__AA.md").stat().st_mode) == 0o444
+    assert deleted or "Work by hand.\n" in undone(pages).values()
+    ((recipient, message),) = pages.messages
+    assert recipient == "docs_manager" and "a__AA.md" in message
+
+
+def test_a_page_whose_home_is_a_file_that_nobody_has_is_reported_in_each_round(pages: Pages) -> None:
+    pages.home_files.write_text(json.dumps({"gone__AA": "G"}))
+    pages.put("G", "gone__AA", "Words in Google.\n")
+    pages.put("B", "b__AA", "Old b.\n")
+    code, outputs = pages.run(lambda: pages.put("B", text="New b.\n"), nothing)
+    assert code == 0 and pages.files() == {"b__AA.md"} and "New b." in pages.read("b__AA.md")
+    assert len(outputs) == 3
+    assert all(any("gone__AA" in reason and "is missing" in reason for reason in output["reasons"]) for output in outputs)
+
+
+def test_another_doc_with_the_title_of_a_page_whose_home_is_a_file_gets_no_file(pages: Pages) -> None:
+    move_home_to_file(pages)
+    text, commit = pages.read("a__AA.md"), git(pages.folder, "rev-parse", "HEAD")
+
+    def replace_the_doc() -> None:
+        pages.trash("A")
+        pages.put("NEW", "a__AA", "Words of the new doc.\n")
+
+    _, outputs = pages.run(replace_the_doc, lambda: pages.put("NEW", text="More words.\n"))
+    pages.state.unlink()
+    code, after_a_new_start = pages.run(once=True)
+    assert code == 1 and len(outputs) == 2
+    for output in outputs + after_a_new_start:
+        assert any("NEW" in reason for reason in output["reasons"]) and not {"a__AA"} & {*output["written"], *output["removed"]} and not output["restored"]
+    assert pages.read("a__AA.md") == text and pages.files() == {"a__AA.md", "b__AA.md"}
+    assert pages.versions("a__AA.md")[0] == text and commit in git(pages.folder, "log", "--format=%H", "-1", "--", "a__AA.md")
+    assert pages.messages == [] and undone(pages) == {}
+
+
+@pytest.mark.parametrize("change", [{"text": "New words in Google.\n"}, {"title": "d__AA"}], ids=["text", "title"])
+def test_a_page_that_gets_its_home_in_its_file_while_google_is_asked_keeps_what_page_change_wrote(pages: Pages, change: dict[str, str]) -> None:
+    pages.put("A", "a__AA", "Old a.\n")
+    pages.put("B", "b__AA", "Old b.\n")
+    codes: list[int] = []
+
+    def move_home() -> None:
+        pages.home_files.write_text(json.dumps({"a__AA": "A"}))
+        codes.append(change_page(pages, "An agent's words."))
+        pages.capsys.readouterr()
+
+    def change_in_google() -> None:
+        pages.put("A", **change)
+        pages.during_export = move_home
+
+    pages.run(change_in_google, nothing)
+    text = pages.read("a__AA.md")
+    assert codes == [0] and "Old a.\n" in text and "An agent's words.\n" in text and "New words" not in text
+    assert text == git(pages.folder, "show", "HEAD:a__AA.md") and pages.files() == {"a__AA.md", "b__AA.md"}
+    assert pages.messages == [] and undone(pages) == {}
+
+
+@pytest.mark.parametrize("was_in_list", [True, False])
+def test_the_old_doc_of_a_page_whose_list_entry_gets_another_doc_is_never_written(pages: Pages, was_in_list: bool) -> None:
+    move_home_to_file(pages)
+    if not was_in_list:
+        pages.home_files.write_text("{}")
+        pages.run(once=True)
+    text = pages.read("a__AA.md")
+    seen: set[str] = set()
+
+    def give_the_page_another_doc() -> None:
+        pages.put("A", text="Late words in the old doc.\n")
+        pages.home_files.write_text(json.dumps({"a__AA": "NEW"}))  # NEW isn't among the pages yet
+        pages.around_git = lambda: seen.add(pages.read("a__AA.md"))
+
+    pages.fake_git = True
+    pages.run(give_the_page_another_doc, lambda: pages.put("B", text="New b.\n"), nothing)
+    assert seen == {text} == {pages.read("a__AA.md")} and text == git(pages.folder, "show", "HEAD:a__AA.md")
+    assert "New b." in pages.read("b__AA.md") and pages.messages == [] and undone(pages) == {}
+
+
+@pytest.mark.parametrize("freed_in_time", [True, False])
+def test_the_program_waits_for_the_lock_and_otherwise_the_next_round_does_the_work(pages: Pages, freed_in_time: bool) -> None:
+    move_home_to_file(pages)
+    text = pages.read("a__AA.md")
+    pages.lock_wait_s = 30 if freed_in_time else 0.2
+    lock = (pages.folder / ".git/nn_pages_lock").open("a")
+
+    def free() -> None:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def work_while_another_program_has_the_lock() -> None:
+        edit(pages, "Work by hand.\n")
+        pages.put("B", text="New b.\n")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pages.other_has_lock = True
+        if freed_in_time:
+            threading.Timer(0.5, free).start()
+
+    def look_and_free() -> None:
+        assert ("Work by hand." in pages.read("a__AA.md")) == (not freed_in_time)
+        free()
+        pages.other_has_lock = False
+
+    with lock:
+        code, outputs = pages.run(work_while_another_program_has_the_lock, look_and_free, nothing)
+    assert code == 0 and bool(outputs[0]["reasons"]) == (not freed_in_time)
+    assert pages.read("a__AA.md") == text and "New b." in pages.versions("b__AA.md")[0]
+    assert "Work by hand.\n" in undone(pages).values() and len(pages.messages) == 1
+
+
+def test_page_change_loses_nothing_at_any_moment_of_a_round(pages: Pages) -> None:
+    move_home_to_file(pages)
+    codes: list[int] = []
+
+    def change_now() -> None:
+        codes.append(change_page(pages, f"Change {len(codes)}."))
+        pages.capsys.readouterr()
+
+    def work() -> None:
+        edit(pages, "Work by hand.\n")
+        pages.put("B", text="New b.\n")
+        pages.around_git = change_now
+
+    def rest() -> None:
+        pages.around_git = None
+
+    pages.fake_git = True
+    pages.run(work, rest)
+    text = pages.read("a__AA.md")
+    assert set(codes) == {0, 2}, "some runs find the lock free, and some find it taken"
+    assert [f"Change {number}.\n" in text for number in range(len(codes))] == [code == 0 for code in codes]
+    assert text == git(pages.folder, "show", "HEAD:a__AA.md") and "An agent's words." in text and "Work by hand." not in text
+    assert "Work by hand.\n" in undone(pages).values() and "New b." in pages.versions("b__AA.md")[0]

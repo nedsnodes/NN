@@ -23,6 +23,17 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
+    LOCK_WAIT_S,
+    PAGES_WITH_FILE_AS_HOME,
+    PagesFolderBusy,
+    RunGit,
+    describe_put_back,
+    hold_folder_lock,
+    list_changed_files,
+    put_back,
+    read_pages_with_file_as_home,
+)
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     LEFT_OUT_TITLES,
@@ -54,7 +65,6 @@ _TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 _LEFT_OUT_FOLDERS = ("archived", "temp")
 
 RunGdocs = Callable[[list[str]], dict[str, Any]]  # raises NnGdocsError
-RunGit = Callable[[list[str], Path], str]  # in this folder; raises CalledProcessError
 
 
 @dataclass(frozen=True)
@@ -157,7 +167,12 @@ class PagesFolderUpdate:
         user_permission_ids: frozenset[str] = frozenset(),
         find_recipient: Callable[[str], str] = lambda owner: owner,
         pause: Callable[[float], None] = lambda seconds: None,
+        pages_with_file_as_home: Path = PAGES_WITH_FILE_AS_HOME,
+        lock_wait_s: float = LOCK_WAIT_S,
     ) -> None:
+        self._lock_wait_s = lock_wait_s
+        self._home_list = pages_with_file_as_home
+        self._home_pages: dict[str, str] = {}  # by title, the ID of the Google Doc: pages whose home is their file, which only page_change changes
         self._pages_folder = pages_folder
         self._closed_folder = closed_folder
         self._state_path = state_path
@@ -185,6 +200,7 @@ class PagesFolderUpdate:
     def run_round(self, *, asks_google: bool = True) -> Round:
         """Raises OSError if the folders can't be written; a failure of Google or Git is in the round's reasons."""
         done = Round()
+        self._home_pages = read_pages_with_file_as_home(self._home_list)
         try:
             for folder in (self._pages_folder, self._closed_folder):
                 self._prepare_folder(folder, done)
@@ -205,7 +221,7 @@ class PagesFolderUpdate:
                     if path not in kept:
                         path.unlink()
                         done.removed.append(path.stem)
-                self._commit()
+                self._commit(done)
                 self._state.is_writing = False
             done.reasons += [
                 f"{self._state.pages[doc_id].title}: Google didn't say who changed it, so its file stays as it is until it does"
@@ -224,18 +240,27 @@ class PagesFolderUpdate:
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
             done.new_failures = True
+        except PagesFolderBusy as error:
+            done.reasons.append(str(error))
+            done.new_failures = True
         if done.knows_changes and self._state.page_token:  # empty after a question to Google that failed, also in rounds that ask nothing
             self._tell_typing()
         if asks_google:
             self._note_if_behind(done)
+        done.reasons += [
+            f"{title}: its home, {self.path_of(title)}, is missing. docs_manager__runbook says how to bring it back"
+            for title in self._home_pages
+            if not self.path_of(title).is_file()
+        ]
         done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
         self.save()
         return done
 
     def path_of(self, title: str) -> Path:
-        name = f"{title.replace('/', '_')}.md"
-        kind = find_closed_kind(title)
-        return self._closed_folder / kind.subfolder / name if kind else self._pages_folder / name
+        return find_page_path(title, self._pages_folder, self._closed_folder)
+
+    def _list_home_paths(self) -> set[Path]:
+        return {self.path_of(title) for title in self._home_pages}
 
     def _prepare_folder(self, folder: Path, done: Round) -> None:
         if not (folder / ".git").is_dir():
@@ -243,32 +268,25 @@ class PagesFolderUpdate:
             self._run_git(["init", "--quiet"], folder)
             self._run_git(["commit", "--quiet", "--allow-empty", "--message", "Start"], folder)
             (folder / ".git" / "info" / "exclude").write_text(".*\n", encoding="utf-8")  # such as the .DS_Store of a Mac that has the folder open
-        if self._state.is_writing:
-            self._commit()
-        else:
-            self._undo_changes_by_others(folder, done)
+        with hold_folder_lock(folder, self._lock_wait_s):
+            if self._state.is_writing:
+                undone = self._commit_folder(folder, done)
+            else:
+                undone = self._put_back(folder, list_changed_files(folder, self._run_git), done)
+        self._tell_put_back(folder, undone)
 
-    def _undo_changes_by_others(self, folder: Path, done: Round) -> None:
-        """Only this program may write here. Keep what someone changed as a commit on a branch of its own, put the page back, and tell docs_manager."""
-        if not self._run_git(["status", "--porcelain"], folder).strip():
-            return
-        # HEAD stays, so if a step fails, the next round finds the change again.
-        self._run_git(["add", "--all"], folder)
-        changed = self._run_git(["diff", "--cached", "--name-only", "--no-renames", "-z"], folder).split("\0")
-        tree = self._run_git(["write-tree"], folder).strip()
-        commit = self._run_git(["commit-tree", tree, "-p", "HEAD", "-m", "Changed by someone else, and undone"], folder).strip()
-        self._run_git(["update-ref", f"refs/heads/undone/{commit}", commit], folder)  # so that Git never deletes it
-        self._run_git(["reset", "--quiet", "--hard", "HEAD"], folder)
-        paths = [str(folder / name) for name in changed if name]
-        for path in map(Path, paths):
-            if path.is_file():
-                path.chmod(0o444)  # Git keeps no such right
-        done.restored += paths
-        self._send(
-            can_wait=True,
-            text=f"someone changed files in {folder}, which only this program writes, so it put them back. The change is kept in the commit {commit} there: "
-            f"git -C {folder} show {commit}. Files: {', '.join(paths[:10])}. If the change is wanted, make it in the Google Doc, or ask the agent that made it to.",
-        )
+    def _put_back(self, folder: Path, names: list[str], done: Round) -> tuple[list[str], str]:
+        """Only this program and page_change may write here. The caller holds the lock."""
+        if not names:
+            return [], ""
+        commit = put_back(folder, names, self._run_git)
+        done.restored += [str(folder / name) for name in names]
+        return names, commit
+
+    def _tell_put_back(self, folder: Path, undone: tuple[list[str], str]) -> None:
+        names, commit = undone
+        if names:
+            self._send(can_wait=True, text=describe_put_back(folder, names, commit))
 
     def _read_marks(self) -> dict[str, int]:
         """nn-gdocs touches a file named for the doc after each write, about 160 seconds before Google reports the change."""
@@ -366,11 +384,18 @@ class PagesFolderUpdate:
         files = [file for file in self._run_gdocs(["list-folder", "--drive_values", "--open_to_anyone"])["files"] if is_page(file)]
         pages: dict[str, Page] = {}
         file_names: set[str] = set()
+        home_docs = {self.path_of(title).name.casefold(): doc_id for title, doc_id in self._home_pages.items()}
         waiting: set[str] = set()
         self._state.left_out = []
         titles = {doc_id: page.title for doc_id, page in self._state.pages.items()}
         for file in sorted(files, key=lambda file: titles.get(file["id"]) != file["name"]):  # of two docs with one title, the one that has the file keeps it
             file_name = self.path_of(file["name"]).name.casefold()
+            if home_docs.get(file_name, file["id"]) != file["id"]:
+                self._state.left_out.append(
+                    f"the doc {file['id']} gets no file, because the home of {file['name']!r} is its file, and that page's Google Doc is {home_docs[file_name]}: give "
+                    "the doc another title or, if it replaces the other one, put its ID into pages_with_file_as_home.json"
+                )
+                continue
             if file_name in file_names:
                 self._state.left_out.append(
                     f"the doc {file['id']} gets no file, because another doc has its title, {file['name']!r}: give one of them a new title"
@@ -432,10 +457,13 @@ class PagesFolderUpdate:
         kept = {doc_id: [version for version in versions if version.read_at > oldest] for doc_id, versions in state.versions_in_doubt.items()}
         state.versions_in_doubt = {doc_id: versions for doc_id, versions in kept.items() if versions}
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
+        home_docs, home_paths = set(self._home_pages.values()), self._list_home_paths()
         return [
             doc_id
             for doc_id, page in state.pages.items()
             if doc_id not in state.not_before
+            and doc_id not in home_docs
+            and self.path_of(page.title) not in home_paths  # the ID in the list may have changed since the last look at the folder
             and (
                 page.changed_at != page.written_version
                 or page.needs_rewrite
@@ -447,7 +475,8 @@ class PagesFolderUpdate:
 
     def _write_pages(self, due: list[str], done: Round) -> None:
         state = self._state
-        titles = {doc_id: page.title for doc_id, page in state.pages.items()}
+        # A page whose home is its file keeps that file's name, also if its Google Doc gets another title.
+        titles = {doc_id: page.title for doc_id, page in state.pages.items()} | {doc_id: title for title, doc_id in self._home_pages.items()}
         written_paths: set[Path] = set()
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
@@ -473,6 +502,10 @@ class PagesFolderUpdate:
                             previous_read_at.timestamp() if previous_read_at else 0.0,
                             lambda doc_id=doc_id: threads.submit(self._export, doc_id).result(),
                         )
+                    # While Google was asked, the list can have changed, and page_change the file. No lock, because the other thread asks Google.
+                    self._home_pages = read_pages_with_file_as_home(self._home_list)
+                    if doc_id in self._home_pages.values() or path in self._list_home_paths():
+                        continue
                     write_file_atomically(path, text, 0o444)
                     written_paths.add(path)
                     done.written.append(page.title)
@@ -585,17 +618,27 @@ class PagesFolderUpdate:
 
     def _find_old_files(self) -> list[Path]:
         """The files whose doc is gone or has another title."""
-        current = {self.path_of(page.title) for page in self._state.pages.values()}
+        current = {self.path_of(title) for title in [*(page.title for page in self._state.pages.values()), *self._home_pages]}
         subfolders = [self._pages_folder, *(self._closed_folder / kind.subfolder for kind in CLOSED_KINDS)]
         return sorted(path for folder in subfolders for path in folder.glob("*.md") if path not in current)
 
-    def _commit(self) -> None:
+    def _commit(self, done: Round) -> None:
         for folder in (self._pages_folder, self._closed_folder):
-            if (folder / ".git").is_dir() and self._run_git(["status", "--porcelain"], folder).strip():
-                self._run_git(["add", "--all"], folder)
-                names = self._run_git(["diff", "--cached", "--name-only"], folder).split("\n")
-                stems = [Path(name).stem for name in names if name]
-                self._run_git(["commit", "--quiet", "--message", f"From Google: {', '.join(stems[:5])}{' and others' if len(stems) > 5 else ''}"], folder)
+            if (folder / ".git").is_dir():
+                with hold_folder_lock(folder, self._lock_wait_s):
+                    undone = self._commit_folder(folder, done)
+                self._tell_put_back(folder, undone)
+
+    def _commit_folder(self, folder: Path, done: Round) -> tuple[list[str], str]:
+        """Commit what this program wrote. It writes no page whose home is its file, so a change there is somebody else's. The caller holds the lock."""
+        self._home_pages = read_pages_with_file_as_home(self._home_list)  # it can have changed since the write
+        home_paths = self._list_home_paths()
+        undone = self._put_back(folder, [name for name in list_changed_files(folder, self._run_git) if folder / name in home_paths], done)
+        if names := list_changed_files(folder, self._run_git):
+            self._run_git(["add", "--all"], folder)
+            stems = [Path(name).stem for name in names]
+            self._run_git(["commit", "--quiet", "--message", f"From Google: {', '.join(stems[:5])}{' and others' if len(stems) > 5 else ''}"], folder)
+        return undone
 
     def _note_if_behind(self, done: Round) -> None:
         if not done.reasons:
@@ -620,6 +663,12 @@ class PagesFolderUpdate:
             print(f"{TOOL_NAME}: couldn't tell {recipient}: {error}", file=sys.stderr, flush=True)
             return False
         return True
+
+
+def find_page_path(title: str, pages_folder: Path, closed_folder: Path) -> Path:
+    name = f"{title.replace('/', '_')}.md"
+    kind = find_closed_kind(title)
+    return closed_folder / kind.subfolder / name if kind else pages_folder / name
 
 
 def find_closed_kind(title: str) -> ClosedKind | None:
