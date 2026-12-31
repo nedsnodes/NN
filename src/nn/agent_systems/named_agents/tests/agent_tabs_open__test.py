@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from nn.agent_systems.named_agents.agent_tabs_open import AgentTabsOpenPaths, main
 
 EXIT_CODES = {"opened": 0, "timed_out": 0, "would_open": 0, "nothing_to_do": 0, "error": 2}
