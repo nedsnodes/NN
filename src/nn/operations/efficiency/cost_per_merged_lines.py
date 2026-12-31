@@ -2,6 +2,7 @@
 
 The cost is the list price of the Claude sessions on this machine and of the code reviews. Studies are counted apart, as far as a rule can tell
 them: the sessions of STUDY_AGENTS and all runs outside a named agent's own session, such as claude -p. One day is noisy, so read three together.
+A deleted line counts like an added one, so a day of much deleting looks as good as one of much writing.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -76,22 +78,23 @@ def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     return costs
 
 
-def count_merges(checkout: Path, days: list[date], run: Runner) -> dict[date, Counter[str]]:
-    """The pull requests merged into main on each day, and their added and deleted lines. Each is one commit. Lock files and exported docs don't count."""
+def count_merges(checkout: Path, days: list[date], run: Runner) -> dict[date, list[Counter[str]]]:
+    """The changed lines, by kind, of each pull request merged into main on each day. Each is one commit. Lock files and exported docs don't count."""
     exported = {entry for entry in _list_strings(json.loads((checkout / EXPORT_MANIFEST).read_text(encoding="utf-8"))) if entry.endswith(".md")}
     since = datetime.combine(days[0], time(), ZONE).isoformat()
     command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-M", "--numstat", "--format=commit %cI", f"--since={since}"]
     run(["git", "-C", str(checkout), "fetch", "--quiet", "origin", "main"], check=True, capture_output=True, text=True, timeout=120)
-    merges: dict[date, Counter[str]] = defaultdict(Counter)
-    day = days[0]
+    merges: dict[date, list[Counter[str]]] = defaultdict(list)
+    lines: Counter[str] = Counter()
     for line in run(command, check=True, capture_output=True, text=True, timeout=120).stdout.splitlines():
         if line.startswith("commit "):
-            day = find_day(line.removeprefix("commit "))
-            merges[day]["pull_requests"] += 1
+            lines = Counter()
+            merges[find_day(line.removeprefix("commit "))].append(lines)
         elif line:
             added, deleted, name = line.split("\t")
             if added != "-" and name not in exported and not name.endswith(NOT_WRITTEN):  # "-" stands for a binary file
-                merges[day]["lines"] += int(added) + int(deleted)
+                kind = "tests" if "/tests/" in name else "texts" if name.endswith(".md") else "programs"
+                lines[kind] += int(added) + int(deleted)
     return merges
 
 
@@ -110,15 +113,17 @@ def measure_days(home: Path, checkout: Path, gate_logs: Path, days: list[date], 
             costs[find_day(use.at)]["reviews"] += use.price
     rows = []
     for day in days:
-        cost, merged = costs[day], merges[day]
-        dollars = cost["sessions"] + cost["reviews"]
+        cost, sizes = costs[day], [lines.total() for lines in merges[day]]
+        dollars, by_kind = cost["sessions"] + cost["reviews"], sum(merges[day], Counter())
         rows.append(
             {
                 "day": str(day),
-                "dollars_per_100_lines": round(100 * dollars / merged["lines"], 2) if merged["lines"] else None,
-                "dollars_per_pull_request": round(dollars / merged["pull_requests"], 2) if merged["pull_requests"] else None,
-                "lines": merged["lines"],
-                "pull_requests": merged["pull_requests"],
+                "dollars_per_100_lines": round(100 * dollars / sum(sizes), 2) if sum(sizes) else None,
+                "median_lines_per_pull_request": median(sizes) if sizes else None,
+                "dollars_per_pull_request": round(dollars / len(sizes), 2) if sizes else None,
+                "pull_requests": len(sizes),
+                "lines": sum(sizes),
+                **{f"lines_of_{kind}": by_kind[kind] for kind in ("programs", "tests", "texts")},
                 **{name: round(cost[name], 2) for name in ("sessions", "reviews", "studies")},
             }
         )
