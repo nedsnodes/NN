@@ -19,10 +19,10 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError
-from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
-from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD, run_nn_gdocs_or_check
+from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
@@ -61,14 +61,6 @@ class DocChange:
         return "\n".join(f"## {line}" if line.strip() in self.headings else line for line in text.splitlines())
 
 
-def is_changed_contract(title: str, check: dict[str, Any]) -> bool:
-    """Whether a contract has changed by over 100 words of which no reader has seen more than MAX_WORDS_UNREAD. check: what check_cold_read gave.
-
-    Such a doc gets the read of its changed paragraphs too, because contract_promise_checker looks only there. It stays due for a read of the whole page.
-    """
-    return title.endswith(CONTRACT_ENDING) and check["output_state"] == "changed" and (check.get("words_unread") or 0) > MAX_WORDS_UNREAD
-
-
 def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocChange | dict[str, Any]:
     """The change to read, or the command's whole output if this doc needs no read of its changed paragraphs, or not only that."""
 
@@ -83,7 +75,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
     state = check["output_state"]
     if state in ("current", "exempt"):
         return {"output_state": state, "title": check["title"]}
-    has_changed_promises = is_changed_contract(check["title"], check)
+    # Such a contract gets this read also after more than 100 changed words. It stays due for a read of the whole page.
+    has_changed_promises = has_unchecked_promises(check["title"], check)
     if state in ("never", "changed") and not has_changed_promises:
         why = "It has had no cold read yet" if state == "never" else "More than 100 of its words have changed since its last read as a whole"
         # run_cold_read reads only the tab that a URL names, or else the first.

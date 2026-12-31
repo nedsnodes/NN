@@ -52,8 +52,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     save_findings,
     send_notices,
 )
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import is_changed_contract
-from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING, has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text
 from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD
@@ -137,7 +136,7 @@ def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, 
     """Whether the doc's changed paragraphs need a read, and the doc if that is due now. counted: the last read that was only counted."""
     check = outside.nn_gdocs("check_cold_read", file["id"], "--with_text", "--with_activity")
     state = check["output_state"]
-    has_changed_promises = is_changed_contract(file["name"], check)
+    has_changed_promises = has_unchecked_promises(file["name"], check)
     if state in ("current", "changed", "never", "exempt") and not has_changed_promises:
         return False, None
     if state != "changed_a_little" and not has_changed_promises:

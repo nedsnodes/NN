@@ -98,6 +98,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import BAD_NAME, COMMENT_START, TERM_READERS, WRITING_GUIDE_READER, clean_anchor
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import PROMISES_UNCHECKED
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
@@ -217,8 +218,8 @@ def choose_findings(
     return chosen, numbered
 
 
-def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_checkers: bool) -> tuple[DocRead, list[str]]:
-    """The read, and the warnings of run_cold_read."""
+def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_checkers: bool) -> tuple[DocRead | None, list[str]]:
+    """The read, or None if the doc is a contract whose changed promises must be checked first, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id, "--pending_suggestions", "mark"))
     with tempfile.TemporaryDirectory() as folder:
@@ -238,6 +239,8 @@ def read_doc(outside: Outside, doc: DueDoc, without_codex: bool, with_term_check
                 raise BothDefectHuntsFailedError(message)
             raise ChangedDocsColdReadError(message)
         output = json.loads(done.stdout)
+        if output["output_state"] == PROMISES_UNCHECKED:
+            return None, []
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
         found_by = json.loads(Path(output["found_by_file"]).read_text(encoding="utf-8"))
     findings, numbered = choose_findings(changes, output["unplaced"], found_by, output["header"] or "", doc)
@@ -400,6 +403,9 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
             both_failed = isinstance(error, BothDefectHuntsFailedError)
             outside.change_records(lambda records, doc=doc, both_failed=both_failed: note_failed_read(records, doc, outside.now(), both_failed))
             output["changed"] = True
+            continue
+        if read is None:
+            plan.note_unchecked_promises(doc)
             continue
         plan.note_read(doc)
         outside.change_records(lambda records, doc=doc, read=read: note_read(records, doc, read))
