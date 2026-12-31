@@ -55,10 +55,15 @@ def list_files_to_keep(folder: Path, max_bytes: int, changed_since: float = 0.0,
     unreadable: list[str] = []
 
     def note_unreadable_folder(error: OSError) -> None:
-        if isinstance(error, PermissionError):  # not a folder that has gone since its parent was read
+        # Not a folder that has gone since its parent was read, nor one without any permission: an overlay mount leaves an empty one like that.
+        if isinstance(error, PermissionError) and stat.S_IMODE(os.lstat(error.filename).st_mode):
             unreadable.append(error.filename)
 
     for parent, folders, files in os.walk(folder, onerror=note_unreadable_folder):
+        if not os.access(parent, os.X_OK) and os.path.lexists(parent):  # it can be listed, but not entered
+            unreadable.append(parent)
+            folders.clear()
+            continue
         if parent == str(folder):
             folders[:] = [name for name in folders if name not in left_out]
             files = [name for name in files if name not in left_out]

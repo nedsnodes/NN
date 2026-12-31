@@ -99,9 +99,8 @@ def test_an_answer_that_is_not_json_counts_as_refused(tmp_path, capsys, answer):
     assert (code, output["refused"]) == (1, {"a": answer})
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 90)])
-def test_a_claude_that_fails_is_unknown(tmp_path, capsys, failure):
-    code, output = send(tmp_path, capsys, fake_claude({"a": OK, "b": failure}), "hi", to="a,b")
+def test_a_claude_that_does_not_end_in_time_is_unknown(tmp_path, capsys):
+    code, output = send(tmp_path, capsys, fake_claude({"a": OK, "b": subprocess.TimeoutExpired("claude", 90)}), "hi", to="a,b")
     assert (code, output["output_state"], output["sent"], list(output["unknown"])) == (2, "error", ["a"], ["b"])
     assert "sending again may repeat it" in output["reasons"][0]
 

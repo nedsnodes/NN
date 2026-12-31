@@ -690,7 +690,7 @@ class _ChangeFinder:
         ):
             start -= 1
         if start < pos:
-            self._change("insert_after", start, pos, line, **more)
+            self._change("insert_after", start, pos, line, stays_on_line=True, **more)
         elif self.starts[pos] != index:  # it is inside what is pending deletion, or in front of a picture that starts a paragraph
             self.found.refuse(line, _BEFORE_CHIP if index in self.chips else _PENDING)
         else:

@@ -27,9 +27,11 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_agents_config__common import read_nn_agents_config
+from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import LEADER_CONTACT, SENDER, find_recipient, read_owner
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name
 
+HOW_TO_ANSWER_FILE = Path(__file__).with_name("user_edits_message__prompt.md")
 REPORT_WITHIN = timedelta(days=2)  # older news is never told, so the state file can forget it
 
 ToldState = dict[str, dict[str, Any]]  # by build_told_key: time, recipients, and waiting, those of them that weren't reached yet
@@ -140,12 +142,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         ]
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
     if doc["new_comments"] or any(decision["messages"] for decision in doc["decisions"]):
-        parts.append(
-            "The agent whose question or suggestion the user's words are about does what they ask and answers in the thread; for any other thread, the doc's "
-            "Owner does. If the answer is new wording, suggest it at its place right away, without asking first. Change directly only what the page's #edit or #suggest tag "
-            "allows, such as PAC, and in AGENTS nothing. Start the answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open. An answer that asks the "
-            "user anything is a Question. Otherwise, if a suggestion waits in it, it is Suggested, with the ID of each suggestion that you made for the thread."
-        )
+        parts.append(read_prompt_file(HOW_TO_ANSWER_FILE))
     listed = [normalize_agent_name(name) for name in doc["notified_agents"]]
     named = "you" if recipient in listed else LEADER
     why = "you own the doc, or because it has no live owner" if is_for_owner else f"the agents to tell about this doc include {named}"

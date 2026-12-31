@@ -3,6 +3,7 @@
 import json
 import re
 import shlex
+import shutil
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -346,3 +347,35 @@ def test_the_reminder_to_try_a_text_on_its_kept_cases(tool):
         tool.answer = lambda brief, start, record=answer: record
         ran = tool.run(join(new), join(BASE), "--title", name, *options)
         assert ran.code == code and "steps_after_the_read" not in ran.result
+
+
+# The line in the log of reviews (section 11)
+
+
+def test_a_run_writes_one_line_to_the_log_of_reviews(tool, monkeypatch):
+    monkeypatch.delenv("NN_REVIEW_SETTLED_BY", raising=False)
+    tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
+    save_snapshot(tool)
+    ran = tool.run_doc()
+    [line] = [json.loads(line) for line in (tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert ran.code == 1 and (line["run_id"], line["kind"], line["settled_by"]) == (ran.review_run_id, "changed_paragraphs", "text")
+    assert line["target"]["words"] == len(FIRST[2].split())
+    assert ran.finding_ids == [found["id"] for found in line["findings"]] == ["f1"] and line["findings"][0]["quote"] == ran["findings"][0]["anchor"]
+
+
+def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):
+    tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
+
+    def read():
+        """What a read of the doc gives and saves, without the times."""
+        save_snapshot(tool)
+        ran = tool.run_doc()
+        ran.result.pop("wall_s")
+        snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+        assert snapshot.pop("changed_paragraphs_cold_read_at")
+        return ran.review_run_id, (ran.code, ran.result, ran.finding_ids, snapshot)
+
+    run_id, with_log = read()
+    shutil.rmtree(tool.review_log)
+    tool.review_log.write_text("in the way", encoding="utf-8")
+    assert run_id and read() == (None, with_log)
