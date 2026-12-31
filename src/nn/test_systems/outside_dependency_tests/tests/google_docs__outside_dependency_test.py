@@ -32,10 +32,10 @@ def test_nn_gdocs_random_edits() -> None:
         if not is_mine:
             raise OutsideDependencyStepMalfunctioned("another run has held the scratch docs all the time")
         report = run_random_edits([str(NN_GDOCS_BIN / "nn-gdocs")], LANES, time.strftime("%Y-%m-%d"), range(9), limit_s=120)
+    if report.failures:  # first, because a run that was cut short can have found some before
+        raise OutsideDependencyFailed(f"seed {report.seed}: {report.failures}")
     if report.unavailable:
         raise OutsideDependencyStepMalfunctioned(report.unavailable)
-    if report.failures:
-        raise OutsideDependencyFailed(f"seed {report.seed}: {report.failures}")
 
 
 def test_nn_gdocs_mcp_server_whoami() -> None:

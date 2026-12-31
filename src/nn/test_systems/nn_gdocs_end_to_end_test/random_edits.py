@@ -520,7 +520,15 @@ class RandomEditsReport:
     unavailable: str = ""  # why the run wasn't done to its end, if so: then it says nothing about nn-gdocs
 
 
-def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], seed: str, episodes: Sequence[int], limit_s: float) -> RandomEditsReport:
+def run_random_edits(
+    nn_gdocs: Sequence[str],
+    lanes: Sequence[tuple[str, str]],
+    seed: str,
+    episodes: Sequence[int],
+    limit_s: float,
+    open_doc: Callable[[str, str], GoogleDoc] = GoogleDoc,
+    make_episode: Callable[[Sequence[str], GoogleDoc, str, Path], Episode] = Episode,
+) -> RandomEditsReport:
     """Run the episodes, on all lanes at the same time; none begins after limit_s seconds. A failure ends its episode, not the run.
 
     A lane is a doc and the account that changes it. Google limits the requests of each account, so each lane has its own.
@@ -532,7 +540,7 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
         waiting.put(number)
 
     def work(doc_id: str, account: str) -> None:
-        google = GoogleDoc(doc_id, account)
+        google = open_doc(doc_id, account)
         google.delete_comments()  # those of the run before
         while time.monotonic() - began <= limit_s and not report.unavailable:
             try:
@@ -540,7 +548,7 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
             except queue.Empty:
                 return
             with tempfile.TemporaryDirectory(prefix="nn-gdocs-random-edits-") as folder:
-                episode = Episode(nn_gdocs, google, f"{seed}/{number}", Path(folder))
+                episode = make_episode(nn_gdocs, google, f"{seed}/{number}", Path(folder))
                 try:
                     episode.run()
                 except MismatchError as error:
