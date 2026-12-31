@@ -158,9 +158,9 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
 
 OUTSIDE_DEPENDENCY_NN_GDOCS_TIMEOUT_S = 120
 OUTSIDE_DEPENDENCY_MCP_TIMEOUT_S = 60
-# An outage, not a verdict: a Google 5xx or 429, or a network failure.
+# An outage, not a verdict: a Google 5xx, 429 or 403 for its rate limit, or a network failure.
 OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN = re.compile(
-    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error", re.IGNORECASE
+    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error|rateLimitExceeded|RATE_LIMIT_EXCEEDED", re.IGNORECASE
 )
 
 
