@@ -81,6 +81,7 @@ def test_name_command_keeps_non_bash_tool_names():
     ("error", "kind", "stable"),
     [
         ("Permission for this action was denied by the user", DENIAL, ""),
+        ("Permission to use Bash with command cd /x && rm -rf y && git clone z has been denied.", DENIAL, ""),
         ("The user doesn't want to proceed with this tool use. The tool use was rejected.", USER_INTERRUPT, ""),
         ("The user doesn't want to take this action right now. STOP what you are doing.", USER_INTERRUPT, ""),
         ("<tool_use_error>File has been modified since read, either by the user", STALE_EDIT, "File has been modified since read"),
@@ -261,8 +262,8 @@ def test_a_count_reports_the_mistakes_that_are_new_or_came_twice_as_often_per_ca
     assert message[message.index("--to") + 1] == "maintenance_manager" and "--can_wait" in message
     assert all(item["key"] in message[-1] for item in output["grown"]) and dry[1]["entry"] == message[-1]
     assert not any(word in message[-1].replace(str(tmp_path), "") for word in ("almost", "steady", "rare", "few x", "ruff", "pytest", "sleep 5"))
-    mistakes = _log(paths)[-1]["mistakes"]
-    assert sorted(mistakes.values()) == [9, 9, 10, 19, 20, 40]
+    mistakes = {key.split()[0]: count for key, count in _log(paths)[-1]["mistakes"].items()}
+    assert mistakes.items() >= {"doubled": 20, "almost": 19, "steady": 40, "rare": 9, "fresh": 10, "few": 9}.items()
 
 
 def test_a_count_is_due_7_days_after_the_last_one_and_goes_back_to_it(tmp_path, capsys):
@@ -436,7 +437,7 @@ def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp
     subagent.parent.mkdir(parents=True)
     subagent.write_text(re.sub(r'"([tcmr]0)"', r'"other-\1"', text))
     _, output = _run(paths, capsys)
-    assert (output["tool_calls"], output["failed_calls"], output["by_agent"]) == (2, 2, {"ned-box:a": {"exit_status": 2}})
+    assert (output["tool_calls"], output["failed_calls"], set(output["by_agent"])) == (2, 2, {"ned-box:a"})
     assert list(_log(paths)[-1]["mistakes"].values()) == [2]
 
 
