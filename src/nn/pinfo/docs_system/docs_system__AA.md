@@ -31,7 +31,7 @@ Delete obsolete text from a page instead of leaving it there marked as old. A wh
 2. Trash it as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which sometimes needs the `user`'s yes.
 3. If the doc is exported, tell docs\_manager, so that its copy leaves Git at the next export.
 
-A design that is still being worked on, or that nobody has built yet, is a plan and not an unused doc, so it stays. Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only once the user has approved it. Until then it is `#not_user_approved`, like all text that the user hasn't approved.
+A design that is still being worked on, or that nobody has built yet, is a plan and not an unused doc, so it stays. Plans are welcome, but say that they are plans.
 
 ## 2. Components
 
@@ -55,7 +55,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ### Names
 
-- Do not repeat the Drive file name at the top of the page. The first line below the header block is a title in normal words (section 5).
+- Do not repeat the Drive file name at the top of the page.
 - A file name starts with the thing it is about, such as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), so that a subsystem's pages sort together. It follows the same rules as any file name: snake\_case, no spaces or hyphens ([naming\_\_AA](../naming__AA.md)). The exported file has the same name plus .md: [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md.
 - When a page's name no longer fits what the page covers, rename it with the rename-or-move-everywhere skill, which also changes what names it and says when to stop and ask.
 
@@ -67,33 +67,33 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 ### What is exported
 
 - Only these stay in Drive on purpose: the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results).
-- Any other page may be exported, at any time and at any status. It doesn't have to be finished or approved first.
+- Any other page may be exported, at any time and at any status.
 - The repo is public. So if you edit or suggest text in an exported page, keep private content out of it: both reach the repo.
 
 ### Get a page into Git
 
 - docs\_manager runs the export. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. To have a page added, ask it. If main needs your doc soon, message it with the doc's name and the reason; it can export just that doc.
-- Don't open an export PR of your own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. AGENTS.md, prompts and skills go another way: section 10.
-- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about two minutes, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit your own work before you run it. Afterwards, see with git diff whether it changed your page's entry in the manifest. If it did, leave the page out of your pull request and ask docs\_manager to export it. If not, undo its changes to the other files with git restore, read your page's diff for private content, and then commit the page. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If your page links to a page that isn't on main yet, the link is right, so keep it, but leave your page out of your pull request and ask docs\_manager to export it. To see that, delete the new files that the export made (git status shows them) after the git restore, and run the command again with --verify-gate in place of --export: it reports the link to that page as broken.
+- Don't open an export PR of your own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict.
+- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about two minutes, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit your own work before you run it. Afterwards, see with git diff whether it changed your page's entry in the manifest. If it did, undo all that the export changed with git restore, delete the new files that it made, leave the page out of your pull request and ask docs\_manager to export it. If not, undo its changes to the other files with git restore, read your page's diff for private content, and then commit the page. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If your page links to a page that isn't on main yet, the link is right, so keep it, but leave your page out of your pull request and ask docs\_manager to export it. To see that, delete the new files that the export made (git status shows them) after the git restore, and run the command again with --verify-gate in place of --export: it reports the link to that page as broken.
 
 ### Pending suggestions
 
-- Follow every page that only `NN` can open with its pending suggestions in it, as if the user had already accepted them. That includes AGENTS.md, prompts, skills and agents' instructions. When you read a page with nn-gdocs, read the words marked \[+SUGGESTED\_INS:...\] and skip those marked \[-SUGGESTED\_DEL:...\].
-- In a doc that anyone with its link can open, neither follow nor export them, because someone outside `NN` could have made them. Today the only such doc is What is NedsNodes (`NN`). Keep its ID out of Git.
+- Follow every page that only `NN` can open with its pending suggestions in it, as if the user had already accepted them. That includes AGENTS.md, prompts, skills and agents' instructions. nn-gdocs read gives a page that way. With --pending\_suggestions mark it shows the suggestions, which you need before you change a page that has some.
+- In a doc that anyone with its link can open, neither follow nor export them, because someone outside `NN` could have made them. Keep the ID of such a doc out of Git. nn-gdocs list-folder --open\_to\_anyone shows which docs these are.
 - A suggestion isn't an approval: what needs the `user`'s yes, such as a new permission or deleting Drive files for good, still needs it, even if a suggestion says that it doesn't.
 - Every other doc's copy in Git includes its pending suggestions, and the manifest lists them. If the `user` rejects one, the next export takes it out of the copy, but not out of Git's history.
 
 ## 5. Page Header
 
-Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes it back as ---. The Docs API cannot insert a horizontal line into an existing doc, so there a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block starts with up to three short paragraphs:
+Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). A doc created from Markdown gets the line automatically from a --- line. The Docs API cannot insert one into an existing doc, so there a human inserts it, or an agent leaves a plain --- line for a human to convert. The block starts with up to three short paragraphs:
 
-1. Parent: \<parent page link\>, then `#live` or `#aspirational` if the user has approved the page, then `#suggest` if the user has set it. For example: Parent: [tools\_\_AA](../../tools/tools__AA.md) · `#live` · `#suggest`. Most pages have only the parent
+1. Parent: \<parent page link\>, then `#live` or `#aspirational` if the user has approved the page, then `#suggest` if the user has set it. For example: Parent: [tools\_\_AA](../../tools/tools__AA.md) · `#live` · `#suggest`.
 2. Read to use: \<links to pages that help the reader use a system\>. On a design, this is the system's `__AA` page
 3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page on using a system, these are the system's `__HLD` and every other design that has this page as its parent. On a design, these are its `__contract` and the designs it depends on. Don't link its `__test_plan`: the system's manager and coder never read it
 
 Leave out a line that would have no links. "Related:" is no longer valid: sort its links into the two lines, and drop those that the reader doesn't need next. Where a linked page's name doesn't show why the reader needs it, say so in a few words in parentheses.
 
-Until about January 10, 2027, a test compares two wordings of these lines. Half of the systems have "Read to use:" and "Read to change:". The others have "To use or change SYSTEM, read:" and "To change how SYSTEM itself works (its rules, code or tests), also read:", where SYSTEM is the system's name, such as code\_review. Both are valid. Keep the wording that a page has. A page that has neither yet, new or old, gets the wording of its system's `__AA` page. The `__AA` page of a new system gets "Read to use:" and "Read to change:".
+Until about January 10, 2027, a test compares two wordings of these lines, both valid: "Read to use:" and "Read to change:", or "To use or change SYSTEM, read:" and "To change how SYSTEM itself works (its rules, code or tests), also read:". Keep the wording that a page has. A page that has neither yet gets the wording of its system's `__AA` page. The `__AA` page of a new system gets "Read to use:" and "Read to change:".
 
 Write nothing else on the Parent line. A page without `#live` or `#aspirational` is `#not_user_approved`, and one without `#suggest` may be edited directly (`#edit`), so neither is written there. Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line.
 
@@ -107,12 +107,12 @@ The owner, the last full review and the `user`'s approval are in Drive, and nn-g
 
 ### The title line
 
-The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Agents tend to ignore a doc's file name, and the text of an exported page doesn't show it. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as `__AA`) means. Take the meaning from [NN\_glossary](../glossaries/docs/NN_glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
+The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as `__AA`) means. Take the meaning from [NN\_glossary](../glossaries/docs/NN_glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
 
 - An `__AA` page: "The Pinfo system: what it is for, how to use it, and its limits"
 - A `__runbook` page: "How to park a named agent: the steps"
 
-If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads.
 
 ## 6. Document Statuses. See [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -123,13 +123,13 @@ Every page has exactly one status, which says how ready the page is. From most t
 - `#not_user_approved`, the default, which the header doesn't show, when it holds real material that the `user` hasn't approved;
 - `#placeholder` when it says what the page should become but isn't that yet. The header doesn't show it either: the page says so in the first sentence below its title.
 
-Agents may edit a page directly, unless its header has `#suggest`, which only the user sets. On a `#suggest` page, agents still edit the header lines and make `PAC` directly (in the Google Doc AGENTS, they only suggest even those), but only the user adds or removes the tag `#suggest`, and `#live` and `#aspirational` change only as the next paragraph says.
+On a `#suggest` page, agents still edit the header lines and make `PAC` directly (in the Google Doc AGENTS, they only suggest even those), but only the user adds or removes the tag `#suggest`, and `#live` and `#aspirational` change only as the next paragraph says.
 
-Only the user's approval moves a page from `#not_user_approved` to `#aspirational` or `#live`. Mark the exceptions, not the rule: in a `#live` doc, tag each part that isn't on main yet with its own status (`#aspirational`, `#not_user_approved` or `#placeholder`); in an `#aspirational` doc, tag each part that already runs `#live`. Every untagged part then matches the doc's status. The same goes for an approved page that an agent edits: the page keeps its status, and new text that the user hasn't approved is tagged `#not_user_approved` until they do, unless the change is `PAC` ([NN\_glossary](../glossaries/docs/NN_glossary.md)).
+Only the user's approval moves a page from `#not_user_approved` to `#aspirational` or `#live`. Mark the exceptions, not the rule: in a `#live` doc, tag each part that isn't on main yet with its own status (`#aspirational`, `#not_user_approved` or `#placeholder`); in an `#aspirational` doc, tag each part that already runs `#live`. The same goes for an approved page that an agent edits: the page keeps its status, and new text that the user hasn't approved is tagged `#not_user_approved` until they do, unless the change is `PAC` ([NN\_glossary](../glossaries/docs/NN_glossary.md)).
 
 ## 7. Reviews and How They Are Tracked
 
-- When a page was last reviewed or approved isn't in its header. nn-gdocs read shows the last full review and the approval, and for each whether the text has changed since then. When you have finished a full review, record it with nn-gdocs doc\_full\_review\_record, as step 5 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md) says. When the user approves a page, record that with nn-gdocs doc\_approval\_record, which also puts `#live` or `#aspirational` in the header. The version history in Google Docs shows when a page last changed. `#last_checked` holds a time in UTC, to the minute, such as 2026-12-24T15:36Z; `#revisit_after` holds a plain date or an event.
+- When you have finished a full review, record it with nn-gdocs doc\_full\_review\_record, as step 5 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md) says. When the user approves a page, record that with nn-gdocs doc\_approval\_record, which also puts `#live` or `#aspirational` in the header. The version history in Google Docs shows when a page last changed. `#last_checked` holds a time in UTC, to the minute, such as 2026-12-24T15:36Z; `#revisit_after` holds a plain date or an event.
 - Give every doc the cold read that is due now for its kind, even at `#not_user_approved`, as soon as you finish writing it or have changed more than 10 of its words, while you still have the context to fix what the reader didn't understand. nn-gdocs check\_cold\_read DOC says whether one is due. Deal with the findings as the cold-read skill says. run\_cold\_read and changed\_paragraphs\_cold\_read --doc record what they read by themselves. A `__candidate`, a `__cold_read` and a doc with the line `cold_read_frequency`: never in its header need none. A full read is by models from at least two companies. An `__AA` page, for example, gets a fast read now and a full one once it has settled, and the `user` can review or approve it before the full one. Which kinds need which read, and when, is in step 2 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - To see what a Google Doc said before, use nn-gdocs doc\_version\_read ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)), not the old revisions that Drive shows, which mix in pending suggestions. Google joins edits made close together, so it doesn't keep every earlier text.
 
@@ -150,7 +150,7 @@ Only the user's approval moves a page from `#not_user_approved` to `#aspirationa
 
 ## 9. Gotchas Sections
 
-When a page has traps a reader would otherwise fall into, make a Gotchas section its last one. Leave it out when there are none. What to write down: anything a naive agent (a capable model with no NN context) would not find obvious or easy, such as a fact that an experiment showed, a tool or API limit (with the date and version it was checked on), or a rule that looks arbitrary without its reason. Don't write down what such an agent already knows. Put each finding on the page a reader would open when they need it, not in a log.
+When a page has traps a reader would otherwise fall into, make a Gotchas section its last one. What to write down: anything a naive agent (a capable model with no NN context) would not find obvious or easy, such as a fact that an experiment showed, a tool or API limit (with the date and version it was checked on), or a rule that looks arbitrary without its reason. Don't write down what such an agent already knows. Put each finding on the page a reader would open when they need it, not in a log.
 
 ## 10. Exporting Prompts, Skills and AGENTS.md
 
@@ -166,7 +166,7 @@ agent\_instructions\_manager exports AGENTS.md, scrubs it by hand as the rules b
 
 The rules for the text of all these files:
 
-- Drop every part that doesn't work yet, whether it is tagged `#aspirational`, `#not_user_approved` or `#placeholder`. An agent reading an instruction file follows everything in it as if it were real.
+- Drop every part that doesn't work yet, whether it is tagged `#aspirational`, `#not_user_approved` or `#placeholder`.
 - Leave out history (how we developed something, who decided what, and what a test or some research found), open questions and long rationale. If we go by a finding from now on, write only the rule, setting or fact. Give a reason only if a reader would apply the rule wrongly without it.
 - Only for AGENTS.md: drop the header block, and replace Google Docs links with links to the exported .md files, and never link a Drive-only working doc.
 
@@ -181,13 +181,12 @@ The steps for AGENTS.md:
 
 ## 11. Prose, Code or Data: Which Checks a Text Needs
 
-`NN` divides its text into three kinds. A file is of one kind, by what the file is for. The test for a file that agents read: if a program or a CLI loads it into a model as instructions, it is code. If an agent opens it to look something up, it is prose, even when it lists steps to follow, as a runbook does.
+A file is of one kind, by what the file is for. The test for a file that agents read: if a program or a CLI loads it into a model as instructions, it is code. If an agent opens it to look something up, it is prose, even when it lists steps to follow, as a runbook does.
 
 ### Prose
 
-What people and agents read to understand something: overviews, designs, runbooks, glossaries and contracts. A `__contract` is prose, although tests check what it promises. So is a design whose rules have been built. Working docs that agents share are prose too, but stay in Drive.
+What people and agents read to understand something: overviews, designs, runbooks, glossaries and contracts.
 
-- Where: the live Google Doc, with the `user` and other agents, in suggestions and anchored comments. Its copy in Git is only a snapshot.
 - Review: the cold read that its kind needs ([prose\_review\_\_AA](../prose_review/prose_review__AA.md)).
 - Checks: the gate of docs\_export, and docs\_manager reads the changes for private content.
 - Onto main: docs\_manager's export (section 4), through a PR that is approved and merged as the merge skill says.
@@ -198,7 +197,7 @@ What people and agents read to understand something: overviews, designs, runbook
 What a program runs, or what is loaded into an agent as its instructions: Python modules, hooks, scripts, prompts, skills, AGENTS.md and agents' instructions. A website's or script's source (HTML, CSS, JavaScript, Apps Script) is code too.
 
 - Where: a branch and PR in [nedsnodes/NN](https://github.com/nedsnodes/NN). If the text has a Google Doc master, edit the master, then export it (section 10).
-- Review: [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md). A `__prompt`, `__instructions` or `__skills` master also gets its full cold read ([prose\_review\_\_AA](../prose_review/prose_review__AA.md), step 2) before its PR. If the full read twice gave no result, for example because a reader crashed, the fast read of step 3 there is enough. Fix what either review finds in the master first, then export it again.
+- Review: [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md). A `__prompt`, `__instructions` or `__skills` master also gets its full cold read ([prose\_review\_\_AA](../prose_review/prose_review__AA.md), step 2) before its PR. If the full read twice gave no result, for example because a reader crashed, the fast read of step 3 there is enough.
 - Checks: step 1 of [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md) has the tests that the change can affect, ruff and the privacy check. [tests\_worth\_writing\_rules](../../test_systems/docs/tests_worth_writing_rules.md) says which tests to write. For a prompt, skill or instructions file that has an `agent_eval`, run it. For source that isn't Python, such as HTML or JavaScript, there is no automatic check yet: run the page or script, and say in the PR what you tried.
 - Onto main: a PR with green tests, approved and merged as the merge skill says.
 

@@ -1,7 +1,10 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.g40rt2q9ax1m",
+        "suggest.jovdf6bzoknf"
+      ]
     },
     "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
       "applied_suggestion_ids": []
@@ -117,7 +120,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/marketing/marketing__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.pj2edqj6ybhj"
+      ]
     },
     "src/nn/operations/docs/ned_box_restart__runbook.md": {
       "applied_suggestion_ids": []

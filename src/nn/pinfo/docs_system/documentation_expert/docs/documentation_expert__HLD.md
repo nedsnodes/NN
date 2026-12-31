@@ -10,7 +10,7 @@ To change how documentation\_expert itself works (its rules, code or tests), als
 
 ## 1. Purpose
 
-This page is for whoever changes documentation-expert; to ask it a question, the ask-docs skill is enough. documentation-expert is a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and why NN has no experts for single subsystems. It does not cover the docs themselves ([docs\_system\_\_AA](../../docs_system__AA.md)) or how agents decide when to ask (the ask-docs skill, section 9).
+This page is for whoever changes documentation-expert; to ask it a question, the ask-docs skill is enough. documentation-expert is a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself.
 
 It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expert\_refresh and the 10-minute user timer nn-documentation-expert-refresh.timer. Unless a number in sections 3 to 7 has its own date or is called an estimate, it was measured on ned-box on 2026-12-08.
 
@@ -27,7 +27,7 @@ It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expe
 
 ## 3. The Corpus and the Warm Session
 
-The corpus (section 2) is read as exported to Git, not from the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. The export lags the Drive until the next docs export, and the expert lags origin/main by up to 10 minutes, because an ask looks for new commits only in the clone, which the timer fetches every 10 minutes. (If the ask then has to refresh the expert, that fetches first.) It lags longer if a refresh fails, if an ask is made with --no-refresh, or if the timer's fetch fails or the timer is stopped. In that last case an ask gives no warning, because it can't see the newer commits. Every answer names the commit it comes from. It hasn't read docs that stay in Drive, so not\_in\_docs doesn't mean that no Drive doc has the answer. It has read no code either: every file in the corpus is Markdown, so its citations name only docs.
+The corpus (section 2) is read as exported to Git, not from the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. The export lags the Drive until the next docs export, and the expert lags origin/main by up to 10 minutes, because an ask looks for new commits only in the clone, which the timer fetches every 10 minutes. (If the ask then has to refresh the expert, that fetches first.) It lags longer if a refresh fails, if an ask is made with --no-refresh, or if the timer's fetch fails or the timer is stopped. In that last case an ask gives no warning, because it can't see the newer commits. It hasn't read docs that stay in Drive, so not\_in\_docs doesn't mean that no Drive doc has the answer.
 
 Measured on 2026-12-08: 46 files and 470,000 characters, which is 184,000 tokens (the escaped Markdown tables come to about 2.5 characters per token, so a word count underestimates the tokens by half).
 
@@ -49,7 +49,7 @@ ask\_docs is a shell script (ask\_docs.sh) that runs documentation\_expert\_ask 
 
 The tool:
 
-1. Reads the expert state file. If there is no session, if files changed or if the provider's cache of the session has expired, it refreshes the expert first (section 6).
+1. Reads the expert state file and, if needed, refreshes the expert first (section 6).
 2. Runs claude -p --resume WARM --fork-session with the same flags as the warm session and the question as the prompt, from the expert's home folder, with a 180-second timeout. The fork starts with the warm session's whole context, answers, and is discarded, so the warm session never grows from questions, and two asks can run at the same time, unless one waits for the other's refresh (section 6). Measured: three asks at once all read the cache. Each took 3.5 to 12 seconds.
 3. Checks the answer (section 5).
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, because the refresh failed or was left out, the result lists the corpus files changed since then (stale\_files).
@@ -91,11 +91,11 @@ When the docs don't answer a question, or conflict on it, the tool passes it on 
 
 The expert is refreshed only when someone asks. Before it answers, an ask refreshes the expert if a commit on origin/main has touched the corpus, if the provider's cache of the warm session has expired, if Claude Code has compacted the session, if there is no session, or if the expert's prompt, answer schema, reading list or default model has changed since it was built. That takes about 10 seconds. Refreshing after each merge instead cost more than all the questions, because most refreshes were replaced before anyone asked. A lock lets only one ask refresh. Asks that arrive meanwhile wait for it, up to 60 seconds, so that they don't each pay for the whole context.
 
-A `user` systemd timer on ned-box runs documentation\_expert\_refresh --keep\_warm every 10 minutes. It fetches origin main, so that asks see new docs. For two hours after the last ask, it also sends a short prompt to a throwaway fork of the session whenever the cache is about to expire, which renews it. It never refreshes. The reading list is the files, folders and manifest that the expert's config (DOCUMENTATION\_EXPERT\_CONFIG in documentation\_expert\_shared.py) names; a newly exported doc doesn't change it, and comes in with a diff refresh. If the config names another manifest, the next ask builds a new session too. If a refresh fails, the ask answers from the old warm session, with a warning, and the next ask tries again. There are three exceptions, in which the ask exits 2 and the next ask tries again: there is no old session, that session was compacted, or it was built with another prompt, schema, reading list or default model. maintenance\_manager is told when the timer's run fails (exit 2), by nn-job-failure-alert, and passes the failure on to docs\_manager. The reason is in refresh.log in the expert's home folder. A refresh that an ask ran is in asks.jsonl, with its cost; if it failed, only the ask's own output says so. A run that finds another refresh running (exit 1) isn't a failure.
+A `user` systemd timer on ned-box runs documentation\_expert\_refresh --keep\_warm every 10 minutes. It fetches origin main, so that asks see new docs. For two hours after the last ask, it also sends a short prompt to a throwaway fork of the session whenever the cache is about to expire, which renews it. It never refreshes. The reading list is the files, folders and manifest that the expert's config (DOCUMENTATION\_EXPERT\_CONFIG in documentation\_expert\_shared.py) names; a newly exported doc doesn't change it, and comes in with a diff refresh. If a refresh fails, the ask answers from the old warm session, with a warning, and the next ask tries again. There are three exceptions, in which the ask exits 2 and the next ask tries again: there is no old session, that session was compacted, or it was built with another prompt, schema, reading list or default model. maintenance\_manager is told when the timer's run fails (exit 2), by nn-job-failure-alert, and passes the failure on to docs\_manager. The reason is in refresh.log in the expert's home folder. A refresh that an ask ran is in asks.jsonl, with its cost; if it failed, only the ask's own output says so. A run that finds another refresh running (exit 1) isn't a failure.
 
 There are two kinds of refresh. Past a set size, the expert is rebuilt from the docs instead of handed off, so that no old versions of docs stay in its context.
 
-- Diff refresh (the default while the cache is warm): fork the warm session with the changed files' full new text. Each file replaces its earlier version whole, and a deleted file is named as deleted. The fork becomes the new warm session, and the state file records its commit and the old versions it still holds. Measured: $0.036 for one changed runbook. The next answer cited the new version and noted the old one.
+- Diff refresh (the default while the cache is warm): fork the warm session with the changed files' full new text. Each file replaces its earlier version whole, and a deleted file is named as deleted. The fork becomes the new warm session, and the state file records its commit and the old versions it still holds.
 - Rebuild (section 3): a fresh warm session from the full corpus. It runs when the changed files would take the warm session's context past 600,000 tokens, when Claude Code has compacted the warm session or a diff refresh's fork, when there is no session, when the model, system prompt, schema or reading list changes, when the cache has expired (a diff then costs as much), or by hand with --rebuild.
 
 If the corpus alone passes 600,000 tokens, a rebuild still succeeds, with a warning but from then on every changed doc forces another one. docs\_manager then raises the line or shortens the reading list.
@@ -117,29 +117,25 @@ At 377,000 tokens on Opus 5.6 (checked 2026-12-28), a question costs about $0.09
 
 An ask also saves an agent from reading docs into its own large context.
 
-The model is Opus 5.6. Figures that don't name a model version were measured on Opus 5.5, which costs the same.
-
 ## 8. Testing
 
 - Unit tests: those that [tests\_worth\_writing\_rules](../../../../test_systems/docs/tests_worth_writing_rules.md) asks for, with claude, git and the clock injected.
 - A live check on ned-box before merge: a rebuild, three asks at once, a diff refresh and an ask after it.
-- A comparison on 20 to 30 real questions mined from recent transcripts. Half came from efficiency\_manager's extractor and half from maintenance\_manager's; both lists are on ned-box, in those agents' folders in \~/.local/state/nn-agents (doc-questions). Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches the docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded. Result on 30 questions (2026-12-08; 2 or 3 answers of each weren't graded): Opus had 27 correct of 27 graded, Sonnet 25 of 27 and the searching mini-agent, on Opus 5.5, 24 of 28; the others were partly correct and none was wrong. The median cost was $0.07, $0.03 and $0.13. So the expert beats a search on cost and is at least as good, while the gap between Opus and Sonnet is too small to be sure of.
+- A comparison on 30 real questions from recent transcripts, graded blind against the doc text (2026-12-08): documentation-expert on Opus 5.5 had 27 correct of 27 graded, on Sonnet 5.5 25 of 27, and a mini-agent that searches the docs itself, on Opus 5.5, 24 of 28; the others were partly correct. The median cost was $0.07, $0.03 and $0.13. So the expert beats a search on cost and is at least as good, while the gap between Opus and Sonnet is too small to be sure of.
 
 ## 9. How Agents Use It
 
 - The ask-docs skill alone sends agents to documentation-expert. Its description, which every agent sees, says to ask before searching the docs for a rule, a definition, an owner or where something is written.
-- The skill's text gives the command, the one-question rule and what to do on each result (section 4).
-- The expert answers from the docs. It never decides a question the docs leave open; that is the owning agent's or the user's to decide.
+- The expert never decides a question the docs leave open; that is the owning agent's or the `user`'s to decide.
 
 ## 10. No Experts for Single Subsystems
 
-documentation-expert answers the questions on every subsystem. Build no expert for a single one.
+Build no expert for a single subsystem.
 
-Why: code\_review\_system\_expert, which had read the code and docs on reviewing and merging, was compared with documentation-expert on 18 logged questions (checked 2026-12-26, Opus 5.6; the grader didn't know which expert had answered). It had 17 right and 1 wrong; documentation-expert had 13 right and 5 wrong. But on the 8 questions that agents had really asked, the difference was small: code\_review\_system\_expert had 8 right and documentation-expert 7. Of its 5 wrong answers, 3 repeated an old rule that was still in the docs, so an agent that followed them would have broken the current rule. Correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
+Why: on 18 logged questions, graded blind (checked 2026-12-26, Opus 5.6), code\_review\_system\_expert, which had read the code and docs on reviewing and merging, had 17 right and documentation-expert 13. But on the 8 that agents had really asked, it was 8 to 7. Of documentation-expert's 5 wrong answers, 3 repeated an old rule that was still in the docs; correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
 
 ## Gotchas
 
-- A fork whose --tools, --system-prompt or --json-schema differ from its source's misses the prompt cache and rewrites the whole context.
 - claude -p's total\_cost\_usd and modelUsage for a resumed fork include the source session's cost. Price a fork from its own new assistant messages in its transcript.
 - Word count underestimates this corpus's tokens by half; measure tokens with the model.
 - Don't add a rule about `#not_user_approved` or planned text to the expert's prompt: it doesn't improve the answers.

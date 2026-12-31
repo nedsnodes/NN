@@ -4,8 +4,6 @@ Parent: [pinfo\_\_AA](../pinfo__AA.md) `· #live`
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
-Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md), and those that mainly one subsystem uses in that subsystem's own glossary, if it has one.
-
 ## What Is on a Subsystem's Page
 
 A subsystem has two main docs, one for each thing that a reader may be about to do:
@@ -13,7 +11,7 @@ A subsystem has two main docs, one for each thing that a reader may be about to 
 - SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem in the list "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) has one.
 - SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
 
-The table under "Which Kind of Page Is for Whom" below has the other kinds. An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, in the line for those who change the subsystem ([docs\_system\_\_AA](../docs_system/docs_system__AA.md), section 5). Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
+The table under "Which Kind of Page Is for Whom" below has the other kinds. The `__AA` links to it only in its header, in the line for those who change the subsystem ([docs\_system\_\_AA](../docs_system/docs_system__AA.md), section 5). When you change text on an `__AA` page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
 
 The sections come in this order, so that a reader always knows where to look: Summary to Subsystems in the `__AA`, and Design to Notes in the `__HLD`. Leave out any that would be empty.
 
@@ -30,9 +28,9 @@ The sections come in this order, so that a reader always knows where to look: Su
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 
-When a doc for agents passes 4,000 words, move the long sections that most of its readers don't need to docs of their own, as [pinfo\_\_AA](../pinfo__AA.md) says. If most readers need every section, let the doc grow. Don't cut facts that some job needs only to get below the number: in a test in December 2026, agents then missed 8% of the points that their jobs needed, against 1% to 3% when the doc grew or had child docs. Cut repetition, and what nobody needs any more. A small design above 500 words moves to a doc of its own, as said above. The doc that a section moves to is the child, named as the table says. The doc that the section comes from is the parent.
+When a doc for agents passes 4,000 words, move the long sections that most of its readers don't need to docs of their own, as [pinfo\_\_AA](../pinfo__AA.md) says. If most readers need every section, let the doc grow. Cut repetition, and what nobody needs any more, but don't cut facts that some job needs only to get below the number. The doc that a section moves to is the child, named as the table says. The doc that the section comes from is the parent.
 
-The child holds the full text. In the parent, leave one paragraph in place of the section: a short summary that holds only the rules that nobody may miss, says who should open the child and when, and ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
+In the parent, leave one paragraph in place of the section: a short summary that holds only the rules that nobody may miss, says who should open the child and when, and ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
 
 Whoever changes the summary or the child reads the other one too, and changes both at once if they no longer agree. If they already disagree, go by the child.
 
@@ -42,7 +40,7 @@ The first line of every doc links to its parent, the doc above it, and the paren
 
 ### Which Kind of Page Is for Whom
 
-Except for the texts in the last row, each kind of page is read either to use a subsystem or to change it. Running a subsystem, such as handling its alerts or restoring a backup, counts as using it.
+Running a subsystem, such as handling its alerts or restoring a backup, counts as using it.
 
 | **Kind of page** | **Read it to** | **Who reads it** |
 | --- | --- | --- |
@@ -63,7 +61,7 @@ Whoever changes a subsystem, or reviews or tests its code, reads its pages for u
 
 ## Get Agents to Follow a Rule
 
-Agents forget most of what they read once on a page. So before you write a rule on a page, go down this list and stop at the first way that is possible and worth its cost:
+Before you write a rule on a page, go down this list and stop at the first way that is possible and worth its cost:
 
 1\. Code does it for them, or stops or undoes the mistake.
 
@@ -73,7 +71,7 @@ Agents forget most of what they read once on a page. So before you write a rule 
 
 4\. A page says it: the `__AA` of its subsystem, the `__HLD` if the rule is only for those who change the subsystem, or AGENTS.md if every named agent needs the rule for all its work.
 
-A message that code sends to agents needs as much care as a page. When more than 10 words of it are new or changed, give it the read that [prose\_review\_\_AA](../prose_review/prose_review__AA.md), step 2, asks for. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
+When more than 10 words of a message that code sends to agents are new or changed, give it the read that [prose\_review\_\_AA](../prose_review/prose_review__AA.md), step 2, asks for. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
 
 To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md).
 
@@ -81,9 +79,9 @@ To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best
 
 Agents ask documentation\_expert first, because it answers questions from all the docs. If the docs don't settle your question, its manager messages you the answer. The command is ask\_docs "QUESTION", and the ask-docs skill explains it. If the command itself fails, look for yourself. How to look for yourself:
 
-1. Start at "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md). It lists the subsystems and the agent that manages each.
+1. Start at "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md).
 2. Open the page of the subsystem your question is about, and go to the section that would hold the answer.
-3. If your question is about a smaller subsystem inside it, find it in the Subsystems section. If it has a page, go there and repeat. If it has none, look in the other sections of the page you're on.
+3. If your question is about a smaller subsystem inside it, go to its page from the Subsystems section and repeat. If it has none, look in the other sections of the page you're on.
 
 Some things have a place outside the subsystems, such as NN's principles and the list of work for agents. The table under "Put Something in Its Place" has them.
 
