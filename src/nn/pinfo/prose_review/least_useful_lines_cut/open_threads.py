@@ -12,6 +12,7 @@ from nn.pinfo.prose_review.least_useful_lines_cut.page_units import LIST_MARK
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
 _BETWEEN_WORDS = r"(?:\]\([^()\s]*\)|\W)+"  # nn-gdocs read writes the address of a link behind its words
+_SPACE = r"(?:\n(?:#{1,6} |- |\d+\. )|\s)*"
 Span = tuple[int, int]  # start and stop; both are the same where a deletion is suggested
 
 
@@ -23,6 +24,22 @@ def find_suggestions(marked_text: str, suggested_texts: Sequence[str]) -> tuple[
             spans.append((len(text), len(text) + len(part.text)))
         text += part.text
     return text, spans
+
+
+def list_suggestion_ids(about: dict[str, Any]) -> set[str]:
+    """The IDs of all open suggestions. about: as nn-gdocs read gives it."""
+    ids = {thread["suggestionId"] for thread in about.get("suggestion_threads") or []}
+    return ids | {id_ for suggestion in about.get("suggestions") or [] for id_ in suggestion.get("ids") or []}
+
+
+def widen_to_neighbors(spans: Sequence[Span], text: str) -> list[Span]:
+    """Each span up to the words before and after it, over spaces, line breaks and the marks of headings and list items, which the doc doesn't have."""
+    widened = []
+    for start, stop in spans:
+        before = re.search(rf"{_SPACE}$", text[:start])
+        after = re.match(_SPACE, text[stop:])
+        widened.append((before.start() if before else start, stop + (after.end() if after else 0)))
+    return widened
 
 
 def move_code_blocks(blocks: Sequence[Sequence[int]], marked_text: str, suggested_texts: Sequence[str]) -> list[Span]:
