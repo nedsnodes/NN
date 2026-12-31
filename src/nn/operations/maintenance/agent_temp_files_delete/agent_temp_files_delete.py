@@ -6,7 +6,7 @@ finished snapshot started after the last change. The folder of an agent whose se
 
 Before it deletes a folder, it saves the folder's files in ~/.local/state/nn-agents/agent_temp_files_kept/NAME, as one compressed
 tar file, except what can be made again, sign-in files and files over 10 MB. Tests that reopen old sessions need the files that those
-sessions had made. A run packs the tar files that are over a week old together (kept_tars_pack__common), and deletes each pack and tar file after 90 days, and each day's folder of mini-agents' requests and answers in
+sessions had made. It deletes each tar file after 90 days, and each day's folder of mini-agents' requests and answers in
 agent_temp_files_kept/mini_agent_requests.
 
 With no finished snapshot that started in the last 12 hours, it deletes no agent's folder and exits 2.
@@ -22,7 +22,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,7 +32,6 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.file_lock__common import hold_lock
 from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
-from nn.operations.maintenance.kept_tars_pack__common import find_tars_to_pack, pack_old_tars, read_pack_end, read_tar_time
 
 _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
@@ -41,7 +39,6 @@ TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such f
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=12)  # enough for one every 8 hours that takes over 3
 KEPT_FOR = timedelta(days=90)
-PACK_SECONDS = 600  # no pack is started later in a run than this
 ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: file_restore__runbook, section 3)"
 KEPT_FILE_MAX_BYTES = 10_000_000
 MINI_AGENT_REQUESTS = "mini_agent_requests"  # has one folder for each UTC day, such as 2026-12-30
@@ -144,7 +141,7 @@ def describe_not_kept(name: str, error: OSError) -> str:
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    """The tar files over 90 days old, the packs whose newest tar file is, and folders that go as a whole.
+    """The tar files over 90 days old, and folders that go as a whole.
 
     These are the folders of session_state_save_hook, because their later moments need their first tar files, and the days of mini-agents' requests.
     """
@@ -152,8 +149,7 @@ def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
     for folder in sorted(kept.glob("*/")):
         moments = folder / "moments.jsonl"
         if not moments.exists():
-            expired += [file for file in sorted(folder.glob("*.tar.gz")) if now - read_tar_time(file) > KEPT_FOR]
-            expired += [pack for pack in sorted(folder.glob("*.tar.zst")) if now - read_pack_end(pack) > KEPT_FOR]
+            expired += [file for file in sorted(folder.glob("*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
         elif now - datetime.fromtimestamp(moments.stat().st_mtime, UTC) > KEPT_FOR:
             expired.append(folder)
     for folder in sorted((kept / MINI_AGENT_REQUESTS).glob("*/")):
@@ -254,22 +250,16 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             del closed[name]  # else the agent's next session would count as closed since then
         if closed != before:
             write_closed(paths.closed_file, closed)
-        start = time.monotonic()
-        packs, problems = pack_old_tars(paths.kept, now, lambda: time.monotonic() - start < PACK_SECONDS)
-        reasons += problems
-    else:
-        packs = [f"{len(tars)} tar files from {tars[0]} on" for tars in find_tars_to_pack(paths.kept, now)]
-    changed = bool(due or expired or opened or packs) or closed != before
+    changed = bool(due or expired or opened) or closed != before
 
     result: dict[str, Any] = {
-        "output_state": "error" if reasons else "deleted" if deleted or expired else "packed" if packs else "nothing_due",
+        "output_state": "error" if reasons else "deleted" if deleted or expired else "nothing_due",
         "dry_run": dry_run,
         "changed": changed,
         "newest_snapshot_start": snapshot.isoformat() if snapshot else None,
         "deleted": deleted,
         "kept": kept,
         "expired": expired,
-        "packs": packs,
         "waiting": waiting,
         "running": running,
     }
@@ -278,7 +268,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     if dry_run:
         result["planned_actions"] = [f"give the owner all permissions on {path}" for path in opened]
         result["planned_actions"] += [f"delete {file}" for file in expired]
-        result["planned_actions"] += [f"pack {tars}" for tars in packs]
         for name in due:
             if files_to_keep[name]:
                 result["planned_actions"].append(f"keep {len(files_to_keep[name])} files of {paths.claude_tmp / name} in {paths.kept / name}")
@@ -286,7 +275,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     return result
 
 
-_EXIT_CODES = {"deleted": 0, "packed": 0, "nothing_due": 0}
+_EXIT_CODES = {"deleted": 0, "nothing_due": 0}
 
 
 def run_agent_temp_files_delete_cli(
@@ -300,8 +289,7 @@ def run_agent_temp_files_delete_cli(
         prog="uv run python -m nn.operations.maintenance.agent_temp_files_delete",
         description=(
             "Delete the temporary files of named agents whose session has been closed for 90 minutes, once a Timeshift snapshot holds them. "
-            "Those that can't be made again are first kept for 90 days, in ~/.local/state/nn-agents/agent_temp_files_kept, "
-            "where tar files over a week old are packed together. "
+            "Those that can't be made again are first kept for 90 days, in ~/.local/state/nn-agents/agent_temp_files_kept. "
             "Exit 0 if that worked, 2 if something couldn't be checked, kept or deleted."
         ),
     )

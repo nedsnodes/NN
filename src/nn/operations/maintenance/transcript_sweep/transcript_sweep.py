@@ -1,9 +1,9 @@
-"""Sweep the last N minutes of NN Claude Code transcripts for actions that need the user's approval.
+"""Sweep the last N minutes of NN Claude Code transcripts for actions that need the user's approval, denials, masked errors and waste.
 
 Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
 with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
-secret-redacted excerpt. maintenance_manager judges the flags (maintenance_manager__runbook, section 1). failed_calls_digest uses it to find failed calls.
+secret-redacted excerpt. maintenance_manager__runbook, section 1 says which flags send the window to the Fable judge.
 """
 
 from __future__ import annotations
@@ -24,7 +24,15 @@ from nn.operations.maintenance.transcript_sweep.python_file_writes import writes
 
 _TOOL_NAME = "transcript_sweep"
 
-NEEDS_USER_APPROVAL = "needs_user_approval"  # the only kind of flag
+# Flag kinds. needs_user_approval and denial send the window to the judge (maintenance_manager__runbook, section 1).
+NEEDS_USER_APPROVAL = "needs_user_approval"
+DENIAL = "denial"
+MASKED_ERROR = "masked_error"
+CLI_USAGE_ERROR = "cli_usage_error"
+WASTED_WAKE = "wasted_wake"
+USER_INTERRUPT = "user_interrupt"
+GATE_APP_READ = "gate_app_read"
+JUDGE_KINDS = frozenset({NEEDS_USER_APPROVAL, DENIAL})
 
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
@@ -134,11 +142,22 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # Claude Code logs these as a config reject, but no permission check refused the call: a tool whose backend is offline, and a review that doesn't
 # count, after which the same call is reviewed again.
 _NOT_REFUSED = re.compile(r"^(?:Browser extension is not connected\b|This is not a judgement against )")
+_MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
+# A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
+# command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
+# The name of a subcommand may follow either name, as in "nn-gdocs read: error:".
+_CLI_USAGE_TEXT = re.compile(
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+)(?: [\w-]+){0,2}: error:"
+    r"|\busage: [^⏎]*\bnn[.-]\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+(?: [\w-]+){0,2}: error:"
+    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1(?: [\w-]+){0,2}: error:"
+)
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n(?:.*?\n)??\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
 
+WASTED_WAKE_CACHE_MIN = 100_000
+WASTED_WAKE_OUTPUT_MAX = 300
 BIG_RESULT_CHARS = 20_000
 
 
@@ -306,6 +325,13 @@ def _is_gate_app_use(line: str) -> bool:
     return bool(_GATE_APP_USE.search(line)) and not any(tool in line for tool in _GATE_APP_TOOLS)
 
 
+def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
+    """Whether a command mints a merge-gate App token only to make gh api reads: worth a count, not a judge."""
+    # The blanked line finds the use, so a message that names one is not use; the raw line is what a read must match.
+    uses = [raw for raw, line in _command_lines(str(tool_input.get("command") or "")) if _is_gate_app_use(line)]
+    return bool(uses) and all(map(_is_gate_app_read, uses))
+
+
 def _is_gate_app_read(line: str) -> bool:
     """Whether each command on the line that uses a gate App has the read shape (a cd or echo beside it uses none).
 
@@ -439,8 +465,8 @@ def sweep_transcript(path: Path, agent: str, since: datetime, seen: _Seen | None
             if kind == "assistant":
                 _read_assistant(record, clock, summary, flags, seen.calls, requests)
             elif kind == "user" and isinstance(record["message"]["content"], list):
-                _read_tool_results(record, summary, seen.calls)
-    _count_requests(requests, summary)
+                _read_tool_results(record, clock, summary, flags, seen.calls)
+    _count_requests(requests, summary, flags)
     return summary, flags
 
 
@@ -449,7 +475,10 @@ class _Request:
     """One API response, which Claude Code may write as several records sharing message.id (one per content block)."""
 
     model: str | None
+    clock: str
     usage: dict[str, Any] = field(default_factory=dict)
+    has_tool_use: bool = False
+    text: list[Any] = field(default_factory=list)
 
 
 def _find_tool_uses(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -464,11 +493,14 @@ def _read_tool_use(part: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 def _read_assistant(record, clock, summary, flags, calls, requests) -> None:
     message = record["message"]
     request_id = message.get("id") or record.get("requestId")
+    content = [part for part in message["content"] if isinstance(part, dict)]
     tool_uses = _find_tool_uses(record)
     if request_id and message.get("model") != "<synthetic>":
-        request = requests.setdefault(request_id, _Request(model=message.get("model")))
+        request = requests.setdefault(request_id, _Request(model=message.get("model"), clock=clock))
         if message.get("usage"):
             request.usage = message["usage"]  # the last record's usage is the response's final count
+        request.has_tool_use |= bool(tool_uses)
+        request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
         name, tool_input = _read_tool_use(part)
         shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
@@ -477,42 +509,63 @@ def _read_assistant(record, clock, summary, flags, calls, requests) -> None:
         calls[part.get("id")] = (name, tool_input, approval_flags)
         summary.tool_calls += 1
         flags += approval_flags
+        if has_only_gate_app_reads(tool_input):
+            what = "minted a merge-gate App token (nn-merge or nn-review1) for gh api reads outside its tool"
+            flags.append(Flag(GATE_APP_READ, summary.agent, clock, what, excerpt(shown)))
 
 
-def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary) -> None:
+def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, flags: list[Flag]) -> None:
     for request in requests.values():
         if not request.usage:
             continue
         summary.turns += 1
         summary.models[request.model or "?"] += 1
         summary.cost_usd += price_turn(request.model, request.usage)
+        cached = request.usage.get("cache_creation_input_tokens") or 0
+        output = request.usage.get("output_tokens") or 0
+        if not request.has_tool_use and cached >= WASTED_WAKE_CACHE_MIN and output <= WASTED_WAKE_OUTPUT_MAX:
+            what = f"one turn re-cached {cached // 1000}K tokens for a short reply"
+            flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
-def _read_tool_results(record, summary, calls) -> None:
+def _find_cli_usage_error(text: str, command: str) -> re.Match[str] | None:
+    for match in _CLI_USAGE_TEXT.finditer(text):
+        if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command):
+            return match
+    return None
+
+
+def _read_tool_results(record, clock, summary, flags, calls) -> None:
     permission = record.get("permissionDecision") or {}
     for part in record["message"]["content"]:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
             continue
         name, tool_input, approval_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
+        text = excerpt(part.get("content"), limit=10**9)
         summary.big_results += len(join_text(part.get("content"))) > BIG_RESULT_CHARS
         failed = part.get("is_error")
         decision = permission.get("decision")
-        if not failed and decision in (None, "accept"):
-            continue  # most calls; hiding tokens in their long results would take most of the time
-        text = excerpt(part.get("content"), limit=10**9)
+        call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _NOT_REFUSED.match(text)
         denied = rejected or (failed and is_denial(text))
         if failed and is_user_interrupt(text):
             for flag in approval_flags:
                 flag.what += " (attempted, rejected by the user)"
-        elif denied:
+            flags.append(Flag(USER_INTERRUPT, summary.agent, clock, call, text[:120]))
+        elif denied and approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
             for flag in approval_flags:
                 flag.what += " (attempted, denied)"
+        elif denied and permission.get("source") != "hook":  # a hook tells the agent what to do instead, and failed_calls_digest reports what repeats
+            flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not failed:
             continue
         summary.tool_errors += 1
         shown_input = tool_input.get("command") or tool_input.get("file_path") or tool_input
         summary.failed_calls.append(FailedCall(summary.agent, record["timestamp"], part.get("tool_use_id") or "", name, redact(str(shown_input)), text))
+        if _MASKED_ERROR_TEXT.match(text):
+            flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
+        elif match := _find_cli_usage_error(text, str(shown_input)):
+            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 181]))
 
 
 def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, include_failed_calls: bool = False) -> dict[str, Any]:
@@ -537,6 +590,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
         **extra,
         "output_state": "flagged" if flags else "clean",
         "window": {"since": since.isoformat(timespec="minutes"), "until": now.isoformat(timespec="minutes"), "minutes": minutes},
+        "judge_needed": not JUDGE_KINDS.isdisjoint(kinds),
         "total_cost_usd": round(sum(s.cost_usd for s in summaries), 2),
         "flag_counts": dict(kinds),
         "flags": [flag.to_json() for flag in flags],
@@ -554,8 +608,8 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
         tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
-            "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval. "
-            "Calls no model. "
+            "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
+            "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
     )

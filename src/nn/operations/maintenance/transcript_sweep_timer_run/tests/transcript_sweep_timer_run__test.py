@@ -126,18 +126,19 @@ def test_new_needs_user_approval_flag_is_posted_once(tmp_path, capsys):
     assert len(runner.calls) == 1
 
 
-def test_a_denied_or_failed_call_that_needs_no_approval_is_neither_logged_nor_sent(tmp_path, capsys):
-    calls = [_call("c1", "x", "m1"), _error_result("c1", "Error executing tool gdocs_read")]
-    paths = _home(tmp_path, [*calls, _call("c2", "ls", "m2"), _error_result("c2", "Permission for this action was denied")])
+def test_non_judge_flags_are_logged_not_posted(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "x", "m1"), _error_result("c1", "Error executing tool gdocs_read")])
     runner = _Runner()
     code, out = _run(paths, runner, capsys=capsys)
-    assert (code, out["output_state"], out["new_flags"], runner.calls) == (0, "nothing_to_judge", [], [])
+    assert (code, out["output_state"]) == (0, "nothing_to_judge")
+    assert [f["kind"] for f in out["new_flags"]] == ["masked_error"]
+    assert runner.calls == []
 
 
 def test_failed_post_exits_2_and_retries_next_run(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
     code, out = _run(paths, _Runner(returncode=2), capsys=capsys)
-    assert (code, out["output_state"], len(paths.runs_log.read_text().splitlines())) == (2, "error", 1)  # a run that failed to send is logged too
+    assert (code, out["output_state"]) == (2, "error")
     assert "next run will retry" in out["reasons"][0] and "boom" in out["reasons"][0]
     runner = _Runner()
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=5), capsys=capsys)
@@ -372,6 +373,18 @@ def test_flags_beyond_the_10_listed_are_counted_logged_and_not_sent_later(tmp_pa
     (line,) = _log(tmp_path)
     assert len(line["new_flags"]) == 17 and line["time"] in message  # by the time it is read, later runs have lines too
     assert _run(paths, gh, now=NOW + timedelta(minutes=5), capsys=capsys)[0] == 0 and len(gh.sent) == 1
+
+
+def test_flags_of_other_kinds_are_recorded_even_if_the_message_fails(tmp_path, capsys):
+    paths = _quiet_home(tmp_path, "git push --force")
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    masked = [_call("c2", "x", "m2"), _error_result("c2", "Error executing tool gdocs_read")]
+    transcript.write_text(transcript.read_text() + "".join(json.dumps(record) + "\n" for record in masked))
+    code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
+    assert code == 2 and sorted(flag["kind"] for flag in out["new_flags"]) == ["masked_error", "needs_user_approval"]
+    assert len(_log(tmp_path)) == 1  # a run that failed to send is logged too
+    _, out = _run(paths, _Gh(), now=NOW + timedelta(minutes=5), capsys=capsys)
+    assert [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
 
 
 def test_a_token_is_in_neither_the_message_nor_the_log(tmp_path, capsys):

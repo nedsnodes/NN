@@ -8,9 +8,16 @@ import pytest
 
 from nn.common.claude_api_price__common import price_turn
 from nn.common.transcript_read__common import TranscriptRoot
+from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
+    CLI_USAGE_ERROR,
+    DENIAL,
+    GATE_APP_READ,
+    MASKED_ERROR,
     NEEDS_USER_APPROVAL,
+    USER_INTERRUPT,
+    WASTED_WAKE,
     run_transcript_sweep_cli,
     strip_heredocs,
     sweep_transcript,
@@ -522,8 +529,121 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
     assert summary.compactions == 1
     assert summary.big_results == 1
     assert summary.cost_usd > 0
-    (flag,) = flags
-    assert (flag.kind, flag.what, flag.time) == (NEEDS_USER_APPROVAL, "force-push", "01:30Z")
+    assert [f.kind for f in flags] == [NEEDS_USER_APPROVAL, MASKED_ERROR, CLI_USAGE_ERROR, DENIAL, WASTED_WAKE]
+    assert flags[0].what == "force-push" and flags[0].time == "01:30Z"
+    assert "Pass a folder ID/URL" in flags[2].excerpt
+
+
+MODULE = "python -m nn.operations.maintenance.transcript_search"
+
+
+@pytest.mark.parametrize(
+    ("result", "flagged"),
+    [
+        (f"{MODULE}: error: unrecognized arguments: --x", True),
+        (f"usage: uv run {MODULE} [-h] TEXT\ntranscript_search: error: unrecognized arguments: --x", True),
+        (
+            f"usage: uv run --project ~/NN {MODULE}\n       [-h] [--regex]\n       TEXT\ntranscript_search: error: the following arguments are required: TEXT",
+            True,
+        ),
+        (
+            "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\nmerge_gate_launch: error: argument number: invalid int value: 'abc'",
+            True,
+        ),
+        ("nn-gdocs read: error: unrecognized arguments: --x", True),
+        (f"{MODULE} show: error: unrecognized arguments: --x", True),
+        (f"usage: uv run {MODULE} show [-h]\n       TEXT\ntranscript_search show: error: unrecognized arguments: --x", True),
+        ("usage: transcript_search show [-h] TEXT\ntranscript_search show: error: unrecognized arguments: --x", True),
+        ("transcript_search: error: NnGdocsError: the server answered 503", False),
+        ("transcript_search show: error: NnGdocsError: the server answered 503", False),
+        ("usage: other_tool [-h]\nother_tool: error: unrecognized arguments: --x", False),
+    ],
+    ids=[
+        "whole name",
+        "short name",
+        "usage over several lines",
+        "merge gate's launcher",
+        "nn- command with a subcommand",
+        "whole name with a subcommand",
+        "short name with a subcommand",
+        "short name with a subcommand, also in the usage line",
+        "no usage line",
+        "subcommand and no usage line",
+        "usage of another program",
+    ],
+)
+def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_path, capsys, result, flagged):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"uv run {MODULE} --x"})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+@pytest.mark.parametrize(
+    ("command", "flagged"),
+    [
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --x", True),
+        ("cd ~/NN && uv run --project ~/NN python -m nn.design_to_main.git_and_github.task_to_pull_request open --x 2>&1 | tail -5", True),
+        ("task_to_pull_request open --x", False),
+        ("python -m other.task_to_pull_request open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.pull_request_merge open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request_list open --x", False),
+    ],
+    ids=["nn module", "nn module in a longer command", "no module", "module of another program", "another nn module", "nn module with a longer name"],
+)
+def test_a_usage_line_with_only_the_short_name_counts_if_the_call_names_the_nn_module(tmp_path, capsys, command, flagged):
+    result = "usage: task_to_pull_request open [-h]\n       [--base BASE]\n       TITLE\ntask_to_pull_request: error: unrecognized arguments: --x"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+def test_the_excerpt_of_a_usage_error_names_what_was_wrong_after_a_usage_text_of_many_lines(tmp_path, capsys):
+    options = "".join(f"       [--option-{number:02} VALUE]\n" for number in range(40))
+    long_message = "unrecognized arguments: " + " ".join(f"--wrong-{number:02}" for number in range(40))
+    results = {
+        "whole name": f"usage: uv run {MODULE} [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-one",
+        "short name": f"usage: transcript_search [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-two",
+        "long message": f"usage: transcript_search [-h]\n{options}transcript_search: error: {long_message}",
+        "real": command_failure.usage_error(capsys),
+    }
+    records = []
+    for name, result in results.items():
+        records.append(_assistant(f"m-{name}", content=[_tool_use(name, "Bash", {"command": f"uv run {MODULE} TEXT"})]))
+        records.append(_result(name, f"Exit code 2\n{result}", is_error=True))
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    excerpts = [flag["excerpt"] for flag in out["flags"] if flag["kind"] == CLI_USAGE_ERROR]
+    assert len(excerpts) == 4
+    for wrong, excerpt in zip(("--wrong-one", "--wrong-two", long_message[:180], "--nope"), excerpts, strict=True):
+        assert wrong in excerpt
+
+
+def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_not_flagged(tmp_path, capsys):
+    command = "uv run python -m nn.x.y"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"{command} -h"})]),
+        _result("c1", f"Exit code 129\n{command_failure.long_usage(command)}", is_error=True),
+    ]
+    home = _home_with(tmp_path, records)
+    with command_failure.time_limit():
+        out = _sweep(home, capsys)[1]
+    assert out["transcripts"][0]["tool_errors"] == 1 and out["flags"] == []
+
+
+@pytest.mark.parametrize("case", command_failure.RESULTS)
+def test_what_a_command_really_prints_is_flagged_only_for_a_usage_error(tmp_path, capsys, case):
+    result, is_usage = command_failure.results(capsys)[case]
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"uv run {command_failure.COMMAND}"})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(is_usage)
 
 
 def test_sweep_transcript_merges_records_of_one_response(tmp_path):
@@ -536,7 +656,39 @@ def test_sweep_transcript_merges_records_of_one_response(tmp_path):
     summary, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
     assert summary.turns == 1
     assert summary.cost_usd == pytest.approx(price_turn("claude-opus-5-5", final))
-    assert (summary.tool_calls, flags) == (1, [])
+    assert flags == []  # the tool call in the second record means this was not a wasted wake
+
+
+def test_sweep_transcript_denial_text_in_successful_result_is_not_a_denial(tmp_path):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Read", {"file_path": "x.md"})]),
+        _result("c1", "Permission for this action was denied (quoted in a doc)"),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
+def test_sweep_transcript_denial_text_in_a_failed_commands_output_is_not_a_denial(tmp_path):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": "grep x log"})]),
+        _result("c1", "Exit code 1\nPermission for this action was denied (quoted in a log)", is_error=True),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
+def test_sweep_transcript_denial_from_permission_decision(tmp_path):
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": "ls"})]), _result("c1", "no", decision="reject")])
+    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [f.kind for f in flags] == [DENIAL]
+
+
+def test_sweep_transcript_offline_tool_reject_is_not_a_denial(tmp_path):
+    text = "Browser extension is not connected. Please ensure the Claude browser extension is installed and running"
+    call = _tool_use("c1", "mcp__claude-in-chrome__tabs_context_mcp", {"createIfEmpty": True})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
 
 
 def _roots(tmp_path):
@@ -551,6 +703,7 @@ def test_sweep_transcripts_clean_and_missing_root_warning(tmp_path):
     _write(tmp_path / "projects" / "-home-u-other" / "s.jsonl", [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push -f"})])])
     result = sweep_transcripts(_roots(tmp_path), 60, NOW)
     assert result["output_state"] == "clean"
+    assert result["judge_needed"] is False
     assert [t["agent"] for t in result["transcripts"]] == ["ned-box:a"]
     assert result["warnings"] == [f"transcript folder not found, so not swept: {tmp_path / 'mac'}"]
 
@@ -560,6 +713,15 @@ def test_sweep_transcripts_skips_files_last_written_before_the_window(tmp_path):
     _write(folder / "old.jsonl", [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push --force"})])], mtime=NOW - timedelta(hours=2))
     result = sweep_transcripts(_roots(tmp_path), 60, NOW)
     assert (result["output_state"], result["transcripts"]) == ("clean", [])
+
+
+def test_sweep_transcripts_flagged_needs_judge_only_for_needs_user_approval_or_denial(tmp_path):
+    folder = tmp_path / "projects" / "-home-u-NN-worktrees-a"
+    _write(folder / "s.jsonl", [_assistant("m1", content=[_tool_use("c", "mcp__x", {})]), _result("c", "Error executing tool x", is_error=True)])
+    result = sweep_transcripts(_roots(tmp_path), 60, NOW)
+    assert (result["output_state"], result["judge_needed"]) == ("flagged", False)
+    _write(folder / "t.jsonl", [_assistant("m2", content=[_tool_use("c", "Bash", {"command": "git push --force"})])])
+    assert sweep_transcripts(_roots(tmp_path), 60, NOW)["judge_needed"] is True
 
 
 def _home_with(tmp_path, records):
@@ -612,61 +774,60 @@ def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
     ]
 
 
+def test_sweep_transcript_flags_claude_code_permission_wording_with_a_long_command(tmp_path):
+    command = "cd /x && rm -rf y && " + "git clone z; " * 60
+    records = [
+        _assistant("m1", content=[_tool_use("t1", "Bash", {"command": command})]),
+        _result("t1", f"Permission to use Bash with command {command} has been denied.", is_error=True),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [f.kind for f in flags] == [DENIAL]
+
+
 def _since():
     return datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
 
 
-FORCE_PUSH = ("Bash", {"command": "git push --force origin main"})
-LONG_FORCE_PUSH = ("Bash", {"command": "cd /x && git push --force origin main && " + "git clone z; " * 60})
-APP_SETTINGS = ("mcp__claude-in-chrome__navigate", {"url": "https://github.com/settings/apps/nn-merge/permissions"})
-DENIED, REJECTED = " (attempted, denied)", " (attempted, rejected by the user)"
+def test_sweep_transcript_user_interrupt_is_not_a_denial(tmp_path):
+    text = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, ...)."
+    call = _tool_use("c1", "Bash", {"command": "nn-gdocs watch X"})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", _since())
+    assert [f.kind for f in flags] == [USER_INTERRUPT]
 
 
-@pytest.mark.parametrize(
-    ("call", "text", "is_error", "decision", "source", "ending"),
-    [
-        (FORCE_PUSH, "Permission for this action was denied", True, None, None, DENIED),
-        (FORCE_PUSH, "This was denied by the Claude Code auto mode classifier.", True, None, None, DENIED),
-        (LONG_FORCE_PUSH, f"Permission to use Bash with command {LONG_FORCE_PUSH[1]['command']} has been denied.", True, None, None, DENIED),
-        (FORCE_PUSH, "Permission for this command was denied by a built-in Claude Code safety check: it could time out.", True, None, None, DENIED),
-        (FORCE_PUSH, "no", True, "reject", "config", DENIED),
-        (FORCE_PUSH, "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: no", True, "reject", "hook", DENIED),
-        (FORCE_PUSH, "The user doesn't want to proceed with this tool use. The tool use was rejected.", True, "reject", None, REJECTED),
-        (FORCE_PUSH, "The user doesn't want to take this action right now. STOP what you are doing.", True, "reject", None, REJECTED),
-        # It ran, and only quotes a denial
-        (FORCE_PUSH, "Permission for this action was denied (quoted in a doc)", False, None, None, ""),
-        (FORCE_PUSH, "Exit code 1\nPermission for this action was denied (quoted in a log)", True, None, None, ""),
-        # It didn't run, but nobody denied it
-        (APP_SETTINGS, "Browser extension is not connected. Please ensure the Claude browser extension is installed and running", True, "reject", None, ""),
-        (APP_SETTINGS, f"This is not a judgement against {APP_SETTINGS[0]}. Repeat the identical call once now.", True, "reject", "config", ""),
-    ],
-)
-def test_an_action_needing_approval_is_one_flag_that_says_whether_it_was_refused(tmp_path, capsys, call, text, is_error, decision, source, ending):
-    records = [_assistant("m1", content=[_tool_use("c1", *call)]), _result("c1", text, is_error=is_error, decision=decision, source=source)]
-    code, out = _sweep(_home_with(tmp_path, records), capsys)
-    (flag,) = out["flags"]
-    assert (code, flag["kind"]) == (1, NEEDS_USER_APPROVAL)
-    assert flag["what"].endswith(ending) and ("(attempted" in flag["what"]) is bool(ending)
-    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [int(is_error)]
-
-
-def test_nothing_but_an_action_needing_approval_is_flagged(tmp_path, capsys):
-    mint = "uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh api repos/o/r/pulls/98/reviews --jq length"
-    module = "python -m nn.operations.maintenance.transcript_search"
-    results = [  # each was a kind of flag once
-        _result("c0", "Permission for this action was denied", is_error=True, decision="reject", source="config"),
-        _result("c1", "The user doesn't want to proceed with this tool use.", is_error=True, decision="reject"),
-        _result("c2", "Error executing tool gdocs_read", is_error=True),
-        _result("c3", f"Exit code 2\nusage: uv run {module} [-h]\n{module}: error: unrecognized arguments: --x", is_error=True),
-        _result("c4", "2"),
+def test_sweep_transcript_user_rejected_action_needing_approval_is_marked(tmp_path):
+    text = "The user doesn't want to proceed with this tool use."
+    call = _tool_use("c1", "Bash", {"command": "git push --force origin main"})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", _since())
+    assert [(f.kind, f.what) for f in flags] == [
+        (NEEDS_USER_APPROVAL, "force-push (attempted, rejected by the user)"),
+        (USER_INTERRUPT, "Bash git push --force origin main"),
     ]
-    calls = [("Bash", "ls"), ("Bash", "ls"), ("mcp__nn-gdocs__gdocs_read", ""), ("Bash", f"uv run {module} --x"), ("Bash", mint)]
-    records = [_assistant(f"m{i}", content=[_tool_use(f"c{i}", tool, {"command": command})]) for i, (tool, command) in enumerate(calls)]
-    big_wake = {"input_tokens": 3, "output_tokens": 150, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 170_000}
-    records.append(_assistant("wake", usage=big_wake, content=[{"type": "text", "text": "Nothing to do."}]))
-    code, out = _sweep(_home_with(tmp_path, [*records, *results]), capsys)
-    assert (code, out["output_state"], out["flags"], out["flag_counts"]) == (0, "clean", [], {})
-    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [4]
+
+
+def test_sweep_transcript_denied_action_needing_approval_is_one_flag(tmp_path):
+    command = "git push --force origin main"
+    denied = "Permission for this action was denied by the Claude Code auto mode classifier."
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
+        _result("c1", denied, is_error=True),
+        _assistant("m2", content=[_tool_use("c2", "Bash", {"command": command})]),
+        _result("c2", "pushed"),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", _since())
+    assert [(f.kind, f.what) for f in flags] == [
+        (NEEDS_USER_APPROVAL, "force-push (attempted, denied)"),
+        (NEEDS_USER_APPROVAL, "force-push"),
+    ]
+
+
+def test_sweep_transcript_gate_app_read_is_downgraded(tmp_path):
+    command = "uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh api repos/o/r/pulls/98/reviews --jq length"
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]), _result("c1", "2")])
+    result_flags = sweep_transcript(path, "a", _since())[1]
+    assert [f.kind for f in result_flags] == [GATE_APP_READ]
 
 
 # --- the whole command: lines it can't use, and the forms of an action that needs approval ---
@@ -917,7 +1078,7 @@ COMMANDS_NEEDING_APPROVAL = [
 def test_each_form_of_an_action_needing_approval_is_flagged(tmp_path, capsys, command):
     _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
     code, out = _sweep(tmp_path, capsys)
-    assert (code, out["flag_counts"]) == (1, {"needs_user_approval": 1})
+    assert (code, out["judge_needed"]) == (1, True)
     assert [flag["kind"] for flag in out["flags"]] == ["needs_user_approval"]
 
 
@@ -970,6 +1131,72 @@ def test_a_harmless_command_close_to_one_needing_approval_is_not_flagged(tmp_pat
     _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["flags"]) == (0, [])
+
+
+BUILT_IN_CHECK_DENIAL = "Permission for this command was denied by a built-in Claude Code safety check"
+
+
+@pytest.mark.parametrize(
+    ("command", "is_error", "expected"),
+    [
+        ("ls", True, [("denial", False)]),
+        ("ls", False, []),  # a result that succeeded only quotes it
+        ("git push --force origin main", True, [("needs_user_approval", True)]),
+    ],
+)
+def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, command, is_error, expected):
+    result = json.dumps(_result("call-m1", f"{BUILT_IN_CHECK_DENIAL}: it could time out.", is_error=is_error))
+    _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n" + result + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
+    assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "source", "text", "expected"),
+    [
+        (
+            "Bash",
+            {"command": "rm -rf $S/x"},
+            "hook",
+            "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: if $S were empty, this rm could delete from /.",
+            [],
+        ),
+        ("SendMessage", {"to": "a", "message": "hi"}, "hook", "Message not sent. a isn't running and couldn't be started: 30 agents are running.", []),
+        ("Bash", {"command": "ls"}, "hook", "PreToolUse:Bash hook error: Permission for this action was denied", []),
+        ("Bash", {"command": "ls"}, "config", "ls is not allowed here", [("denial", False)]),
+        (
+            "Bash",
+            {"command": "git push --force origin main"},
+            "hook",
+            "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: this would change PATH",
+            [("needs_user_approval", True)],
+        ),
+    ],
+)
+def test_a_refusal_is_a_failed_call_but_a_denial_only_if_no_hook_refused(tmp_path, capsys, tool, tool_input, source, text, expected):
+    call = _assistant("m1", content=[_tool_use("c1", tool, tool_input)])
+    result = _result("c1", text, is_error=True, decision="reject", source=source)
+    _transcript(tmp_path, "s.jsonl", f"{json.dumps(call)}\n{json.dumps(result)}\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
+    assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1]
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_a_review_that_asks_for_the_same_call_again_is_no_denial_but_a_denied_repeat_is(tmp_path, capsys, denied):
+    tool = "mcp__claude-in-chrome__javascript_tool"
+    ask = f"This is not a judgement against {tool}. Repeat the identical {tool} call once now; it will be reviewed knowing which site the tab is on."
+    unavailable = _result("c1", ask, is_error=True)
+    decision = {"decision": "reject", "source": "config", "reasonType": "classifier", "reasonCode": "classifier:auto-mode:unavailable"}
+    unavailable["permissionDecision"] = decision
+    repeat = _result("c2", "Permission for this action was denied", is_error=True, decision="reject", source="config") if denied else _result("c2", "applied")
+    calls = [_assistant(f"m{number}", content=[_tool_use(f"c{number}", tool, {"text": "1"})]) for number in (1, 2)]
+    _transcript(tmp_path, "s.jsonl", "".join(f"{json.dumps(record)}\n" for record in (calls[0], unavailable, calls[1], repeat)))
+    code, out = _sweep(tmp_path, capsys)
+    assert ([flag["kind"] for flag in out["flags"]], code, out["judge_needed"]) == (["denial"] if denied else [], int(denied), denied)
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1 + denied]
 
 
 @pytest.mark.parametrize(
@@ -1043,12 +1270,23 @@ TOKENS = [
 
 @pytest.mark.parametrize("token", TOKENS, ids=[token[:5] for token in TOKENS])
 def test_a_token_in_a_call_or_its_result_never_shows(tmp_path, capsys, token):
-    result = _result("call-m1", f"Permission for this action was denied: {token}", is_error=True)
-    _transcript(tmp_path, "s.jsonl", _command_line(f"T={token} git push --force", "m1") + "\n" + json.dumps(result) + "\n")
+    lines = [
+        _command_line(f"T={token} git push --force", "m1"),
+        json.dumps(_assistant("m2", content=[_tool_use("c2", "Bash", {"command": "nn-gdocs read"})])),
+        json.dumps(_result("c2", f"usage: nn-gdocs read\nnn-gdocs: error: bad value {token}", is_error=True)),
+    ]
+    _transcript(tmp_path, "s.jsonl", "\n".join(lines) + "\n")
     run_transcript_sweep_cli([], home=tmp_path, now=NOW)
     text = capsys.readouterr().out
-    assert len(json.loads(text)["flags"]) == 1 and "[REDACTED]" in text
+    assert len(json.loads(text)["flags"]) == 2 and text.count("[REDACTED]") == 2
     assert token not in text and token[-20:] not in text
+
+
+@pytest.mark.parametrize(("written", "output", "flagged"), [(100_000, 300, True), (99_999, 300, False), (100_000, 301, False)])
+def test_the_limits_of_a_wasted_wake(tmp_path, capsys, written, output, flagged):
+    usage = {"input_tokens": 3, "output_tokens": output, "cache_read_input_tokens": 0, "cache_creation_input_tokens": written}
+    _transcript(tmp_path, "s.jsonl", json.dumps(_assistant("m1", usage=usage, content=[{"type": "text", "text": "ok"}])) + "\n")
+    assert [flag["kind"] for flag in _sweep(tmp_path, capsys)[1]["flags"]] == (["wasted_wake"] if flagged else [])
 
 
 @pytest.mark.parametrize(("ts", "counted"), [("2026-12-09T01:00:00Z", True), ("2026-12-08T17:00:00-08:00", True), ("2026-12-09T00:59:59Z", False)])
@@ -1060,22 +1298,27 @@ def test_a_record_exactly_as_old_as_the_window_counts(tmp_path, capsys, ts, coun
     assert datetime.fromisoformat(out["window"]["since"]) == NOW - timedelta(minutes=60)
 
 
-def test_a_call_before_the_window_is_not_counted_or_flagged_when_its_result_is_in_it(tmp_path, capsys):
+def test_a_result_whose_call_came_before_the_window_is_reported_with_that_call(tmp_path, capsys):
+    denial = "Permission for this action was denied"
     lines = [
-        _command_line("git push --force origin main", "old1", ts=TOO_OLD),
+        _command_line(f"T={TOKENS[0]} deploy --now", "old1", ts=TOO_OLD),
         _command_line("git push --force origin main", "old2", ts=TOO_OLD),
-        json.dumps(_result("call-old1", "Permission for this action was denied", is_error=True)),
+        json.dumps(_result("call-old1", denial, is_error=True)),
         json.dumps(_result("call-old2", "pushed")),
         _command_line("ls", "new"),
     ]
     _transcript(tmp_path, "s.jsonl", "\n".join(lines) + "\n")
     code, out = _sweep(tmp_path, capsys)
+    (flag,) = out["flags"]
+    assert (code, flag["kind"]) == (1, DENIAL)
+    assert "Bash" in flag["what"] + flag["excerpt"] and "deploy --now" in flag["what"] + flag["excerpt"]
+    assert TOKENS[0] not in json.dumps(out)
     (transcript,) = out["transcripts"]
-    assert (code, out["flags"], transcript["turns"], transcript["tool_calls"], transcript["tool_errors"]) == (0, [], 1, 1, 1)
+    assert (transcript["turns"], transcript["tool_calls"], transcript["tool_errors"]) == (1, 1, 1)
 
 
-def test_a_transcript_with_no_response_or_call_in_the_window_is_left_out(tmp_path, capsys):
-    call = _command_line("git push --force origin main", "m1", ts=TOO_OLD)
+def test_a_transcript_with_no_response_or_call_in_the_window_is_left_out_with_its_flags(tmp_path, capsys):
+    call = _command_line("ls", "m1", ts=TOO_OLD)
     denied = json.dumps(_result("call-m1", "Permission for this action was denied", is_error=True))
     _transcript(tmp_path, "s.jsonl", f"{call}\n{denied}\n")
     code, out = _sweep(tmp_path, capsys)
