@@ -453,7 +453,7 @@ def test_codexs_second_answer_is_the_one_posted(codex):
 
 # codex's short repeat reviews, while it is spared
 
-OLDER = "c" * 40
+OLDER, OLDEST = "c" * 40, "d" * 40
 
 
 def short_of(sha: str) -> str:
@@ -462,12 +462,12 @@ def short_of(sha: str) -> str:
 
 
 def earlier(sha: str = OTHER_SHA, short_since: str | None = None, tool: Tool = CODEX, **more) -> dict:
-    """A review of an earlier commit. The one of OLDER came before that of OTHER_SHA."""
+    """A review of an earlier commit. OLDEST was reviewed first, then OLDER, then OTHER_SHA."""
     read = build_description_line(more.pop("description", FakeGitHub().body))
     line = f"{short_of(short_since)}\n" if short_since else ""
     marker = tool.marker(sha, base=more.pop("base", "main"), verdict=more.pop("verdict", "approve"))
     body = f"{more.pop('said', f'Said about {sha}.')}\n\n{line}{read}\n{marker}"
-    at = more.pop("at", f"2026-12-{10 if sha == OLDER else 11}T10:00:00Z")
+    at = more.pop("at", f"2026-12-{ {OLDEST: '09', OLDER: '10'}.get(sha, '11') }T10:00:00Z")
     return github_review(more.pop("login", tool.login), "User", more.pop("state", "COMMENTED"), body, at)
 
 
@@ -479,24 +479,46 @@ def change(*lines: tuple[int, int], status: str = "ahead") -> tuple[str, list[tu
 LINES_40, LINES_41 = change((15, 5), (4, 16)), change((15, 5), (4, 17))
 # The earlier reviews, what changed since each of their commits, and the commit since which codex reviews, or None if it reviews the whole PR
 REPEATS: dict[str, tuple[list[dict], dict[str, tuple], str | None]] = {
-    "40 lines": ([earlier()], {OTHER_SHA: LINES_40}, OTHER_SHA),
-    "41 lines": ([earlier()], {OTHER_SHA: LINES_41}, None),
-    "the whole review was dismissed": ([earlier(state="DISMISSED")], {OTHER_SHA: LINES_40}, OTHER_SHA),
-    "the last of two whole reviews": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: LINES_40}, OTHER_SHA),
-    "40 lines since the whole review, and a short one between": (
-        [earlier(OLDER), earlier(short_since=OLDER)],
+    "40 lines": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: LINES_40}, OTHER_SHA),
+    "41 lines": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: LINES_41}, None),
+    "both whole reviews were dismissed": (
+        [earlier(OLDER, state="DISMISSED"), earlier(state="DISMISSED")],
+        {OLDER: LINES_41, OTHER_SHA: LINES_40},
+        OTHER_SHA,
+    ),
+    "40 lines since the last whole review, and a short one between": (
+        [earlier(OLDEST), earlier(OLDER), earlier(short_since=OLDER)],
         {OLDER: LINES_40, OTHER_SHA: change((1, 0))},
         OLDER,
     ),
-    "41 lines since the whole review, and a short one between": (
-        [earlier(OLDER), earlier(short_since=OLDER)],
+    "41 lines since the last whole review, and a short one between": (
+        [earlier(OLDEST), earlier(OLDER), earlier(short_since=OLDER)],
         {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
         None,
     ),
-    "only the description changed": ([earlier(HEAD, description="Another text.")], {}, HEAD),
-    "no longer an ancestor": ([earlier()], {OTHER_SHA: change((1, 0), status="diverged")}, None),
-    "another base": ([earlier(base="release")], {OTHER_SHA: LINES_40}, None),
-    "a stranger's review": ([earlier(login="a-stranger")], {OTHER_SHA: LINES_40}, None),
+    "only the description changed": ([earlier(OLDER), earlier(HEAD, description="Another text.")], {OLDER: LINES_41}, HEAD),
+    "no longer an ancestor": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: change((1, 0), status="diverged")}, None),
+    "the last review is against another base": (
+        [earlier(OLDEST), earlier(OLDER), earlier(base="release")],
+        {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "the last review is a stranger's": (
+        [earlier(OLDEST), earlier(OLDER), earlier(login="a-stranger")],
+        {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "only one whole review": ([earlier()], {OTHER_SHA: change((1, 0))}, None),
+    "only one whole review, and a short one": (
+        [earlier(OLDER), earlier(short_since=OLDER)],
+        {OLDER: change((1, 0)), OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "two whole reviews, the first against another base": (
+        [earlier(OLDER, base="release"), earlier()],
+        {OLDER: change((1, 0)), OTHER_SHA: change((1, 0))},
+        None,
+    ),
     "no review": ([], {}, None),
 }
 
@@ -531,7 +553,7 @@ def assert_reviewed_since(setting: Setting, github: FakeGitHub, since: str) -> R
 
 
 @pytest.mark.parametrize("case", REPEATS)
-def test_while_codex_is_spared_a_small_change_since_its_last_whole_review_gets_a_short_review(codex, case):
+def test_while_codex_is_spared_a_small_change_after_two_whole_reviews_gets_a_short_review(codex, case):
     reviews, changes, since = REPEATS[case]
     codex.now = while_codex_is_spared
     github = codex.github(reviews=list(reviews), changes_since=changes)
@@ -540,7 +562,7 @@ def test_while_codex_is_spared_a_small_change_since_its_last_whole_review_gets_a
         return
     call = assert_reviewed_since(codex, github, since)
     assert ("only_the_new_line" in call.request) is (since in changes)
-    since_then = reviews if since == OLDER else reviews[-1:]
+    since_then = reviews[1:]  # in each short case, the last whole review is the second one
     assert all(review["body"].splitlines()[0] in call.request for review in since_then)
 
 
@@ -551,7 +573,7 @@ def test_a_short_review_gets_agys_latest_review_only_if_that_requests_changes(co
     before = {"sha": HEAD, "description": "Another text."}
     agys_first = earlier(**before, tool=AGY, verdict="request_changes", said="agy's first request.", at="2026-12-11T11:00:00Z")
     agys_last = earlier(HEAD, tool=AGY, verdict=last_verdict, said="agy's last word.", at="2026-12-11T12:00:00Z")
-    call = assert_reviewed_since(codex, codex.github(reviews=[earlier(**before), agys_first, agys_last]), HEAD)
+    call = assert_reviewed_since(codex, codex.github(reviews=[earlier(OLDER), earlier(**before), agys_first, agys_last]), HEAD)
     if last_verdict == "request_changes":
         assert "agy's last word." in call.request
     else:
@@ -559,16 +581,18 @@ def test_a_short_review_gets_agys_latest_review_only_if_that_requests_changes(co
 
 
 def test_a_short_review_never_counts_as_the_last_whole_one(codex):
-    """The tool's own reviews of four commits, one after the other. The last commit has 41 lines more than the first, and 1 more than the third."""
+    """The tool's own reviews of five commits, one after the other. The last commit has 41 lines more than the second, and 1 more than the fourth."""
     codex.now = while_codex_is_spared
-    first, second, third, fourth = (digit * 40 for digit in "1234")
+    first, second, third, fourth, fifth = (digit * 40 for digit in "12345")
     github = codex.github(head=first)
     assert_reviewed_whole(codex, github)
     vars(github).update(head=second, changes_since={first: change((1, 0))})
-    assert_reviewed_since(codex, github, first)
-    vars(github).update(head=third, changes_since={first: LINES_40, second: change((1, 0))})
-    assert_reviewed_since(codex, github, first)
+    assert_reviewed_whole(codex, github)
+    vars(github).update(head=third, changes_since={first: LINES_41, second: change((1, 0))})
+    assert_reviewed_since(codex, github, second)
     vars(github).update(head=fourth, changes_since={first: LINES_41, second: LINES_40, third: change((1, 0))})
+    assert_reviewed_since(codex, github, second)
+    vars(github).update(head=fifth, changes_since={first: LINES_41, second: LINES_41, third: LINES_40, fourth: change((1, 0))})
     assert_reviewed_whole(codex, github)
     assert codex.run(github)[1]["output_state"] == "already_reviewed"
 
@@ -577,7 +601,9 @@ def test_a_short_review_never_counts_as_the_last_whole_one(codex):
 def test_there_is_no_other_short_review(tmp_path, capsys, tool, now):
     setting = Setting(tool, tmp_path, capsys)
     setting.now = now
-    assert_reviewed_whole(setting, setting.github(reviews=[earlier(tool=tool)], changes_since={OTHER_SHA: LINES_40}))
+    assert_reviewed_whole(
+        setting, setting.github(reviews=[earlier(OLDER, tool=tool), earlier(tool=tool)], changes_since={OLDER: LINES_40, OTHER_SHA: LINES_40})
+    )
 
 
 # The arguments
