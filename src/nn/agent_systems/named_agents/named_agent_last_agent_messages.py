@@ -38,7 +38,7 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
-from nn.agent_systems.named_agents.send_named_agent_message import RECIPIENT_PROMPT_FILE
+from nn.agent_systems.named_agents.send_named_agent_message import RECIPIENT_PROMPT_FILE, RECIPIENT_WHOLE_TEXT_PROMPT_FILE
 from nn.agent_systems.named_agents.waiting_messages__common import (
     AFTER_A_DAY_INTRODUCTIONS,
     WAITING_MESSAGES_FOLDER_NAME,
@@ -47,7 +47,6 @@ from nn.agent_systems.named_agents.waiting_messages__common import (
     read_waiting_messages,
 )
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.prompt_file__common import read_prompt_file
 from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
 
 MAX_MESSAGES = 40
@@ -190,11 +189,11 @@ class _TranscriptReader:
 
     def add_from_session(self, sender: str, text: str, at: datetime) -> None:
         """Add what another session sent. Its title needn't be its agent's name: in the desktop app, nn-leader's can be any words."""
-        request = read_request_to_read_file(text)
-        if not request:
+        origin = read_program_message_origin(text)
+        if not origin:
             self.received.append(AgentMessage(at, False, sender, text))
             return
-        sender, file = request
+        sender, file = origin
         text = read_message_file(file) or text
         for shown in read_shown_messages(text, AFTER_A_DAY_INTRODUCTIONS):  # due_agent_messages_send's, with other agents' messages in it
             self.add_unless_from_program(AgentMessage(shown.kept_at, False, shown.sender, shown.text, file))
@@ -240,11 +239,14 @@ class _TranscriptReader:
         return messages
 
 
-def read_request_to_read_file(text: str) -> tuple[str, str] | None:
-    """(SENDER, FILE) if text is only send_named_agent_message's request to read a file, which holds the message."""
-    pattern = re.escape(read_prompt_file(RECIPIENT_PROMPT_FILE, sender="SENDER", file="FILE")).replace("SENDER", r"(\S+)").replace("FILE", r"(\S+)")
-    request = re.fullmatch(pattern, text)
-    return (request[1], request[2]) if request else None
+def read_program_message_origin(text: str) -> tuple[str, str] | None:
+    """(SENDER, FILE) if send_named_agent_message sent text, which its first line shows. FILE holds the message."""
+    for prompt_file in (RECIPIENT_PROMPT_FILE, RECIPIENT_WHOLE_TEXT_PROMPT_FILE):
+        first_line = prompt_file.read_text(encoding="utf-8").partition("\n")[0]
+        pattern = re.escape(first_line.format(sender="SENDER", file="FILE")).replace("SENDER", r"(\S+)").replace("FILE", r"(\S+)")
+        if origin := re.fullmatch(pattern, text.partition("\n")[0]):
+            return origin[1], origin[2]
+    return None
 
 
 def read_message_file(file: str) -> str:
