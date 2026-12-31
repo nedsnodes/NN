@@ -48,6 +48,7 @@ class VersionInDoubt:
     text_before: str
     previous_read_at: float  # when the page was read before it, 0.0 if that isn't known
     read_at: float
+    is_agents: bool = False  # whether Google has named an agent for a change in it
 
 
 def is_quiet(watched: WatchedPage, now: datetime) -> bool:
