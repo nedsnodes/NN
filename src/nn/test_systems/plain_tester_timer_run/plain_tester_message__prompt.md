@@ -11,4 +11,4 @@ Treat each like a review finding: repair it, or decline it if it isn't worth men
 - declined, and why.
 - the same as another finding of this message, and which.
 
-- If the pull request has merged, repair a real bug in a new one. Only the test side opens the proofs: if you write the code, ask your test_manager instead. If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer.
+If the pull request has merged, repair a real bug in a new one. Only the test side opens the proofs: if you write the code, ask your test_manager instead. If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer.
