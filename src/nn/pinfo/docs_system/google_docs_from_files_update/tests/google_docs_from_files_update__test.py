@@ -522,13 +522,19 @@ def test_a_line_with_a_link_gets_its_own_new_words_or_target_into_the_doc(world:
     assert f"Go by [the rules]({first})." in world.doc() and world.messages == []
 
 
-def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: World) -> None:
+@pytest.mark.parametrize("file_changes_too", [False, True])
+def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: World, file_changes_too: bool) -> None:
     address = world.add_linked("b__AA")
-    add_with(world, "Go by [[b__AA]].", f"Go by [b__AA]({address}).")
+    never_a_page = "Never write [[no_such_page]]."
+    add_with(world, f"Go by [[b__AA]].\n\n{never_a_page}", f"Go by [b__AA]({address}).\n\n{never_a_page}")
+    world.run()
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
     world.linked["ID_b__AA"] = "c__AA"
     git(world.folder, "mv", "b__AA.md", "c__AA.md")
     git(world.folder, "commit", "-q", "-m", "A new title")
-    world.edit("Last rule.", "The very last rule.")
+    if file_changes_too:
+        world.edit("Last rule.", "The very last rule.")
     before = world.doc()
     assert world.run()[0] == 1 and world.messages == []
     for _ in range(2):
@@ -536,8 +542,13 @@ def test_the_owner_puts_the_new_title_of_a_linked_page_into_the_file(world: Worl
     ((recipient, message),) = world.messages
     assert recipient == "a_manager" and "c__AA" in message and world.doc() == before
     world.edit("[[b__AA]]", "b__AA ([[c__AA]])")
-    world.run("--replace_typed_text", replacement_id(message))
-    assert world.run()[0] == 0 and "The very last rule." in world.doc() and address in world.doc() and len(world.messages) == 1
+    if file_changes_too:
+        world.run("--replace_typed_text", replacement_id(message))
+    assert world.run()[0] == 0 and address in world.doc() and never_a_page in world.doc()
+    assert ("The very last rule." in world.doc()) == file_changes_too
+    world.run()
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == [] and len(world.messages) == 1
 
 
 TABLE_AT_THE_END = "| Key | Value |\n| --- | --- |\n| x | y |\n"
@@ -813,6 +824,19 @@ def test_an_id_that_nobody_was_given_replaces_nothing(world: World) -> None:
     assert world.doc() == typed
 
 
+@pytest.mark.parametrize("command", ["read", "doc_draft_save", "export", "doc_draft_apply"])
+def test_an_id_given_while_nn_gdocs_fails_replaces_the_text_when_it_is_given_again(world: World, command: str) -> None:
+    world.add_moved()
+    world.type("Middle.", "Center.")
+    world.run(minutes_later=11)
+    typed, given = world.doc(), ("--replace_typed_text", replacement_id(world.messages[0][1]))
+    world.failing = {command}
+    code, output = world.run(*given)
+    assert code == 1 and world.doc() == typed and "again" in " ".join(output["reasons"])
+    world.failing = set()
+    assert world.run(*given)[0] == 0 and world.is_up_to_date() and len(world.messages) == 1
+
+
 @pytest.mark.parametrize("timer_ran_first", [False, True])
 def test_replacing_typed_text_that_the_file_has_by_now_is_a_success(world: World, timer_ran_first: bool) -> None:
     world.add_moved()
@@ -1061,15 +1085,23 @@ def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after
     assert world.run()[0] == 0 and "The very last rule." in world.doc() and shown in world.doc() and world.messages == []
 
 
-@pytest.mark.parametrize("killed", [False, True], ids=["nn-gdocs's answer is lost", "the program is killed"])
-def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(world: World, killed: bool) -> None:
+@pytest.mark.parametrize(
+    "stopped_by",
+    [
+        NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]}),
+        NnGdocsError("not checked", exit_code=1, output={"output_state": "partly_applied", "changed": True, "not_made": [], "reasons": ["not checked"]}),
+        Killed(),
+    ],
+    ids=["nn-gdocs's answer is lost", "nn-gdocs could not check the write", "the program is killed"],
+)
+def test_docs_manager_hears_of_a_write_that_was_stopped_and_the_owner_does_not(world: World, stopped_by: BaseException) -> None:
     world.add_moved()
     shown = change_in_another_form(world)
 
     def step(_number: int, when: str) -> None:
         if (world.calls[-1:], when) == (["doc_draft_apply"], "after"):
             world.step = lambda *_: None
-            raise Killed if killed else NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]})
+            raise stopped_by
 
     world.step = step
     try:
