@@ -493,10 +493,9 @@ def main(arguments: Sequence[str] | None = None, paths: DueAgentMessagesSendPath
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
         description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
-        "Also ask the owner once for the reason of a date later than tomorrow, and send an agent the messages that have waited a day for its next prompt, or that claude failed to send. "
+        "Also ask the owner once for the reason of a date later than tomorrow, and send an agent the messages that have waited a day for its next prompt. "
         "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run, "
-        "or others were editing the table when a cell was to be set, which the next run then does, or claude failed to send messages that were kept, "
-        "which then wait again (see warnings); "
+        "or others were editing the table when a cell was to be set, which the next run then does (see warnings); "
         "2 if something failed in this run: see reasons.",
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")
