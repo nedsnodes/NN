@@ -82,6 +82,7 @@ def log_code_review_run(
     head_sha: str,
     diff: str,
     now: datetime,
+    pass_names: Sequence[str] = ("find", "check"),
 ) -> None:
     """Write the line of one reader's review. passes: those that ran, in order. It never raises, because a review must not fail because of its log."""
     try:
@@ -111,7 +112,7 @@ def log_code_review_run(
                             "seconds": review_pass.seconds,
                             "findings": review_pass.findings,
                         }
-                        for name, files, review_pass in zip(("find", "check"), prompt_files, passes, strict=False)  # the second may not have run
+                        for name, files, review_pass in zip(pass_names, prompt_files, passes, strict=False)  # the second may not have run
                     ],
                 )
             ],

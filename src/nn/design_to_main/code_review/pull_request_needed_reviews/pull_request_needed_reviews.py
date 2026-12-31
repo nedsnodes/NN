@@ -23,6 +23,10 @@ request. agy's settles codex's only as a tie-break, never when both reviewed in 
 earlier commit that came too late for codex to read the author's answer doesn't hold up an approved head: next_step has
 the author answer it before the merge.
 
+Until codex's weekly limit starts anew (CODEX_SPARED_UNTIL), codex doesn't review a PR that changes only plain pages of docs: agy reviews it
+in codex's place, as if codex had written the PR, and codex only if agy fails twice. The exceptions are pages that agents get in their first
+prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
+
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
@@ -60,6 +64,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.design_to_main.code_review.codex_sparing__common import CODEX_SPARED_UNTIL, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
@@ -67,6 +72,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     parse_pull_request_mini_agent_review_marker,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import CLAUDE_USAGE_LIMIT_PATTERN
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_STANDING_STATES,
@@ -93,6 +99,8 @@ STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same revi
 # One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
+# The pages that agents get in their first prompt.
+AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 AGY_EARLIER_RUN_POSTED_REASON = (
     "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
@@ -328,16 +336,19 @@ def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, 
     return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last))
 
 
-def build_review_state(pr: dict, reviews: list[dict], description_at_start: str | None = None, known: int | None = None) -> ReviewState:
+def build_review_state(
+    pr: dict, reviews: list[dict], description_at_start: str | None = None, known: int | None = None, *, without_codex: bool = False
+) -> ReviewState:
     """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
-    the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one."""
+    the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one.
+    without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the PR: then only codex, or whoever decides in its place, settles its requests."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
     # A new commit makes GitHub dismiss approvals of the old one, so a dismissed review still tells what the reviewer said then.
     before = find_reviews_before(posted, head[0], on_head)
-    author = find_author(pr)
-    seconds = tuple(n for n in SECOND_FAMILY_REVIEW_TOOLS if n != author)
+    left_out = find_author(pr) or ("codex" if without_codex and not posted["codex"] else None)
+    seconds = tuple(n for n in SECOND_FAMILY_REVIEW_TOOLS if n != left_out)
     last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
@@ -450,11 +461,23 @@ def read_mergeable(gh: GhRunner, repo: str, number: int, pr: dict, sleep: Callab
     return mergeable
 
 
-def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
-    """The PR's changed files because of which it seems to change how NN uses Git or GitHub."""
+def read_changed_files(gh: GhRunner, repo: str, number: int) -> tuple[list[dict], list[str]]:
+    """The PR's changed files as GitHub gives them, and all their paths, old and new."""
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
     files = [file for page in pages for file in page]
-    changed = [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
+    return files, [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
+
+
+def can_spare_codex(changed: list[str]) -> bool:
+    """Whether the PR changes only plain pages of docs, and none that agents get in their first prompt."""
+    kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
+    start_files = {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
+    return changes_only_plain_pages(changed) and start_files.isdisjoint(changed)
+
+
+def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
+    """The PR's changed files because of which it seems to change how NN uses Git or GitHub."""
+    files, changed = read_changed_files(gh, repo, number)
 
     def changes_git_command(file: dict) -> bool:
         lines = (file.get("patch") or "").splitlines()  # a binary file has no patch
@@ -594,6 +617,7 @@ def run_needed_reviews(
     start: Starter = subprocess.Popen,
     not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
     sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> None:
     """Fill in result as it goes, so that a failure after the reviews still shows what they posted."""
     repo, number = result.repo, result.number
@@ -606,8 +630,13 @@ def run_needed_reviews(
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
-    state, known = build_review_state(pr, reviews), len(reviews)
+    without_codex = is_codex_spared(now()) and can_spare_codex(read_changed_files(gh, repo, number)[1])
+    state, known = build_review_state(pr, reviews, without_codex=without_codex), len(reviews)
     result.round = state.round
+    if without_codex and "codex" not in state.seconds and find_author(pr) != "codex":
+        result.reasons.append(
+            f"codex doesn't review this PR: it changes only pages of docs, and codex is spared until {CODEX_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. agy reviews it in its place, and codex only if agy can't"
+        )
     if mergeable is False:
         result.output_state = "incomplete"
         result.reviews = list_reviews(state, {})
@@ -652,10 +681,12 @@ def run_needed_reviews(
             for n in state.seconds
             if n not in answers and (n not in state.on_head or (n == "agy" and "codex" in state.second_looks and n not in state.up_to_date))
         ]
+        if without_codex and find_author(pr) != "codex" and "codex" not in state.seconds:
+            second_batch.append("codex")  # so that pages don't wait while agy can't review
     if state.is_claude_waiting:
         pr, reviews = read_pull_request(gh, repo, number)
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
-        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
+        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, without_codex=without_codex).is_claude_waiting):
             second_batch.append("claude")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)
     for name, answer in later_answers.items():
@@ -684,7 +715,7 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
-    state = build_review_state(pr, reviews, description, known)
+    state = build_review_state(pr, reviews, description, known, without_codex=without_codex)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)
@@ -727,6 +758,7 @@ def run_pull_request_needed_reviews_cli(
     start: Starter = subprocess.Popen,
     not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
     sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = ToolArgumentParser(
         tool_name=PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME,
@@ -739,7 +771,7 @@ def run_pull_request_needed_reviews_cli(
     args = parser.parse_args(argv)
     result = NeededReviewsResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
-        run_needed_reviews(result, build_gh(), run, start, not_awaited_log, sleep)
+        run_needed_reviews(result, build_gh(), run, start, not_awaited_log, sleep, now)
     except (SecondFamilyReviewError, PullRequestReviewError) as exc:
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

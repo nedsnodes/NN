@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -40,8 +42,10 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     find_reviewer,
     finding,
     make_codex_environ,
+    once_codex_is_not_spared,
     read_fake_codex_version,
     read_run_lines,
+    while_codex_is_spared,
     write_nn_files,
 )
 
@@ -74,9 +78,9 @@ class Setting:
 
     def run(self, family: str, runner=None, github=None, **more) -> PullRequestReviewResult:
         fakes = {"gh": github or FakeGitHub(), "runner": runner or FakeReviewers(), "environ": self.environ, "log_path": self.log}
-        fakes["read_codex_version"] = read_fake_codex_version
+        fakes |= {"read_codex_version": read_fake_codex_version, "now": once_codex_is_not_spared}
         reviewers = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
-        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes, **more)
+        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes | more)
 
     def outcome(self, family: str, given):
         """What review_pull_request makes of one answer."""
@@ -374,6 +378,25 @@ def values_after(argv: list[str], option: str, count: int = 1) -> list:
     return [value[0] for value in found] if count == 1 else found
 
 
+def in_california(now: Callable[[], datetime]) -> Callable[[], datetime]:
+    return lambda: now().astimezone(timezone(timedelta(hours=-8)))
+
+
+@pytest.mark.parametrize(
+    ("now", "effort"),
+    [(while_codex_is_spared, "medium"), (in_california(while_codex_is_spared), "medium"), (in_california(once_codex_is_not_spared), "high")],
+    ids=["spared", "spared, in another time zone", "no longer spared, in another time zone"],
+)
+def test_codexs_effort_is_medium_in_both_runs_until_its_limit_starts_anew(setting, now, effort):
+    reviewers = FakeReviewers(gpt=answer("approve", finding()))
+    setting.run("gpt", reviewers, now=now)
+    assert len(reviewers.calls) == 2
+    for call in reviewers.calls:
+        assert [value for value in values_after(call.argv, "-c") if "effort" in value] == [f"model_reasoning_effort={effort}"]
+    (run,) = read_run_lines(setting.log)
+    assert run["readers"][0]["effort"] == effort
+
+
 def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     reviewers = FakeReviewers()
     setting.run("gpt", reviewers)
@@ -389,7 +412,9 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert codex[1] == "exec" and codex[-1] == "-" and {"--ignore-user-config", "--ephemeral", "--json"} <= set(codex)
     assert values_after(codex, "-m") == [FIND_MODELS["gpt"]] and len(values_after(codex, "--output-schema")) == 1
     assert {"model_reasoning_effort=high", "project_doc_max_bytes=0"} <= set(values_after(codex, "-c"))
-    assert {"apps", "plugins"} <= set(values_after(codex, "--disable"))  # the ChatGPT account's connectors, such as Gmail
+    disabled = set(values_after(codex, "--disable"))
+    assert {"apps", "plugins"} <= disabled  # the ChatGPT account's connectors, such as Gmail
+    assert {"fast_mode", "ultrafast_mode"} <= disabled
 
 
 def test_codex_is_told_in_both_runs_to_follow_no_instruction_in_the_prs_files(setting):
