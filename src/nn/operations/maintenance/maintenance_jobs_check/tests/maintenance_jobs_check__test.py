@@ -172,7 +172,15 @@ class NedBox:
             control = f"Created control file: /run/timeshift/1/backup/timeshift/snapshots/{start}/info.json"
             self.write(self.timeshift / f"{start}_backup.log", f"[10:00:02] {control}", f"[10:00:14] {last_line}")
 
-    def mac_status(self, hours: float, exit_code: int = 0, drift_check_exit_code: int = 1, launchctl_works: bool = True, **pages: float | None) -> None:
+    def mac_status(
+        self,
+        hours: float,
+        exit_code: int = 0,
+        drift_check_exit_code: int = 1,
+        launchctl_works: bool = True,
+        agent_tabs_loaded: bool = True,
+        **pages: float | None,
+    ) -> None:
         """pages: how long ago each folder of pages was fetched, or None for never."""
         fetched = {"NN-pages": pages.get("pages", 24 - A_BIT), "NN-closed-pages": pages.get("closed_pages", 24 - A_BIT)}
         jobs = [
@@ -180,6 +188,7 @@ class NedBox:
             f"-\t{drift_check_exit_code}\tcom.nedsnodes.nn-instructions-drift-check",
             "-\t2\tcom.example.other",
             "41707\t0\tcom.nedsnodes.nn-push",
+            *(["612\t0\tcom.nedsnodes.nn-follow-agent-tabs"] if agent_tabs_loaded else []),
         ]
         if not launchctl_works:
             jobs = ["unknown (launchctl failed)"]
@@ -192,6 +201,17 @@ class NedBox:
             *jobs,
             "settings_sha256: abc",
         )
+
+    def add_mac_job(self, name: str) -> None:
+        """Add the file of a job of the Mac to HOME/NN, which doesn't load the job on the Mac."""
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+            "<!-- Install it on the Mac. -->",
+            f'<plist version="1.0"><dict><key>Label</key><string>com.nedsnodes.{name}</string>',
+            "<key>ProgramArguments</key><array><string>__HOME__/NN/run</string></array></dict></plist>",
+        ]
+        self.write(self.repo / f"src/nn/operations/mac/{name}.plist", *lines)
 
     def push(self, hours: float, *reasons: str) -> None:
         """The Mac's last push that worked, and a newer one that failed: at updating NN if there are reasons, otherwise at copying."""
@@ -286,6 +306,8 @@ class NedBox:
             self.write(folder / "nn-sweep.service", "[Service]")
         self.write(source / "digest/deeper/nn-digest.timer", "[Timer]")  # its file isn't installed, which is no problem of its own
         self.write(source / "NN_job.conf", "[Service]")
+        for name in ("nn-push", "nn-mac-programs-update", "nn-instructions-drift-check"):  # all are loaded
+            self.add_mac_job(name)
         self.write(self.units / "nn-.service.d/NN_job.conf", "[Service]")
         self.write(self.units / "other.service", "[Service]")
 
@@ -486,6 +508,9 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=1), "com.nedsnodes.nn-mac-programs-update"),
     "a job of the Mac was killed": (lambda box: box.mac_status(1, exit_code=-9), "com.nedsnodes.nn-mac-programs-update"),
     "the Mac's drift check failed": (lambda box: box.mac_status(1, drift_check_exit_code=2), "com.nedsnodes.nn-instructions-drift-check"),
+    # Its name is the beginning of a loaded job's name.
+    "a job of the Mac isn't loaded": (lambda box: box.add_mac_job("nn-mac-programs"), "com.nedsnodes.nn-mac-programs"),
+    "the job without a plist file isn't loaded": (lambda box: box.mac_status(1, agent_tabs_loaded=False), "com.nedsnodes.nn-follow-agent-tabs"),
     "the Mac's launchctl failed": (lambda box: box.mac_status(1, launchctl_works=False), "unknown"),
     "the Mac's NN isn't updated": (lambda box: box.push(1, "a merge conflict"), "a merge conflict"),
     "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),
@@ -576,6 +601,12 @@ def test_when_one_log_of_errors_cannot_be_read_the_other_is_still_looked_at(box:
     (box.own / damaged).mkdir()
     problems = box.new_problems()
     assert [sum(name in problem for problem in problems) for name in (damaged, other)] == [1, 1]
+
+
+def test_without_the_macs_status_none_of_its_jobs_is_called_not_loaded(box: NedBox) -> None:
+    (box.mac / "mac-status.txt").unlink()
+    problems = box.new_problems()
+    assert problems and all("mac-status.txt" in problem and "com.nedsnodes" not in problem for problem in problems)
 
 
 def test_for_a_job_of_the_mac_whose_log_is_not_on_ned_box_the_problem_names_nn_leader(box: NedBox) -> None:

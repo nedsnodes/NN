@@ -8,6 +8,7 @@ own updates, which aren't a job of NN's: whether they still run, and whether the
 from __future__ import annotations
 
 import json
+import plistlib
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -53,6 +54,8 @@ RESTART_WAIT = timedelta(days=7)  # Livepatch mends the running kernel meanwhile
 UPDATES_LIMIT = timedelta(days=3)  # they run daily
 COMMAND_TIMEOUT_S = 60
 ASK_FOR_RESTART = "Please agree on a time with operations_manager, who restarts ned-box as ned_box_restart__runbook says."
+# The Mac's jobs whose plist file isn't in the repo, each with who knows how to load it.
+MAC_JOBS_WITHOUT_PLIST = {"com.nedsnodes.nn-follow-agent-tabs": "agent_systems_manager, who owns it, knows how"}
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 
@@ -239,6 +242,12 @@ class Check:
         status = read_mac_status(self.paths.mac_status)
         if status.unknown:
             yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {status.unknown[:300]}")
+        elif status.at:
+            how = {plistlib.loads(file.read_bytes())["Label"]: f"{file.name} says how" for file in (self.paths.repo / "src/nn").rglob("nn-*.plist")}
+            for job, source in sorted((MAC_JOBS_WITHOUT_PLIST | how).items()):
+                if job not in status.loaded_jobs:
+                    text = f"The Mac's job {job} isn't loaded, so it doesn't run. Ask nn-leader, who works on the Mac, to load it again: {source}."
+                    yield Problem(f"mac job not loaded {job}", text)
         for job, code in status.failed_jobs.items():
             log = f"Read its log in {self.paths.mac_logs}, or if it isn't copied there, ask nn-leader, who works on the Mac, to read it."
             yield Problem(f"mac job {job}", f"The last run of the Mac's job {job} ended with exit code {code}. {log}")

@@ -13,11 +13,13 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.file_lock__common import refuse_second_writer
 
 _TOOL_NAME = "ned_box_records_fetch"
 NED_BOX = "ned-box"
@@ -48,27 +50,39 @@ SIGN_IN_FILE = ".credentials.json"
 COMPRESSED_ARCHIVE_TIME = "%Y-%m-%dT%H%M%SZ"
 OVERLAP = timedelta(hours=1)  # the clocks of the two machines may differ
 TAR = "tar --warning=no-file-ignored"  # a line for each socket would hide an error
-COMPRESS = "nice zstd -q -T4 -3 --long=27"
+COMPRESS = "nice zstd -q -T4 -3 --long=27 | tee >(wc -c >&2)"  # the size, to compare with what arrived
 COMMAND_TIMEOUT_S = 6 * 3600
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def run_on_ned_box(script: str, run: Runner, stdout: Any = subprocess.PIPE) -> str:
+def run_script_on_ned_box(script: str, run: Runner, stdout: Any) -> subprocess.CompletedProcess:
     done = run([*SSH, NED_BOX, script], stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.PIPE, timeout=COMMAND_TIMEOUT_S)
     if done.returncode:
         raise OSError(f"exit {done.returncode}: {done.stderr.decode(errors='replace').strip()[-500:]}")
-    return (done.stdout or b"").decode()
+    return done
+
+
+def run_on_ned_box(script: str, run: Runner) -> str:
+    return run_script_on_ned_box(script, run, subprocess.PIPE).stdout.decode()
 
 
 def save_compressed_archive(script: str, compressed_archive: Path, run: Runner) -> int:
-    """Save what the script prints on ned-box as the compressed archive, if it prints anything. Returns the compressed archive's size."""
+    """Save what the script prints on ned-box as the compressed archive, if it prints anything. Returns the compressed archive's size.
+
+    The script ends with COMPRESS or prints nothing. ssh doesn't fail when the Mac's disk is full, so the size that ned-box sent is compared."""
     compressed_archive.parent.mkdir(parents=True, exist_ok=True)
+    if compressed_archive.exists():
+        raise FileExistsError(f"another run that started in the same second has saved {compressed_archive.name}")
     unfinished = compressed_archive.parent / "unfinished"
     try:
         with unfinished.open("wb") as file:
-            run_on_ned_box(script, run, stdout=file)
+            done = run_script_on_ned_box(script, run, stdout=file)
         size = unfinished.stat().st_size
+        counts = [int(line) for line in done.stderr.splitlines() if line.strip().isdigit()]
+        sent = counts[-1] if counts else 0
+        if size != sent:
+            raise OSError(f"only {size} of {sent} bytes were saved, perhaps because the Mac's disk is full")
         if size:
             unfinished.rename(compressed_archive)
         return size
@@ -173,7 +187,12 @@ def run_ned_box_records_fetch_cli(
     try:
         if platform() != "darwin":
             raise RuntimeError("this runs only on the Mac, which keeps the copy. Nothing was done")
-        result = run_ned_box_records_fetch(home or Path.home(), run, now(), args.apply)
+        home = home or Path.home()
+        target = home / "NN_records_from_ned-box"
+        if args.apply:
+            target.mkdir(parents=True, exist_ok=True)
+        with refuse_second_writer(target) if args.apply else nullcontext():
+            result = run_ned_box_records_fetch(home, run, now(), args.apply)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     return print_tool_output(_TOOL_NAME, result, {"fetched": 0}, one_line=args.apply)

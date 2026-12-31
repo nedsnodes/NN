@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.file_lock__common import hold_lock
 from nn.operations.maintenance.records_cloud_copy.backblaze__common import COMMAND, CommandFailed, RecordsFiles, Runner
 from nn.operations.maintenance.records_cloud_copy.cloud_copy_upload import CloudCopyUpload
 from nn.operations.maintenance.records_cloud_copy.cloud_copy_user_commands import (
@@ -90,10 +91,14 @@ def run_records_cloud_copy_cli(
         if args.command == "upload":
             job = CloudCopyUpload(files, run, started, public_key_file)
             if args.dry_run:
+                job.read_uploaded_list()
                 job.check_keys()
                 planned = [f"upload {job.name_in_bucket(compressed_archive)}" for compressed_archive in job.find_new_compressed_archives()]
                 return {"output_state": "uploaded", "dry_run": True, "changed": bool(planned), "planned_actions": planned}
-            return job.upload()
+            with hold_lock(files.uploaded_list.with_suffix(".lock")) as is_mine:
+                if not is_mine:  # two runs would encrypt into the same temporary file
+                    raise CommandFailed("another upload is still at work. Nothing was done")
+                return job.upload()
         if not terminal.is_terminal():
             raise CommandFailed("only the user runs this, in Terminal. Nothing was done")
         if args.command == "storage_set_up":
