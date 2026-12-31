@@ -19,7 +19,7 @@ class WaitingNote:
     number: int
     head: str
     base: str
-    # "waiting"; "alone": its group didn't merge, so it is tested by itself; "merged" or "unknown": what another run's
+    # "waiting"; "alone": its group didn't merge, so it is tested by itself, before the PRs still "waiting"; "merged" or "unknown": what another run's
     # merge call for this PR gave.
     state: str = "waiting"
     # Once another run has made that call: the PRs tested together, the new commit if it merged, and the problem if not.
@@ -68,14 +68,27 @@ def hold_waiting_note(folder: Path, note: WaitingNote) -> Iterator[bool]:
             path.unlink(missing_ok=True)
 
 
-def find_waiting_notes(folder: Path, own: WaitingNote) -> list[WaitingNote]:
-    """The other runs' PRs that wait to merge into the same base and may be tested as a group, the one that waits longest first."""
+def list_note_numbers(folder: Path) -> list[int]:
+    """The PRs that have a note, the one whose note was written first at the front. A note may be left by a run that was killed."""
     since = {}
     for path in folder.glob("*.json"):
         with suppress(FileNotFoundError):  # its run has just ended
             since[int(path.stem)] = path.stat().st_mtime_ns
-    numbers = sorted(since, key=since.__getitem__)
-    notes = [read_waiting_note(folder, number) for number in numbers if number != own.number and is_waiting_note_held(folder, number)]
+    return sorted(since, key=since.__getitem__)
+
+
+def find_first_alone_number(folder: Path) -> int | None:
+    """The waiting PR that was marked alone first, whatever its base; None if there is none."""
+    for number in list_note_numbers(folder):
+        note = read_waiting_note(folder, number)
+        if note and note.state == "alone" and is_waiting_note_held(folder, number):
+            return number
+    return None
+
+
+def find_waiting_notes(folder: Path, own: WaitingNote) -> list[WaitingNote]:
+    """The other runs' PRs that wait to merge into the same base and may be tested as a group, the one that waits longest first."""
+    notes = [read_waiting_note(folder, number) for number in list_note_numbers(folder) if number != own.number and is_waiting_note_held(folder, number)]
     return [note for note in notes if note and note.base == own.base and note.state == "waiting"]
 
 

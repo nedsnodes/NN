@@ -68,6 +68,7 @@ from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMM
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes import (
     WaitingNote,
+    find_first_alone_number,
     find_waiting_notes,
     hold_waiting_note,
     is_waiting_note_held,
@@ -334,7 +335,7 @@ def merge_pull_request(
             result.output_state = "blocked"
             return result
         if dry_run:
-            with hold_merge_lock(repo, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
+            with hold_merge_lock(repo, number, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
                 if is_held:
                     return merge_tested_pull_request(result, pr, env, gh)
             result.output_state = "blocked"
@@ -361,10 +362,14 @@ def get_merge_state_folder() -> Path:
     return Path.home() / ".local" / "state" / PULL_REQUEST_MERGE_TOOL_NAME
 
 
+def get_waiting_notes_folder(repo: str) -> Path:
+    return get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
+
+
 def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> None:
     """Wait for the merge lock, then merge this PR and the others that wait; or, if another run merged it meanwhile, report that."""
     repo, number = result.repo, result.number
-    folder = get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
+    folder = get_waiting_notes_folder(repo)
     note = WaitingNote(number, pr["head"]["sha"], pr["base"]["ref"])
     started = time.monotonic()
     result.changed = None  # while this run waits, another one can merge the PR
@@ -375,7 +380,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
         return note.state in ("merged", "unknown")
 
     try:
-        with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
+        with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, number, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
             result.wait_s = round(time.monotonic() - started, 1)
             if is_held and not (has_note and is_settled()):
                 result.changed = False
@@ -547,13 +552,18 @@ def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> 
 
 
 @contextmanager
-def hold_merge_lock(repo: str, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
-    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need."""
+def hold_merge_lock(repo: str, number: int, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
+    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need.
+
+    PRs whose group didn't merge go first, one after another: no group takes them, so they could otherwise wait to the end of their time.
+    """
     folder = get_merge_state_folder()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / f"{repo.replace('/', '-')}.lock").open("w") as lock:
         while True:
             try:
+                if find_first_alone_number(get_waiting_notes_folder(repo)) not in (None, number):
+                    raise BlockingIOError
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
