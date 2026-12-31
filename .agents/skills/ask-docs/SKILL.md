@@ -9,7 +9,7 @@ Run `ask_docs "QUESTION"`, on ned-box or on the Mac. documentation-expert, a sav
 
 - Ask one question per call, as a full sentence. The expert knows nothing of your task, so name the doc, tool or agent you mean.
 - If the question has a $, a backtick or a double quote, the shell would change it. Write the question to a file and run `ask_docs - < FILE`.
-- The expert has read NN's pages in ~/NN-pages as they stood at your question, also AGENTS.md and the merge skill (merge_skill__instructions.md). It hasn't read contracts, task lists, prompts, agents' instructions, the other skills or code: read those yourself.
+- The expert has read NN's pages in ~/NN-pages, also AGENTS.md and the merge skill (merge_skill__instructions.md). It reads what changed before it answers; if that fails, stale_files lists what it missed. It hasn't read contracts, task lists, prompts, agents' instructions, the other skills or code: read those yourself.
 
 The command prints one JSON object. Before you rely on its answer, open the cited doc if a mistake would be costly, if the citation has "verified": false (its quote or section wasn't found in that doc), or if stale_files lists that doc (it has changed since the expert read it). The citation gives the file's name in ~/NN-pages. If the doc says something else than the answer, go by the doc. Then act on output_state:
 
