@@ -46,6 +46,8 @@ EXIT_CODES = {"changed": 0, "blocked": 1}
 _FIELDS = {"replace": {"op", "find", "text"}, "insert_after": {"op", "find", "text"}, "insert_before": {"op", "find", "text"}, "append": {"op", "text"}}
 
 DOC_UPDATE_WAIT_S = 60.0  # one changed page takes about 5 seconds, and a run of the timer may have to end first
+# What the timer's runs have too. Nothing of the agent's session: nn-gdocs would count the program's reads as the agent's own.
+DOC_UPDATE_ENVIRONMENT = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "SHELL", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 UpdateGoogleDocs = Callable[[str], str]  # the title; returns why its Google Doc may not have the file's text yet, or nothing
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
@@ -67,10 +69,13 @@ def update_google_docs(title: str, command: Sequence[str] | None = None, wait_s:
         "-m",
         "nn.pinfo.docs_system.google_docs_from_files_update",
     ]
+    environment = {name: os.environ[name] for name in DOC_UPDATE_ENVIRONMENT if name in os.environ}
     with tempfile.TemporaryFile("w+", encoding="utf-8") as stdout:
         try:
             # A session of its own, and never killed: stopped during a write, it couldn't tell its own text from typed text.
-            program = subprocess.Popen(command, cwd=home, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True)
+            program = subprocess.Popen(
+                command, cwd=home, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True
+            )
             exit_code = program.wait(wait_s)
         except subprocess.TimeoutExpired:
             return f"google_docs_from_files_update still ran after {wait_s:g} seconds, and goes on"
@@ -179,7 +184,9 @@ def build_page_change_parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         tool_name=TOOL_NAME,
         description="Change a page whose home is its file in ~/NN-pages or ~/NN-closed-pages, and commit that with your name. All changes of a list are made, or none. "
-        "Exit 0 if the page now has the new text, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was.",
+        "Exit 0 if the page now has the new text, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was. "
+        f"After a change, it runs google_docs_from_files_update, which writes the change into the page's Google Doc, and waits for it. If that takes over {DOC_UPDATE_WAIT_S:g} seconds, "
+        "it stops waiting, leaves that program running, and says so in warnings.",
     )
     parser.add_argument("title", help="The page's exact title, such as docs_system__contract.")
     what = parser.add_mutually_exclusive_group(required=True)
@@ -270,7 +277,7 @@ def main(
         # Without the lock, which google_docs_from_files_update takes too.
         if output["commit"] and update_docs and (problem := update_docs(title)):
             output["warnings"].append(
-                f"the page is changed, but its Google Doc may not have the change yet. A timer tries again every 2 minutes. Until then, whoever reads the doc, such as a cold read, sees the old text: {problem}"
+                f"the page is changed, but its Google Doc may not have the change yet. Look at the doc before you or a cold read rely on its text; a timer goes on trying every 2 minutes: {problem}"
             )
         return {**output, "output_state": "changed", "changed": output["commit"] is not None}
 
