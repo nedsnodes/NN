@@ -12,7 +12,7 @@ import pytest
 
 from nn.test_systems.nn_gdocs_end_to_end_test.google_doc import GoogleUnavailableError, MismatchError
 from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import EPISODES, main
-from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, run_random_edits, says_google_is_unavailable
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits__common import RandomEditsReport, run_random_edits, says_google_is_unavailable
 
 HEAD = "0123456789abcdef" * 2 + "01234567"
 ALL = list(range(EPISODES))

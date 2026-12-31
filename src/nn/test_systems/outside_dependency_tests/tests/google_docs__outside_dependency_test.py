@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import subprocess
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import append_json_line
 from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import LANES, lock_file
-from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import run_random_edits
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits__common import run_random_edits
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
     OutsideDependencyStepMalfunctioned,
@@ -33,7 +35,9 @@ def test_nn_gdocs_random_edits() -> None:
             raise OutsideDependencyStepMalfunctioned("another run has held the scratch docs all the time")
         report = run_random_edits([str(NN_GDOCS_BIN / "nn-gdocs")], LANES, time.strftime("%Y-%m-%d"), range(9), limit_s=120)
     if report.failures:  # first, because a run that was cut short can have found some before
-        raise OutsideDependencyFailed(f"seed {report.seed}: {report.failures}")
+        log = Path.home() / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl"  # the message is cut after 400 characters
+        append_json_line(log, {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "weekly_check": True, **asdict(report)})
+        raise OutsideDependencyFailed(f"the steps are in the last line of {log}; seed {report.seed}: {report.failures[0]['reason']}")
     if report.unavailable:
         raise OutsideDependencyStepMalfunctioned(report.unavailable)
 

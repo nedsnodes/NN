@@ -9,7 +9,7 @@ one that fails twice and passes on main counts against the pull request. If Goog
 result is a success too, so that an outage never holds up a merge. pull_request_merge lets a pull request that changes nn-gdocs merge only with a comment that says success.
 
 Output is one JSON object on stdout. output_state: "passed", "google_unavailable" (both post success), "failed" (posts failure), or "error"
-(posts nothing). Exit 0, 0, 1 and 2. Whatever isn't a plain pass is in the log with its steps: ~/.local/state/NN_logs/test_systems/.
+(posts nothing). Exit 0, 2, 1 and 2. Whatever isn't a plain pass is in the log with its steps: ~/.local/state/NN_logs/test_systems/.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from nn.common.command_frame__common import ToolArgumentParser, run_and_print_to
 from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import append_json_line
-from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, run_random_edits
+from nn.test_systems.nn_gdocs_end_to_end_test.random_edits__common import RandomEditsReport, run_random_edits
 from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import CHECK_NAME, COMMAND, build_result_line
 
 GITHUB_REPO = "nedsnodes/NN"
@@ -49,7 +49,7 @@ EPISODES = 12
 EPISODES_TO_REACH_GOOGLE = 6  # more than there are lanes, so that a slow Google shows: the last ones begin only when others are done
 RUN_LIMIT_S = 240  # no episode begins after this; a run takes 1 to 3 minutes, by how busy ned-box and Google are
 LOCK_WAIT_S = 20 * 60
-EXIT_CODES = {"passed": 0, "google_unavailable": 0, "failed": 1}
+EXIT_CODES = {"passed": 0, "failed": 1}  # google_unavailable gives 2: nothing is known about this nn-gdocs
 STATES_IN_WORDS = {
     "passed": "The nn-gdocs of this pull request passed {episodes} random series of edits on real Google Docs.",
     "google_unavailable": "Google couldn't be reached, so this pull request's nn-gdocs wasn't tried out to the end. That doesn't hold it up.",
@@ -104,8 +104,17 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
 
     nn_gdocs = install(head)
     first = try_twice(nn_gdocs, range(EPISODES))
-    output = {"episodes": first.episodes, "seconds": first.seconds, "failures": [], "also_on_main": [], "only_once": [], "interrupted": first.interrupted}
+    output = {
+        "episodes": first.episodes,
+        "seconds": first.seconds,
+        "failures": [],
+        "also_on_main": [],
+        "only_once": [],
+        "interrupted": first.interrupted,
+        "unchecked": [],
+    }
     if first.unavailable:  # is it Google, or a head that hangs or sends what Google can't answer?
+        output["unchecked"] = first.failures
         reasons = [first.unavailable]
         if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S * EPISODES_TO_REACH_GOOGLE / EPISODES).unavailable:
             return output | {"output_state": "google_unavailable", "reasons": reasons}
@@ -141,11 +150,12 @@ def tell_owner(number: int, output: dict, log: Path, run: Runner) -> str:
         "Google was unavailable": output["output_state"] == "google_unavailable",
         "a fault that main has too": bool(output["also_on_main"]),
         "an episode that failed only once": bool(output["only_once"]),
+        "episodes that failed and couldn't be checked again": bool(output["unchecked"]),
     }
     seen = " and ".join(note for note, is_so in notes.items() if is_so)
     if not seen:
         return ""
-    text = f"{CHECK_NAME} on pull request {number} saw {seen}. It didn't hold up the pull request. The steps are in the last line for {number} of {log}."
+    text = f"{CHECK_NAME} on pull request {number} saw {seen}. The steps are in the last line for {number} of {log}."
     outcome = run_send_named_agent_message(CHECK_NAME.replace("_", "-"), OWNER, text, run, can_wait=True)
     return "" if outcome.reached else f"couldn't tell {OWNER}: {outcome.problem}"
 
@@ -180,7 +190,7 @@ def main(
         description=(
             "Try the nn-gdocs of a pull request's head on real Google Docs, 1 to 4 minutes, and post the result on the pull request. "
             "pull_request_merge asks for it when a pull request changes nn-gdocs. Start it together with the reviews, and again after each new commit. "
-            "Runs take turns. Exit 0 if it passed or Google was unavailable, 1 if it failed (reasons and failures say on which steps), 2 on an error."
+            "Runs take turns. Exit 0 if it passed, 1 if it failed (reasons and failures say on which steps), 2 if Google was unavailable, which doesn't hold up the merge, or on an error (output_state says which)."
         ),
     )
     parser.add_argument("number", type=int, metavar="NUMBER", help="the pull request")
