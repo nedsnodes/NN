@@ -193,7 +193,8 @@ from nn.pinfo.prose_review.glossary_read__common import (
 from nn.pinfo.prose_review.review_results.cold_read_run_line__common import log_without_fail
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
-RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
+PROMISES_UNCHECKED = "changed_promises_unchecked"
+RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, PROMISES_UNCHECKED: 1, "error": 2}
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
@@ -233,7 +234,8 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         prog="uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read",
         description=(
             "Cold-read one doc with reader mini-agents and write their findings as a doc_change_list of comments. "
-            "Exit 0 if the doc read clean, 1 if findings were written to the doc_change_list, 2 on any error."
+            "Exit 0 if the doc read clean, 1 if findings were written to the doc_change_list, or if the doc is a contract whose changed promises must be "
+            "checked first (changed_promises_unchecked), 2 on any error."
         ),
     )
     src = p.add_mutually_exclusive_group(required=True)
@@ -274,6 +276,11 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         "--without_codex",
         action="store_true",
         help="make a fast cold read with sentence_restater in place of defect_hunt, for a time in which codex is to be spared. Not with --full, --reader or --model",
+    )
+    p.add_argument(
+        "--allow_unchecked_promises",
+        action="store_true",
+        help="read a contract also if its changed promises haven't been checked. Only for a time in which contract_promise_checker is down: afterwards they count as read",
     )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, which reads NN_glossary and --doc (default: claude)")
     p.add_argument("--model", help="run every reader on this model, instead of its own (not with --full)")
@@ -341,9 +348,17 @@ def _run(
     is_cold_read = not {WRITING_GUIDE_READER, GENERAL_READER}.issuperset(readers)
     keeps_snapshot = target.doc and cold_read_snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the cold_read_snapshot holds the text they read, not the author's later fixes.
-    cold_read_snapshot = (
-        read_cold_read_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else None
+    cold_read_snapshot, are_promises_unchecked = (
+        read_cold_read_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else (None, False)
     )
+    if keeps_snapshot and are_promises_unchecked and not args.allow_unchecked_promises:
+        reason = (
+            f"no reader was started, because {about.title} is a contract with changed promises that contract_promise_checker hasn't seen, and after a read of "
+            "the whole page they would count as read. First run this, and change nothing in the doc yet, because your fixes would count as unchecked too: "
+            f"uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {target.doc_id or target.doc} --account {args.account}\n"
+            "Then run this command again at once, and settle the findings of both reads together. Only if prose_review__AA, step 2, says that the checker is down, add --allow_unchecked_promises instead."
+        )
+        return {"output_state": PROMISES_UNCHECKED, "reasons": [reason]}
     cold_read_snapshot_file = cold_read_snapshots_dir / f"{cold_read_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_snapshot else None
     due: list[MessageSection | None] = [None]  # what each set of readers gets: one section, or the whole doc
     if has_messages:

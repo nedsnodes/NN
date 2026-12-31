@@ -3,7 +3,8 @@
 pull_request_combined_test passes this file's text to python3 -I -c, because nn-merge-test can't read the merge gate's
 checkout. So it is stdlib only, imports nothing from NN, and runs on the machine's own python3.
 
-Input: one JSON argument (limit_s, and sync and commands as [folder, command] pairs), and a tar of the combined files on
+Input: one JSON argument (limit_s, sync and commands as [folder, command] pairs, and memory_folder, where the run's folder
+goes, or null for nn-merge-test's home), and a tar of the combined files on
 stdin. Each command runs in its own bwrap jail with an empty home, no other account's files and its own process list,
 so nothing outlives it. The PR's code can't change the verdict: this process, outside the jail, reads the exit codes.
 
@@ -111,9 +112,10 @@ if __name__ == "__main__":
         sys.stderr.write("pull_request_combined_test_run: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
         sys.exit(2)
     signal.signal(signal.SIGTERM, end_on_sigterm)
-    with tempfile.TemporaryDirectory(prefix="run-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
+    spec = json.loads(sys.argv[1])
+    with tempfile.TemporaryDirectory(prefix="run-", dir=spec["memory_folder"] or Path.home(), ignore_cleanup_errors=True) as folder:
         try:
-            report = run_combined_test(json.loads(sys.argv[1]), Path(folder))
+            report = run_combined_test(spec, Path(folder))
         except (OSError, tarfile.TarError) as exc:
             report = {"state": "not_run", "reason": f"{type(exc).__name__}: {exc}"}
     print(json.dumps(report))

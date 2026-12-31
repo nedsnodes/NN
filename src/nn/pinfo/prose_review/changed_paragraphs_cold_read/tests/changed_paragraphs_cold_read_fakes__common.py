@@ -15,7 +15,7 @@ from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIN
 
 STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "page_reader", "glossary_conflict_check", "new_names"}
-PLAN_FIELDS |= {"general_prompt_readers", "source_checker"}
+PLAN_FIELDS |= {"general_prompt_readers", "source_checker", "contract_promise_checker"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "cost_usd_by_reader", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
 NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
@@ -23,6 +23,7 @@ PAGE_READER = "changed-paragraphs-page"
 CONFLICT_CHECK = "glossary_conflict_check"
 GENERAL_READER = "changed-paragraphs-general-prompt"
 SOURCE_CHECKER = "changed-paragraphs-sources"
+PROMISE_CHECKER = "changed-paragraphs-contract-promises"
 KNOWN_NAMES = "my_big_lion, __init__, zebra_edit, walrus_manager and walrus_glossary"  # those in the texts of the tests that aren't about new names
 NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 
@@ -66,6 +67,28 @@ def find_marked(text, lines):
     return [max(found, key=len) for shown in added if (found := [line for line in worded if line in shown])]
 
 
+# A Google Doc and its cold_read_snapshot
+
+BASE = [paragraph(number) for number in range(12)]
+FIRST = [*BASE[:2], "The first change is here.", *BASE[3:]]
+BOTH = [*FIRST[:8], "The second change is here.", *FIRST[9:]]
+
+
+def save_snapshot(tool, **more):
+    """The doc's cold_read_snapshot, after a full read by another session and then a fast one."""
+    record = {"doc_id": "DOC9", "title": "Sea page", "read_at": "2026-12-24T19:00:00+00:00", "revision_id": "R1", "text": join(BASE), "session_id": "s0"}
+    record |= {"readers": ["defect_hunt"], "models": ["some-model"], "context": "minimal", "findings": [{"anchor": "p01w1", "problem": "Why?"}]}
+    record |= {"full_read_text": "An older text.", "full_read_at": "2026-12-20T19:00:00+00:00", "full_read_fingerprint": "v1:a", "full_read_session_id": "s0"}
+    record |= more
+    tool.snapshot.parent.mkdir(parents=True, exist_ok=True)
+    tool.snapshot.write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+def changed_paragraphs_cold_read_fields(text, at="2026-12-25T19:00:00+00:00", session="s1"):
+    return {"text_at_changed_paragraphs_cold_read": join(text), "changed_paragraphs_cold_read_at": at, "changed_paragraphs_cold_read_session_id": session}
+
+
 def small_checkout(folder, on_main):
     """A Git checkout whose origin/main has these files, given as texts by path. walrus_branch stands only on the branch that is checked out, and
     walrus_draft only in a file that isn't committed."""
@@ -104,6 +127,7 @@ class Ran:
     name_calls: list[str]  # the brief of each start of the name reader
     page_calls: list[str]  # what the page reader gets at each start, with its context
     source_calls: list[str]  # the brief of each start of the source checker
+    promise_calls: list[str]  # what contract_promise_checker gets at each start, with its context
     conflict_calls: list[str]  # the brief of each start of the glossary conflict check
     logs: list[dict]  # those that this run wrote
     review_run_id: str | None  # these two are for the log of reviews, and no longer in the result
@@ -161,12 +185,17 @@ class Tool:
         self.general_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.general_first = 0  # how many general_prompt_readers end before any place_reader does, because otherwise they may be dropped
         self.source_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)  # what the source checker gives
+        self.promise_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)  # what contract_promise_checker gives
+        self.designs: dict[str, object] = {}  # by title: what nn-gdocs gives for the pages whose title ends in __HLD
+        self.design_calls: list[str] = []  # the titles of the designs that nn-gdocs was to read
+        self.design_fails = False  # so that there is a warning
         self.judge_answer: Callable[[str, int], dict] = lambda brief, start: join_problems(brief, [])
         self.judge_fails = False  # both times, so that there is a warning
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
         self.read_text: str | None = None
         self.code_block = ""  # the text of the doc's one Google code block, whose place nn-gdocs read gives
         self.owner: str | None = None  # of the Google Doc, as nn-gdocs read gives it
+        self.header: str | None = None  # what stands above its first rule, as nn-gdocs read gives it
         self.doc_argument = "DOC9"
         self.account = "claude"  # as which nn-gdocs reads
         self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
@@ -186,6 +215,8 @@ class Tool:
         self.general_calls: list[str] = []
         self.judge_calls: list[str] = []
         self.source_calls: list[str] = []
+        self.promise_calls: list[str] = []
+        self.promise_contexts: list[str] = []
         self.general_ended = 0
         self.running = self.most_running = 0  # without the general_prompt_readers, which have places of their own
         self.lock = threading.Lock()
@@ -205,7 +236,12 @@ class Tool:
             text = self.read_text or self.doc["text"]
             start = text.index(self.code_block) if self.code_block else 0
             read = {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner}
+            read["header_before_first_hr"] = self.header
             return nn_gdocs_result(cmd, read | {"code_blocks": [[start, start + len(self.code_block)]] if self.code_block else []})
+        if cmd[3] == "read" and cmd[4].endswith("__HLD"):
+            assert cmd[1:] == ["--account", self.account, "read", cmd[4], *LINKS_AND_MARKS] and kwargs["timeout"] == 60
+            self.design_calls.append(cmd[4])
+            return nn_gdocs_result(cmd, self.designs.get(cmd[4], subprocess.CompletedProcess(cmd, 2, "", "no doc has this title\n")))
         assert kwargs["timeout"] == 5
         if cmd[4] in self.more_glossaries:
             assert cmd[1:] == ["--account", self.account, "read", cmd[4], *LINKS_AND_MARKS]
@@ -223,6 +259,7 @@ class Tool:
             GENERAL_READER: (self.general_calls, [], self.general_answer),
             JUDGE: (self.judge_calls, [], self.judge_answer),
             SOURCE_CHECKER: (self.source_calls, [], self.source_answer),
+            PROMISE_CHECKER: (self.promise_calls, self.promise_contexts, self.promise_answer),
         }
         is_general = setup.kind == GENERAL_READER
         calls, contexts, answer = by_kind.get(setup.kind, (self.calls, self.contexts, self.answer))
@@ -268,6 +305,7 @@ class Tool:
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
         self.general_calls, self.judge_calls, self.source_calls = [], [], []
+        self.promise_calls, self.promise_contexts, self.design_calls = [], [], []
         self.general_ended = 0
         self.page_calls, self.page_contexts, self.conflict_calls, self.conflict_contexts, self.conflict_timeouts = [], [], [], [], []
         before = self.log_files()
@@ -278,7 +316,9 @@ class Tool:
         result = json.loads(shown.out)
         for_the_log = result.pop("review_run_id", None), [found.pop("id") for found in result.get("findings", []) if "id" in found]
         failures = [self.glossary_failure, self.git_failure, *(one for one in self.more_glossaries.values() if isinstance(one, Exception))]
-        fails = self.log_folder.is_file() or any(failure is not None for failure in failures) or self.conflict_check_fails or self.judge_fails
+        fails = (
+            self.log_folder.is_file() or any(failure is not None for failure in failures) or self.conflict_check_fails or self.judge_fails or self.design_fails
+        )
         assert ("warnings" in result) == fails, result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] in STATES[code] and ("reasons" in result) == (code == 2 or result["output_state"] == "whole_read_due"), result
@@ -286,7 +326,8 @@ class Tool:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
         page_calls = [context + brief for context, brief in zip(self.page_contexts, self.page_calls, strict=True)]
-        calls = self.calls, self.general_calls, self.judge_calls, self.name_calls, page_calls, self.source_calls, self.conflict_calls
+        promise_calls = [context + brief for context, brief in zip(self.promise_contexts, self.promise_calls, strict=True)]
+        calls = self.calls, self.general_calls, self.judge_calls, self.name_calls, page_calls, self.source_calls, promise_calls, self.conflict_calls
         return Ran(code, result, shown.err, *calls, logs, *for_the_log)
 
     def run_changes(self, paragraphs, changed, *options):

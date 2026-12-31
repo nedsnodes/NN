@@ -21,5 +21,8 @@
   {"kind": "module", "name": "nn.agent_systems.agent_memory", "program": "", "cut": "2026-12-31T12:31:10Z", "report": "NN PR 1564", "owner": "maintenance_manager"},
   {"kind": "option", "name": "--judged", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "NN PR 1599", "owner": "maintenance_manager"},
   {"kind": "option", "name": "--hours", "program": "failed_calls_digest", "cut": "2026-12-31T18:00:00Z", "report": "NN PR 1599", "owner": "maintenance_manager"},
+  {"kind": "option", "name": "--never_keep", "program": "send_named_agent_message", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
+  {"kind": "option", "name": "--config", "program": "named_agent_message_wake_hook", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
+  {"kind": "option", "name": "--requests-folder", "program": "named_agent_message_wake_hook", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
   {"kind": "module", "name": "nn.pinfo.docs_system.documentation_expert", "program": "", "cut": "2026-12-31T15:30:00Z", "report": "NN PR 1576", "owner": "docs_manager"}
 ]

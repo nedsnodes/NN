@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import (
     find_message_headings,
@@ -45,19 +46,19 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
     return data
 
 
-def read_cold_read_snapshot(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> dict | None:
-    """The cold_read_snapshot's fields about the doc, taken from the revision the readers get, or None if the doc is exempt."""
+def read_cold_read_snapshot(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> tuple[dict | None, bool]:
+    """The cold_read_snapshot's fields about the doc, taken from the revision the readers get, or None if the doc is exempt; and has_unchecked_promises."""
     read_at = datetime.now(UTC).isoformat(timespec="seconds")
     data = _run_nn_gdocs(["check_cold_read", target.doc_id or args.doc, "--with_text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     if data["output_state"] == "exempt":
-        return None
+        return None, False
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
         raise RunColdReadError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
     # Someone may have edited the doc between the two calls: then the fingerprint isn't that of the text the readers get.
     fingerprint = data.get("fingerprint") if data.get("revision_id") == target.revision_id else None
-    return {
+    fields = {
         "doc_id": data["doc_id"],
         "title": target.title,
         "read_at": read_at,
@@ -65,6 +66,7 @@ def read_cold_read_snapshot(args: argparse.Namespace, target: ColdReadTarget, *,
         "text": data["text"],
         "fingerprint": fingerprint,
     }
+    return fields, has_unchecked_promises(target.title, data)
 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:

@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,6 +13,8 @@ from typing import Any
 import pytest
 
 from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.docs_system.citation_check.citation_check import run_citation_check_cli
+from nn.pinfo.docs_system.citation_check.session_search import SessionFolders
 from nn.pinfo.tests.talk_records__common import PACIFIC, Record, agent, never_read, user
 from nn.pinfo.user_decision_ask.user_decision_ask import main
 
@@ -47,7 +50,7 @@ class World:
         path = self.home / ".local/state/nn-agents/mac-transcripts" / folder / f"{session(number)}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as transcript:
-            transcript.writelines(json.dumps(record) + "\n" for record in records)
+            transcript.writelines(json.dumps(record, separators=(",", ":")) + "\n" for record in records)  # as claude writes them
         return path
 
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -163,6 +166,27 @@ def test_the_note_warns_when_the_users_words_dont_prove_the_answer(world: World)
     assert proven == note(never_said, pasted, by_leader, by_user) == note(decision="none")
     unproven = [note(never_said), note(pasted), note(by_leader), note(by_leader, pasted, decision="no")]
     assert min(map(len, unproven)) > len(proven) > 0
+
+
+def test_the_command_in_the_note_finds_the_users_words(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    words = 'pay $5 for "red" `tea`'  # as an argument in quotation marks, the shell would change them
+    transcript = world.talk(agent(f"You'll {words}?", 0), user(f"Yes, {words}.", 1))
+    _, result = world.ask(reply(quote(words, "2027-01-12 12:01")))
+    before, command, rest = result["note"].partition("uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check ")
+    *arguments, redirect, file = shlex.split(rest[: rest.index("FILE") + len("FILE")])
+    assert before and command and (redirect, file) == ("<", "FILE")
+    [given] = result["quotes"]
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(f"{given['words']}\n".encode()), encoding="utf-8"))
+    empty = world.home / "empty"
+    empty.mkdir()
+    (empty / "renames.txt").write_text("")
+    folders = SessionFolders(projects=empty, mac_transcripts=transcript.parents[1], links=empty, agent_renames=empty / "renames.txt")
+
+    exit_code = run_citation_check_cli(
+        [given["session_id"] if argument == "SESSION_ID" else argument for argument in arguments], session_folders=folders, run=world.run
+    )
+
+    assert (exit_code, [spot["line"] for spot in json.loads(capsys.readouterr().out)["spots"]]) == (0, [2])
 
 
 def test_a_decision_below_a_long_paste_is_searched(world: World) -> None:

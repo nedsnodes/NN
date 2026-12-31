@@ -48,6 +48,7 @@ import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -75,6 +76,7 @@ SHARED_PAGE_NAMES = {"README.md", "SKILL.md"}
 SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"} | SHARED_PAGE_NAMES  # each of many directories has one
 
 Runner = Callable[..., subprocess.CompletedProcess]
+Turn = Callable[[], AbstractContextManager[None]]
 
 
 class AffectedTestsError(Exception):
@@ -243,7 +245,9 @@ def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
     return "failed" if code else "passed"
 
 
-def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool, passed_too: bool, then_others: bool) -> dict:
+def run_affected_tests(
+    root: Path, base: str, pytest_options: Sequence[str], run: Runner, turn: Turn, *, dry_run: bool, passed_too: bool, then_others: bool
+) -> dict:
     start = git(root, run, "merge-base", base, "HEAD")[0]
     changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
     changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
@@ -308,20 +312,21 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     results = {name: "passed_before" for name, is_left_out in left_out.items() if is_left_out} | dict.fromkeys(commands, "not_run")
     output["results"] = results
     output["warnings"] = []
-    started = time.monotonic()
-    for name, (command, directory) in commands.items():
-        if name not in affected and "failed" in results.values():
-            break
-        try:
-            results[name] = run_pytest(command, directory, run)
-        except AffectedTestsError as error:
-            results[name] = "error"
-            return output | {"output_state": "error", "reasons": [str(error), *everything]}
-        if memory_file and name in affected and (whole_files or results[name] == "failed"):
-            now = read_states()  # what changed while the tests ran may not be what they saw
-            unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
-            record_test_run(memory_file, unchanged, passed=results[name] == "passed")
-    seconds = time.monotonic() - started
+    with turn() if commands else nullcontext():
+        started = time.monotonic()
+        for name, (command, directory) in commands.items():
+            if name not in affected and "failed" in results.values():
+                break
+            try:
+                results[name] = run_pytest(command, directory, run)
+            except AffectedTestsError as error:
+                results[name] = "error"
+                return output | {"output_state": "error", "reasons": [str(error), *everything]}
+            if memory_file and name in affected and (whole_files or results[name] == "failed"):
+                now = read_states()  # what changed while the tests ran may not be what they saw
+                unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
+                record_test_run(memory_file, unchanged, passed=results[name] == "passed")
+        seconds = time.monotonic() - started
     if seconds > AFFECTED_TESTS_SLOW_S:
         output["warnings"].append(
             f"the tests took {seconds:.0f} seconds, and even all of them normally take under {AFFECTED_TESTS_SLOW_S}, so too many test runs at once may be "
@@ -353,8 +358,9 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run) -> int:
-    """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run."""
+def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run, turn: Turn = nullcontext) -> int:
+    """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run.
+    turn() is a context manager in which the tests run; it may first wait (test_run_turn.py)."""
     arguments = list(arguments)
     split = arguments.index("--") if "--" in arguments else len(arguments)
     options = build_affected_tests_run_parser().parse_args(arguments[:split])  # a path here is refused: it would replace the tests to run
@@ -367,7 +373,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
                 f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
             )
         output = run_affected_tests(
-            root, options.base, pytest_options, run, dry_run=options.dry_run, passed_too=options.passed_too, then_others=options.then_others
+            root, options.base, pytest_options, run, turn, dry_run=options.dry_run, passed_too=options.passed_too, then_others=options.then_others
         )
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}

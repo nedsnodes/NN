@@ -303,12 +303,15 @@ def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(too
 # Snapshots, and the fields that describe the setting
 
 
-@pytest.mark.parametrize("earlier", [None, EARLIER], ids=["no snapshot", "an earlier one"])
-def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
+@pytest.mark.parametrize(
+    ("title", "earlier"), [(GUIDED, None), (GUIDED, EARLIER), ("tusk__contract", EARLIER)], ids=["no snapshot", "an earlier one", "a contract"]
+)
+def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, title, earlier):
+    """So it counts no changed promise of a contract as read, and needn't ask whether they have been checked."""
     tool.snapshot.parent.mkdir()
     if earlier:
         tool.snapshot.write_text(earlier, encoding="utf-8")
-    run = tool.doc(*ONLY)
+    run = tool.doc(*ONLY, title=title)
     assert run.code == 0 and run.started == ["writing_guide_checker"] and run.result.get("cold_read_snapshot_file") is None
     assert "undefined_header_terms" in run.result["steps_after_the_read"] and "doc_full_review_record" not in run.result["steps_after_the_read"]
     assert run.nn_gdocs_calls == ["glossary", "read"]

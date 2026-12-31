@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -9,6 +11,7 @@ from typing import Any
 import pytest
 
 from nn.agent_systems.named_agents.send_named_agent_alert import MODULE, build_alert_command, main, start_named_agent_alert
+from nn.agent_systems.named_agents.tests.messaging_sockets__common import ListeningSession
 
 MANAGERS = ("agent_systems_manager", "coordination_manager")
 SEND_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
@@ -79,6 +82,43 @@ def test_an_alert_nobody_got_exits_1_with_every_reason(tmp_path, capsys) -> None
     code, output = send(FakeRun(), make_config(tmp_path), capsys)
     assert code == 1 and output["output_state"] == "not_sent"
     assert all(any(manager in reason for reason in output["reasons"]) for manager in MANAGERS)
+
+
+def test_an_alert_with_a_config_of_its_own_arrives_while_the_default_config_is_broken(tmp_path) -> None:
+    """It runs in a process of its own, with a temporary home. The real send_named_agent_message sends the alert to a real socket."""
+    home = tmp_path / "home"
+    broken = home / ".config/nn-agents/nn-agents.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{broken", encoding="utf-8")
+    (tmp_path / "elsewhere").mkdir()
+    config = make_config(tmp_path / "elsewhere", ("agent_systems_manager",))
+    program = """
+import io, subprocess, sys
+from contextlib import redirect_stdout
+from nn.agent_systems.named_agents import send_named_agent_alert, send_named_agent_message
+def run(command, **options):
+    command = [str(part) for part in command]
+    if command[:2] == ["tmux", "has-session"]:
+        return subprocess.CompletedProcess(command, 1, "", "")
+    assert "nn.agent_systems.named_agents.send_named_agent_message" in command, command
+    sys.stdin, printed = io.StringIO(options["input"]), io.StringIO()
+    with redirect_stdout(printed):
+        code = send_named_agent_message.main(command[3:], run=run, platform="linux")
+    return subprocess.CompletedProcess(command, code, printed.getvalue(), "")
+sys.exit(send_named_agent_alert.main(sys.argv[1:], run=run))
+"""
+    arguments = build_alert_command("daemon", "tmux broke", config, about="")[3:]
+    manager = ListeningSession(home / ".claude/sessions", "agent_systems_manager")
+    try:
+        command = [sys.executable, "-c", program, *map(str, arguments)]
+        done = subprocess.run(command, env=os.environ | {"HOME": str(home)}, capture_output=True, text=True, check=False, timeout=30)
+    finally:
+        lines = manager.end()
+    assert done.returncode == 0 and json.loads(done.stdout)["output_state"] == "sent", done.stderr[-300:]
+    [line] = lines
+    content = json.loads(line)["message"]["content"]
+    assert "Message from daemon" in content and "tmux broke" in content
+    assert broken.read_text(encoding="utf-8") == "{broken"
 
 
 def test_starting_an_alert_logs_nothing_when_the_launch_works(tmp_path) -> None:

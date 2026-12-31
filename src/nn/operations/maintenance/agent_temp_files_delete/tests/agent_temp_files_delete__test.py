@@ -116,6 +116,14 @@ class NedBox:
     def tar_files(self) -> set[str]:
         return {str(path) for path in self.kept.rglob("*") if path.is_file()}
 
+    def old_tar_file(self, name: str, minutes: float) -> Path:
+        """A tar file that a run at this minute kept."""
+        path = self.tar_file(name, minutes)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(path, "w:gz"):
+            pass
+        return path
+
     def tar_file(self, name: str, minutes: float) -> Path:
         """Where a run at this minute keeps the files of this agent."""
         return self.kept / name / f"{self.at(minutes).astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.gz"
@@ -149,9 +157,12 @@ class NedBox:
                 state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
                 opened = any(modes.get(folder, mode) != mode for folder, mode in self._folder_modes().items())
                 assert output["changed"] is (bool(files - self._paths()) or state_changed or opened or bool(self.tar_files() - tar_files))
-                assert sorted(output["kept"]) == sorted(self.tar_files() - tar_files)
+                new = self.tar_files() - tar_files
+                packs = {path for path in new if path.endswith(".tar.zst")}
+                assert sorted(output["kept"]) == sorted(new - packs)
                 expired = [Path(path) for path in output["expired"]]  # tar files, and folders of sessions
-                assert {path for path in tar_files if any(Path(path).is_relative_to(top) for top in expired)} == tar_files - self.tar_files()
+                packed = {str(path) for path in map(Path, tar_files - self.tar_files()) if any(Path(pack).parent == path.parent for pack in packs)}
+                assert {path for path in tar_files if any(Path(path).is_relative_to(top) for top in expired)} == tar_files - self.tar_files() - packed
                 assert not any(path.exists() for path in expired)
             else:
                 assert output["kept"] == []
@@ -581,10 +592,7 @@ def test_file_that_cannot_be_read_is_named_and_the_others_are_kept(box: NedBox) 
 
 @pytest.mark.parametrize("backups", ["running", "stopped"])
 def test_kept_files_are_deleted_after_90_days(box: NedBox, backups: str) -> None:
-    old, fresh = box.tar_file("files_outside_claude_tmp", -1 / 60), box.tar_file("one", 0)
-    for path in (old, fresh):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"kept")
+    old, fresh = box.old_tar_file("files_outside_claude_tmp", -1 / 60), box.old_tar_file("one", 0)
     os.utime(fresh, (1, 1))  # only the time in the name counts
     box.folder("one", changed=90 * 24 * 60 - 10)
     if backups == "running":
@@ -599,27 +607,27 @@ def test_kept_files_are_deleted_after_90_days(box: NedBox, backups: str) -> None
         box.assert_error(code, output)
     assert (dry_code, dry["output_state"], dry["changed"]) == (code, output["output_state"], True)
     assert (output["deleted"], output["expired"], dry["expired"]) == ([], [str(old)], [str(old)])
-    assert box.tar_files() == {str(fresh)}
+    time = fresh.name.removesuffix(".tar.gz")
+    assert box.tar_files() == {str(fresh.with_name(f"{time}_to_{time}.tar.zst"))}  # packed by the same run
     assert box.left() == ["one"]
 
 
 def test_sessions_folder_is_deleted_only_as_a_whole_90_days_after_its_last_moment(box: NedBox) -> None:
     for name, last_moment in (("session_old", -1 / 60), ("session_fresh", 0)):
-        for tar_file in (box.tar_file(name, -5000), box.tar_file(name, last_moment)):
-            tar_file.parent.mkdir(parents=True, exist_ok=True)
-            tar_file.write_bytes(b"kept")
+        for minutes in (-5000, last_moment):
+            box.old_tar_file(name, minutes)
         for file in ("temp_paths.json", "moments.jsonl"):
             (box.kept / name / file).write_text("{}\n")
         os.utime(box.kept / name / "moments.jsonl", (box.at(last_moment).timestamp(),) * 2)
     before = _fingerprint(box.home)
-    fresh = _fingerprint(box.kept / "session_fresh")
     _, dry = box.check(90 * 24 * 60, "--dry-run")
     assert _fingerprint(box.home) == before
     code, output = box.check(90 * 24 * 60)
     assert (code, output["output_state"]) == (0, "deleted")
     assert output["expired"] == dry["expired"] == [str(box.kept / "session_old")]
     assert [path.name for path in box.kept.iterdir()] == ["session_fresh"]
-    assert _fingerprint(box.kept / "session_fresh") == fresh
+    first, last = (box.tar_file("session_fresh", minutes).name.removesuffix(".tar.gz") for minutes in (-5000, 0))
+    assert {path.name for path in (box.kept / "session_fresh").iterdir()} == {f"{first}_to_{last}.tar.zst", "temp_paths.json", "moments.jsonl"}
 
 
 @pytest.mark.parametrize("backups", ["running", "stopped"])
