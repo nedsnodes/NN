@@ -55,14 +55,15 @@ def is_quiet(watched: WatchedPage, now: datetime) -> bool:
     return now - datetime.fromisoformat(watched.changed_at) >= QUIET_TIME
 
 
-def list_passages(before: str, after: str) -> list[str]:
-    """Each changed passage with the heading above it, as it was and as it is."""
+def list_passages(before: str, after: str, shown_of_old_line: int | None = None) -> list[str]:
+    """Each changed passage with the heading above it, as it was and as it is. shown_of_old_line: how many characters of each line as it was; None: all."""
     old, new = before.splitlines(), after.splitlines()
     passages = []
     for kind, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         was, is_now = ("\n".join(line for line in lines if line.strip()) for lines in (old[i1:i2], new[j1:j2]))
         if kind == "equal" or was == is_now:
             continue
+        was = "\n".join(line if shown_of_old_line is None or len(line) <= shown_of_old_line else f"{line[:shown_of_old_line]}…" for line in was.split("\n"))
         heading = next((line.lstrip("# ") for line in reversed(new[:j1]) if _HEADING_RE.match(line)), "the start of the page")
         passages.append(f"Under: {heading}\nBefore: {was or '(nothing)'}\nNow: {is_now or '(taken out)'}")
     return passages
