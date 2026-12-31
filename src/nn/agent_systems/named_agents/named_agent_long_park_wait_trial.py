@@ -104,8 +104,18 @@ def start_long_park_wait(name: str, usual_wait_s: int, paths: NamedAgentParkPath
         return find_wait_that_counts(name, usual_wait_s, paths, log, now_ts)
     except Exception as error:  # noqa: BLE001 - the park goes on without the trial
         log(f"warning: this wait goes on without the trial {TRIAL}: {' '.join(f'{type(error).__name__}: {error}'.split())}")
-        kind = "file_unusable" if isinstance(error, OSError | NnAgentsConfigError) else "data_in_wrong_form"
-        log_unusual_event("204112e0c3a6999d1c63cc89fbf3f58c", kind, "A quiet wait went on without the trial long_park_wait", error, agent=name)
+        if isinstance(error, OSError | NnAgentsConfigError):
+            log_unusual_event(
+                "204112e0c3a6999d1c63cc89fbf3f58c",
+                "file_unusable",
+                "A file that the trial long_park_wait needs can't be used, so a quiet wait went on without it",
+                error,
+                agent=name,
+            )
+        else:
+            log_unusual_event(
+                "419c0ee8296f3a613ac2cb8bc131535d", "data_in_wrong_form", "A quiet wait went on without the trial long_park_wait", error, agent=name
+            )
         return None
 
 
