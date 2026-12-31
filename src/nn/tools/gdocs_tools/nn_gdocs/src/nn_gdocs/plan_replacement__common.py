@@ -26,7 +26,7 @@ from nn_gdocs.build_text_requests__common import (
 )
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, utf16_len
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
-from nn_gdocs.doc_paragraph_marks__common import HEADING_LEVEL_MARKS, fence_after
+from nn_gdocs.doc_paragraph_marks__common import HEADING_LEVEL_MARKS, LIST_MARKER, fence_after
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_text_index import is_found_by_mark, part_of_target, short_links_as_words, split_at_line_breaks
 from nn_gdocs.doc_text_styles__common import code_look_at, has_code_font, has_words_in_code_font, styles_not_to_take
@@ -662,23 +662,34 @@ _HEADING_MARKS_RE = re.compile(r"^(#{1,6})(?:\s+|$)")
 def _settle_heading_marks(find: str, text: str, in_doc: str) -> tuple[str, str]:
     """Both texts without the # marks of the headings that ``find`` found by them, so that these marks never go in as typed.
 
-    ``in_doc`` is the doc's text for ``find``. A new line with another number of # than its heading gets one of HEADING_LEVEL_MARKS instead.
-    With another number of lines, that holds for the first line, and the same whole lines at the start and the end of both texts stay the same.
+    ``in_doc`` is the doc's text for ``find``. A new line that takes the place of a heading gets one of HEADING_LEVEL_MARKS if it has another number of
+    # than the heading, and keeps the heading's style otherwise.
     """
     old, new = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (find, text))
     marks = {n: found[1] for n, line in enumerate(old) if (found := _HEADING_MARKS_RE.match(line)) and is_found_by_mark(line, in_doc.split("\n")[n])}
     if not marks:
         return find, text
-    if len(old) == len(new):
-        taken = {n: n for n in marks}
-    else:
+    new_line_of = {n: n for n in marks}  # by the old line whose place it takes
+    is_joined = False
+    if len(old) != len(new):
         above = _same_lines(old, new)
         below = _same_lines(old[above:][::-1], new[above:][::-1])
-        taken = {0: 0, **{n: n for n in range(above)}, **{len(old) - n: len(new) - n for n in range(1, below + 1)}}
+        new_line_of = {**{n: n for n in range(above)}, **{len(old) - n: len(new) - n for n in range(1, below + 1)}}
+        old_part, new_part = range(above, len(old) - below), range(above, len(new) - below)
+        if old_part and new_part:  # Replacement.build_requests puts the first and the last new line in the place of the first and the last old one
+            new_line_of |= {old_part[-1]: new_part[-1], old_part[0]: new_part[0]}
+            is_joined = len(new_part) == 1 < len(old_part) and old_part[0] in marks
+        if is_joined:  # one line in the last paragraph, in place of a heading above that: it always needs the heading's level
+            del new_line_of[old_part[-1]]
     for n, mark in marks.items():
         old[n] = _HEADING_MARKS_RE.sub("", old[n])
-        if n in taken and (found := _HEADING_MARKS_RE.match(new[taken[n]])):
-            new[taken[n]] = ("" if found[1] == mark else HEADING_LEVEL_MARKS[len(found[1]) - 1]) + new[taken[n]][found.end() :]
+        if n not in new_line_of:
+            continue
+        line = new[new_line_of[n]]
+        found = _HEADING_MARKS_RE.match(line)
+        level, words = (found[1], line[found.end() :]) if found else (mark, line)
+        gets_level = level != mark or is_joined and n == old_part[0] and bool(words) and not words.startswith(LIST_MARKER)
+        new[new_line_of[n]] = HEADING_LEVEL_MARKS[len(level) - 1] * gets_level + words
     return "\n".join(old), "\n".join(new)
 
 

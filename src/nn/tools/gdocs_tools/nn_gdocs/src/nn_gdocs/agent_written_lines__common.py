@@ -20,6 +20,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from nn_gdocs import log_unusual_event
 from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
 from nn_gdocs.human_edits_watch_state__common import default_state_file_path
@@ -87,14 +88,16 @@ def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before:
     if not state_file.exists():
         return
     tabs = None
-    with contextlib.suppress(Exception):  # the edit has landed, and its result must reach the caller
+    try:
         after = read_doc()
         if before and revision_after and after.get("revisionId") == revision_after:
             lines_after = _lines_by_tab(after)
             tabs = {tab_id: _changes_between(old, new) for tab_id, old in _lines_by_tab(before).items() if old != (new := lines_after.get(tab_id, []))}
+    except Exception as error:  # noqa: BLE001 - the edit has landed, and its result must reach the caller
+        log_unusual_event("f02219c0fc354734aed9f36588eaa150", "outside_service_failed", "Which lines an agent's edit changed can't be read", error)
     if tabs == {}:
         return
-    with contextlib.suppress(Exception):
+    try:
         path = _folder(state_file) / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
         try:
@@ -104,6 +107,8 @@ def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before:
             unfinished.replace(path)
         finally:
             unfinished.unlink(missing_ok=True)
+    except OSError as error:
+        log_unusual_event("b8e59b6f6aca47b8b1441a119615c5ef", "file_unusable", "The lines that an agent's edit changed can't be kept for the watcher", error)
 
 
 def load_agent_edits(state_file: Path | None) -> dict[Path, dict[str, Any]]:

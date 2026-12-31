@@ -97,12 +97,14 @@ def _list_persons_suggestions(current: DocSnapshot, known: dict[str, SuggestionS
     return [sug for sid, sug in current.suggestions_by_id.items() if not ignored_accounts.matches(sug.author) and sug != known.get(sid)]
 
 
-def _is_agents_text(before: DocSnapshot, current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None) -> bool:
-    """Whether the kept edits alone made the text of ``current`` out of that of ``before``. An answer is a person's."""
-    return (
-        bool(agent_edits)
-        and take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) == (current.non_answer_lines, [])
-        and [(a.key, a.text) for a in before.answers] == [(a.key, a.text) for a in current.answers]
+def _has_persons_text(before: DocSnapshot, current: DocSnapshot, agent_edits: dict[Path, dict[str, Any]], tab_id: str | None) -> bool:
+    """Whether text changed from ``before`` to ``current`` that the kept edits don't account for.
+
+    An answer is a person's, but not the empty Answer: line of an item that an agent adds or takes out.
+    """
+    return not (
+        take_over_agent_lines(before.non_answer_lines, agent_edits, tab_id) == (current.non_answer_lines, [])
+        and {a.key: a.text for a in before.answers if a.text} == {a.key: a.text for a in current.answers if a.text}
     )
 
 
@@ -471,22 +473,22 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                is_agents_text = _is_agents_text(last_read, current, agent_edits, watched_tab_id)
-                if before_agent_write and not (is_agents_text or overwritten or new_suggestions):
+                has_persons_text = _has_persons_text(last_read, current, agent_edits, watched_tab_id)
+                if before_agent_write and agent_edits and has_persons_text and not (overwritten or new_suggestions):
                     before, *known_before = before_agent_write
-                    if is_agents_text := _is_agents_text(before, current, agent_edits, watched_tab_id):
+                    has_persons_text = _has_persons_text(before, current, agent_edits, watched_tab_id)
+                    if not has_persons_text:
                         last_human_change_at, last_human_author, prose_dirty = known_before
                 has_unkept_write = is_agents_version and is_near_agent_write and not agent_edits and not new_suggestions
                 if not has_unkept_write:
                     before_agent_write = None
                 elif not before_agent_write:
                     before_agent_write = (last_read, last_human_change_at, last_human_author, prose_dirty)
-                has_persons_text = not is_agents_text and (bool(agent_edits) or current.text_sha != last_read.text_sha)
                 if has_persons_text or new_suggestions:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
                 # claims no other lines, and lines an agent may have written have no known author.
-                if (current.non_answer_lines != last_read.non_answer_lines and not is_agents_text) or new_suggestions:
+                if (current.non_answer_lines != last_read.non_answer_lines and has_persons_text) or new_suggestions:
                     label = None if is_mixed_agent_modifier else _author_label(modifier)
                     last_human_author = label if not prose_dirty or label == last_human_author else None
 
