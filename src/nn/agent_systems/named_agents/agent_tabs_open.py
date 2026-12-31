@@ -32,12 +32,12 @@ TOOL_NAME = "agent_tabs_open"
 EXIT_CODES = {"opened": 0, "would_open": 0, "timed_out": 0, "nothing_to_do": 0}
 STATE_FOLDER = Path.home() / ".local" / "state" / "nn-agents"
 # The user wants no tabs for the agents that test and for the experts. The other names are those of helpers, trials and mini-agents.
-NAMES_WITHOUT_TAB = re.compile(r"(fleet-|mini-).*|.*(-park|-trial|_trial|_(test_manager|test_coder|expert)(_\d+)?)")
+NAMES_WITHOUT_TAB = re.compile(r"(fleet-|mini-).*|.*(-park|[-_]trial(-.*)?|_(test_manager|test_coder|expert)(_\d+)?)")
 MAC_TMUX = "/opt/homebrew/bin/tmux"
 SESSION_FORMAT = "#S #{session_created}"
 LIST_COMMANDS = {
     "mac": [MAC_TMUX, "list-sessions", "-F", SESSION_FORMAT],
-    "box": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "ned-box", f"tmux list-sessions -F '{SESSION_FORMAT}'"],
+    "box": ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "ned-box", f"tmux list-sessions -F '{SESSION_FORMAT}'"],
 }
 MACHINE_NAMES = {"mac": "the Mac", "box": "ned-box"}
 NO_TMUX_SERVER_EXIT_CODE = 1
@@ -156,7 +156,7 @@ def open_agent_tabs(file: Path, run: Runner, output: dict[str, Any]) -> None:
         if state == "timed_out":
             output["reasons"].append(
                 f"iTerm2 didn't answer the request for a tab for {start.name}. It may open the tab later, so it isn't asked again. "
-                "If no tab comes, open it by hand: " + start.attach_command
+                "If no tab comes, agent_systems_manager__runbook has the command that opens one by hand"
             )
             return
 
