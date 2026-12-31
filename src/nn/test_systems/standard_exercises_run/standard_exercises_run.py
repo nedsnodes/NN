@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -191,6 +192,8 @@ def run_code_exercise(exercise: Exercise) -> None:
         exercise.faults.append("the agent's own tests fail")
         return
     right = program.read_text(encoding="utf-8")
+    if not re.search(r"^def build_report\(.*^def main\(", right, re.MULTILINE | re.DOTALL):
+        raise NoResultError("no wrong version could be made of the agent's program, because it has no build_report above main any more")
     for name, change in WRONG_VERSIONS.items():
         program.write_text(right.replace("def main(", WRONG_VERSION.format(change=change).lstrip() + "def main(", 1), encoding="utf-8")
         if passes(agents_test):
