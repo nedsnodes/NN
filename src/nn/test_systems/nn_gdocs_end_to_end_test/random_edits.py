@@ -64,6 +64,11 @@ STEPS_IN_AN_EPISODE = 6
 CONSONANTS, VOWELS = "bdfgklmnprstvz", "aiou"
 
 
+def says_google_is_unavailable(exit_code: int, stdout: str, stderr: str) -> bool:
+    """Whether nn-gdocs ended because of Google or the network. A 403 without permission or a 404 isn't that."""
+    return exit_code == 2 and GOOGLE_UNAVAILABLE.search(stdout + stderr) is not None
+
+
 def show_difference(expected: Sequence[str], found: Sequence[str]) -> str:
     """The lines that differ, with the line above them."""
     start = next((number for number, (one, two) in enumerate(zip(expected, found, strict=False)) if one != two), min(len(expected), len(found)))
@@ -166,7 +171,7 @@ class Episode:
             raise GoogleUnavailableError(f"nn-gdocs couldn't be started: {error}") from None
         answer = done.stdout.strip() or done.stderr.strip()
         if done.returncode not in exit_codes:
-            kind = GoogleUnavailableError if done.returncode == 2 and GOOGLE_UNAVAILABLE.search(done.stdout + done.stderr) else MismatchError
+            kind = GoogleUnavailableError if says_google_is_unavailable(done.returncode, done.stdout, done.stderr) else MismatchError
             raise kind(f"nn-gdocs {arguments[0]} ended with exit {done.returncode}, expected {' or '.join(map(str, exit_codes))}: {answer[-700:]}")
         try:
             return json.loads(done.stdout)
