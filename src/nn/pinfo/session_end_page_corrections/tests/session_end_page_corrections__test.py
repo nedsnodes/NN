@@ -205,6 +205,30 @@ def test_a_page_that_outsiders_can_open_is_neither_read_nor_told(world: World, o
     assert NOTES in text and page not in text
 
 
+def test_the_name_of_a_skill_stands_for_its_page(world: World) -> None:
+    merge, call_agent, root_cause, git = (f"{name}_skill__instructions" for name in ("merge", "call_agent", "root_cause", "git_and_github"))
+    for title in (merge, call_agent, root_cause):
+        world.add_page(title)
+    world.add_page(git).open_to_anyone = True
+    page = world.add_page("root_cause")  # a page of its own, beside that of the skill root-cause
+
+    world.propose(*(proposal(name) for name in ("merge", merge, "call-agent", "root-cause", "root_cause", "git-and-github")))
+    world.daily()
+
+    assert [(line["page"], line["outcome"]) for line in world.log("proposal")] == [
+        (merge, "for_owner"),
+        (merge, "repeated"),
+        (call_agent, "for_owner"),
+        (root_cause, "for_owner"),
+        ("root_cause", "changed"),
+        (git, "open_to_anyone"),
+    ]
+    assert NEW_TEXT in page.text and len(world.writes) == 1
+    assert not any(git in command for command in world.calls_of("read"))
+    [(owner, text)] = world.messages
+    assert owner == "demo_manager" and all(title in text for title in (merge, call_agent, root_cause))
+
+
 @pytest.mark.parametrize(
     ("owner", "told", "outcome"),
     [("nn-leader", "nn-leader", "changed"), (None, "pinfo_manager", "for_owner"), ("someone_else", "pinfo_manager", "for_owner")],
