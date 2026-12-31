@@ -318,6 +318,20 @@ def test_second_run_at_the_same_time_leaves_the_file_of_the_first_alone(records:
     assert records.unpack(SESSIONS, name) == records.on_box(SESSIONS)
 
 
+def test_later_run_of_the_same_second_leaves_the_compressed_archive_as_it_is(records: Records) -> None:
+    records.clock = datetime.now(PACIFIC)  # so every file changed after an hour before TIME, and the later run packs it again
+    records.fetch()
+    saved = _files(records.target)
+    records.write(f"{SESSIONS}/a.jsonl", "longer than before")
+    code, output = records.run("--apply")
+    assert code == 2 and SESSIONS in " ".join(output["reasons"])
+    assert _files(records.target) == saved
+
+    records.clock += timedelta(seconds=1)
+    records.fetch()
+    assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == records.on_box(SESSIONS)
+
+
 def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(records: Records) -> None:
     unreadable = records.write("archive/a bad item/a.log", "bad")  # the first item by name
     unreadable.chmod(0)

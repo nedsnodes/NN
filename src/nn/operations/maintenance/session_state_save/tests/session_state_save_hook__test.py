@@ -401,10 +401,12 @@ def test_failed_save_is_logged_and_made_up_for_by_the_next(session: Session) -> 
 
 def test_moments_after_a_line_that_was_cut_off_are_saved(session: Session) -> None:
     session.write(session.temp / "draft", b"1")
+    deleted = session.write(session.temp / "deleted", b"d")
     for _ in range(8):  # so that moments.jsonl is larger than any other file that the hook or git writes
         session.moment()
     moments = session.kept / "moments.jsonl"
     whole = moments.read_bytes()
+    deleted.unlink()
     session.write(session.temp / "notes", b"n")
     source = session.write(session.worktree / "src/nn/a.py", b"changed")
     limits = resource.getrlimit(resource.RLIMIT_FSIZE)
