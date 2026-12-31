@@ -30,6 +30,7 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.common.transcript_read__common import hide_secrets
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import COUNT_WAIT, SIGNS_WAIT, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, search_and_count
 from nn.operations.maintenance.reported_items__common import read_reported_items
@@ -82,8 +83,6 @@ _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|E
 _TIMEOUT = re.compile(
     r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b"
 )
-_TOOL_OUTPUT_START = re.compile(r"(?:^|⏎ )\{ ⏎ +\"output_state\": \"")
-_REASON = re.compile(r"\"reasons?\": (?:\[ ⏎ +)?\"((?:[^\"\\]|\\.)+)\"")
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
@@ -216,15 +215,7 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     if tool_error:
         return OTHER, stable
     if code := _EXIT_CODE.match(error):
-        body = error[code.end() :].strip(" ⏎")
-        # The end of our tools' JSON output is the same for every state. Most tools print "TOOL: STATE: reason" before it.
-        # If the result goes on after that output, a later command of the same call failed.
-        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1) if body.endswith("}") else [body]
-        if output and not before.strip():
-            state, reason = output[0].split('"', 1)[0], _REASON.search(output[0])
-            before = f"{state}: {reason.group(1)}" if reason else state
-        lines = [line for line in before.split("⏎") if re.search(r"\w", line)]
-        return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
+        return EXIT_STATUS, f"exit {code.group(1)}"
     return OTHER, normalize(error[:_ERROR_START_CHARS])
 
 
@@ -233,7 +224,7 @@ def build_key(command: str, kind: str, stable: str) -> str:
     if kind == TRACEBACK:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
-        return f"{command} | {stable.split(':', 1)[0]}"
+        return f"{command} | {stable}"
     if kind in (OTHER, TIMEOUT):  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
         stable = stable.split(": error: ", 1)[-1]
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
@@ -262,8 +253,8 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
                 command=command,
                 kind=kind,
                 key=build_key(command, kind, stable),
-                tool_input=head_and_tail(call.tool_input.replace("\n", _NEWLINE), 200),
-                error=head_and_tail(call.error),
+                tool_input=head_and_tail(hide_secrets(call.tool_input, is_shell_command=call.tool == "Bash").replace("\n", _NEWLINE), 200),
+                error=head_and_tail(hide_secrets(call.error.replace(_NEWLINE, "\n")).replace("\n", _NEWLINE)),
             )
         )
     return failures
@@ -338,8 +329,14 @@ def build_entry(grown: list[GrownMistake], counts: dict[str, Any], total_calls: 
         )
     if len(grown) > MAX_MISTAKES_POSTED:
         lines.append(f"- … and {len(grown) - MAX_MISTAKES_POSTED} more")
-    lines.append("Fix the cause of each that costs agents something, or tell its owner. Many are no mistake, such as a search without a match.")
-    lines.append(f"All counts: {runs_log} (the line with time {logged_at}). To see more calls: nn.operations.maintenance.transcript_search.")
+    lines += [
+        "One line can join calls that failed for different reasons. Many are no mistake, such as a search without a match.",
+        "To see more of its calls, search for words of the error:",
+        f"    uv run --project ~/NN python -m nn.operations.maintenance.transcript_search TEXT --kinds failed --days {COUNT_WAIT.days + 1}",
+        "Check whether a fix was merged after the last call (times are UTC). Otherwise fix the cause of each that costs agents something, or tell its owner.",
+        "For a denial, change what the agents try, never the permission rule, unless the user has approved that.",
+        f"All counts: {runs_log} (the line with time {logged_at}).",
+    ]
     return "\n".join(lines)
 
 
