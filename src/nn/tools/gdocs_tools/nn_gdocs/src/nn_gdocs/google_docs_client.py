@@ -33,7 +33,7 @@ from nn_gdocs.build_thread_requests__common import (
     build_insert_comment_requests,
     build_reject_suggestion_requests,
     build_reply_comment_requests,
-    what_reply_lacks,
+    reply_refusal_reason,
 )
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
@@ -52,7 +52,7 @@ from nn_gdocs.doc_header_edit import (
 )
 from nn_gdocs.doc_header_lines__common import _first_horizontal_rule_index, loses_header_lines, resolve_write_mode
 from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, delete_kept_titles, guess_doc_id_of_title, load_doc_titles, load_folder_ids, load_glossary_terms
-from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around, with_new_bullet_on_new_line
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
 from nn_gdocs.doc_write_mark import mark_doc_write, marks_doc_write
@@ -921,8 +921,6 @@ class GoogleDocsClient:
         ``beside_doc_id_or_url`` puts it in that doc's folder; it can't be combined with ``folder_id_or_url``.
         """
         if beside_doc_id_or_url is not None:
-            if folder_id_or_url:
-                raise ValueError("Give a folder or a doc to put the new one beside, not both.")
             folder_id_or_url = self._folder_of(extract_doc_id(beside_doc_id_or_url))
         metadata: dict[str, Any] = {
             "name": title,
@@ -1205,6 +1203,7 @@ class GoogleDocsClient:
         )
         place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start = place.at_start
+        text = with_new_bullet_on_new_line(text, place)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         around = text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)
         settled = settle_insertion(raw, anchor.end_index, text, tab_id=effective_tab, tab_id_only=tab_id_only)
@@ -1592,10 +1591,6 @@ class GoogleDocsClient:
         of these two kinds first saves the doc's text in ``TRASHED_DOCS_DIR``, unless its title is a throwaway one, and appends a line to ``TRASH_JUNK_LOG``
         or ``TRASH_APPROVED_BY_USER_LOG``.
         """
-        if approved_by_user is not None and junk is not None:
-            raise ValueError("Pass junk or approved_by_user, not both.")
-        if (approved_by_user is None and junk is None) != (expect_title is None):
-            raise ValueError("expect_title goes with junk or approved_by_user: pass it with one of them, and neither of them without it.")
         if approved_by_user is not None and not approved_by_user.strip():
             raise ValueError("approved_by_user must quote the user's approval; it is empty.")
         if junk is not None and not junk.strip():
@@ -1976,7 +1971,7 @@ class GoogleDocsClient:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
         Refuses (``ThreadSettleRefusedError``) to resolve a thread the user started, or one whose starter can't be told.
-        Refuses (``ReplyRefusedError``) a reply in a person's thread that lacks what ``what_reply_lacks`` asks for.
+        Refuses (``ReplyRefusedError``) a reply in a person's thread if ``reply_refusal_reason`` gives a reason.
         """
         action: Literal["RESOLVE", "REOPEN"] | None = None
         if resolve and reopen:
@@ -1996,9 +1991,9 @@ class GoogleDocsClient:
             if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
                 raise ThreadSettleRefusedError(*refusal.values())
         warnings: list[str] = []
-        lacks = what_reply_lacks(text)
-        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
-            raise ReplyRefusedError(lacks)
+        refusal_reason = reply_refusal_reason(text)
+        if refusal_reason and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
+            raise ReplyRefusedError(refusal_reason)
         result = self.batch_update(doc_id_or_url, payload)
         return dataclasses.replace(result, warnings=[*result.warnings, *warnings]) if warnings else result
 

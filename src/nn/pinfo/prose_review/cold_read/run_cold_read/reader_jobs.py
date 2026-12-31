@@ -28,6 +28,7 @@ class ReaderJob:
     target: ColdReadTarget  # its text is what this reader sees: the whole doc, or one section
     brief: str
     section: MessageSection | None  # in a file of messages
+    prompt_files: tuple[Path, ...]  # those that its brief and its setup come from
 
     @property
     def file_label(self) -> str:
@@ -50,10 +51,16 @@ def cold_read_brief_file(doc_change_list_file: Path, job: ReaderJob) -> Path:
     return resolved.with_name(f"{resolved.stem}__{job.file_label}__brief.md")
 
 
-def cold_read_log_file(cold_read_snapshots_dir: Path, read_at: datetime, job: ReaderJob) -> Path:
-    """Where the log of all cold reads keeps a reader's report: a new file for each read, sorted by time."""
-    name = re.sub(r"[^\w.-]+", "_", job.target.title)[:LOG_TITLE_MAX_CHARS]
-    return cold_read_snapshots_dir.with_name("cold_read_reports") / f"{read_at:%Y-%m-%dT%H%M%S.%fZ}__{name}__{job.file_label}.md"
+def cold_read_log_file(cold_read_snapshots_dir: Path, read_at: datetime, title: str, ending: str) -> Path:
+    """Where the log of all cold reads keeps a reader's report, or which readers found what: new files for each read, sorted by time."""
+    name = re.sub(r"[^\w.-]+", "_", title)[:LOG_TITLE_MAX_CHARS]
+    return cold_read_snapshots_dir.with_name("cold_read_reports") / f"{read_at:%Y-%m-%dT%H%M%S.%fZ}__{name}__{ending}"
+
+
+def found_by_file(doc_change_list_file: Path) -> Path:
+    """Where it goes which readers named each finding: next to the doc_change_list, named after it."""
+    resolved = doc_change_list_file.resolve()
+    return resolved.with_name(f"{resolved.stem}__found_by.json")
 
 
 def build_cold_read_report(job: ReaderJob, reply: str) -> str:

@@ -589,8 +589,108 @@ def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(
     drive.sweep(dry_run=False)
     (call,) = drive.resolved
     reply = option(call, "--text")
-    assert all(part in reply for part in ("12:00", "2026-12-20", replied, "claude", "suggest.one", "suggest.two", "UTC", elapsed))
+    assert all(part in reply for part in ("12:00", "2026-12-20", replied, "claude", "UTC", elapsed))
+    assert re.search(r"\b(2|two)\b", reply) and "suggest." not in reply  # how many there are, and none of their IDs
     assert not any(other in reply for other in {"72.0", "60.0", "50.0", "49.0"} - {elapsed})
+
+
+# Suggestions that nn-gdocs has noted as the answer to a thread (4.1, point 8 and below the list)
+
+
+def answered(state: str, *replies: dict[str, Any], by: tuple[str, ...] = ("suggest.old",), **more: Any) -> dict[str, Any]:
+    """The user's thread, on text that is still in the doc unless a test says otherwise, with noted suggestions."""
+    return thread(replies=list(replies), answered_by={"suggestion_ids": list(by), "state": state}, **{"text_gone": False, **more})
+
+
+NOTED = (
+    suggestion("suggest.old", 60),
+    suggestion("suggest.49", 49),
+    suggestion("suggest.48", 48),
+    suggestion("suggest.47", 47),
+    suggestion("suggest.pending", None, "OPEN"),
+    suggestion("suggest.no_time", None),
+    {**suggestion("suggest.twice", 47), "replies": [*suggestion("", 47)["replies"], *suggestion("", 60)["replies"]]},
+)
+OLD_DONE, YOUNG_DONE = post(CLAUDE, "Done.", 70, "last"), post(CLAUDE, "Done.", 1, "last")
+USERS_LAST = (post(CLAUDE, "Question: which one?", 80, "r1"), post(HUMAN, "The first. Can you?", 70, "last"))
+ASKED, ANSWERED_BY_AGY = post(CLAUDE, "Question: keep the rest", 80, "r1"), post(AGY, "Answered: see the glossary.", 70, "last")
+ANSWERED = {
+    "the user has the last word": (answered("accepted", *USERS_LAST, by=("suggest.49",)), "accepted_answer"),
+    "nobody has replied": (answered("accepted", by=("suggest.49",)), "accepted_answer"),
+    "exactly 48 hours": (answered("accepted", by=("suggest.48",)), "accepted_answer"),
+    "47 hours": (answered("accepted", *USERS_LAST, by=("suggest.47",)), None),
+    "47 hours, no reply": (answered("accepted", by=("suggest.47",)), None),
+    "47 hours, an old Done": (answered("accepted", OLD_DONE, by=("suggest.47",)), None),
+    "the last of two 49 hours ago": (answered("accepted", *USERS_LAST, by=("suggest.49", "suggest.old")), "accepted_answer"),
+    "the last of two 47 hours ago": (answered("accepted", *USERS_LAST, by=("suggest.47", "suggest.old")), None),
+    "accepted again 47 hours ago": (answered("accepted", *USERS_LAST, by=("suggest.twice",)), None),
+    "no time of acceptance": (answered("accepted", *USERS_LAST, by=("suggest.old", "suggest.no_time")), None),
+    "a suggestion that the doc does not have": (answered("accepted", *USERS_LAST, by=("suggest.old", "suggest.nowhere")), None),
+    "a young Done": (answered("accepted", YOUNG_DONE), "accepted_answer"),
+    "an old Done": (answered("accepted", OLD_DONE), "accepted_answer"),
+    "the user reopened it": (answered("accepted", OLD_DONE, post(HUMAN, "", 65, "r2", commentAction="REOPEN")), "accepted_answer"),
+    "an agent's Question": (answered("accepted", post(CLAUDE, "Question: keep the rest", 70, "last")), None),
+    "an agent's Deferred": (answered("accepted", post(AGY, "Deferred: waits for a pull request.", 70, "last")), None),
+    "a Question before another agent's words": (answered("accepted", ASKED, ANSWERED_BY_AGY), None),
+    "a Deferred before another agent's words": (answered("accepted", {**ASKED, "content": "Deferred: waits for a yes."}, ANSWERED_BY_AGY), None),
+    "a Question, the user's words, an agent's words": (answered("accepted", ASKED, post(HUMAN, "Yes.", 75, "r2"), ANSWERED_BY_AGY), "accepted_answer"),
+    "a Question, a deleted post, an agent's words": (answered("accepted", ASKED, {**DELETED_REPLY, "createTime": ago(75)}, ANSWERED_BY_AGY), None),
+    "an agent's question mark": (answered("accepted", post(CLAUDE, "I cut it. Is that right?", 70, "last")), None),
+    "the last post is deleted": (answered("accepted", OLD_DONE, DELETED_REPLY), None),
+    "started by an agent": (answered("accepted", headPost=post(AGY, "Fix this.", 100, "head")), None),
+    "text gone, the user has the last word": (answered("accepted", *USERS_LAST, text_gone=True), "accepted_answer"),
+    "text gone, an agent has the last word": (answered("accepted", YOUNG_DONE, text_gone=True), "accepted_answer"),
+    "text gone, 47 hours": (answered("accepted", *USERS_LAST, by=("suggest.47",), text_gone=True), None),
+    "pending, an old Done": (answered("pending", OLD_DONE, by=("suggest.old", "suggest.pending")), None),
+    "pending, the user has the last word": (answered("pending", *USERS_LAST, by=("suggest.old", "suggest.pending")), None),
+    "pending, text gone, a young Done": (answered("pending", YOUNG_DONE, by=("suggest.pending",), text_gone=True), None),
+    "pending, text gone, an agent's thread": (
+        answered(
+            "pending",
+            post(HUMAN, "Say it shorter.", 80, "r1"),
+            YOUNG_DONE,
+            by=("suggest.pending",),
+            text_gone=True,
+            headPost=post(AGY, "I cut this.", 100, "head"),
+        ),
+        None,
+    ),
+    "void, text gone, a young Done": (answered("void", YOUNG_DONE, text_gone=True), "text_gone"),
+    "text gone, 47 hours, an agent has the last word": (answered("accepted", YOUNG_DONE, by=("suggest.47",), text_gone=True), "text_gone"),
+    "void, an old Done": (answered("void", OLD_DONE, by=("suggest.47",)), "age"),
+    "void, a young Done": (answered("void", YOUNG_DONE), None),
+    "void, the user has the last word": (answered("void", *USERS_LAST), None),
+    "void, no reply": (answered("void"), None),
+}
+
+
+@pytest.mark.parametrize("comment, expected", ANSWERED.values(), ids=ANSWERED.keys())
+def test_noted_suggestions_answer_a_thread_once_all_were_accepted_48_hours_ago(drive: Drive, comment: dict[str, Any], expected: str | None) -> None:
+    drive.add(comment, suggestion_threads=NOTED)
+    output = drive.sweep(dry_run=False)
+    assert [closed["qualified_by"] for closed in output["closed"]] == ([expected] if expected else [])
+    assert len(drive.resolved) == len(output["closed"])
+
+
+def test_a_longer_minimum_age_counts_for_noted_suggestions_too(drive: Drive) -> None:
+    drive.add(answered("accepted", *USERS_LAST), suggestion_threads=NOTED)  # accepted 60 hours ago
+    assert [how_it_qualified(drive.sweep(min_age_hours=hours)) for hours in (60, 61)] == ["accepted_answer", None]
+
+
+@pytest.mark.parametrize("replies", [USERS_LAST, ()], ids=["the user has the last word", "no reply"])
+def test_the_reply_to_an_answered_thread_gives_the_time_of_the_last_acceptance(
+    drive: Drive, machine_zone: Callable[[str], None], replies: tuple[dict[str, Any], ...]
+) -> None:
+    machine_zone("UTC")
+    drive.add(answered("accepted", *replies, by=("suggest.old", "suggest.49"), text_gone=True), suggestion_threads=NOTED)
+    drive.sweep(dry_run=False)
+    (call,) = drive.resolved
+    assert option(call, "--comment_id") == "THREAD_1" and ("--last_reply_post_id" in call) == bool(replies)
+    assert not replies or option(call, "--last_reply_post_id") == "last"
+    reply = option(call, "--text")
+    assert reply.startswith("Auto-resolved by comment-thread-sweep")
+    assert all(part in reply for part in ("2026-12-20", "12:00", "2026-12-18", "11:00", "49.0"))
+    assert "suggest." not in reply and "gone" not in reply
 
 
 # The command
@@ -1116,7 +1216,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
         assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
-        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "Answered", "leave the thread open", "docs_manager"))
+        assert all(words in message for words in ("Done", "Question", "Deferred", "Answered", "leave the thread open", "docs_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
@@ -1225,6 +1325,18 @@ def test_an_owner_with_both_kinds_of_threads_gets_one_message(command: Command) 
     assert all(part in message for part in ("AAAA", "Why is this here?", "leave the thread open", "GONE", "Question: keep it or cut it", "GONE_2", "Cut it?"))
     output = command.tell(after=timedelta(hours=21))[1]
     assert thread_ids(output["told"]) == ["AAAA"] and "GONE" not in command.messages[0]
+
+
+def test_a_question_on_gone_text_is_told_also_while_a_suggestion_for_the_thread_is_pending(command: Command) -> None:
+    pending = {"answered_by": {"suggestion_ids": ["suggest.pending"], "state": "pending"}}
+    agents = asked(command, "AGENTS", "Cut it?") | {"headPost": post(AGY, "I cut this.", 100, "head", command.now)}
+    agents["replies"].insert(0, post(HUMAN, "Say it shorter.", 80, "r1", command.now))
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command) | pending, agents | pending))
+    command.drive.docs["DOC_1"]["suggestion_threads"].append(suggestion("suggest.pending", None, "OPEN"))
+    code, output = command.tell()
+    assert (code, thread_ids(output["questions_on_gone_text"])) == (0, ["AGENTS", "GONE"]) and not {"AGENTS", "GONE"} & {*ids(output["closed"])}
+    (message,) = command.messages
+    assert thread_ids(output["told"]) == ["AGENTS", "GONE"] and "Question: keep it or cut it" in message and "Cut it?" in message
 
 
 A_MINUTE, AN_HOUR, A_DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
@@ -1542,6 +1654,7 @@ def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None
         assert "137" in message and "tell that agent" in message
         assert ("pass it on" in message, "meant for nn-leader" in message) == (owner == "nn-leader",) * 2
         assert "go on with whatever waited" in message and "you own the doc" in message and WHY_NOT_THE_OWNER not in message
+        assert not has_advice(message)  # the user wrote nothing
         for heading, name, other in (("Accepted:", "yes", "no"), ("Rejected:", "no", "yes")):
             part = under(heading, message)
             assert f"suggest.{name}_{number}" in part and f"Summary of suggest.{name}_{number}" in part and f"suggest.{other}_" not in part
@@ -1832,14 +1945,15 @@ def removals(command: Command) -> int:
 
 
 WHY_NOT_THE_OWNER = "the agents to tell about this doc include"
-WHO_ANSWERS_AND_HOW = (
-    "The agent whose question or suggestion the user's words are about",
-    "the doc's Owner does",
-    "Start the answer with Done, Suggested, Question, Deferred or Answered",
-    "leave the thread open",
-    "right away",
-    "the ID of each suggestion",
-)
+ADVICE = " ".join((Path(__file__).parents[1] / "user_edits_message__prompt.md").read_text(encoding="utf-8").split())
+
+
+def has_advice(message: str) -> bool:
+    """Whether the message says who answers the user's words and how."""
+    assert ADVICE
+    return ADVICE in " ".join(message.split())
+
+
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]
 
 
@@ -1926,8 +2040,9 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
         text = message.partition("--to ")[2].partition(" ")[2]
         assert "Page DOC" in text and "Summary of suggest.a" in text
         assert ("tell that agent" in text) is (option(message.split(), "--to") == "tools_manager")
-        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter.", *WHO_ANSWERS_AND_HOW):
+        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter."):
             assert part in text
+        assert has_advice(text)
         assert all(name in text for name in names - {option(message.split(), "--to")})
     (listed,) = output["decided_suggestions"]
     assert output["counts"]["new_comments"] == 2
@@ -1945,7 +2060,7 @@ def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: C
     assert sorted(command.order()) == [*others, "tools_manager"]
     for to, message in zip(command.order(), command.messages, strict=True):
         assert "[Page DOC](https://docs.google.com/document/d/DOC" in message and "tools_manager" in message and "Why is this here?" in message
-        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
+        assert has_advice(message)
         assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited"))
         assert ("tell that agent" in message) is (to == "tools_manager")
         assert ("you own the doc" in message, WHY_NOT_THE_OWNER in message) == (to == "tools_manager", to != "tools_manager")
@@ -1989,7 +2104,7 @@ def test_a_decision_comes_with_what_the_user_wrote_on_that_suggestion(command: C
         assert [(decision["id"], decision["messages"]) for decision in listed["decisions"]] == [("suggest.a", words), ("suggest.b", []), ("suggest.c", [])]
     for message in command.messages:
         assert "Answered long ago." not in message and "The answer." not in message
-        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
+        assert has_advice(message)
         lines = [line for line in message.splitlines() if line.strip()]
         a, b, c = (next(number for number, line in enumerate(lines) if name in line) for name in ("suggest.a", "suggest.b", "suggest.c"))
         between = iter(lines[a + 1 : b])

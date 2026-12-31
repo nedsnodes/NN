@@ -10,6 +10,7 @@ import tarfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -29,6 +30,18 @@ SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.js
 RULES_PATH = "src/nn/rules.md"
 RULES = "Rule of this test: every name says what it holds.\n"
 GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+
+
+# codex is spared before this minute, and not from it on
+CODEX_LIMIT_RESET = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
+
+
+def once_codex_is_not_spared() -> datetime:
+    return CODEX_LIMIT_RESET
+
+
+def while_codex_is_spared() -> datetime:
+    return CODEX_LIMIT_RESET - timedelta(seconds=1)
 
 
 # Running a command
@@ -68,6 +81,28 @@ def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest
         cli(argv, **fakes)
     out, err = capsys.readouterr()
     assert exited.value.code == 2 and out == "" and "usage" in err.lower()
+
+
+def read_run_lines(log: Path) -> list[dict]:
+    """The run lines in the log of all kinds of reviews, which stands in a folder beside log."""
+    runs = log.parent / "review_results/runs.jsonl"
+    return [json.loads(line) for line in runs.read_text().splitlines()] if runs.exists() else []
+
+
+def assert_run_line(run: dict, head: str, reader: dict, passes: list[dict], quotes: list[str | None]) -> None:
+    """The run line of a review of PR NUMBER, which changes x = 0 to x = 1, with these fields of its reader and passes, and a finding for each quote."""
+    assert (run["kind"], run["settled_by"], run["other_cost_usd"]) == ("code_review", None, 0) and run["run_id"] and run["at"]
+    target = {"type": "pull_request", "id": f"{REPO}#{NUMBER}", "title": "Set x to 1", "version": head, "words": 6}
+    assert {name: run["target"][name] for name in target} == target
+    (logged,) = run["readers"]
+    assert {name: logged[name] for name in reader} == reader
+    assert [{name: logged_pass[name] for name in wanted} for logged_pass, wanted in zip(logged["passes"], passes, strict=True)] == passes
+    for part in (logged, *logged["passes"]):
+        assert re.fullmatch("[0-9a-f]{12}", part["prompt_version"]) and part["seconds"] >= 0
+    assert [(found["id"], found["quote"], found["quote_found"]) for found in run["findings"]] == [
+        (f"f{i}", quote, quote is not None) for i, quote in enumerate(quotes, 1)
+    ]
+    assert all((found["found_by"], found["repeats_judged"]) == ([reader["reader"]], True) for found in run["findings"])
 
 
 # Answers
@@ -152,6 +187,7 @@ class FakeGitHub:
     tree: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 1\n", "docs/a.md": "A.\n"})
     links: dict[str, str] = field(default_factory=dict)
     reviews: list[dict] = field(default_factory=list)
+    changes_since: dict[str, tuple[str, list[tuple[int, int]], bytes]] = field(default_factory=dict)  # by earlier commit: status, lines per file, diff
     page_size: int = 30
     refuse: str | None = None  # a word: every call that has it in an argument fails
     post_problem: str | None = None  # "refused", or "saved" when GitHub saves the review and then fails
@@ -169,6 +205,13 @@ class FakeGitHub:
             return self.save_review(path, args)
         if re.fullmatch(rf"repos/[^/]+/[^/]+/tarball/{self.head}", path):
             return tarball(self.tree, self.links)
+        compared = re.fullmatch(rf"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\.\.\.{self.head}", path)
+        if compared and (compared[1] in self.changes_since or compared[1] == self.head):
+            status, files, diff = self.changes_since.get(compared[1], ("identical", [], b""))
+            if any("application/vnd.github.diff" in arg for arg in args):
+                return diff
+            changed = [{"filename": f"{i}.py", "additions": added, "deletions": removed} for i, (added, removed) in enumerate(files)]
+            return json.dumps({"status": status, "files": changed}).encode()
         rest = re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}(/reviews|/files)?", path)
         if not rest:
             raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
@@ -191,7 +234,7 @@ class FakeGitHub:
         self.posts.append(post)
         if self.post_problem != "refused":
             state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[post["event"]]
-            review = github_review(self.login, self.user_type, state, post["body"], "2026-12-20T10:00:00Z")
+            review = github_review(self.login, self.user_type, state, post["body"], f"2026-12-20T10:{len(self.posts):02}:00Z")
             self.reviews.append(review | {"html_url": REVIEW_URL})
         if self.post_problem:
             raise PullRequestReviewError("gh failed: HTTP 502")

@@ -177,24 +177,38 @@ def test_all_files_are_saved_again_after_7_days(state: State) -> None:
 def test_file_or_folder_that_cannot_be_read_is_named_and_saved_once_it_can_be_read(state: State) -> None:
     state.write("one/a", b"a")
     closed = state.write("one/closed folder/b", b"b").parent
-    closed.chmod(0)
+    closed.chmod(0o300)
+    listable = state.write("one/only listable/c", b"c").parent
+    state.write("one/only listable/subfolder/d", b"d")
+    listable.chmod(0o600)
+    left_by_an_overlay = state.top / "one/overlay/work"
+    left_by_an_overlay.mkdir(parents=True)
+    left_by_an_overlay.chmod(0)
     unreadable = state.write("one/a unreadable", b"kept back")
     unreadable.chmod(0)
     counts = []
     for arguments in (["--dry-run"], []):
         code, output = state.run(*arguments)
         assert (code, output["output_state"]) == (2, "error")
-        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder"))
+        assert all(name in " ".join(output["reasons"]) for name in ("a unreadable", "closed folder", "one/only listable"))
+        assert sum("only listable" in reason for reason in output["reasons"]) == 1
+        assert "only listable/" not in " ".join(output["reasons"])
+        assert "overlay" not in " ".join(output["reasons"])
         counts.append(output["file_count"])
     saved = state.saved(state.all_files).keys()
     assert counts == [len(saved)] * 2
     assert saved - {FOLDER_NAMES_FILE} == {"one/a"}
     unreadable.chmod(0o600)
     closed.chmod(0o700)
+    listable.chmod(0o700)
     state.write("one/closed folder/b", b"changed")
+    state.write("one/only listable/c", b"changed too")
+    state.write("one/only listable/subfolder/d", b"changed as well")
     state.clock += timedelta(hours=1)
     later = state.keep(state.changed_files)
     assert (later["one/a unreadable"][1], later["one/closed folder/b"][1]) == (b"kept back", b"changed")
+    assert (later["one/only listable/c"][1], later["one/only listable/subfolder/d"][1]) == (b"changed too", b"changed as well")
+    left_by_an_overlay.chmod(0o700)  # so that pytest can delete it
 
 
 def test_second_run_at_the_same_time_leaves_the_tar_file_of_the_first_alone(state: State) -> None:

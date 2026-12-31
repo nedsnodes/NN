@@ -1,47 +1,15 @@
-"""What the user typed in an agent's chat, for user_decision_check.
+"""The turns of an agent's chat in the order in which they were sent.
 
-It is a helper of user_decision_check, not a command.
+It is a helper of user_dialog_search and user_dialog_idea_check, not a command.
 """
 
 from __future__ import annotations
 
-import re
 import sys
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
 from itertools import accumulate
 from operator import itemgetter
-from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, Turn, read_session_dialog, read_typed_text
-from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
-from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
-
-# After a shorter message, the user may still be answering the agent's last long one.
-LONG_AGENT_TEXT_CHARACTERS = 400
-PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
-
-
-@dataclass(frozen=True)
-class UserMessage:
-    text: str
-    timestamp: str  # as the transcript has it
-    session_id: str
-    agent_texts: tuple[str, ...]  # what the agent wrote just before it
-
-    @property
-    def sent(self) -> datetime:
-        return datetime.fromisoformat(self.timestamp)
-
-    @property
-    def characters(self) -> int:
-        return len(self.text) + sum(map(len, self.agent_texts))
-
-
-def blank_secrets(text: str) -> str:
-    """The text without tokens and private keys, because it goes to a mini-agent, a log and maybe another agent."""
-    return redact(PRIVATE_KEY_PATTERN.sub("[REDACTED]", text))
+from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, Turn
 
 
 def list_turns_by_time(dialog: SessionDialog) -> list[tuple[str, Turn]]:
@@ -53,40 +21,9 @@ def list_turns_by_time(dialog: SessionDialog) -> list[tuple[str, Turn]]:
     return sorted(timed, key=itemgetter(0))
 
 
-def read_user_messages(transcript: Path) -> list[UserMessage]:
-    """The user's messages in the transcript, oldest first, also those that the session never read."""
-    messages = []
-    last_text: str | None = None
-    last_long_text: str | None = None
-    for _, turn in list_turns_by_time(read_session_dialog(transcript)):
-        if turn.speaker == "AGENT":
-            last_text = turn.text
-            if len(turn.text) >= LONG_AGENT_TEXT_CHARACTERS:
-                last_long_text = turn.text
-        elif turn.speaker == "USER" and turn.timestamp and (typed := read_typed_text(turn.text)):
-            before = dict.fromkeys(text for text in (last_long_text, last_text) if text)
-            messages.append(UserMessage(blank_secrets(typed), turn.timestamp, transcript.stem, tuple(map(blank_secrets, before))))
-    return messages
-
-
-def find_new_user_messages(transcripts: Sequence[Path], after: datetime, until: datetime) -> tuple[list[UserMessage], list[str]]:
-    """The messages that the user sent after one moment and up to another, oldest first, and a problem for each transcript that can't be read.
-
-    Sessions that a program started are left out. A message that stands in two transcripts, as after a fork, counts once."""
-    found: dict[tuple[str, str], UserMessage] = {}
-    problems = []
-    for transcript in transcripts:
-        try:
-            messages = [] if was_started_by_program(transcript) else read_user_messages(transcript)
-        except OSError as error:
-            problems.append(f"the transcript {transcript} can't be read: {error}")
-            continue
-        for message in messages:
-            if after < message.sent <= until:
-                found.setdefault((message.timestamp, message.text), message)
-    return sorted(found.values(), key=lambda message: message.sent), problems
-
-
 if __name__ == "__main__":
-    print("user_decision_messages is a helper; run: uv run --project ~/NN python -m nn.agent_systems.agent_memory.user_decision_check", file=sys.stderr)
+    print(
+        "user_decision_messages is a helper, not a command. To search chats, run: uv run --project ~/NN python -m nn.operations.maintenance.user_dialog_search",
+        file=sys.stderr,
+    )
     sys.exit(2)

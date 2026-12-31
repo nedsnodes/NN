@@ -15,7 +15,10 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIVE_MEANINGS, checkout_texts_in, live_glossary, nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-SETUPS = [json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "src/nn/pinfo/prose_review/cold_read").glob("*__mini_agent_setup.json")]
+SETUPS = [
+    json.loads((REPO / f"src/nn/pinfo/prose_review/cold_read/{name}__mini_agent_setup.json").read_text(encoding="utf-8"))
+    for name in ("cold_read", "cold_read_codex")
+]
 GOOD = {"anchor": "Alpha beta", "problem": "unclear", "confidence": "sure"}
 
 
@@ -96,8 +99,12 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
 
 @pytest.mark.parametrize(
     ("argv", "programs"),
-    [([], ["codex"]), (["--full"], ["claude", "codex", "codex"]), (["--model", "gemini-some"], ["agy"])],
-    ids=["defect_hunt", "a full read", "a gemini model"],
+    [
+        ([], ["claude", "codex"]),
+        (["--full"], ["claude", "claude", "codex", "codex"]),
+        (["--reader", "defect_hunt", "--model", "gemini-some"], ["agy"]),
+    ],
+    ids=["a fast read", "a full read", "a gemini model"],
 )
 def test_the_program_that_each_reader_runs_in(tmp_path, capsys, monkeypatch, argv, programs):
     """With the real dispatch, and fake programs first on PATH. claude and codex answer without a finding. agy has one if it was given the whole brief,

@@ -1,94 +1,172 @@
 """Tell a page's owner what the user typed in its Google Doc, once the user has been quiet for two minutes.
 
-pages_folder_update gives it each new version of a page, with whether the user made the last change. From the user's first version until they are
-quiet, it keeps the text as it would be without their typing: an agent's change goes into that text too, by a merge. So the difference
-at the end is the user's. An agent's change that Google put into one version with the user's can't be told apart, and the message says so.
+From the user's change on, the page is watched, and the text that its owner last knew is kept. The message has the whole difference from it.
+Google names only the last editor, so what an agent wrote in between can't be told apart for certain, and the message says so.
 """
 
 from __future__ import annotations
 
 import difflib
 import re
-import subprocess
 import sys
-import tempfile
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+from nn.common.prompt_file__common import read_prompt_file
+
+WHAT_TO_DO_FILE = Path(__file__).with_name("user_typing_message__prompt.md")
+REVIEW_FILE = Path(__file__).with_name("user_rewrite_review_message__prompt.md")
 QUIET_TIME = timedelta(minutes=2)
+# After so many changed words and so long a quiet, the text counts as finished, and the owner reviews the page.
+REWRITE_WORDS = 100
+FINISHED_AFTER = timedelta(minutes=10)
 MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
 LEFT_OUT_TITLES = ("user_tasks__list",)
-# Git takes changes in neighbouring lines, such as two bullets, for a conflict. With the same line between all lines, it doesn't.
-_BETWEEN_LINES = "\n\x1e\n"
 _HEADING_RE = re.compile(r"#{1,6} ")
+_FENCE_RE = re.compile(r"(`{3,})[^`]*$")
+_ITEM_NUMBER_RE = re.compile(r"^\s*\d+[.)]\s+")
 
 
 @dataclass
-class UserTyping:
-    """What is known since the user's first change that the owner hasn't heard of."""
+class WatchedPage:
+    """A page in which the user typed: watched for a while after their last change, and kept until the owner has heard of it."""
 
-    text_without_it: str
-    started_at: str
-    last_at: str
-    may_hold_agents_words: bool = False
+    known_text: str  # what the owner last knew: the text before the user's first change or, later, the one that the last message was made from
+    known_at: float  # when the program read it, 0.0 if that isn't known
+    started_at: str  # the user's first change that the owner hasn't heard of
+    changed_at: str  # the user's last change
+    has_news: bool = True  # whether the user typed something that the owner hasn't heard of
+    may_hold_agents_words: bool = False  # whether an agent can have written since known_text
+    not_before: str = ""  # after a message that failed
+    words: int = 0  # how many the user changed that the owner hasn't heard of, version by version: only needed if an agent wrote in between
+
+    def note_users_change(self, now: str) -> None:
+        self.changed_at = now
+        if not self.has_news:
+            self.has_news, self.started_at = True, now
+
+
+@dataclass
+class VersionInDoubt:
+    """A version that wasn't taken for the user's. Google can still report a change of the user's that it holds."""
+
+    text_before: str
+    previous_read_at: float  # when the page was read before it, 0.0 if that isn't known
+    read_at: float
+    is_agents: bool = False  # whether Google has named an agent for a change in it
+
+
+@dataclass
+class UserRewrite:
+    """What the owner has been told that the user changed in a page, for a review of the whole page once the user has finished."""
+
+    changes: list[list[Any]] = field(default_factory=list)  # [when the user stopped, how many words]; 0 for typing taken back
     not_before: str = ""  # after a message that failed
 
+    def leave_out_reviewed(self, last_review: str) -> None:
+        if last_review:
+            reviewed_at = datetime.fromisoformat(last_review)
+            if reviewed_at.tzinfo is None:  # Drive can have only the day; the changes of that day count, because they may have come after the review
+                reviewed_at = reviewed_at.replace(tzinfo=UTC)
+            self.changes = [change for change in self.changes if datetime.fromisoformat(change[0]) > reviewed_at]
 
-@dataclass
-class AgentsVersion:
-    """A version that wasn't taken for the user's. If Google reports a change of theirs that it holds, it has words of the user too."""
+    def count_words(self) -> int:
+        return sum(words for _, words in self.changes)
 
-    text_before: str  # without the user's typing that the owner hasn't heard of
-    file_before: str  # with it
-    previous_read_at: float  # when the page was read before it, 0.0 if that isn't known: an earlier change of the user's was in that version already
-    read_at: float  # a later change of the user's isn't in it
-
-
-def merge_change(ours: str, before: str, after: str) -> str | None:
-    """ours with the change that led from before to after, or None if both changed the same lines."""
-    with tempfile.TemporaryDirectory() as folder:
-        paths = [Path(folder) / name for name in ("ours", "before", "after")]
-        for path, text in zip(paths, (ours, before, after), strict=True):
-            path.write_text(text.replace("\n", _BETWEEN_LINES), encoding="utf-8")
-        done = subprocess.run(["git", "merge-file", "--stdout", *map(str, paths)], cwd=folder, capture_output=True, text=True, timeout=60, check=False)
-    return done.stdout.replace(_BETWEEN_LINES, "\n") if done.returncode == 0 else None
+    def find_due_time(self) -> datetime | None:
+        """When the owner is asked for a review, if the user types nothing more; None if they changed too little."""
+        if self.count_words() <= REWRITE_WORDS:
+            return None
+        finish = datetime.fromisoformat(max(at for at, _ in self.changes)) + FINISHED_AFTER
+        return max(finish, datetime.fromisoformat(self.not_before)) if self.not_before else finish
 
 
-def note_version(typing: UserTyping | None, before: str, after: str, *, is_users: bool, changed_at: str) -> UserTyping | None:
-    """The state after one more version of the page."""
-    if is_users:
-        if typing is None:
-            return UserTyping(before, changed_at, changed_at)
-        typing.last_at = changed_at
-    elif typing is not None:
-        merged = merge_change(typing.text_without_it, before, after)
-        if merged is None:
-            typing.may_hold_agents_words = True
-        else:
-            typing.text_without_it = merged
-    return typing
+def is_quiet(watched: WatchedPage, now: datetime) -> bool:
+    return now - datetime.fromisoformat(watched.changed_at) >= QUIET_TIME
 
 
-def is_quiet(typing: UserTyping, now: datetime) -> bool:
-    return now - datetime.fromisoformat(typing.last_at) >= QUIET_TIME
+def list_passages(before: str, after: str, shown_of_known_line: int | None = None) -> list[str]:
+    """Each changed passage with the heading above it, as it was and as it is.
 
+    shown_of_known_line: for a reader who has the text before. It gets so many characters of each old line, and of the line above the passage,
+    which tells two alike apart. None: the whole old lines, and not the line above."""
 
-def list_passages(before: str, after: str) -> list[str]:
-    """Each changed passage with the heading above it, as it was and as it is."""
+    def shorten(line: str) -> str:
+        return line if shown_of_known_line is None or len(line) <= shown_of_known_line else f"{line[:shown_of_known_line]}…"
+
     old, new = before.splitlines(), after.splitlines()
+    headings = _list_headings_above(new)
     passages = []
     for kind, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-        was, is_now = ("\n".join(line for line in lines if line.strip()) for lines in (old[i1:i2], new[j1:j2]))
-        if kind == "equal" or was == is_now:
+        if kind == "equal" or [line for line in old[i1:i2] if line.strip()] == [line for line in new[j1:j2] if line.strip()]:
             continue
-        heading = next((line.lstrip("# ") for line in reversed(new[:j1]) if _HEADING_RE.match(line)), "the start of the page")
-        passages.append(f"Under: {heading}\nBefore: {was or '(nothing)'}\nNow: {is_now or '(taken out)'}")
+        was = "\n".join(map(shorten, old[i1:i2])).strip("\n")
+        is_now = "\n".join(new[j1:j2]).strip("\n")
+        line_above = next((line for line in reversed(new[:j1]) if line.strip()), None) if shown_of_known_line is not None else None
+        passages.append(
+            f"Under: {headings[j1]}\n"
+            + (f"After the line: {shorten(line_above)}\n" if line_above else "")
+            + f"Before: {was or '(nothing)'}\nNow: {is_now or '(taken out)'}"
+        )
     return passages
 
 
-def build_typing_message(title: str, doc_id: str, passages: list[str], typing: UserTyping, *, owner: str, recipient: str) -> str:
+def _list_headings_above(lines: list[str]) -> list[str]:
+    """For each line, and for the end, the last heading above it. A line in a code block is none."""
+    headings, fence = ["the start of the page"], ""
+    for line in lines:
+        heading = headings[-1]
+        if mark := _FENCE_RE.match(line):
+            if not fence:
+                fence = mark[1]
+            elif line.rstrip() == mark[1] and mark[1].startswith(fence):
+                fence = ""
+        elif not fence and _HEADING_RE.match(line):
+            heading = line.lstrip("# ")
+        headings.append(heading)
+    return headings
+
+
+def count_changed_words(before: str, after: str) -> int:
+    """The words that were put in, taken out or replaced. In each run of changed lines, the larger of the numbers put in and taken out counts, because
+    a comparison finds common words such as "the" again by chance, also in a text that is all new."""
+    old, new = _list_lines_with_words(before), _list_lines_with_words(after)
+    count = 0
+    for _, i1, i2, j1, j2 in _list_changes(old, new):
+        changes = _list_changes(" ".join(old[i1:i2]).split(), " ".join(new[j1:j2]).split())
+        count += max(sum(b - a for _, a, b, _, _ in changes), sum(d - c for _, _, _, c, d in changes))
+    return count
+
+
+def _list_lines_with_words(text: str) -> list[str]:
+    """Each line's words, without the bars and dashes of tables and lists, and without a list item's number, which Google Docs changes by itself.
+    Without the empty lines, because a paragraph that was split would be compared with only one of its halves."""
+    lines = (_ITEM_NUMBER_RE.sub("", line).split() for line in text.splitlines())
+    return [line for words in lines if (line := " ".join(word for word in words if any(character.isalnum() for character in word)))]
+
+
+def _list_changes(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+    return [change for change in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if change[0] != "equal"]
+
+
+def build_review_message(title: str, doc_id: str, words: int, *, owner: str, recipient: str) -> str:
+    link = f"[{title}](https://docs.google.com/document/d/{doc_id}/edit)"
+    parts = [
+        f"{link} (Owner: {owner or 'none'}): the user has changed about {words} words since its last full review.",
+        *_ask_to_pass_on(owner, recipient),
+        read_prompt_file(REVIEW_FILE),
+    ]
+    return "\n\n".join(parts)
+
+
+def _ask_to_pass_on(owner: str, recipient: str) -> list[str]:
+    return [f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []
+
+
+def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str, show_versions: str) -> str:
     shown, length = [], 0
     for passage in passages:
         length += len(passage)
@@ -98,29 +176,21 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
     left_out = len(passages) - len(shown)
     parts = [
         f"The user typed in [{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}). What changed:",
-        *([f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []),
+        *_ask_to_pass_on(owner, recipient),
         *shown,
         *([f"{left_out} more changed passages aren't shown: read the page."] if left_out else []),
         *(
             [
                 (
-                    "Some of these words can be an agent's, because it changed the page at the same time. So first find out which are the user's, from the agent that works on the page "
-                    "or else by a question to the user in a comment, and carry only those on."
+                    "Some of these words can be an agent's, also your own, because the page changed in other ways at the same time. So first find out which are the user's, and "
+                    "carry only those on. If the versions below don't show it, ask the agent that works on the page or else, in a comment, the user."
                 )
             ]
-            if typing.may_hold_agents_words
+            if watched.may_hold_agents_words
             else []
         ),
-        (
-            "What to do, within minutes, because the user may still be in the page:\n"
-            "- Take each change as the user's decision, and carry it on where it follows: the same thing elsewhere in this page or in others, a contradiction that it makes, a "
-            "spelling mistake. A suggestion that the user rejected can be among the changes; then only leave it out.\n"
-            "- In this page, make each proposal as a suggestion at its place, with nn-gdocs doc_change_list_apply --mode suggest, also if the page is #edit. On a #suggest page, only its header and PAC are changed directly (in AGENTS not even these). Don't ask first whether "
-            "you should. Change the user's own words only by a suggestion. Other pages you change as their #edit or #suggest tag says.\n"
-            "- Few and good suggestions, the most important first.\n"
-            "- Read the page right before you suggest. If a passage has changed again since this message, leave it alone: somebody is still at it.\n"
-            "- Write a comment only for a real question, or for a reason in one sentence. If nothing needs saying, do nothing: no Done, no thanks."
-        ),
+        *([f"The page's versions since the text before, one by one, on ned-box:\n{show_versions}"] if watched.may_hold_agents_words or left_out else []),
+        read_prompt_file(WHAT_TO_DO_FILE),
     ]
     return "\n\n".join(parts)
 

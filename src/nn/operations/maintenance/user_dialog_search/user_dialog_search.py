@@ -208,7 +208,8 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
         description=(
             "Run this on ned-box. It prints, as text, what the user and AGENT said to each other about a topic in all of AGENT's sessions, also under its old names, "
             "oldest first. The user talks mostly with nn-leader, so nn-leader's sessions are searched too, and what nn-leader quoted from the user to AGENT. "
-            "Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
+            "Exit 0 if something was found, 1 if nothing was, 2 if it could not search. It is free. For an answer in plain words to what the user decided in the talks "
+            "with nn-leader, for about $0.40, run nn.pinfo.user_decision_ask."
         ),
         epilog=(
             f'Example: uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME} maintenance_manager backup "cloud copy" "time machine". An exchange is found if the user\'s words hold one of the topics, or if the user '

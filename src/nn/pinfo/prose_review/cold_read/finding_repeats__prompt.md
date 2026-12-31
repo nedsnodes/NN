@@ -1,0 +1,4 @@
+
+Several readers read the same page, each without seeing the others' findings. Below are all their findings, each with an ID, the reader, the quote that it is about, and the problem. Which of them are the same problem? Two findings are the same if one change of the page, made to settle the first, would also settle the second, also if they quote different places, such as the two sides of one contradiction. Two different problems in the same sentence, or two problems of the same kind in different places, are not the same.
+
+Answer with only this JSON: {"output_state": "answered", "groups": [["f3", "f17"], ["f8", "f21", "f40"]]}, with a group for each problem that more than one reader named. A group holds at most one finding of each reader: if two of the same reader fit, take the one that is closest to the others. Leave out findings that stand alone. If no problem was named twice, groups is an empty list.

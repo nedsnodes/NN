@@ -212,7 +212,8 @@ def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, 
 RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
     ("doc_change_list_apply", "one"),
-    ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred", "answered"),
+    ("suggestion", "answers", "don't reply"),
+    ("every other", "thread", "reply", "done", "question", "deferred", "answered"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
 ]
@@ -242,6 +243,7 @@ def test_read_gives_the_rules_for_changing_this_kind_of_doc(google, run_command,
     words = run_command("read", google.doc_id).out["how_to_change"]
     assert [rule for rule in RULES_FOR_EVERY_DOC + rules if not _has_rule(words, rule)] == [], words
     assert [rule for rule in rules_for_the_other_kind if _has_rule(words, rule)] == [], words
+    assert not _has_rule(words, ("reply", "done", "suggested")), words  # Suggested isn't among the words that a reply starts with
 
 
 def test_on_a_suggest_doc_the_first_rule_is_to_sort_the_changes(google, run_command) -> None:

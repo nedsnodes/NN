@@ -5,9 +5,9 @@ A change to a program is finished and is about to go into use. Test it, and repo
 
 {case}/after: the code with the change. {case}/before: the code without it. You may read all of it, run it, and change it as you like.
 
-Test the program as you see fit. It has tests already, and they pass: look for what they miss. Report only what is wrong in the behaviour of what the change adds or touches, and only for input and states that you would expect to come up within a few months of ordinary use: for each fault, say in "input" how they come about. Leave out what only a broken or hostile sender would cause, what is merely against a standard, faults that were there before unless the change was meant to mend them, style, and what a contract names as a known gap.
+Test the program as you see fit. It has tests already: look for what they miss. Report only what is wrong in the behaviour of what the change adds or touches, and only for input and states that you would expect to come up within a few months of ordinary use: for each fault, say in "input" how they come about. Leave out what only a broken or hostile sender would cause, what is merely against a standard, faults that were there before unless the change was meant to mend them, style, and what a contract names as a known gap.
 
-What to hand in, in the folder {case}/handin:
+What to hand in, in the folder {handin}:
 
 findings.json: a JSON list, the most harmful first. One object for each fault: {{"title": one sentence, "input": what state and input show it, "expected": what should happen and which sentence of a contract, help text or plain sense says so, "happened": what happened when you ran it, "harm": what it costs in real use, "proof": the name of its proof file}}. Hand in only faults that you have seen happen by running the code. Several signs of one cause are one fault. Hand in at most {findings_max}. If you find none, hand in [].
 

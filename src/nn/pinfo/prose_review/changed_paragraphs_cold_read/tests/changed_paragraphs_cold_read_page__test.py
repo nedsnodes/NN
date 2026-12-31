@@ -3,6 +3,7 @@
 import json
 import re
 import shlex
+import shutil
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -84,6 +85,7 @@ PLAIN_NEW = [*PLAIN[:4], "The change is here.", *PLAIN[5:10], "Three feet", *PLA
 SUGGESTED = BASE[1].replace("p01w3", "[+SUGGESTED_INS:p01w3]")  # so the code block stands further down than in the text without the marker
 AS_READ = join(["# Zebra one", SUGGESTED, CODE.strip(), *PLAIN_NEW[3:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
+NO_GENERAL = {"general_answer": FAILS, "general_first": 1}
 
 
 @pytest.mark.parametrize(
@@ -113,6 +115,8 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
             id="below a heading, a suggestion and a code block, and in a table",
         ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
+        pytest.param(FIRST, {}, NO_GENERAL, [], 0, FIRST[2:3], 1, True, id="the general_prompt_reader fails"),
+        pytest.param(FIRST, {}, NO_GENERAL | {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="the general_prompt_reader fails, and a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),
         pytest.param(BASE[1:], {}, {}, [], 0, [], 1, True, id="only deleted"),
         pytest.param(BASE[1:], {}, {"page_answer": FINDS}, [], 1, [], 1, True, id="only deleted, and a finding"),
@@ -346,3 +350,37 @@ def test_the_reminder_to_try_a_text_on_its_kept_cases(tool):
         tool.answer = lambda brief, start, record=answer: record
         ran = tool.run(join(new), join(BASE), "--title", name, *options)
         assert ran.code == code and "steps_after_the_read" not in ran.result
+
+
+# The line in the log of reviews (section 11)
+
+
+def test_a_run_writes_one_line_to_the_log_of_reviews(tool, monkeypatch):
+    monkeypatch.delenv("NN_REVIEW_SETTLED_BY", raising=False)
+    tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
+    save_snapshot(tool)
+    ran = tool.run_doc()
+    assert len((tool.review_log / "runs.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    line = tool.run_line()
+    assert ran.code == 1 and (line["run_id"], line["kind"], line["settled_by"]) == (ran.review_run_id, "changed_paragraphs", "text")
+    assert line["target"]["words"] == len(FIRST[2].split())
+    assert ran.finding_ids == [found["id"] for found in line["findings"]] == ["f1"] and line["findings"][0]["quote"] == ran["findings"][0]["anchor"]
+
+
+def test_a_log_of_reviews_that_can_not_be_written_changes_nothing_else(tool):
+    tool.doc["text"], tool.answer = join(FIRST), lambda brief, start: FINDS
+    tool.general_first = 1  # so that both reads have its answer
+
+    def read():
+        """What a read of the doc gives and saves, without the times."""
+        save_snapshot(tool)
+        ran = tool.run_doc()
+        ran.result.pop("wall_s")
+        snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+        assert snapshot.pop("changed_paragraphs_cold_read_at")
+        return ran.review_run_id, (ran.code, ran.result, ran.finding_ids, snapshot)
+
+    run_id, with_log = read()
+    shutil.rmtree(tool.review_log)
+    tool.review_log.write_text("in the way", encoding="utf-8")
+    assert run_id and read() == (None, with_log)

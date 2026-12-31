@@ -22,9 +22,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     NUMBER,
     OTHER_SHA,
     REPO,
+    RULES,
     FakeGitHub,
     FakeReviewers,
     Raw,
+    ReviewerCall,
     answer,
     assert_bad_argument,
     assert_kept_with_its_evidence,
@@ -35,8 +37,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     github_review,
     make_codex_environ,
     markdown_outside_code,
+    once_codex_is_not_spared,
     read_fake_codex_version,
+    read_run_lines,
     run_command,
+    while_codex_is_spared,
     write_nn_files,
 )
 
@@ -69,6 +74,7 @@ class Setting:
         self.token_file = tmp_path / "github-token"
         self.token_file.write_text(f"{TOKEN}\n")
         self.token_argv = ["--reviewer", tool.login.removeprefix("nn-"), "--token-file", str(self.token_file)]
+        self.now = once_codex_is_not_spared
         self.built: list[str] = []  # the token that each gh of the runs was made from
 
     def github(self, **more) -> FakeGitHub:
@@ -82,14 +88,14 @@ class Setting:
 
         def review(repo, number, **asked):
             fakes = {"nn_dir": self.nn_dir, "runner": reviewers, "environ": self.environ, "log_path": self.log}
-            fakes["read_codex_version"] = read_fake_codex_version
+            fakes |= {"read_codex_version": read_fake_codex_version, "now": self.now}
             return review_pull_request(repo, number, **{**asked, **fakes})
 
         def build_gh(token):
             self.built.append(token)
             return github
 
-        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh}
+        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh, "now": self.now}
 
     def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
@@ -357,7 +363,7 @@ def test_a_dry_run_reviews_and_logs_and_posts_nothing(setting):
     github, reviewers = setting.github(), setting.reviewers()
     code, result = setting.run(github, reviewers, "--dry-run")
     assert (code, result["output_state"], result["changed"], result["dry_run"]) == (0, "planned", True, True)
-    assert len(reviewers.calls) == 1 and len(setting.log.read_text().splitlines()) == 1
+    assert len(reviewers.calls) == 1 and len(setting.log.read_text().splitlines()) == len(read_run_lines(setting.log)) == 1
     github.assert_only_read()
     setting.run(github)
     assert result["body"] == github.posts[0]["body"]
@@ -443,6 +449,165 @@ def test_codexs_second_answer_is_the_one_posted(codex):
     reviewers = codex.reviewers([answer("request_changes", finding("blocking", summary="A wrong guess.")), answer(summary="Checked.")])
     assert codex.run(github, reviewers)[0] == 0
     assert "Checked." in github.posts[0]["body"] and "A wrong guess." not in github.posts[0]["body"]
+
+
+# codex's short repeat reviews, while it is spared
+
+OLDER, OLDEST = "c" * 40, "d" * 40
+
+
+def short_of(sha: str) -> str:
+    """The line in a short review that names the commit of the last review of the whole PR."""
+    return f"<!-- short_repeat_review since={sha} -->"
+
+
+def earlier(sha: str = OTHER_SHA, short_since: str | None = None, tool: Tool = CODEX, **more) -> dict:
+    """A review of an earlier commit. OLDEST was reviewed first, then OLDER, then OTHER_SHA."""
+    read = build_description_line(more.pop("description", FakeGitHub().body))
+    line = f"{short_of(short_since)}\n" if short_since else ""
+    marker = tool.marker(sha, base=more.pop("base", "main"), verdict=more.pop("verdict", "approve"))
+    body = f"{more.pop('said', f'Said about {sha}.')}\n\n{line}{read}\n{marker}"
+    at = more.pop("at", f"2026-12-{ {OLDEST: '09', OLDER: '10'}.get(sha, '11') }T10:00:00Z")
+    return github_review(more.pop("login", tool.login), "User", more.pop("state", "COMMENTED"), body, at)
+
+
+def change(*lines: tuple[int, int], status: str = "ahead") -> tuple[str, list[tuple[int, int]], bytes]:
+    """What GitHub says of the commits since an earlier one: the added and removed lines of each file."""
+    return status, list(lines), b"diff --git a/x.py b/x.py\n+only_the_new_line = 1\n"
+
+
+LINES_40, LINES_41 = change((15, 5), (4, 16)), change((15, 5), (4, 17))
+# The earlier reviews, what changed since each of their commits, and the commit since which codex reviews, or None if it reviews the whole PR
+REPEATS: dict[str, tuple[list[dict], dict[str, tuple], str | None]] = {
+    "40 lines": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: LINES_40}, OTHER_SHA),
+    "41 lines": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: LINES_41}, None),
+    "both whole reviews were dismissed": (
+        [earlier(OLDER, state="DISMISSED"), earlier(state="DISMISSED")],
+        {OLDER: LINES_41, OTHER_SHA: LINES_40},
+        OTHER_SHA,
+    ),
+    "40 lines since the last whole review, and a short one between": (
+        [earlier(OLDEST), earlier(OLDER), earlier(short_since=OLDER)],
+        {OLDER: LINES_40, OTHER_SHA: change((1, 0))},
+        OLDER,
+    ),
+    "41 lines since the last whole review, and a short one between": (
+        [earlier(OLDEST), earlier(OLDER), earlier(short_since=OLDER)],
+        {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "only the description changed": ([earlier(OLDER), earlier(HEAD, description="Another text.")], {OLDER: LINES_41}, HEAD),
+    "no longer an ancestor": ([earlier(OLDER), earlier()], {OLDER: LINES_41, OTHER_SHA: change((1, 0), status="diverged")}, None),
+    "the last review is against another base": (
+        [earlier(OLDEST), earlier(OLDER), earlier(base="release")],
+        {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "the last review is a stranger's": (
+        [earlier(OLDEST), earlier(OLDER), earlier(login="a-stranger")],
+        {OLDER: LINES_41, OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "only one whole review": ([earlier()], {OTHER_SHA: change((1, 0))}, None),
+    "only one whole review, and a short one": (
+        [earlier(OLDER), earlier(short_since=OLDER)],
+        {OLDER: change((1, 0)), OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "two whole reviews, the first against another base": (
+        [earlier(OLDER, base="release"), earlier()],
+        {OLDER: change((1, 0)), OTHER_SHA: change((1, 0))},
+        None,
+    ),
+    "no review": ([], {}, None),
+}
+
+
+def run_repeat(setting: Setting, github: FakeGitHub) -> tuple[dict, FakeReviewers]:
+    """A run in which the reviewer reports a real problem and a guess, in each pass. The guess is always dropped."""
+    given = failure("x = 1", summary="A real problem."), failure("x = 2", severity="blocking", summary="Only a guess.")
+    reviewers = setting.reviewers(answer("approve", *given))
+    code, result = setting.run(github, reviewers)
+    assert (code, result["output_state"], len(result["findings"])) == (1, "request_changes", 1)
+    assert "A real problem." in github.posts[-1]["body"] and "Only a guess." not in github.posts[-1]["body"]
+    return json.loads(setting.log.read_text().splitlines()[-1]), reviewers
+
+
+def assert_reviewed_whole(setting: Setting, github: FakeGitHub) -> None:
+    line, reviewers = run_repeat(setting, github)
+    assert (len(reviewers.calls), line["short_repeat_since"]) == (2, None)
+    assert "short_repeat_review" not in github.posts[-1]["body"]
+
+
+def assert_reviewed_since(setting: Setting, github: FakeGitHub, since: str) -> ReviewerCall:
+    line, reviewers = run_repeat(setting, github)
+    (call,) = reviewers.calls
+    assert call.argv[call.argv.index("-m") + 1] == CODEX.model and RULES.strip() in call.request
+    marker = CODEX.marker(github.head, verdict="request_changes")
+    assert github.posts[-1]["body"].splitlines()[-3:] == [short_of(since), build_description_line(github.body), marker]
+    fields = ("short_repeat_since", "candidates", "suspected", "model", "find_model")
+    assert [line[name] for name in fields] == [since, None, None, CODEX.model, CODEX.model]
+    (reader,) = read_run_lines(setting.log)[-1]["readers"]
+    assert (reader["effort"], [part["name"] for part in reader["passes"]]) == ("medium", ["short_repeat"])
+    return call
+
+
+@pytest.mark.parametrize("case", REPEATS)
+def test_while_codex_is_spared_a_small_change_after_two_whole_reviews_gets_a_short_review(codex, case):
+    reviews, changes, since = REPEATS[case]
+    codex.now = while_codex_is_spared
+    github = codex.github(reviews=list(reviews), changes_since=changes)
+    if since is None:
+        assert_reviewed_whole(codex, github)
+        return
+    call = assert_reviewed_since(codex, github, since)
+    assert ("only_the_new_line" in call.request) is (since in changes)
+    since_then = reviews[1:]  # in each short case, the last whole review is the second one
+    assert all(review["body"].splitlines()[0] in call.request for review in since_then)
+
+
+@pytest.mark.parametrize("last_verdict", ["request_changes", "approve"])
+def test_a_short_review_gets_agys_latest_review_only_if_that_requests_changes(codex, last_verdict):
+    """codex approved the head in its only review, and agy requested changes. Then the author declined agy's finding in the description, and agy reviewed again."""
+    codex.now = while_codex_is_spared
+    before = {"sha": HEAD, "description": "Another text."}
+    agys_first = earlier(**before, tool=AGY, verdict="request_changes", said="agy's first request.", at="2026-12-11T11:00:00Z")
+    agys_last = earlier(HEAD, tool=AGY, verdict=last_verdict, said="agy's last word.", at="2026-12-11T12:00:00Z")
+    github = codex.github(reviews=[earlier(**before), agys_first, agys_last])
+    call = assert_reviewed_since(codex, github, HEAD)
+    if last_verdict == "request_changes":
+        assert "agy's last word." in call.request
+    else:
+        assert "agy's first request." not in call.request
+    # Another commit needs two whole reviews, and there has been only one
+    vars(github).update(head=OTHER_SHA, changes_since={HEAD: change((1, 0))})
+    assert_reviewed_whole(codex, github)
+
+
+def test_a_short_review_never_counts_as_the_last_whole_one(codex):
+    """The tool's own reviews of five commits, one after the other. The last commit has 41 lines more than the second, and 1 more than the fourth."""
+    codex.now = while_codex_is_spared
+    first, second, third, fourth, fifth = (digit * 40 for digit in "12345")
+    github = codex.github(head=first)
+    assert_reviewed_whole(codex, github)
+    vars(github).update(head=second, changes_since={first: change((1, 0))})
+    assert_reviewed_whole(codex, github)
+    vars(github).update(head=third, changes_since={first: LINES_41, second: change((1, 0))})
+    assert_reviewed_since(codex, github, second)
+    vars(github).update(head=fourth, changes_since={first: LINES_41, second: LINES_40, third: change((1, 0))})
+    assert_reviewed_since(codex, github, second)
+    vars(github).update(head=fifth, changes_since={first: LINES_41, second: LINES_41, third: LINES_40, fourth: change((1, 0))})
+    assert_reviewed_whole(codex, github)
+    assert codex.run(github)[1]["output_state"] == "already_reviewed"
+
+
+@pytest.mark.parametrize(("tool", "now"), [(CODEX, once_codex_is_not_spared), (AGY, while_codex_is_spared)], ids=["codex, no longer spared", "agy"])
+def test_there_is_no_other_short_review(tmp_path, capsys, tool, now):
+    setting = Setting(tool, tmp_path, capsys)
+    setting.now = now
+    assert_reviewed_whole(
+        setting, setting.github(reviews=[earlier(OLDER, tool=tool), earlier(tool=tool)], changes_since={OLDER: LINES_40, OTHER_SHA: LINES_40})
+    )
 
 
 # The arguments

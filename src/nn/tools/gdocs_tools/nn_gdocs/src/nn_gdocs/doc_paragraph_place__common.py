@@ -9,7 +9,7 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _iter_paragraph_elements, select_tab, utf16_len
 from nn_gdocs.doc_header_lines__common import find_header_lines
-from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _is_numbered, fence_after, suggested_kind
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, _LIST_LINE_RE, _is_numbered, fence_after, suggested_kind
 from nn_gdocs.doc_text_index import _all_positions, build_char_index_map
 from nn_gdocs.doc_text_styles__common import _is_monospace_font, is_green_term_style
 
@@ -23,6 +23,7 @@ class ParagraphPlace:
 
     at_start: bool = False
     at_text_end: bool = False
+    has_pending_break: bool = False  # the paragraph's line break is only suggested, or pending deletion
     bulleted: bool = False
     numbered: bool = False  # a list item with a number or letter
     nested: bool = False  # a list item below the top level
@@ -54,6 +55,13 @@ class ParagraphPlace:
         return {"NORMAL_TEXT": "normal_text", **{f"HEADING_{n}": f"h{n}" for n in range(1, 7)}}.get(self.named_style, "")
 
 
+def with_new_bullet_on_new_line(text: str, place: ParagraphPlace) -> str:
+    """Text that goes in at ``place``, below the paragraph that ends there if it starts with a "- " line, which would only be typed text behind other words."""
+    is_behind_words = place.at_text_end and not place.at_start and not place.has_pending_break
+    keeps_marks = place.in_table or place.in_code_block or place.fence
+    return f"\n{text}" if is_behind_words and not keeps_marks and _LIST_LINE_RE.match(text) else text
+
+
 def paragraph_at(
     doc: dict[str, Any],
     index: int,
@@ -83,14 +91,15 @@ def paragraph_at(
             below = None
             # A line break that is only suggested, or pending deletion, may go, and lines below it would then join the heading.
             line_break = (el["paragraph"].get("elements") or [{}])[-1].get("textRun") or {}
-            is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
-            if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
+            has_pending_break = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
+            if named_style in _HEADING_STYLES and index == end - 1 and not has_pending_break and not any(first == end for first, _ in blocks):
                 below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
             runs = [run for pe in el["paragraph"].get("elements") or [] if (run := pe.get("textRun") or {}).get("content", "").strip()]
             new_kind = suggested_kind(el["paragraph"])
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
+                has_pending_break=has_pending_break,
                 bulleted=bulleted,
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
                 nested=level > 0,

@@ -1,0 +1,14 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-standard-exercises.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-standard-exercises.timer
+[Unit]
+Description=NN: real agents do the same small jobs once a day (test_systems__contract, section 12)
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.test_systems.standard_exercises_run
+# If no tmux server is running, the lifecycle suite creates one inside this unit; systemd's default KillMode would kill it,
+# and every real agent session in it, when the unit ends. Kill only the main process instead.
+KillMode=process
+TimeoutStartSec=1h
+Nice=10

@@ -13,8 +13,16 @@ COPY_NOTICE = (
     "(A copy of the Google Doc {title}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {quoted_title} --changes FILE. "
     "Changes made with nn-gdocs on ned-box show here within seconds, others after about 3 minutes.{readers})"
 )
-_CODE_RE = re.compile(r"(^```.*?^```[^\n]*$|(?<![`\\])`[^`\n]+`(?!`))", re.DOTALL | re.MULTILINE)
-_NEEDLESS_ESCAPE_RE = re.compile(r"\\([_~`])")
+# Read from left to right, so that each part is taken for what it is: a backslash before a backtick starts no code, and one in code is no escape.
+_ESCAPE_RE = re.compile(
+    r"""
+    ^(?P<fence>`{3,})[^`\n]*\n.*?^(?P=fence)`*[ ]*$   # a code block
+    | \\(?P<mark>[!-/:-@\[-`{-~])                     # an escape
+    | (?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)  # a code span
+    | (?<=[^\\]\])\((?:[^()\s]|\([^()\s]*\))*\)            # a link's address
+    """,
+    re.DOTALL | re.MULTILINE | re.VERBOSE,
+)
 
 
 def find_linked_doc(address: str) -> str | None:
@@ -42,9 +50,16 @@ def link_titles(markdown: str, titles: Mapping[str, str]) -> str:
 
 
 def remove_needless_escapes(markdown: str) -> str:
-    """The export writes naming\\_\\_AA, which a search for naming__AA would miss. Code has no escapes, so it stays as it is."""
-    parts = _CODE_RE.split(markdown)
-    return "".join(part if place % 2 else _NEEDLESS_ESCAPE_RE.sub(r"\1", part) for place, part in enumerate(parts))
+    """The export writes naming\\_\\_AA and 2\\> FILE. A search would miss the first, and a copied command would write no file with the second.
+    Code and links' addresses have no escapes, so they stay as they are, and a table row keeps those of its bars, which would end the cell."""
+
+    def rewrite(part: re.Match[str]) -> str:
+        mark = part["mark"]
+        if mark is None or (mark == "|" and markdown.startswith("|", markdown.rfind("\n", 0, part.start()) + 1)):
+            return part[0]
+        return mark
+
+    return _ESCAPE_RE.sub(rewrite, markdown)
 
 
 def build_page_text(markdown: str, title: str, owner: str | None, titles: Mapping[str, str], readers: str = "") -> str:

@@ -440,9 +440,18 @@ def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_s
         validate_nn_gdocs_accounts(tmp_path / "x", run)
 
 
-def test_accounts_when_google_is_down_are_step_malfunctioned(tmp_path) -> None:
-    with pytest.raises(OutsideDependencyStepMalfunctioned):
-        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(failure="HTTP 503 backendError"))
+@pytest.mark.parametrize(
+    ("failure", "kind"),
+    [
+        ("HTTP 503 backendError", OutsideDependencyStepMalfunctioned),
+        ("HTTP 403, status=PERMISSION_DENIED, reason=userRateLimitExceeded", OutsideDependencyStepMalfunctioned),
+        ("HTTP 403, status=PERMISSION_DENIED, reason=forbidden", OutsideDependencyFailed),
+    ],
+    ids=["down", "rate limit", "forbidden"],
+)
+def test_accounts_when_google_is_down_or_over_a_rate_limit_are_step_malfunctioned(tmp_path, failure, kind) -> None:
+    with pytest.raises(kind):
+        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(failure=failure))
 
 
 def test_a_claude_that_accepts_any_flag_fails() -> None:

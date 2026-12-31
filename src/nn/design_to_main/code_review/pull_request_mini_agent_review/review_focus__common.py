@@ -71,16 +71,23 @@ def is_agent_text(path: str) -> bool:
     return name in AGENT_TEXT_FILE_NAMES or name.endswith(AGENT_TEXT_ENDINGS) or path in json.loads(SETUP_FILE.read_text(encoding="utf-8"))["files"]
 
 
+def changes_only_pages(paths: list[str]) -> bool:
+    pages = [path for path in paths if path != EXPORT_LIST]
+    return bool(pages) and all(path.endswith(".md") for path in pages)
+
+
+def changes_only_plain_pages(paths: list[str]) -> bool:
+    """Whether only pages of docs change, and no agent text."""
+    return changes_only_pages(paths) and not any(is_agent_text(path) for path in paths)
+
+
 def choose_review_focus(diff: str, family: str) -> ReviewFocus:
     """code if anything but prose changes. Otherwise agent_text if an agent text is among it. For pages of docs only, codex
     (gpt) looks for all that it looks for in code, and claude and gemini only for private data."""
-    paths = read_changed_paths(diff)
-    pages = [path for path in paths or [] if path != EXPORT_LIST]
-    if not pages or not all(path.endswith(".md") for path in pages):
-        return CODE_FOCUS
-    if any(is_agent_text(path) for path in pages):
-        return AGENT_TEXT_FOCUS
-    return CODE_FOCUS if family == "gpt" else PRIVATE_DATA_FOCUS
+    paths = read_changed_paths(diff) or []
+    if changes_only_plain_pages(paths):
+        return CODE_FOCUS if family == "gpt" else PRIVATE_DATA_FOCUS
+    return AGENT_TEXT_FOCUS if changes_only_pages(paths) else CODE_FOCUS
 
 
 if __name__ == "__main__":

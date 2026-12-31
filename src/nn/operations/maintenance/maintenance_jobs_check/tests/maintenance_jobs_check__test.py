@@ -178,7 +178,6 @@ class NedBox:
         exit_code: int = 0,
         drift_check_exit_code: int = 1,
         launchctl_works: bool = True,
-        agent_tabs_loaded: bool = True,
         **pages: float | None,
     ) -> None:
         """pages: how long ago each folder of pages was fetched, or None for never."""
@@ -188,7 +187,6 @@ class NedBox:
             f"-\t{drift_check_exit_code}\tcom.nedsnodes.nn-instructions-drift-check",
             "-\t2\tcom.example.other",
             "41707\t0\tcom.nedsnodes.nn-push",
-            *(["612\t0\tcom.nedsnodes.nn-follow-agent-tabs"] if agent_tabs_loaded else []),
         ]
         if not launchctl_works:
             jobs = ["unknown (launchctl failed)"]
@@ -510,7 +508,6 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "the Mac's drift check failed": (lambda box: box.mac_status(1, drift_check_exit_code=2), "com.nedsnodes.nn-instructions-drift-check"),
     # Its name is the beginning of a loaded job's name.
     "a job of the Mac isn't loaded": (lambda box: box.add_mac_job("nn-mac-programs"), "com.nedsnodes.nn-mac-programs"),
-    "the job without a plist file isn't loaded": (lambda box: box.mac_status(1, agent_tabs_loaded=False), "com.nedsnodes.nn-follow-agent-tabs"),
     "the Mac's launchctl failed": (lambda box: box.mac_status(1, launchctl_works=False), "unknown"),
     "the Mac's NN isn't updated": (lambda box: box.push(1, "a merge conflict"), "a merge conflict"),
     "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),

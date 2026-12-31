@@ -12,14 +12,14 @@ from typing import Any
 
 from nn_gdocs.build_insertion__common import build_append_requests, split_append
 from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
-from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, what_reply_lacks
+from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, reply_refusal_reason
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab
 from nn_gdocs.doc_change_parts__common import _insert_requests, _Located, _overlaps, _refuse
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, may_edit_header_directly
 from nn_gdocs.doc_header_lines__common import ChangeMode, heading_hides_suggest_tag, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import shown_marks
-from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at, text_around
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at, text_around, with_new_bullet_on_new_line
 from nn_gdocs.doc_text_index import (
     CHIP_IN_FIND,
     _build_char_index_map_with_links,
@@ -117,7 +117,7 @@ def plan_doc_changes(
     header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
-    threads_of_people holds the threads in which a reply must have what what_reply_lacks asks for.
+    threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
@@ -196,8 +196,8 @@ def plan_doc_changes(
                     if refusal:
                         plan.results.append(_refuse(i, op, "refused", refusal))
                         continue
-                if str(change.get("comment_id") or change.get("suggestion_id")) in threads_of_people and (lacks := what_reply_lacks(text)):
-                    plan.results.append(_refuse(i, op, "refused", lacks))
+                if str(change.get("comment_id") or change.get("suggestion_id")) in threads_of_people and (reason := reply_refusal_reason(text)):
+                    plan.results.append(_refuse(i, op, "refused", reason))
                     continue
                 replies.extend(reply_requests)
                 plan.results.append({"index": i, "op": op, "status": "would_apply"})
@@ -261,6 +261,8 @@ def plan_doc_changes(
                         match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+                    if op == "insert_after" and not change.get("stays_on_line"):  # only doc_draft gives this
+                        text = with_new_bullet_on_new_line(text, place)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
                     around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"

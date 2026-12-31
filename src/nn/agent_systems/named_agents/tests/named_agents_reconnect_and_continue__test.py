@@ -5,6 +5,7 @@ import re
 import socket
 import subprocess
 import sys
+from datetime import timedelta
 
 import pytest
 
@@ -21,15 +22,19 @@ from nn.agent_systems.tests.claude_terminals__common import (
     QUESTION_IN_A_NARROW_WINDOW,
     QUESTION_TITLE,
     RECONNECT,
+    RENAME,
     SCREEN_ABOVE,
     SCREEN_BELOW,
     SECOND_ACCOUNT,
     THIRD_ACCOUNT,
+    agent_wrote,
     answer,
     api_error,
     claude_terminals,
     notification,
     session_owner,
+    type_line_to_go_on,
+    user_wrote,
 )
 
 HOUR, DAY = 60, 24 * 60  # in minutes, as check takes them
@@ -47,8 +52,9 @@ def is_line_to_go_on(text):
 
 
 def assert_got(terminal, *kinds):
-    """The session got exactly these, in this order: reconnect or go_on."""
-    assert ["reconnect" if text == RECONNECT else "go_on" if is_line_to_go_on(text) else text for text in terminal.texts()] == list(kinds)
+    """The session got exactly these, in this order: reconnect, rename, or go_on for a line that a program wrote."""
+    commands = {RECONNECT: "reconnect", f"{RENAME} {terminal.name}": "rename"}
+    assert [commands.get(text) or ("go_on" if is_line_to_go_on(text) else text) for text in terminal.texts()] == list(kinds)
 
 
 def test_every_session_gets_what_it_lacks_once(trial):
@@ -81,7 +87,7 @@ def test_other_sessions_are_left_alone(trial):
     records = lacks.pop("records")
     trial.add("stranger", *records, in_config=False, **lacks)
     trial.add("agent_b", *records, tmux="elsewhere:@2.%2", **lacks)
-    trial.add("mini", *records, in_config=False, tmux="agent_c:@3.%3", **lacks)
+    trial.add("mini", *records, in_config=False, tmux="agent_c:@3.%3", entrypoint="sdk-cli", cwd=str(trial.folder / "elsewhere"), **lacks)
     trial.agents.append("agent_c")
     trial.add("agent_d", *records, tmux=..., **lacks)
     trial.add("agent_e", *records, **lacks).listener.close()
@@ -512,6 +518,179 @@ def test_an_enter_that_does_not_send_leaves_nothing_in_the_prompt(trial, ignored
     assert stopped.texts() == stopped.typed[-1:]
 
 
+# --- a session with another name
+
+
+def test_a_session_with_another_name_gets_its_agents_name_back():
+    def check(machine, minute=None, **options):
+        """Runs the program, and returns its result and what this run typed."""
+        before = [len(terminal.sent) for terminal in machine.terminals]
+        result = machine.check(minute, **options)
+        return result, [terminal.texts()[number:] for terminal, number in zip(machine.terminals, before, strict=True)]
+
+    ways = [  # NAME, what its session is called, and the folder in which it runs, from NAME's worktree
+        ("trial", "Trial", "/elsewhere"),
+        ("tri_al", "tri al", "/elsewhere"),
+        ("trial", "Nice title", ""),
+        ("trial", "Nice title", "src/nn"),
+        ("nn-leader", "Nice title", ""),
+    ]
+    for name, title, folder in ways:
+        with claude_terminals() as machine:
+            session = machine.add(name, in_config=name != "nn-leader", name=title)
+            session.change(cwd=str(session.worktree / folder))
+            result, typed = check(machine)
+            assert typed == [[f"/rename {name}"]] and session.record["name"] == name, (name, title, folder)
+            assert (result["renamed"], result["changed"], result["output_state"], result["waiting"]) == ([name], True, "acted", {})
+            assert check(machine, 1)[1] == [[]]
+
+    for connects_after, gets in ((0, ["reconnect", "rename"]), (None, ["reconnect"])):
+        with claude_terminals() as machine:
+            session = machine.add("trial", name="Nice title", **DISCONNECTED)
+            session.connects_after = connects_after
+            result = machine.check()
+            assert_got(session, *gets)
+            assert result["renamed"] == (["trial"] if "rename" in gets else [])
+
+    headless = {"name": "trial-3f", "entrypoint": "sdk-cli"}  # its tmux session and its folder are those of trial, which started it
+    for sessions in ([("nn-leader", {"name": "NN-leader"})], [("trial", headless)], [("trial", headless), ("trial", {})], [("trial", {}), ("trial", headless)]):
+        with claude_terminals() as machine:
+            for name, fields in sessions:
+                machine.add(name, in_config=name != "nn-leader", **fields)
+            result, typed = check(machine)
+            assert not any(typed) and (result["output_state"], result["renamed"], result["waiting"]) == ("nothing_to_do", [], {})
+
+    with claude_terminals() as machine:
+        session = machine.add("trial", name="Nice title")
+        session.prompt = "Please"
+        result, typed = check(machine)
+        assert typed == [[]] and session.typed == [] and list(result["waiting"]) == ["trial"] and result["renamed"] == []
+        session.prompt = ""
+        result, typed = check(machine, 11, dry_run=True)
+        assert typed == [[]] and session.typed == [] and any("trial" in str(action) for action in result["planned_actions"])
+
+    older, newer = {"startedAt": 1_795_000_000_000}, {"startedAt": 1_795_000_100_000}
+    pairs = [
+        ([{"name": "trial", **older}, {"name": "Nice title", **newer}], [[], []]),
+        ([{"name": "Nice title", **older}, {"name": "Another title", **newer}], [[], ["/rename trial"]]),
+        ([{"name": "Another title", **newer}, {"name": "Nice title", **older}], [["/rename trial"], []]),
+    ]
+    for sessions, expected in pairs:
+        with claude_terminals() as machine:
+            for fields in sessions:
+                machine.add("trial", **fields)
+            assert check(machine)[1] == expected, sessions
+
+    with claude_terminals() as machine:
+        session = machine.add("trial", name="Nice title")
+        session.is_renamed_after = None
+        result, typed = check(machine)
+        assert typed == [["/rename trial"]] and list(result["waiting"]) == ["trial"] and result["exit_code"] == 0
+        assert check(machine, 9)[1] == [[]]
+        assert check(machine, 11)[1] == [["/rename trial"]]
+
+
+# --- the line that asks to park after a reconnect
+
+
+def ago(seconds):
+    return NOW - timedelta(seconds=seconds)
+
+
+AN_HOUR_QUIET = [session_owner(FIRST_ACCOUNT), user_wrote(ago(3_601)), agent_wrote(ago(1_800)), answer()]
+
+
+def user_writes_after_the_reconnect(terminal):
+    connect = terminal.connect
+    terminal.connect = lambda: (connect(), setattr(terminal, "prompt", "Please"))
+
+
+def something_happens_before_the_line_is_typed(event):
+    """A second after the program first looks at the screen of a session that it has just reconnected."""
+
+    def prepare(terminal):
+        connect = terminal.connect
+        terminal.connect = lambda: (connect(), setattr(terminal, "after_first_look", lambda: event(terminal)))
+
+    return prepare
+
+
+NOT_ASKED = {  # NAME, the records of its transcript, what else is different, and what it gets
+    "nn-leader": ("nn-leader", AN_HOUR_QUIET, None, ["reconnect"]),
+    "a coder": ("trial_coder", AN_HOUR_QUIET, None, ["reconnect"]),
+    "a test_coder": ("trial_test_coder", AN_HOUR_QUIET, None, ["reconnect"]),
+    "a second coder": ("trial_coder_2", AN_HOUR_QUIET, None, ["reconnect"]),
+    "a background command": ("trial_manager", AN_HOUR_QUIET, lambda each: each.change(status="shell"), ["reconnect"]),
+    "the usage limit": ("trial_manager", [*AN_HOUR_QUIET[:-1], api_error()], None, ["reconnect", "go_on"]),
+    "it closes": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-park"), ["reconnect"]),
+    "it waits to park": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-quiet-park"), ["reconnect"]),
+    "it parks by itself": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-automatic-park"), ["reconnect"]),
+    "tmux can't say whether it parks": (
+        "trial_manager",
+        AN_HOUR_QUIET,
+        lambda each: setattr(each.trial, "park_look_up_error", subprocess.TimeoutExpired("tmux", 10)),
+        ["reconnect"],
+    ),
+    "another account": ("trial_manager", [session_owner(SECOND_ACCOUNT), *AN_HOUR_QUIET[1:]], None, ["reconnect"]),
+    "no owner": ("trial_manager", AN_HOUR_QUIET[1:], None, ["reconnect"]),
+    "no transcript": ("trial_manager", AN_HOUR_QUIET, lambda each: each.transcript.unlink(), ["reconnect"]),
+    "no account": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.paths.claude_json.write_text("{"), ["reconnect"]),
+    "the user writes": ("trial_manager", AN_HOUR_QUIET, user_writes_after_the_reconnect, ["reconnect"]),
+    "the user has just sent a message": (
+        "trial_manager",
+        AN_HOUR_QUIET,
+        something_happens_before_the_line_is_typed(lambda each: each.write(user_wrote(NOW + timedelta(seconds=each.trial.clock)))),
+        ["reconnect"],
+    ),
+    "the user has just signed in to another account": (
+        "trial_manager",
+        AN_HOUR_QUIET,
+        something_happens_before_the_line_is_typed(lambda each: each.trial.sign_in(SECOND_ACCOUNT)),
+        ["reconnect"],
+    ),
+    "the user wrote within the hour": (
+        "trial_manager",
+        [AN_HOUR_QUIET[0], user_wrote(ago(3_599)), *AN_HOUR_QUIET[2:]],
+        None,
+        ["reconnect"],
+    ),
+    "the user wrote last": ("trial_manager", [AN_HOUR_QUIET[0], agent_wrote(ago(4 * 3_600)), user_wrote(ago(3 * 3_600)), answer()], None, ["reconnect"]),
+    "the reconnect fails": ("trial_manager", AN_HOUR_QUIET, lambda each: setattr(each, "connects_after", None), ["reconnect"]),
+    "it was connected": ("trial_manager", AN_HOUR_QUIET, lambda each: each.connect(), []),
+}
+
+
+def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
+    """assert_got calls the line that asks to park go_on too, because its wording isn't promised. That it speaks of parking tells the two apart."""
+    assert "park" not in type_line_to_go_on()
+    for fields, gets in (({}, ["reconnect", "go_on"]), ({"name": "Nice title"}, ["reconnect", "rename", "go_on"])):
+        with claude_terminals() as machine:
+            session = machine.add("trial_manager", *AN_HOUR_QUIET, **fields, **DISCONNECTED)
+            planned = machine.check(dry_run=True)
+            assert session.typed == [] and any("trial_manager" in str(action) for action in planned["planned_actions"])
+            result = machine.check()
+            assert_got(session, *gets)
+            assert "park" in session.texts()[-1]
+            assert (result["asked_to_park"], result["continued"], result["reconnected"]) == (["trial_manager"], [], ["trial_manager"])
+            assert machine.check(1)["asked_to_park"] == [] and len(session.sent) == len(gets)
+
+    for case, (name, records, prepare, gets) in NOT_ASKED.items():
+        with claude_terminals() as machine:
+            session = machine.add(name, *records, in_config=name != "nn-leader", **DISCONNECTED)
+            if prepare:
+                prepare(session)
+            result = machine.check()
+            assert_got(session, *gets)
+            assert result["asked_to_park"] == [], case
+            assert result["reconnected"] == ([name] if case not in ("the reconnect fails", "it was connected") else []), case
+            assert result["continued"] == ([name] if case == "the usage limit" else []), case
+            assert session.prompt == ("Please" if case == "the user writes" else ""), case
+            if case in ("a background command", "the user writes"):
+                session.prompt = ""
+                session.change(status="idle")
+                assert machine.check(11)["asked_to_park"] == [] and len(session.sent) == len(gets), case
+
+
 # --- failures, a dry run, two runs at once, and the command
 
 
@@ -586,7 +765,7 @@ def run(command, **options):
     return subprocess.CompletedProcess(command, 0, screen, "")
 
 now, *paths = sys.argv[1:]
-fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "claude_json", "state_folder"), map(Path, paths)))
+fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder"), map(Path, paths)))
 result = program.run_named_agents_reconnect_and_continue(
     program.NamedAgentsReconnectAndContinuePaths(**fields), datetime.fromisoformat(now), run=run, sleep=lambda seconds: None
 )
@@ -600,7 +779,7 @@ def test_a_second_run_at_the_same_time_does_nothing(trial):
     second = []
 
     def run_again():
-        fields = ("config", "sessions_folder", "claude_projects_folder", "claude_json", "state_folder")
+        fields = ("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder")
         paths = [getattr(trial.paths, field) for field in fields]
         arguments = [sys.executable, "-c", A_SECOND_RUN, NOW.isoformat(), *map(str, paths)]
         second.append(subprocess.run(arguments, capture_output=True, text=True, timeout=60, check=False))

@@ -52,7 +52,7 @@ def _api_error(resp: httpx.Response) -> dict[str, Any]:
     try:
         body = resp.json()
     except ValueError as error:
-        if _IS_LOGGED not in resp.extensions:
+        if resp.status_code != 429 and _IS_LOGGED not in resp.extensions:  # a rate limit without JSON is an ordinary case, and the request is sent again
             resp.extensions[_IS_LOGGED] = True
             log_unusual_event(
                 "7ed1703aa5ffe913c510acc4de942eb4", "outside_service_failed", "Google's answer to a refused request isn't JSON", error, status=resp.status_code
@@ -125,13 +125,7 @@ def _is_revision_mismatch_response(resp: httpx.Response) -> bool:
     """
     if resp.status_code != 400:
         return False
-    try:
-        payload = resp.json()
-    except ValueError:
-        return False
-    err = payload.get("error") if isinstance(payload, dict) else None
-    if not isinstance(err, dict):
-        return False
+    err = _api_error(resp)
     status = str(err.get("status") or "")
     msg = str(err.get("message") or "").lower()
     if status == "FAILED_PRECONDITION":
@@ -141,14 +135,7 @@ def _is_revision_mismatch_response(resp: httpx.Response) -> bool:
 
 def _is_precondition_refusal(resp: httpx.Response) -> bool:
     """Return True for HTTP 400 FAILED_PRECONDITION, which is how Google refuses an insert into a full doc."""
-    if resp.status_code != 400:
-        return False
-    try:
-        payload = resp.json()
-    except ValueError:
-        return False
-    err = payload.get("error") if isinstance(payload, dict) else None
-    return isinstance(err, dict) and err.get("status") == "FAILED_PRECONDITION"
+    return resp.status_code == 400 and _api_error(resp).get("status") == "FAILED_PRECONDITION"
 
 
 if __name__ == "__main__":

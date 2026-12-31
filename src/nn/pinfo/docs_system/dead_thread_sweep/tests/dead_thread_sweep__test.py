@@ -102,6 +102,10 @@ def gone(thread_id: str, *replies: dict[str, Any], **more: Any) -> dict[str, Any
     return comment(thread_id, *replies, status="OPEN", **{"text_gone": True, **more})
 
 
+def answered_by(state: str) -> dict[str, Any]:
+    return {"answered_by": {"suggestion_ids": ["suggest.answer"], "state": state}}
+
+
 DONE = post(CLAUDE, "Done.")
 DELETED = {**post(HUMAN, None, 45, deleted=True), "author": {}}  # as Google shows a deleted reply: without author and text
 RESOLVE = post(HUMAN, None, 40, commentAction="RESOLVE")
@@ -192,6 +196,9 @@ DEAD = {
     "the user edited a post before the agent's answer": comment("X", post(HUMAN, "Is it done?", 60, updateTime=ago(55)), DONE),
     "a post of the user without words was edited later": comment("X", post(HUMAN, None, 60, updateTime=ago(45)), DONE),
     "the agent edited its own answer": comment("X", post(HUMAN, "Is it done?", 60), post(CLAUDE, "Done.", updateTime=ago(45))),
+    "text gone and Done, its suggestion accepted": gone("X", DONE, **answered_by("accepted")),
+    "text gone and Done, its suggestion void": gone("X", DONE, **answered_by("void")),
+    "resolved, its suggestion pending": comment("X", DONE, RESOLVE, **answered_by("pending")),
     "a post without updateTime": comment("X", {name: value for name, value in DONE.items() if name != "updateTime"}),
 }
 
@@ -256,6 +263,7 @@ KEPT = {
     "the user's later words listed before Done": comment("ORDER_1", post(HUMAN, "No, wait.", 45), DONE, RESOLVE),
     "text gone, the user's later post listed before Done": gone("ORDER_2", post(HUMAN, "No, wait.", 45), DONE),
     "text gone, Deferred": gone("GONE_13", post(CLAUDE, "Deferred: later.")),
+    "text gone and Done, its suggestion pending": gone("GONE_16", DONE, **answered_by("pending")),
     "text gone, Done?": gone("GONE_14", post(CLAUDE, "Done?")),
 }
 ALIVE = {**NOT_MINE, **OPEN, **KEPT}
@@ -281,6 +289,11 @@ def test_apply_deletes_the_dead_thread_among_all_that_must_be_kept(world: World)
 NAMES_IT = "Done, see suggest.x for the words."
 
 
+def noted(state: str, *suggestion_ids: str) -> dict[str, Any]:
+    """The user's open thread, for which nn-gdocs has noted these suggestions as the answer."""
+    return comment("OTHER", status="OPEN", head=post(HUMAN, "Fix it.", 100), answered_by={"suggestion_ids": list(suggestion_ids), "state": state})
+
+
 @pytest.mark.parametrize(
     "other, kept",
     [
@@ -292,10 +305,14 @@ NAMES_IT = "Done, see suggest.x for the words."
         (suggestion("suggest.other", status="OPEN", head=post(CLAUDE, NAMES_IT, 100)), True),
         (comment("OTHER", post(CLAUDE, NAMES_IT), head=post(HUMAN, "Fix it.", 100)), False),
         (suggestion("suggest.other", post(CLAUDE, NAMES_IT), ACCEPT, head=post(HUMAN, None, 100)), False),
+        (noted("accepted", "suggest.x"), True),
+        (noted("pending", "suggest.other", "suggest.x"), True),
+        (noted("void", "suggest.x"), True),
+        (noted("accepted", "suggest.other"), False),
     ],
 )
 @pytest.mark.parametrize("status", ["ACCEPTED", "REJECTED"])
-def test_a_suggestion_is_kept_while_an_open_thread_names_it(world: World, other: dict[str, Any], kept: bool, status: str) -> None:
+def test_a_suggestion_is_kept_while_an_open_thread_names_it_or_has_it_noted_as_its_answer(world: World, other: dict[str, Any], kept: bool, status: str) -> None:
     world.add("DOC", suggestion("suggest.x", ACCEPT if status == "ACCEPTED" else REJECT, status=status), other)
     _, output = world.run()
     assert ("suggest.x" in ids(output["kept"]), "suggest.x" in ids(output["dead"])) == (kept, not kept)

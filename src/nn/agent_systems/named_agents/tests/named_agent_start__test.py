@@ -2038,6 +2038,49 @@ def test_what_named_agents_reconnect_and_continue_types_is_not_the_users_talk(bo
     assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records)
 
 
+AN_IMAGE = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
+REPORT_OF_A_SUBAGENT = '<agent-message from="a23f83e57847a7d42">\nGONE\n</agent-message>'
+SUBAGENT = {"kind": "peer", "from": "a23f83e57847a7d42", "senderTaskId": "a23f83e57847a7d42", "name": "Explore"}
+
+
+def runs_a_command(name, arguments):
+    """A slash command of Claude Code's own, as it records it: without an origin."""
+    parts = [f"<command-name>/{name}</command-name>", f"<command-message>{name}</command-message>", f"<command-args>{arguments}</command-args>"]
+    return {"type": "user", "message": {"role": "user", "content": "\n            ".join(parts)}}
+
+
+NOT_TYPED = [
+    A_REPORT,
+    {**types(f"Another Claude session sent a message:\n{REPORT_OF_A_SUBAGENT}"), "origin": SUBAGENT, "isMeta": True},
+    AN_INTERRUPTION,
+    types([AN_IMAGE]),
+    types([{"type": "text", "text": "[Image #1]"}, AN_IMAGE]),
+    runs_a_command("login", ""),
+    types("<command-message>merge</command-message>\n<command-name>/merge</command-name>"),
+    {"type": "user", "message": {"role": "user", "content": "GONE"}, "hostSaysNotTyped": True},
+    {"type": "user", "message": {"role": "user", "content": "GONE"}, "turnOrigin": "host_synthetic"},
+]
+TYPED = [  # a record, and what the file holds of it
+    (types(f"{REPORT_OF_A_SUBAGENT.replace('GONE', 'All links work.')}\nAlways check them like this."), "All links work.", "Always check them like this."),
+    (types([{"type": "text", "text": "Make it look like this."}, AN_IMAGE]), "Make it look like this."),
+    (runs_a_command("loop", "5m check it"), "/loop 5m check it"),
+]
+
+
+def test_only_what_the_user_typed_counts_as_the_users_talk(box, start_and_read_prompt):
+    """The cases that the tests above don't have yet."""
+    for record in NOT_TYPED:
+        box.tmux.clear()
+        assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, [record, writes("GONE")])
+    for record, *held in TYPED:
+        box.tmux.clear()
+        box.write_state(box.dialog, "GONE, from an earlier start")
+        transcript = box.write_transcript(OLD_ID, text="".join(json.dumps(each) + "\n" for each in (record, writes("Done."))))
+        start_and_read_prompt("--previous_transcript", str(transcript))
+        dialog = box.dialog.read_text()
+        assert all(text in dialog for text in held) and "GONE" not in dialog, dialog
+
+
 def assert_says_how_much_is_left_out(dialog, kept, gone):
     """The number may count the line above each message too."""
     for text in kept:

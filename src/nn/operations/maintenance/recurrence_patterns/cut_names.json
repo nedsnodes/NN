@@ -15,5 +15,7 @@
   {"kind": "option", "name": "--since-modified-time", "program": "nn-gdocs", "cut": "2026-12-30T18:45:06Z", "report": "NN PR 1371", "owner": "tools_manager"},
   {"kind": "module", "name": "nn.operations.efficiency.agy_transcript_usage_read", "program": "", "cut": "2026-12-30T21:41:43Z", "report": "NN PR 1415", "owner": "efficiency_manager"},
   {"kind": "option", "name": "--logs-dir", "program": "python -m nn.operations.efficiency.ab_benchmark_run", "cut": "2026-12-30T21:41:43Z", "report": "NN PR 1415", "owner": "efficiency_manager"},
-  {"kind": "module", "name": "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find", "program": "", "cut": "2026-12-30T21:51:04Z", "report": "NN PR 1419", "owner": "agent_systems_manager"}
+  {"kind": "module", "name": "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find", "program": "", "cut": "2026-12-30T21:51:04Z", "report": "NN PR 1419", "owner": "agent_systems_manager"},
+  {"kind": "option", "name": "--no-fetch", "program": "documentation_expert_refresh", "cut": "2026-12-31T03:55:23Z", "report": "NN PR 1492", "owner": "docs_manager"},
+  {"kind": "module", "name": "nn.test_systems.end_to_end_test_timer_run", "program": "", "cut": "2026-12-31T05:40:00Z", "report": "NN PR 1502", "owner": "test_systems_manager"}
 ]

@@ -9,6 +9,9 @@ A thread whose text is gone from the doc (nn-gdocs's text_gone) is resolved as s
 no question mark and doesn't start with Question. The user or an agent may have started it. Resolving can be undone, so it is safe minutes
 after an edit; dead_thread_sweep deletes agents' resolved threads a day later. If the last post does ask something, the thread stays open and is listed in questions_on_gone_text; --tell_owners tells the doc's owner.
 
+A thread of the user's is also resolved 48 hours after the user accepted the last of the suggestions that nn-gdocs notes as its answer
+(threads_answered_by_suggestions.py), whoever has the last word, unless an agent asks or defers something there.
+
 Otherwise it touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
   1. The final reply is an agent reply (not a REOPEN/system action, not deleted) whose
      stripped text starts with case-sensitive "Done" or "Suggested" followed by word
@@ -63,6 +66,7 @@ from nn.pinfo.docs_system.comment_thread_sweep.notified_agents_entry import (
     update_idle_since,
     write_idle_since,
 )
+from nn.pinfo.docs_system.comment_thread_sweep.threads_answered_by_suggestions import find_acceptance_time, may_close_after_acceptance
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import (
     build_question_on_gone_text,
     find_unanswered_threads,
@@ -208,16 +212,13 @@ def _format_audit_reply(
     agent_handle: str,
     last_reply_dt: datetime,
     status_word: str,
-    named_suggestions: list[str],
+    suggestion_count: int,
     age_hours: float,
     min_age_hours: float,
 ) -> str:
     run_ts = format_wall_timestamp(run_now)
     reply_ts = format_wall_timestamp(last_reply_dt)
-    if named_suggestions:
-        suggestion_clause = f"all named suggestions accepted ({', '.join(named_suggestions)})"
-    else:
-        suggestion_clause = "no suggestions named"
+    suggestion_clause = f"all suggestions that the agents named are accepted ({suggestion_count})" if suggestion_count else "no suggestions named"
     return (
         f"{AUDIT_REPLY_PREFIX} ({run_ts}): last agent reply "
         f"({agent_handle}, {reply_ts}) starts with {status_word}, {suggestion_clause}, "
@@ -245,7 +246,9 @@ def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str 
         _author_user_id(post) not in config.agent_user_ids and post.get("updateTime") and datetime.fromisoformat(post["updateTime"]) > written for post in posts
     ):
         return "edited_after_the_last_post"
-    return ASKS_ON_GONE_TEXT if ASKS_RE.match(str(last.get("content") or "")) else None
+    if ASKS_RE.match(str(last.get("content") or "")):
+        return ASKS_ON_GONE_TEXT  # before the next reason, because the doc's owner is told of the question
+    return "answering_suggestion_still_pending" if (comment.get("answered_by") or {}).get("state") == "pending" else None
 
 
 def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str, Any], config: SweepConfig, now: datetime) -> tuple[str, dict[str, Any]]:
@@ -277,6 +280,36 @@ def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str
     }
 
 
+def _evaluate_answered_thread(
+    doc_id: str, doc_title: str, comment: dict[str, Any], accepted_at: datetime | None, config: SweepConfig, now: datetime, min_age_hours: float
+) -> dict[str, Any] | None:
+    """The record of an open thread of the user's that is finished because the user accepted the suggestions that answer it, else None."""
+    posts = _sorted_posts(comment)
+    last = posts[-1]
+    agent = config.agent_user_handles.get(_author_user_id(last))
+    if accepted_at is None or not may_close_after_acceptance(posts, config.agent_user_ids):
+        return None
+    age_hours = (now - accepted_at).total_seconds() / 3600.0
+    if age_hours < min_age_hours:
+        return None
+    return {
+        "doc_id": doc_id,
+        "doc_title": doc_title,
+        "comment_id": str(comment.get("commentId") or ""),
+        "quote_preview": _preview(comment.get("plainTextQuote")),
+        "head_preview": _preview(posts[0].get("content")),
+        "last_agent_author": agent,
+        "last_reply_post_id": str(last.get("postId") or "") if len(posts) > 1 else None,
+        "last_reply_time": last["createTime"],
+        "last_reply_preview": _preview(last.get("content")),
+        "named_suggestions": comment["answered_by"]["suggestion_ids"],
+        "age_hours": round(age_hours, 2),
+        "qualified_by": "accepted_answer",
+        "audit_reply": f"{AUDIT_REPLY_PREFIX} ({format_wall_timestamp(now)}): what an agent suggested as the answer to this comment was accepted "
+        f"({format_wall_timestamp(accepted_at)}), {age_hours:.1f}h ago (>= {min_age_hours:g}h). Reopen anytime if anything still needs attention.",
+    }
+
+
 def evaluate_thread(
     *,
     doc_id: str,
@@ -292,7 +325,7 @@ def evaluate_thread(
 
     Returns ``(kind, record)`` where ``kind`` is:
       - ``"ignore"``: resolved thread, or agent-authored thread whose text is still there (out of scope)
-      - ``"eligible"``: human thread meeting all 4 conditions, or a finished thread whose text is gone
+      - ``"eligible"``: human thread meeting all 4 conditions or answered by accepted suggestions, or a finished thread whose text is gone
       - ``"skipped"``: human (or unknown-author) open thread failing one or more conditions, or an agent's unfinished thread whose text is gone
     """
     if comment.get("status") != "OPEN":
@@ -318,6 +351,10 @@ def evaluate_thread(
                 "skip_reasons": ["unknown_head_author"],
             },
         )
+
+    accepted_at = find_acceptance_time(comment, suggestion_threads_by_id)
+    if record := _evaluate_answered_thread(doc_id, doc_title, comment, accepted_at, config, now, min_age_hours):
+        return "eligible", record
 
     raw_replies = comment.get("replies")
     replies = [r for r in raw_replies if isinstance(r, dict)] if isinstance(raw_replies, list) else []
@@ -403,6 +440,11 @@ def evaluate_thread(
         s_replies = sthread.get("replies") if isinstance(sthread.get("replies"), list) else []
         accept_dts += [datetime.fromisoformat(reply["createTime"]) for reply in s_replies if reply.get("suggestionAction") == "ACCEPT"]
 
+    if (comment.get("answered_by") or {}).get("state") == "pending":
+        reasons.append("answering_suggestion_still_pending")
+    if accepted_at:
+        accept_dts.append(accepted_at)
+
     if status_word == "Suggested" and not named_suggestions:
         reasons.append("suggested_reply_names_no_suggestion")
 
@@ -444,7 +486,7 @@ def evaluate_thread(
         agent_handle=agent_handle,
         last_reply_dt=last_reply_dt,
         status_word=status_word,
-        named_suggestions=named_suggestions,
+        suggestion_count=len(named_suggestions),
         age_hours=age_hours,
         min_age_hours=min_age_hours,
     )

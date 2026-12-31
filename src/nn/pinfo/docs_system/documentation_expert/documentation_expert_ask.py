@@ -5,8 +5,8 @@ Usage, on ned-box or the Mac (ask_docs.sh is the short command; it runs this mod
         [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
-The expert is a warm Claude session that has read AGENTS.md, the merge skill and every exported doc on origin/main. Each ask
-runs in a discarded fork of it (design: NN Documentation Expert__hld). If the docs changed since the expert read them, or if the
+The expert is a warm Claude session that has read NN's pages in ~/NN-pages, also AGENTS and the merge skill, but no contracts, prompts, agents' instructions or task lists. Each ask
+runs in a discarded fork of it (design: documentation_expert__HLD). If the docs changed since the expert read them, or if the
 provider's cache of the session has expired, the ask first refreshes the expert, which takes about 10 seconds. Asks that arrive
 meanwhile wait for that refresh instead of each paying for the whole context. The tool checks every citation against the
 expert's copy of the corpus.
@@ -49,11 +49,12 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     Runner,
     SystemExpertConfig,
     build_claude_arguments,
-    find_latest_corpus_commit,
+    find_latest_commit,
     fingerprint_expert,
     has_compact_boundary,
     hold_refresh_lock,
     is_cache_warm,
+    is_commit_in_history,
     list_changed_corpus_files,
     price_new_model_calls,
     read_state,
@@ -143,7 +144,7 @@ What the expert found: {output["answer"]}
 {f"The conflict: {output['conflict']}" if output.get("conflict") else ""}
 Places it cited: {places}
 {reply}
-2. Put the answer in the doc where it belongs, or ask that doc's owner to, so that the expert knows it after the next docs export.
+2. Put the answer in the doc where it belongs, or ask that doc's owner to, so that the expert knows it at the next question.
 If the question is where something belongs and you can't tell, ask pinfo_manager."""
     try:
         spawn([*build_send_named_agent_message_command(DOCUMENTATION_EXPERT_ASK_TOOL_NAME, manager), text], paths.pass_on_log)
@@ -155,14 +156,19 @@ If the question is where something belongs and you can't tell, ask pinfo_manager
     return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer, find it in the code or message {manager}."
 
 
-def is_session_usable(config: SystemExpertConfig, state: dict | None) -> bool:
+def has_right_build(config: SystemExpertConfig, state: dict | None) -> bool:
     """Whether there is a warm session, built with the flags that a fork of it would use now."""
     return state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"])
 
 
-def can_answer(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None) -> bool:
+def is_session_usable(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None, run: Runner) -> bool:
+    """A session whose commit has gone can hold what was taken out of the history, such as a secret."""
+    return has_right_build(config, state) and is_commit_in_history(paths, state["corpus_commit"], run)
+
+
+def can_answer(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None, run: Runner) -> bool:
     """Whether an ask can use the session as it is: usable, and its transcript is there and holds the docs, not a summary."""
-    if not is_session_usable(config, state) or state.get("compacted_at_build"):
+    if not is_session_usable(paths, config, state, run) or state.get("compacted_at_build"):
         return False
     transcript = paths.transcript(state["warm_session_id"])
     return transcript.is_file() and not has_compact_boundary(transcript)
@@ -172,7 +178,7 @@ def needs_refresh(paths: DocumentationExpertPaths, config: SystemExpertConfig, s
     transcript = paths.transcript(state["warm_session_id"])
     return (
         not is_cache_warm(paths, now)
-        or state["corpus_commit"] != find_latest_corpus_commit(paths, config, run)
+        or bool(list_changed_corpus_files(paths, config, state["corpus_commit"], find_latest_commit(paths, run), run))
         or (transcript.is_file() and has_compact_boundary(transcript))
     )
 
@@ -190,7 +196,7 @@ def prepare_warm_session(
     """The warm session's state, after a refresh if it needs one. Without refresh, only a missing or unusable session is built."""
 
     def is_ready(state: dict | None) -> bool:
-        return is_session_usable(config, state) and not (refresh and needs_refresh(paths, config, state, run, now().timestamp()))
+        return is_session_usable(paths, config, state, run) and not (refresh and needs_refresh(paths, config, state, run, now().timestamp()))
 
     state = read_state(paths, config)
     if is_ready(state):
@@ -200,7 +206,7 @@ def prepare_warm_session(
         if is_ready(state):
             return state
         if not held:
-            if can_answer(paths, config, state):
+            if can_answer(paths, config, state, run):
                 return state
             raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute.")
         refresh_output: dict = {"warnings": [], "reasons": []}
@@ -208,10 +214,9 @@ def prepare_warm_session(
             refresh_documentation_expert(
                 paths,
                 config,
-                state["model"] if is_session_usable(config, state) else config.default_model,
+                state["model"] if has_right_build(config, state) else config.default_model,
                 refresh_output,
                 rebuild=False,
-                fetch=True,
                 dry_run=False,
                 run=run,
                 environment=environment,
@@ -219,7 +224,7 @@ def prepare_warm_session(
                 for_ask=True,
             )
         except DocumentationExpertError as error:
-            if not can_answer(paths, config, state):
+            if not can_answer(paths, config, state, run):
                 raise
             output["warnings"].append(f"the refresh before this ask failed, so the expert answers from what it read earlier: {error}")
             return state
@@ -313,8 +318,7 @@ def ask_documentation_expert(
         output["reasons"].append(f"{config.source} don't answer this.")
     if output_state != "answered" and pass_on:
         output["reasons"].append(pass_on_question(paths, config, question, output, asker, spawn))
-    latest = find_latest_corpus_commit(paths, config, run)
-    stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, config, state["corpus_commit"], latest, run)
+    stale = list_changed_corpus_files(paths, config, state["corpus_commit"], find_latest_commit(paths, run), run)
     output["stale_files"] = [path for _, path in stale]
     if stale:
         output["warnings"].append(
@@ -329,7 +333,7 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
         prog=DOCUMENTATION_EXPERT_ASK_COMMAND,
         description=(
             "Exit 0 if NN's docs answer the question, 1 if they don't or they contradict themselves, 2 if the expert could not answer. "
-            "Asks one question of documentation-expert, which has read every NN doc on origin/main."
+            "Asks one question of documentation-expert, which has read NN's pages in ~/NN-pages."
         ),
     )
     parser.add_argument("question", help="one question about NN's docs; '-' reads it from stdin")

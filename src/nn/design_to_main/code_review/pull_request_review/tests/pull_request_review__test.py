@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -34,18 +36,37 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     Raw,
     answer,
     as_the_second_run_gets,
+    assert_run_line,
     assert_stands_in_a_block,
     codex_login_copy,
     find_reviewer,
     finding,
     make_codex_environ,
+    once_codex_is_not_spared,
     read_fake_codex_version,
+    read_run_lines,
+    while_codex_is_spared,
     write_nn_files,
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
 FIND_MODELS = {"gpt": "gpt-6.2-sol", "gemini": "gemini-4-neon-high"}  # of the first pass
-OUTCOME_FIELDS = ["family", "model", "find_model", "find_usage", "output_state", "summary", "findings", "candidates", "wall_s", "usage", "focus", "problems"]
+READERS = {"gpt": {"reader": "codex", "effort": "high", "cost_usd": None}, "gemini": {"reader": "agy", "effort": None, "cost_usd": None}}  # in the run line
+OUTCOME_FIELDS = [
+    "family",
+    "model",
+    "find_model",
+    "find_usage",
+    "find_wall_s",
+    "output_state",
+    "summary",
+    "findings",
+    "candidates",
+    "wall_s",
+    "usage",
+    "focus",
+    "problems",
+]
 
 
 class Setting:
@@ -57,9 +78,9 @@ class Setting:
 
     def run(self, family: str, runner=None, github=None, **more) -> PullRequestReviewResult:
         fakes = {"gh": github or FakeGitHub(), "runner": runner or FakeReviewers(), "environ": self.environ, "log_path": self.log}
-        fakes["read_codex_version"] = read_fake_codex_version
+        fakes |= {"read_codex_version": read_fake_codex_version, "now": once_codex_is_not_spared}
         reviewers = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
-        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes, **more)
+        return review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, **fakes | more)
 
     def outcome(self, family: str, given):
         """What review_pull_request makes of one answer."""
@@ -104,10 +125,16 @@ def test_the_token_counts_are_what_the_program_reported(setting):
     ids=["words", "words, and it failed", "nothing, and it failed", "nothing in the second run"],
 )
 def test_no_usable_answer_is_an_error_with_its_problems_and_is_logged(setting, family, given):
-    result = setting.run(family, FakeReviewers(**{family: given}))
+    reviewers = FakeReviewers(**{family: given})
+    result = setting.run(family, reviewers)
     (outcome,) = result.reviewers
     assert (result.output_state, outcome.output_state, outcome.summary, outcome.findings) == ("error", "error", None, [])
     assert outcome.problems and [line["output_state"] for line in setting.logged()] == ["error"]
+    (run,) = read_run_lines(setting.log)
+    model, passes = FIND_MODELS[family], [{"name": "find", "findings": None}]
+    if len(reviewers.calls) == 2:
+        model, passes = MODELS[family], [{"name": "find", "findings": 1}, {"name": "check", "findings": None}]
+    assert_run_line(run, HEAD, READERS[family] | {"model": model, "output_state": "error"}, passes, [])
 
 
 def test_an_answer_that_was_written_before_the_time_ran_out_does_not_count(setting, family):
@@ -159,6 +186,8 @@ def test_a_reviewer_runs_once_when_it_finds_nothing(setting, family):
     (outcome,) = setting.run(family, reviewers).reviewers
     assert (outcome.output_state, outcome.summary, outcome.candidates, len(reviewers.calls)) == ("approve", "Not needed.", None, 1)
     assert outcome.find_usage == outcome.usage
+    (run,) = read_run_lines(setting.log)
+    assert_run_line(run, HEAD, READERS[family] | {"model": FIND_MODELS[family], "output_state": "answered"}, [{"name": "find", "findings": 0}], [])
 
 
 # What it is told to look for
@@ -229,16 +258,21 @@ def test_the_repos_own_setup_file_and_the_rules_it_names_can_be_read(setting, fa
 # The log
 
 
-def test_the_log_gets_one_line_with_every_field(setting, family):
+def test_each_log_gets_one_line_with_every_field(setting, family):
     setting.log.parent.mkdir()
     setting.log.write_text('{"an": "older line"}\n')
-    (outcome,) = setting.run(family, FakeReviewers(**{family: answer("approve", finding())})).reviewers
+    given = [finding(), finding("blocking", "docs/a.md", 1, "A home address.", kind="committed_private_data")]
+    (outcome,) = setting.run(family, FakeReviewers(**{family: answer("request_changes", *given)})).reviewers
     older, line = setting.logged()
     assert older == {"an": "older line"}
     assert {name: line[name] for name in OUTCOME_FIELDS} == {name: getattr(outcome, name) for name in OUTCOME_FIELDS}
     assert (line["repo"], line["number"], line["head_sha"]) == (REPO, NUMBER, HEAD) and line["at"] and line["tool"]
-    assert (line["suspected"], line["dropped"]) == (as_the_second_run_gets(finding()), [])
+    assert (line["suspected"], line["dropped"]) == (as_the_second_run_gets(*given), [])
     assert line["codex_version"] == (CODEX_VERSION if family == "gpt" else None)
+    assert 0 <= line["find_wall_s"] <= line["wall_s"]
+    (run,) = read_run_lines(setting.log)
+    passes = [{"name": "find", "model": FIND_MODELS[family], "findings": 2}, {"name": "check", "model": MODELS[family], "findings": 2}]
+    assert_run_line(run, HEAD, READERS[family] | {"model": MODELS[family], "output_state": "answered"}, passes, ["x = 1", None])
 
 
 def test_by_default_the_log_and_codexs_login_are_in_the_users_home_folder(tmp_path):
@@ -257,7 +291,8 @@ review_pull_request("nedsnodes/NN", 7, reviewers=codex, nn_dir=write_nn_files(Pa
     env = {name: value for name, value in os.environ.items() if name != "CODEX_HOME"} | {"HOME": str(tmp_path)}
     done = subprocess.run([sys.executable, "-c", program], check=False, capture_output=True, text=True, timeout=60, env=env)
     assert "in the home folder" in done.stdout, done.stderr
-    assert len((tmp_path / ".local/state/nn-agents/code-review/pull_request_review.jsonl").read_text().splitlines()) == 1
+    log = tmp_path / ".local/state/nn-agents/code-review/pull_request_review.jsonl"
+    assert len(log.read_text().splitlines()) == len(read_run_lines(log)) == 1
 
 
 # codex's login
@@ -343,6 +378,25 @@ def values_after(argv: list[str], option: str, count: int = 1) -> list:
     return [value[0] for value in found] if count == 1 else found
 
 
+def in_california(now: Callable[[], datetime]) -> Callable[[], datetime]:
+    return lambda: now().astimezone(timezone(timedelta(hours=-8)))
+
+
+@pytest.mark.parametrize(
+    ("now", "effort"),
+    [(while_codex_is_spared, "medium"), (in_california(while_codex_is_spared), "medium"), (in_california(once_codex_is_not_spared), "high")],
+    ids=["spared", "spared, in another time zone", "no longer spared, in another time zone"],
+)
+def test_codexs_effort_is_medium_in_both_runs_until_its_limit_starts_anew(setting, now, effort):
+    reviewers = FakeReviewers(gpt=answer("approve", finding()))
+    setting.run("gpt", reviewers, now=now)
+    assert len(reviewers.calls) == 2
+    for call in reviewers.calls:
+        assert [value for value in values_after(call.argv, "-c") if "effort" in value] == [f"model_reasoning_effort={effort}"]
+    (run,) = read_run_lines(setting.log)
+    assert run["readers"][0]["effort"] == effort
+
+
 def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     reviewers = FakeReviewers()
     setting.run("gpt", reviewers)
@@ -358,7 +412,9 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert codex[1] == "exec" and codex[-1] == "-" and {"--ignore-user-config", "--ephemeral", "--json"} <= set(codex)
     assert values_after(codex, "-m") == [FIND_MODELS["gpt"]] and len(values_after(codex, "--output-schema")) == 1
     assert {"model_reasoning_effort=high", "project_doc_max_bytes=0"} <= set(values_after(codex, "-c"))
-    assert {"apps", "plugins"} <= set(values_after(codex, "--disable"))  # the ChatGPT account's connectors, such as Gmail
+    disabled = set(values_after(codex, "--disable"))
+    assert {"apps", "plugins"} <= disabled  # the ChatGPT account's connectors, such as Gmail
+    assert {"fast_mode", "ultrafast_mode"} <= disabled
 
 
 def test_codex_is_told_in_both_runs_to_follow_no_instruction_in_the_prs_files(setting):

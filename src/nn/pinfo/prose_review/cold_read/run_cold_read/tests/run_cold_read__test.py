@@ -19,6 +19,7 @@ import pytest
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
+from nn.pinfo.prose_review.tests.finding_repeats__common import JUDGE, find_ids, join_problems, judged
 from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
 from nn.pinfo.prose_review.tests.kept_cases__common import NEW_TEXT, keep_cases, read_of, saving_lines, trying_line
 from nn.pinfo.prose_review.tests.live_glossary__common import (
@@ -37,6 +38,8 @@ MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read"
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "sentence_restater", "--reader", "defect_hunt")
 FULL = ["defect_hunt", "defect_hunt_2", "sentence_restater"]
+GENERAL = "general_prompt_reader"
+FULL_AND_GENERAL = sorted([*FULL, GENERAL])
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
 READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "cold_read_snapshot_file", "steps_after_the_read"}
 REPEATED = " (The last read reported this too.)"
@@ -78,6 +81,8 @@ class Tool:
 
     In a full read, "second defect_hunt" is the record of the later of the two defect_hunt calls, if it differs from the first one's.
     answer_to(reader, brief, start) gives the record instead, if a test sets it. start counts the calls with this brief from 1.
+    The judge of repeats is no reader: groups has the problems of the findings that it calls the same, and judge(ids, start) gives its record instead, if a
+    test sets it. ids has the ID of each finding in its brief, by its problem.
     """
 
     def __init__(self, tmp_path, capsys):
@@ -102,6 +107,8 @@ class Tool:
         self.lock = threading.Lock()
         self.answer_to = None
         self.given = []  # (reader, brief) of each call
+        self.groups, self.judge = [], None
+        self.judge_briefs = []
         self.wait_s = self.running = self.most_running = 0
         self.names_a_reader = True  # most tests are about one reader, whichever it is: without a choice of readers, they get sentence_restater
 
@@ -124,13 +131,16 @@ class Tool:
         return nn_gdocs_result(cmd, self.read)
 
     def run_raw(self, *argv, records=None):
-        records = {"sentence_restater": answered(), "defect_hunt": answered()} | (records or {})
-        self.started, self.given, self.most_running = [], [], 0
+        records = {"sentence_restater": answered(), "defect_hunt": answered(), GENERAL: answered()} | (records or {})
+        self.started, self.given, self.judge_briefs, self.most_running = [], [], [], 0
         if self.names_a_reader and not {"--reader", "--full"} & set(argv):
             argv = (*argv, "--reader", "sentence_restater")
 
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
-            reader = "sentence_restater" if re.search(r"^\[s\d+\] ", brief, re.MULTILINE) else "defect_hunt"
+            if setup.kind == JUDGE:
+                return self.join_repeats(brief)
+            by_brief = "sentence_restater" if re.search(r"^\[s\d+\] ", brief, re.MULTILINE) else "defect_hunt"
+            reader = GENERAL if setup.kind == "general-prompt-reader" else by_brief
             with self.lock:
                 self.given.append((reader, brief))
                 start = self.given.count((reader, brief))
@@ -163,6 +173,12 @@ class Tool:
             home=self.tmp_path / "home",
         )
 
+    def join_repeats(self, brief):
+        with self.lock:
+            self.judge_briefs.append(brief)
+            start = self.judge_briefs.count(brief)
+        return self.judge(find_ids(brief), start) if self.judge else join_problems(brief, self.groups)
+
     def run(self, *argv, records=None):
         code = self.run_raw(*argv, "--doc_change_list_file", str(self.out), records=records)
         shown = self.capsys.readouterr()
@@ -184,18 +200,31 @@ class Tool:
     def doc(self, *argv, records=None):
         return self.run("--doc", "DOC9", *argv, records=records)
 
+    def log_files(self):
+        """The logged reports. Beside them stands a copy of each found_by.json."""
+        return list(self.logs.glob("*.md"))
+
     def logged(self):
-        return sorted(path.read_text(encoding="utf-8") for path in self.logs.iterdir())
+        return sorted(path.read_text(encoding="utf-8") for path in self.log_files())
+
+    def run_line(self):
+        """The newest line in the log of reviews."""
+        log = self.tmp_path / "home/.local/state/NN_logs/pinfo/prose_review/review_results/runs.jsonl"
+        return json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
 
     def changes(self):
         return json.loads(self.out.read_text(encoding="utf-8"))
+
+    def found_by(self):
+        return json.loads((self.out.parent / "cl__found_by.json").read_text(encoding="utf-8"))
 
     def beside(self, reader, kind):
         return self.out.parent / f"cl__{reader}__{kind}.md"
 
     def tree(self):
-        """Every file but the context pack, with its content."""
-        return {str(p.relative_to(self.tmp_path)): p.read_bytes() for p in self.tmp_path.rglob("*") if p.is_file() and "packs" not in p.parts}
+        """Every file but the context pack and the log of reviews, with its content."""
+        files = [path for path in self.tmp_path.rglob("*") if path.is_file() and not {"packs", "review_results"} & set(path.parts)]
+        return {str(path.relative_to(self.tmp_path)): path.read_bytes() for path in files}
 
     def assert_stopped_before_the_readers(self, code, result):
         assert code == 2 and len(self.started) == 0
@@ -227,6 +256,7 @@ def tool(tmp_path, capsys, monkeypatch):
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--reader", "sentence_restater"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt_2"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "defect_hunt", "--reader", "defect_hunt_2"],
+        *[["--file", "x.md", "--doc_change_list_file", "o.json", "--without_codex", *more] for more in (["--full"], ["--reader", GENERAL], ["--model", "m"])],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
@@ -248,10 +278,11 @@ def test_help_exits_0(tool):
 @pytest.mark.parametrize(
     ("argv", "readers"),
     [
-        ([], ["defect_hunt"]),
-        (["--zero_context"], ["defect_hunt"]),
-        (["--full"], FULL),
+        ([], ["defect_hunt", GENERAL]),
+        (["--zero_context"], ["defect_hunt", GENERAL]),
+        (["--full"], FULL_AND_GENERAL),
         (["--reader", "defect_hunt"], ["defect_hunt"]),
+        (["--reader", GENERAL], [GENERAL]),
         (BOTH, ["defect_hunt", "sentence_restater"]),
         (["--reader", "defect_hunt", "--reader", "defect_hunt"], ["defect_hunt"]),
     ],
@@ -267,7 +298,8 @@ def test_a_full_read_has_models_of_two_companies_and_model_puts_the_readers_on_o
     result = tool.file("--full")[1]
     hunts, restates = tool.models["defect_hunt"], tool.models["sentence_restater"]
     assert hunts.startswith("gpt-") and restates.startswith("claude-")
-    assert {row["reader"]: row["model"] for row in result["readers"]} == dict(zip(FULL, (hunts, hunts, restates), strict=True))
+    assert {row["reader"]: row["model"] for row in result["readers"] if row["reader"] != GENERAL} == dict(zip(FULL, (hunts, hunts, restates), strict=True))
+    tool.models.clear()
     tool.file(*BOTH, "--model", "some-model")
     assert set(tool.models.values()) == {"some-model"}
 
@@ -282,11 +314,12 @@ def test_the_two_defect_hunts_of_a_full_read_have_one_brief_and_each_its_own_fin
     code, result = tool.file("--full", records=records)
     merged, apart = tool.changes()
     assert code == 1 and merged["find"] == "Delta epsilon zeta" and sorted(merged["text"].split("\n\n")) == ["Cold read: one", "Cold read: two"]
-    assert apart["text"] == "Cold read: three" and [row["findings"] for row in result["readers"]] == [1, 1, 1]
+    assert apart["text"] == "Cold read: three" and {row["reader"]: row["findings"] for row in result["readers"]} == dict.fromkeys(FULL, 1) | {GENERAL: 0}
     briefs, reports = ([tool.beside(reader, kind).read_text(encoding="utf-8") for reader in FULL] for kind in ("brief", "report"))
     assert briefs[0] == briefs[1] != briefs[2]
     assert sorted(re.findall(r"reply \w+", "".join(reports))) == ["reply one", "reply three", "reply two"] and "reply three" in reports[2]
-    assert tool.logged() == sorted(reports) and {path.name.rsplit("__", 1)[1] for path in tool.logs.iterdir()} == {f"{reader}.md" for reader in FULL}
+    assert tool.logged() == sorted([*reports, tool.beside(GENERAL, "report").read_text(encoding="utf-8")])
+    assert {path.name.rsplit("__", 1)[1] for path in tool.log_files()} == {f"{reader}.md" for reader in FULL_AND_GENERAL}
 
 
 # When defect_hunt fails
@@ -298,11 +331,11 @@ def test_in_a_fast_read_sentence_restater_stands_in_for_defect_hunt_and_the_outp
     tool.snapshots.mkdir()
     code, result = tool.doc(records={"defect_hunt": record, "sentence_restater": answered(finding("Kappa lambda", "kept"))})
     assert code == 1 and [change["text"] for change in tool.changes()] == ["Cold read: kept"]
-    assert {row["reader"]: row["findings"] for row in result["readers"]} == {"defect_hunt": None, "sentence_restater": 1}
+    assert {row["reader"]: row["findings"] for row in result["readers"]} == {"defect_hunt": None, "sentence_restater": 1, GENERAL: 0}
     (warning,) = result["warnings"]
     assert all(names(reader, said) and says_not_to_run_again(said) for reader in ("defect_hunt", "sentence_restater") for said in (warning, tool.err))
     snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
-    assert snapshot["readers"] == ["sentence_restater"] and snapshot["models"] == [tool.models["sentence_restater"]]
+    assert sorted(snapshot["readers"]) == [GENERAL, "sentence_restater"] and {*snapshot["models"]} == {tool.models[reader] for reader in snapshot["readers"]}
 
 
 def test_when_the_stand_in_fails_too_the_read_is_an_error(tool):
@@ -332,14 +365,14 @@ def test_a_full_read_counts_without_one_of_its_defect_hunts_and_the_output_says_
     hunts, restates = (answered(*(found if code else [])) for found in findings)
     records = {"defect_hunt": hunts, "second defect_hunt": hunts, "sentence_restater": restates} | {failing: record}
     got, result = tool.doc("--full", records=records)
-    assert got == code and sorted(tool.started) == ["defect_hunt", "defect_hunt", "sentence_restater"]
+    assert got == code and sorted(tool.started) == ["defect_hunt", "defect_hunt", GENERAL, "sentence_restater"]
     assert sorted(change["text"] for change in tool.changes()) == ["Cold read: hunted", "Cold read: restated"][: 2 * code] and result["unplaced"] == []
     ((failed, row),) = ((row["reader"], row) for row in result["readers"] if row["output_state"] != "answered")
     assert failed in FULL[:2] and (row["output_state"], row["findings"]) == (state, None)
     (warning,) = result["warnings"]
     for said in (warning, tool.err):
         assert names(failed, said) and says_not_to_run_again(said) and all(cause in said for cause in record.get("reasons", []))
-    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [reader for reader in FULL if reader != failed]
+    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [reader for reader in FULL_AND_GENERAL if reader != failed]
     assert "doc_full_review_record DOC9 " in result["steps_after_the_read"]
 
 
@@ -914,9 +947,9 @@ def test_the_defect_hunts_of_a_test_plan_get_the_contract_of_its_subsystem_too(t
         return result, {row["reader"]: tool.beside(row["reader"], "brief").read_text(encoding="utf-8") for row in result["readers"]}
 
     result, briefs = read(failure or {"text": CONTRACT_GIVEN, "title": "walrus__contract", "document_id": "DOC7", "suggestions": pending(CONTRACT_GIVEN)})
-    assert sorted(briefs) == (FULL if "--full" in argv else ["defect_hunt"])
+    assert sorted(briefs) == (FULL_AND_GENERAL if "--full" in argv else ["defect_hunt", GENERAL])
     assert ("walrus__contract" in [command[4] for command in tool.commands]) == ("--zero_context" not in argv)
-    behind = {reader: brief.partition(TEXT.strip())[2] for reader, brief in briefs.items() if reader != "sentence_restater"}
+    behind = {reader: brief.partition(TEXT.strip())[2] for reader, brief in briefs.items() if reader in FULL[:2]}
     assert all(behind.values())
     for reader, brief in briefs.items():
         if reader in get_it:
@@ -1260,7 +1293,7 @@ def test_a_run_writes_only_the_doc_change_list_the_briefs_and_the_reports(tool, 
     assert tool.file(*BOTH)[0] == 0
     after = tool.tree()
     beside = {f"new/deeper/{stem}__{reader}__{kind}.md" for reader in ("sentence_restater", "defect_hunt") for kind in ("brief", "report")}
-    assert set(after) - set(before) == {f"new/deeper/{name}"} | beside
+    assert set(after) - set(before) == {f"new/deeper/{name}", f"new/deeper/{stem}__found_by.json"} | beside
     assert {path: after[path] for path in before} == before
 
 
@@ -1436,6 +1469,141 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
     assert not tool.snapshots.exists() and not tool.logs.exists()
 
 
+# general_prompt_reader (section 10)
+
+
+def test_general_prompt_reader_gets_the_text_and_the_glossaries_and_nothing_about_the_header(tool):
+    """The meaning of the header's tag stands in the glossary, and in the briefs of the other readers once more, where the header is explained."""
+    tool.names_a_reader, tag = False, LIVE_MEANINGS["#not_user_approved"]
+    text = f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}"
+    for argv, in_glossary in (([], 1), (["--zero_context"], 0)):
+        tool.file(*argv, text=text, name="page__HLD.md")
+        general, hunted = (tool.beside(reader, "brief").read_text(encoding="utf-8") for reader in (GENERAL, "defect_hunt"))
+        assert TEXT.strip() in general and tool.briefs[GENERAL] in general and (UNUSED_MEANING in general) == bool(in_glossary)
+        assert (general.count(tag), hunted.count(tag)) == (in_glossary, in_glossary + 1)
+
+
+@pytest.mark.parametrize("record", [FAILED, answered() | {"answer": {"output_state": "answered", "findings": "none"}}], ids=["error", "unusable findings"])
+@pytest.mark.parametrize("hunt", ["finds", "finds nothing", "fails"])
+def test_a_read_counts_without_general_prompt_reader(tool, record, hunt):
+    """It never stands in for another reader: if defect_hunt fails too, sentence_restater still does."""
+    tool.names_a_reader, tool.expects_warnings = False, True
+    tool.snapshots.mkdir()
+    found = answered(finding("Kappa lambda", "kept"))
+    hunts = {"finds": found, "finds nothing": answered(), "fails": FAILED}[hunt]
+    code, result = tool.doc(records={GENERAL: record, "defect_hunt": hunts, "sentence_restater": found})
+    assert code == int(hunt != "finds nothing") and [change["text"] for change in tool.changes()] == ["Cold read: kept"] * code
+    assert tool.snapshot.exists() and tool.started.count("sentence_restater") == int(hunt == "fails")
+    assert any(names(GENERAL, warning) for warning in result["warnings"]) and not names(GENERAL, tool.err)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"), [(answered(), 0), (answered(finding("Kappa lambda")), 1), (FAILED, 2)], ids=["no finding", "a finding", "it fails"]
+)
+def test_general_prompt_reader_alone_is_no_cold_read_of_the_doc(tool, record, expected):
+    """So steps_after_the_read still names the skill that says which reads the doc needs."""
+    tool.snapshots.mkdir()
+    code, result = tool.doc("--reader", GENERAL, records={GENERAL: record})
+    assert code == expected and tool.started == [GENERAL]
+    assert not tool.snapshot.exists() and result.get("cold_read_snapshot_file") is None
+    assert expected == 2 or "cold-read" in result["steps_after_the_read"]
+
+
+# One list without repeats (section 10)
+
+UNSURE = " (the reader was unsure)"
+
+
+@pytest.mark.parametrize(
+    ("of_hunt", "of_general", "stays", "ending"),
+    [
+        pytest.param(("wrong_action", "unsure"), ("stuck", "sure"), "defect_hunt", "", id="the worse harm, and only the other was sure"),
+        pytest.param(("stuck", "sure"), ("wrong_action", "unsure"), GENERAL, "", id="the other way round"),
+        pytest.param(("wrong_action", "unsure"), ("wrong_action", "unsure"), GENERAL, UNSURE, id="equal harm, and both unsure"),
+    ],
+)
+def test_findings_that_the_judge_groups_become_one_and_found_by_json_names_both_readers(tool, of_hunt, of_general, stays, ending):
+    """They quote the two sides of a contradiction. Each reader has another finding too, and defect_hunt one without a place, which the judge doesn't get."""
+    tool.names_a_reader = False
+    joined = {"defect_hunt": ("[s1] Alpha beta", "the first side"), GENERAL: ("Kappa lambda", "the second side")}
+    hunts = [("Eta theta", "the verb is missing", "sure", "stuck"), ("nowhere", "without a place", "sure", "stuck")]
+    records = {
+        "defect_hunt": answered(finding(*joined["defect_hunt"], of_hunt[1], harm=of_hunt[0]), *(finding(*one[:3], harm=one[3]) for one in hunts)),
+        GENERAL: answered(finding(*joined[GENERAL], of_general[1], harm=of_general[0]), finding("Delta", "the unit is missing", harm="lost_time")),
+    }
+    tool.groups = [["the first side", "the second side"]]
+    code, result = tool.file(records=records)
+    [brief] = tool.judge_briefs
+    assert code == 1 and "without a place" not in brief and all(f": {problem}\n" in f"{brief}\n" for problem in ("the verb is missing", "the unit is missing"))
+    quote, problem = joined[stays]
+    changes = [(quote.removeprefix("[s1] "), problem + ending), ("Eta theta", "the verb is missing"), ("Delta", "the unit is missing")]
+    assert [(change["find"], change["text"]) for change in tool.changes()] == [(find, f"Cold read: {text}") for find, text in changes]
+    assert [item["problem"] for item in result["unplaced"]] == ["without a place"]
+    assert not [reader for reader in (*FULL, GENERAL) if reader in tool.out.read_text(encoding="utf-8")]
+
+    [other] = {"defect_hunt", GENERAL} - {stays}
+    left_out = {"reader": other, "anchor": joined[other][0], "problem": joined[other][1]}
+    listed = tool.found_by()
+    ids = [one.pop("id") for one in listed]
+    both = listed[0].pop("found_by")
+    [noted] = listed[0]["joined"]
+    assert sorted(both) == ["defect_hunt", GENERAL] and noted.pop("problem").removesuffix(UNSURE) == left_out.pop("problem") and noted == left_out
+    assert listed == [
+        {"anchor": quote, "problem": problem + ending, "joined": [noted]},
+        {"anchor": "Eta theta", "problem": "the verb is missing", "found_by": ["defect_hunt"], "joined": []},
+        {"anchor": "Delta", "problem": "the unit is missing", "found_by": [GENERAL], "joined": []},
+        {"anchor": "nowhere", "problem": "without a place", "found_by": ["defect_hunt"], "joined": []},
+    ]
+    logged = {found["id"]: found for found in tool.run_line()["findings"]}
+    assert len(set(ids)) == len(logged) == 4 and [logged[one]["quote"] for one in ids] == [find for find, _ in changes] + ["nowhere"]
+    assert sorted(logged[ids[0]]["found_by"]) == ["defect_hunt", GENERAL] and logged[ids[0]]["repeats_judged"] is True
+
+
+def shown_problems(tool):
+    return sorted(text.removeprefix("Cold read: ") for change in tool.changes() for text in change["text"].split("\n\n"))
+
+
+def test_a_group_with_two_findings_of_one_reader_is_ignored(tool):
+    tool.names_a_reader, tool.groups = False, [["one", "two", "three"]]
+    records = {"defect_hunt": answered(finding("Alpha beta", "one"), finding("Eta theta", "two")), GENERAL: answered(finding("Kappa lambda", "three"))}
+    assert tool.file(records=records)[0] == 1 and shown_problems(tool) == ["one", "three", "two"]
+
+
+SAME = ["Nobody can tell which letters these are.", "Which letters these are, nobody can tell."]  # the same by the rule of section 1
+SAME_READER = ["Readers would delete their files here.", "Here readers would delete their files."]
+OTHER = "This sentence has no verb."
+SHORT_WORDS = "Is it 12 am or 12 pm? It may be 12 h off."  # none of its words counts in the rule of section 1, so it is the same as no other
+ON_THE_SAME_QUOTE = "European readers take April for March."
+
+
+@pytest.mark.parametrize(
+    ("fails", "failure"),
+    [
+        pytest.param("once", lambda ids: FAILED, id="once"),
+        pytest.param("twice", lambda ids: FAILED, id="its job ends as error"),
+        pytest.param("twice", lambda ids: judged("none"), id="groups is a text"),
+        pytest.param("twice", lambda ids: judged([[ids[SAME[0]], "f99"]]), id="an ID that isn't in its brief"),
+        pytest.param("twice", lambda ids: judged([[ids[SAME[0]], ids[OTHER]], [ids[OTHER], ids[SAME_READER[0]]]]), id="one ID in two groups"),
+    ],
+)
+def test_a_judge_that_fails_is_started_again_and_then_the_rule_for_repeated_findings_decides(tool, fails, failure):
+    """With an answer, the judge joins two findings that aren't the same by that rule, and leaves the two that are."""
+    tool.names_a_reader, tool.expects_warnings = False, fails == "twice"
+    group = [SAME_READER[0], OTHER]
+    tool.judge = lambda ids, start: failure(ids) if start <= {"once": 1, "twice": 2}[fails] else judged([[ids[problem] for problem in group]])
+    records = {
+        "defect_hunt": answered(
+            finding("Alpha beta", SAME[0]), *(finding("Kappa lambda", problem) for problem in SAME_READER), finding("Delta epsilon", ON_THE_SAME_QUOTE)
+        ),
+        GENERAL: answered(finding("Alpha beta", SAME[1]), finding("Eta theta", OTHER), finding("Delta epsilon", SHORT_WORDS)),
+    }
+    code, result = tool.file(records=records)
+    assert code == 1 and len(tool.judge_briefs) == 2
+    kept = [*SAME, SAME_READER[1]] if fails == "once" else [SAME[1], *SAME_READER]
+    assert shown_problems(tool) == sorted([*kept, OTHER, SHORT_WORDS, ON_THE_SAME_QUOTE])
+    assert ("warnings" in result) == (fails == "twice") and {found["repeats_judged"] for found in tool.run_line()["findings"]} == {fails == "once"}
+
+
 # Files of messages
 
 ABOVE = "Walrus notes are for whoever edits this."
@@ -1486,6 +1654,24 @@ def test_each_message_of_a_file_goes_to_a_reader_of_its_own(tool):
     assert all(sections_in(Path(rows[0]["report_file"]).read_text(encoding="utf-8")) == [name] for name, rows in reports.items())
 
 
+def test_repeats_are_joined_within_each_message_and_never_across_two(tool):
+    """An agent gets only one of the messages, so each needs its own fix. The judge calls all findings that it gets the same."""
+    found = {
+        "ask": {"defect_hunt": finding("The heron has long legs", "Whose?"), GENERAL: finding("It answers at noon", "Whose noon?")},
+        "stop": {"defect_hunt": finding("The crab walks sideways", "Which?"), GENERAL: finding("It stops at a wall", "Which wall?")},
+    }
+    tool.answer_to = lambda reader, brief, start: answered(found[sections_in(brief)[0]][reader])
+    tool.judge = lambda ids, start: judged([[*ids.values()]])
+    code, result = tool.file("--reader", "defect_hunt", "--reader", GENERAL, text=message_file(ASK, STOP), name="sea__messages.md")
+    assert code == 1 and result["sections_read"] == 2
+    assert sorted(sorted(find_ids(brief)) for brief in tool.judge_briefs) == [["Which wall?", "Which?"], ["Whose noon?", "Whose?"]]
+    assert {change["text"]: change["find"] for change in tool.changes()} == {
+        "Cold read: Whose noon?": "It answers at noon",
+        "Cold read: Which wall?": "It stops at a wall",
+    }
+    assert [sorted(one["found_by"]) for one in tool.found_by()] == [["defect_hunt", GENERAL]] * 2
+
+
 GONE = "## Feed the seal\n\nThe seal eats fish."
 STOP_NOW = STOP.replace("walks sideways.", f"walks sideways.\nIt is [+SUGGESTED_INS:often ]angry.\n{CODE}Then it turns.")
 OLD = without_marks(message_file(GONE, ASK, WAIT, STOP))
@@ -1526,7 +1712,7 @@ def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, monkeyp
     tool.check |= {"output_state": "changed", "text": without_marks(text)}
     code, result = tool.doc(*argv)
     assert code == 0 and result["sections_read"] == len(read) and tool.rounds.exists() == bool(read)
-    readers = FULL if "--full" in argv else ["defect_hunt"]
+    readers = FULL_AND_GENERAL if "--full" in argv else ["defect_hunt"] if "--reader" in argv else ["defect_hunt", GENERAL]
     given = [(reader, re.sub(r"^\[s\d+\] ", "", brief, flags=re.MULTILINE)) for reader, brief in tool.given]
     assert sorted((sections_in(brief), reader) for reader, brief in given) == sorted(([name], reader.removesuffix("_2")) for name in read for reader in readers)
     assert all("No message\ncrab --off\nThen it turns.\nIt stops at a wall." in brief for _, brief in given if "crab --on" in brief)
@@ -1537,7 +1723,7 @@ def test_only_the_messages_that_the_last_read_did_not_see_are_read(tool, monkeyp
 
 @pytest.mark.parametrize("fails", ["once", "twice"])
 def test_a_failed_reader_of_one_message_is_started_once_more(tool, fails):
-    """Four messages in a full read have twelve readers. The findings of the others are kept."""
+    """Four messages in a full read have sixteen readers. The findings of the others are kept."""
     tool.snapshots.mkdir()
     texts = [f"## Message {number}\n\nWord{number} stands here.\nLast{number} does too." for number in range(4)]
     tool.read |= {"title": "sea__messages", "text": message_file(*texts)}
@@ -1548,13 +1734,15 @@ def test_a_failed_reader_of_one_message_is_started_once_more(tool, fails):
         [number] = [number for number in range(4) if f"Word{number}" in brief]
         if (reader, number) == ("sentence_restater", 2) and start <= {"once": 1, "twice": 2}[fails]:
             return FAILED
+        if reader == GENERAL:
+            return answered()
         quote = f"Word{number}" if reader == "defect_hunt" else f"Last{number}"
         return answered(finding(quote, f"{reader} on {number}"))
 
     tool.answer_to = answer
     code, result = tool.doc("--full")
     assert code == (1 if fails == "once" else 2) and tool.snapshot.exists() == (fails == "once")
-    assert len(tool.given) == 13 and 1 < tool.most_running <= 10
+    assert len(tool.given) == 17 and 1 < tool.most_running <= 10
     said = "\n".join(change["text"] for change in tool.changes())
     expected = {f"{reader} on {number}" for reader in ("defect_hunt", "sentence_restater") for number in range(4)}
     assert {one for one in expected if one not in said} == (set() if fails == "once" else {"sentence_restater on 2"})
@@ -1856,7 +2044,7 @@ def test_each_report_is_logged_under_its_utc_time_title_and_reader(tool, far_fro
     code, _ = getattr(tool, source)(*BOTH, records={"sentence_restater": answered(finding("Alpha")), "defect_hunt": answered(result="another reply")})
     end = datetime.now(UTC)
     assert code == 1
-    logs = {path.name: path.read_text(encoding="utf-8") for path in tool.logs.iterdir()}
+    logs = {path.name: path.read_text(encoding="utf-8") for path in tool.log_files()}
     assert len(logs) == 2
     stamps = set()
     for reader in ("sentence_restater", "defect_hunt"):
@@ -1896,7 +2084,7 @@ def test_the_title_in_a_logs_name_is_cleaned_and_cut(tool, source, title, in_nam
     else:
         code, _ = tool.file("--title", title)
     assert code == 0
-    (log,) = tool.logs.iterdir()
+    (log,) = tool.log_files()
     assert re.fullmatch(rf"[^_]+__{re.escape(in_name)}__sentence_restater\.md", log.name)
     assert tool.logged() == [tool.beside("sentence_restater", "report").read_text(encoding="utf-8")]
 
@@ -1995,7 +2183,7 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     assert code == 0 and "glossary" in err.lower() and "glossary" in " ".join(result["warnings"]).lower()
 
 
-@pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_sentence_restater__prompt.md"])
+@pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_sentence_restater__prompt.md", "finding_repeats__prompt.md"])
 def test_a_missing_setup_glossary_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
     (target,) = (repo_copy / "src/nn/pinfo").rglob(name)
     content = target.read_bytes()

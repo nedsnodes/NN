@@ -131,11 +131,12 @@ your detached HEAD has commits that no branch has, and this would leave them beh
 
 When your code works and its tests pass, and before you ask for the first review, simplify it, if the pull request adds more than about 100 Python statements outside tests:
 1. If this pull request added a behavior that neither the contract, your task nor another NN rule asks for, you may drop it. Run the tests, and commit that by itself.
-2. Rewrite each file that you added, or changed for the most part, so that it does the same with about 10% less syntax, and as simply as you can. Less syntax means fewer names, calls and operators, less nesting and shorter expressions, not lines squeezed together. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
+2. Leave the tests as they are. Rewrite each other file that you added, or changed for the most part, so that it does exactly the same, and make its code clear, direct, specific and crisp. In any other file, do this only to the functions that you added, and to those of which you change about 20 lines or more anyway.
 3. Keep every behavior that was there before this pull request. If you come across one that the contract doesn't promise, tell the subsystem's manager, who promises it or says that it may go. Don't wait for the answer: the manager has what may go removed in a later pull request.
 4. Run the tests, and commit the rewrite as a commit of its own.
-5. If this first round made the code clearly simpler, do steps 2 to 4 once more, and then stop. If a round didn't make it clearly simpler, revert its commit, and stop.
-6. Say in the pull request's description whether you simplified the code, and which behaviors you dropped in doing so, or that you dropped none.
+5. Put back each file that the rewrite didn't make clearly easier to understand and to change, together with the changes in other files that depend on it.
+6. What is left of the rewrite must not change what the code does, and tests don't show every change: one of five rewrites that were checked had changed something although all tests passed. So look for an input on which the code before and after the rewrite differ. Also compare what other code can call, and what an error leaves behind. Repair each difference in the new code. If the code before was wrong and this pull request added it, mend that in a commit of its own; if it was there before this pull request, do as step 3 says. Then run the tests again. Don't do a second round.
+7. Say in the pull request's description whether you simplified the code, which differences you found in step 6, and which behaviors you dropped in step 1. If there were none, say so.
 
 ## simplify_new_code_log_failed
 

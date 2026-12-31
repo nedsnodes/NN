@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser
@@ -58,6 +59,7 @@ def run_pull_request_second_family_review_cli(
     *,
     review: Review = review_pull_request,
     build_gh: Callable[[str], GhRunner] = build_second_family_review_gh,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = ToolArgumentParser(
         tool_name="pull_request_second_family_review",
@@ -72,7 +74,7 @@ def run_pull_request_second_family_review_cli(
     args = parser.parse_args(argv)
     tool = SECOND_FAMILY_REVIEW_TOOLS[args.reviewer]
     return run_second_family_review_cli(
-        tool, args, lambda: check_second_family_review_login(tool, build_gh(read_second_family_review_token(tool, args.token_file))), review
+        tool, args, lambda: check_second_family_review_login(tool, build_gh(read_second_family_review_token(tool, args.token_file))), review, now
     )
 
 

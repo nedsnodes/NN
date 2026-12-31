@@ -53,14 +53,6 @@ REAL_PROMPT_FILES = {
         "later_turn": " A later turn does not cancel the park.",
     },
     named_agent_park.NEXT_PROMPT_FILE.with_name("named_agent_park_next_hand_off__prompt.md"): {"name": "trial-manager"},
-    **{
-        REPO_ROOT / "src/nn/agent_systems/agent_memory/user_decision_check" / name: fields
-        for name, fields in {
-            "user_decision_check__prompt.md": {},
-            "user_decision_check_role__prompt.md": {},
-            "user_decision_check_message__prompt.md": {"chat": "nn-leader"},
-        }.items()
-    },
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
