@@ -27,7 +27,16 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
-from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
+from nn.agent_systems.tests.claude_terminals__common import (
+    FIRST_ACCOUNT,
+    ORGANIZATION,
+    RECONNECT_RECORD,
+    SECOND_ACCOUNT,
+    THIRD_ACCOUNT,
+    api_error,
+    session_owner,
+    type_line_to_go_on,
+)
 from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.common.trial_share__common import find_trial_number
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
@@ -2776,6 +2785,64 @@ def test_resume_without_prompt_opens_the_session_again_and_starts_no_turn(box, s
             reasons.setdefault(cause, set()).add(" ".join(output["reasons"]))
     causes = list(reasons.values())
     assert len(causes) == 3 and not (causes[0] & causes[1] or causes[0] & causes[2] or causes[1] & causes[2]), reasons
+
+
+# --- a session that belongs to another Claude account
+
+
+OLD, NEW, THIRD = ((account, ORGANIZATION) for account in (FIRST_ACCOUNT, SECOND_ACCOUNT, THIRD_ACCOUNT))
+OLD_IN_ANOTHER_ORGANIZATION = (FIRST_ACCOUNT, "eeeeeeee-1111-4111-8111-111111111111")
+
+
+def move(old, new):
+    """The key with which Claude Code notes that the user approved this change of account."""
+    return f"login:{old[0]}:{old[1]}>login:{new[0]}:{new[1]}"
+
+
+OWNERS = {  # the owners in the transcript, who is signed in, which changes the user approved, and whether the session is resumed
+    "another account": ([OLD], NEW, {}, False),
+    "another organization": ([OLD], OLD_IN_ANOTHER_ORGANIZATION, {}, False),
+    "a change that is not approved": ([OLD], NEW, {move(OLD, NEW): False}, False),
+    "another change is approved": ([OLD], NEW, {move(OLD, THIRD): True}, False),
+    "only the change back is approved": ([OLD], NEW, {move(NEW, OLD): True}, False),
+    "another account since the last line": ([NEW, OLD], NEW, {}, False),
+    "the same account": ([OLD], OLD, {}, True),
+    "an approved change": ([OLD], NEW, {move(OLD, NEW): True}, True),
+    "the same account since the last line": ([OLD, NEW], NEW, {}, True),
+    "no owner": ([], NEW, {}, True),
+    "nobody signed in": ([OLD], None, {}, True),
+}
+
+
+@pytest.mark.parametrize(("owners", "signed_in", "approved", "is_resumed"), OWNERS.values(), ids=OWNERS)
+@pytest.mark.parametrize("agent_name", ["trial", CODER], ids=["after a crash", "a coder's parked session"])
+def test_a_session_of_another_account_is_not_resumed(box, start, read_command, owners, signed_in, approved, is_resumed):
+    has_crashed = box.name != CODER
+    box.write_record(OLD_ID, **({} if has_crashed else {"parked": True}))
+    write_noted_transcript(box, OLD_ID, after=[*(session_owner(*owner) for owner in owners), {"type": "system", "subtype": "turn_duration"}])
+    account = {"oauthAccount": {"accountUuid": signed_in[0], "organizationUuid": signed_in[1]}} if signed_in else {}
+    box.claude_json.write_text(json.dumps({**account, "approvedAccountMoves": approved}))
+    newest = box.move_main()
+
+    if has_crashed and not is_resumed:
+        before = box.files_and_contents()
+        for options in ([], ["--dry-run"]):
+            code, output, _ = start("--resume_without_prompt", *options)
+            assert (code, output["output_state"], output["changed"]) == (1, "nothing_to_resume", False) and output["reasons"]
+            assert box.files_and_contents() == before and box.started() == []
+    elif has_crashed:
+        code, output, _ = start("--resume_without_prompt")
+        assert (code, output["resumed"], output["session_id"]) == (0, True, OLD_ID)
+        box.tmux.clear()
+
+    code, output, _ = start()
+    assert (code, output["output_state"], output["resumed"], output["session_id"] == OLD_ID) == (0, "started", is_resumed, is_resumed)
+    command = read_command(output["tmux_command"])
+    assert (f"--resume={OLD_ID}" if is_resumed else f"--session-id={output['session_id']}") in command
+    assert json.loads(box.claude_json.read_text())["approvedAccountMoves"] == approved
+    if not is_resumed:
+        assert output["warnings"] and helpers(box) == [] and box.git("rev-parse", "HEAD") == newest
+        assert_holds_the_last_session(box, command[-1])
 
 
 # --- --first_prompt_only, for a session that is already open

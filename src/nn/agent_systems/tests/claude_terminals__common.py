@@ -77,9 +77,9 @@ def api_error(error: str = "rate_limit", **fields) -> dict:
     return {**answer(), "message": message, "error": error, "isApiErrorMessage": True, "apiErrorStatus": 429 if error == "rate_limit" else 500, **fields}
 
 
-def session_owner(account: str) -> dict:
+def session_owner(account: str, organization: str = ORGANIZATION) -> dict:
     """What Claude Code writes to say which account the session belongs to."""
-    return {"type": "session-owner", "accountUuid": account, "organizationUuid": ORGANIZATION, "via": "login"}
+    return {"type": "session-owner", "accountUuid": account, "organizationUuid": organization, "via": "login"}
 
 
 def notification() -> dict:

@@ -519,6 +519,7 @@ def test_nn_leader_without_remote_control_is_for_coordination_manager(mac, mode,
     mac.answers_with(state)
     reason = mac.denial(mode=mode)
     assert "Remote Control" in reason and "coordination_manager" in reason and NOT_AGAIN.search(reason)
+    assert all(part in reason for part in ("send_named_agent_message", "--to nn-leader", "--can_wait"))  # how to send it all the same
 
 
 @pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
