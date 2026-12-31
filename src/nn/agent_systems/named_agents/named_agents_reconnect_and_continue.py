@@ -233,11 +233,13 @@ def is_same_text(one: str | None, other: str) -> bool:
 def build_question_alert(machine: str, agents: list[str]) -> str:
     return (
         f'Claude Code asks "{ACCOUNT_QUESTION}" in these sessions on {machine}, and they do nothing until it is answered: {", ".join(agents)}. '
-        f"The user has signed {machine} in to another Claude account. Every other session there from before that change will stop in the same way at its next message.\n"
+        f"They began under another Claude account than the one that {machine} was signed in to when the question came. "
+        f"Any other session on {machine} that belongs to another account than the one signed in now will stop in the same way at its next message.\n"
         "Nobody but the user may choose the answer, so press no key in these sessions.\n"
         "If you are nn-leader, tell the user now.\n"
         "If you are a manager, tell nn-leader at once, with SendMessage, because nn-leader sees this program's message only at its next prompt. "
         'Then do what agent_systems_manager__runbook, "Rescue an Agent After a Change of Account", says.\n'
+        "Before you end a session or delete its record, check that it still can't go on: the user may have answered, or signed in to the old account again.\n"
         "This message comes once for each change of account."
     )
 
