@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_tests_run.outsi
     main,
 )
 
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CHECK_FILES = ["a__outside_dependency_test.py", "one/b__outside_dependency_test.py", "one/two/tests/a__outside_dependency_test.py"]
 OTHER_FILES = [
     ".venv/lib/c__outside_dependency_test.py",
@@ -80,8 +81,8 @@ def paths(tmp_path: Path) -> OutsideDependencyPaths:
     return OutsideDependencyPaths(outside_dependency_folder=folder, results_folder=tmp_path / "results")
 
 
-def _run(paths, fake, capsys, *args):
-    code = main(list(args), paths=paths, run=fake, python="PY")
+def _run(paths, fake, capsys, *args, now=NOW):
+    code = main(list(args), paths=paths, run=fake, python="PY", now=lambda: now)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -337,9 +338,9 @@ RUNS = {"pass": (PASS, 0), "fail": (FAIL, 1), "step_malfunctioned": (STEP_MALFUN
         ([(13, "step_malfunctioned")], "fail", "token gone", False),
         ([(13, "step_malfunctioned")], "error", "", False),
         ([(13, "fail")], "step_malfunctioned", "HTTP 502", False),
-        ([(11, "step_malfunctioned")], "step_malfunctioned", "HTTP 502", False),
+        ([(11.99, "step_malfunctioned")], "step_malfunctioned", "HTTP 502", False),
         ([(13, "step_malfunctioned"), (1, "pass")], "step_malfunctioned", "HTTP 502", False),
-        ([(13, "step_malfunctioned")], "step_malfunctioned", "HTTP 502", True),
+        ([(12, "step_malfunctioned")], "step_malfunctioned", "HTTP 502", True),
         ([(13, "step_malfunctioned"), (1, "step_malfunctioned")], "step_malfunctioned", "HTTP 502", True),
     ],
     ids=lambda value: "+".join(f"{state} {hours}h before" for hours, state in value) or "first run" if isinstance(value, list) else None,
@@ -347,7 +348,7 @@ RUNS = {"pass": (PASS, 0), "fail": (FAIL, 1), "step_malfunctioned": (STEP_MALFUN
 def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys, earlier, last, what_happened, act_now) -> None:
     messages = []
 
-    def record_run(state: str) -> None:
+    def record_run(state: str, hours_ago: float = 0) -> None:
         case, pytest_exit = RUNS[state]
         fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ())
 
@@ -356,17 +357,11 @@ def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys, earlier,
                 messages.append(kwargs["input"])
             return fake(cmd, **kwargs)
 
-        _, out = _run(paths, run, capsys)
+        _, out = _run(paths, run, capsys, now=NOW - timedelta(hours=hours_ago))
         assert out["output_state"] == state, out
 
-    for _, state in earlier:
-        record_run(state)
-    lines = _lines(paths) if earlier else []
-    for line, (hours, _) in zip(lines, earlier, strict=True):
-        started_at = datetime.strptime(line["started_at"], "%Y-%m-%dT%H:%M:%S%z") - timedelta(hours=hours)
-        line["started_at"] = started_at.strftime("%Y-%m-%dT%H:%M:%S%z")
-    if lines:
-        (paths.results_folder / "outside_dependency_tests.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    for hours, state in earlier:
+        record_run(state, hours)
     messages.clear()
     record_run(last)
     (message,) = messages
@@ -377,7 +372,7 @@ def test_the_message_goes_over_stdin_and_says_what_to_do(paths, capsys, earlier,
     assert ("act now" in message.lower()) == act_now, message
 
 
-MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
+SECOND, HOUR = timedelta(seconds=1), timedelta(hours=1)
 CANT_START, TOO_SLOW = FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 60)
 EXITS_1 = subprocess.CompletedProcess(["claude"], 1, "9.9.9", "broken")
 
@@ -385,9 +380,9 @@ EXITS_1 = subprocess.CompletedProcess(["claude"], 1, "9.9.9", "broken")
 @pytest.mark.parametrize(
     ("last", "age", "new_versions", "last_line", "due"),
     [
-        ("pass", timedelta(days=7) + HOUR - MINUTE, {}, None, False),
+        ("pass", timedelta(days=7) + HOUR - SECOND, {}, None, False),
         ("pass", timedelta(days=7) + HOUR, {}, None, True),
-        *[(state, timedelta(days=1) - MINUTE, {}, None, False) for state in ("fail", "step_malfunctioned", "error")],
+        *[(state, timedelta(days=1) - SECOND, {}, None, False) for state in ("fail", "step_malfunctioned", "error")],
         *[(state, timedelta(days=1), {}, None, True) for state in ("fail", "step_malfunctioned", "error")],
         *[("pass", HOUR, {program: "9.9.9"}, None, True) for program in VERSIONS],
         ("pass", HOUR, {"gh": "gh version 2.80.0\nanother second line"}, None, False),
@@ -400,11 +395,10 @@ EXITS_1 = subprocess.CompletedProcess(["claude"], 1, "9.9.9", "broken")
 def test_if_due_runs_the_checks_when_they_are_due_and_then_not_again(paths, capsys, last, age, new_versions, last_line, due) -> None:
     results = paths.results_folder / "outside_dependency_tests.jsonl"
     case, pytest_exit = RUNS[last]
-    code, out = _run(paths, FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ()), capsys, "--if_due")
+    code, out = _run(paths, FakePytestAndGdocs(exit_code=pytest_exit, cases=(case,) if case else ()), capsys, "--if_due", now=NOW - age)
     assert out["output_state"] == last and out["due_reason"], "without a results file they are due"
     (line,) = _lines(paths)
     assert line["versions"] == out["versions"] == {program: printed.splitlines()[0] for program, printed in VERSIONS.items()}
-    line["started_at"] = (datetime.strptime(line["started_at"], "%Y-%m-%dT%H:%M:%S%z") - age).strftime("%Y-%m-%dT%H:%M:%S%z")
     if last_line == "no versions":
         del line["versions"]
     text = json.dumps(line)
