@@ -29,7 +29,7 @@ import sys
 from collections.abc import Collection
 from typing import Any, NamedTuple
 
-from nn_gdocs.build_thread_requests__common import what_reply_lacks
+from nn_gdocs.build_thread_requests__common import reply_refusal_reason
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, is_doc_title
 from nn_gdocs.doc_body_elements__common import select_tab
@@ -127,7 +127,11 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
         state = "refused" if len(refused) == len(results) else "partly_applied"
     reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
     if refused:
-        reasons.append("Fix the refused changes and send only those in the next call; the others are already applied." if written else "Nothing was written.")
+        reasons.append(
+            "Don't send a change again whose status is applied. Do with each refused change what its reason says: if that is to correct it, send only the corrected ones in the next call."
+            if written
+            else "Nothing was written."
+        )
     return state, reasons
 
 
@@ -442,12 +446,14 @@ def apply_doc_changes(
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
-    lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
+    refusable = {
+        str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and reply_refusal_reason(str(c.get("text") or ""))
+    }
+    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or refusable) or _needs_comments(changes))
     _check_revision(doc_id, raw, expected_revision_id)
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
-    threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
+    threads_of_people = {thread for thread in sorted(refusable) if is_thread_of_a_person(raw, thread, reply_warnings)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
     def finish(result: dict[str, Any], *others: dict[str, Any]) -> dict[str, Any]:

@@ -5,6 +5,6 @@ The #edit or #suggest tag in a doc's header alone sets how you may change it (#s
 
 To comment or make several changes to a doc, send one doc_change_list with gdocs_doc_change_list_apply. If it's refused because the doc changed, read again, redo the list and resend (after three refusals, stop and say so). It, gdocs_edit_replace and gdocs_edit_append follow the tag: on a #suggest doc they make any change outside the header a suggestion. There, make PAC directly with mode="edit", in its own call. gdocs_overwrite_body_below_rule can't make suggestions, so on a #suggest doc it needs mode="edit", only for PAC. Use gdocs_overwrite_body_below_rule only on a doc no one else edits or comments on.
 
-Reply on every comment thread you act on, starting with Done, Suggested, Question, Deferred or Answered (also when you decline). Never resolve the user's threads.
+If a suggestion of yours answers a comment, don't reply there. Otherwise reply, starting with Done, Question, Deferred or Answered. Never resolve the user's threads.
 
 Before creating, trashing or exporting a doc, changing tables, links or layout, or any change these lines don't cover, read gdocs_tools__runbook in Drive. What has no tool here is in the command nn-gdocs --account ACCOUNT.
