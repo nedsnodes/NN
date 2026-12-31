@@ -2,7 +2,7 @@ Review pull request {number} in {repo}: "{title}" (branch {branch}, head commit 
 
 Your current folder holds the whole repository at that head commit, so read any file you need beyond the diff: callers, tests, the docs a change cites. You can only read; you cannot run ruff, pytest or the code, so reason through it, and say so in your summary.
 
-What to look for, per your standing context ({names_of_rules}):
+What to look for, per your standing context ({project_rules}):
 - practical bugs: wrong results, crashes, data loss, a write that can clobber state it did not read;
 - missing tests: {tests_worth_asking_for}. This limits only requests for tests: report a defect in the code itself whether or not a test for it is wanted;
 - over-engineering: code, state or tests in the diff that guard against speculative failures, which have never happened and for which nobody can show a real case, such as extra state, locking, retries or validation. A guard or test that {a_project_rule} requires is not over-engineering. Name what to delete;

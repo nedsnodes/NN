@@ -2,9 +2,9 @@ What the reviewers' prompts say in place of the words in {braces}, one section f
 
 ## private_repository_note
 
-This repository is private. So where the text below calls it public or asks for names of private projects or home paths, leave that out: neither is private data here. Secrets, and personal details of people, still are.
+This repository is private. So names of private projects and home paths aren't private data here, not even a home path with the user's account name in it: don't look for them and don't report them, although the text below asks for that or calls the repository public. Secrets and people's email addresses, phone numbers, home addresses and other personal details still are private data.
 
-## names_of_rules
+## project_rules
 
 the project's rules, if you were given any
 
@@ -14,7 +14,7 @@ a rule of the project
 
 ## tests_worth_asking_for
 
-only a test that a rule of the project asks for, or without which a fault in ordinary use would go unnoticed, and that is not there
+only a test that doesn't exist yet and that a rule of the project asks for, or without which nobody would notice that ordinary use gives a wrong result or loses data
 
 ## missing_test_kind
 
@@ -26,7 +26,7 @@ those that the project's rules, its AGENTS.md or its docs state.
 
 ## git_docs_rule
 
-this project has no such docs, so never report one.
+this project has no Git & GitHub docs, so never report this.
 
 ## cheap_failures
 

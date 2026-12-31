@@ -1,6 +1,6 @@
 What the reviewers' prompts say in NN's own pull requests in place of the words in {braces}. review_brief_parts__messages.md has the sections for every other project. If you change a text, read the prompts that name its section, to see what stands around it.
 
-## names_of_rules
+## project_rules
 
 AGENTS.md, code_review__runbook, tool_and_meta_tool_writing__AA
 
