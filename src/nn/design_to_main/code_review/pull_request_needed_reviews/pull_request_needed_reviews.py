@@ -497,7 +497,7 @@ def build_root_cause_step(number: int) -> str:
 def build_decision_step(review_round: int, number: int, *, has_open_findings: bool) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
-        f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
+        f"{'' if has_open_findings else build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
         "1. Send it the PR's link, your lines 'Common part after round ...', what you propose, and, if there is a common part, the simplest promise that it could keep with the input it gets, also if you propose something else. A coder or test_coder asks its manager. "
         "A manager asks the manager one level up in the list at the top of agents_roster, or nn-leader if it is at the top level itself.\n"
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. "
@@ -561,10 +561,11 @@ def build_open_request_step(state: ReviewState, number: int, failed: list[str], 
         "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
     )
     fix = "put all fixes in one new commit, push, and run this command again."
+    rework = build_rework_step(state.round, number) if state.round >= REWORK_ROUND else ""
     if is_decision_missing(description, state.round + 1):
-        fix = f"{build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
-    elif state.round >= REWORK_ROUND:
-        fix = f"{build_rework_step(state.round, number)}Then {fix}"
+        fix = f"{rework}Don't act on that answer yet. {build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+    elif rework:
+        fix = f"{rework}Then {fix}"
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
     when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
     return "\n".join([*without_push, decline, f"{when}: {fix}"])
