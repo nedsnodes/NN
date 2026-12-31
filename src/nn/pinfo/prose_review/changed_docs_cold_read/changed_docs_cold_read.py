@@ -415,7 +415,7 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
                 problems.append((f"record in Drive of {read.doc_id}", text))
     except Exception as error:  # noqa: BLE001 - so that the output still tells what was read and what it cost
         output["reasons"].append(f"{type(error).__name__}: {error}")
-    outside.change_records(report_problems)
+    output["changed"] |= outside.change_records(report_problems)
     queue = plan.build(outside.read_records(), outside.now())
     output["changed"] |= log_queue(outside.home, queue, outside.now())
     output |= describe_queue(queue, read_reads_per_run(outside.home))
