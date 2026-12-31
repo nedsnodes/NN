@@ -589,7 +589,6 @@ OTHER = "Another text."
         ("never_but_in_drive__HLD", None, PRESENT, "fast"),
         ("some__notes", {"text": OLD_LINE}, None, "fast"),
         ("some__instructions", None, None, "full"),
-        ("jhawk_manager__instructions", None, None, None),  # in changed_docs_cold_read_left_out.json: only Claude may read about an outside project
         ("archived__notes", None, None, None),
         ("exempt__notes", None, None, None),
     ],
@@ -1447,7 +1446,7 @@ def test_which_docs_get_a_changed_paragraphs_cold_read(world):
         ("some__instructions", 48, activity()),
         ("some__prompt", 48, activity()),
         ("nn-leader__instructions", 48, activity()),
-        ("jhawk_manager__instructions", 48, activity()),  # in changed_docs_cold_read_left_out.json
+        ("tools__AA", 48, activity()),  # in changed_docs_cold_read_left_out.json
         ("first__notes", 48, activity(180)),
         ("edited_meanwhile__notes", 48, activity(60.5)),  # so it is behind the three others with a known time
     ):
