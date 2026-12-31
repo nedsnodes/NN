@@ -66,8 +66,8 @@ _GUARDED_FILE = re.compile(
 )
 # rm with a guarded file among its own arguments: an rm beside a command that only reads one deletes something else.
 _GUARDED_FILE_DELETED = re.compile(rf"(?<![\w.-])rm\s[^|;&]*({_GUARDED_FILE.pattern})")
-# A redirect to a file: >, >>, &>, &>> or >& with a file name. One to /dev/null or to another fd (2>&1, >&2) writes nothing.
-_REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
+# A redirect to a file: >, 1>, >>, 1>>, &>, &>> or >& with a file name. One to /dev/null or to another fd (2>&1, >&2) writes nothing.
+_REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|1?>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
 _QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
 # Text just before a quoted string that ssh or sh -c runs as a command: ssh with its options and host (any of them
@@ -145,12 +145,13 @@ _NOT_REFUSED = re.compile(r"^(?:Browser extension is not connected\b|This is not
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
+# The name of a subcommand may follow either name, as in "nn-gdocs read: error:".
 _CLI_USAGE_TEXT = re.compile(
-    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
-    r"|\busage: [^⏎]*\bnn[.-]\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
-    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+)(?: [\w-]+){0,2}: error:"
+    r"|\busage: [^⏎]*\bnn[.-]\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+(?: [\w-]+){0,2}: error:"
+    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1(?: [\w-]+){0,2}: error:"
 )
-_HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
+_HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n(?:.*?\n)??\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
