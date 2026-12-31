@@ -1,4 +1,6 @@
 {
+  "main_branch": "main",
+  "worktrees": "../NN-worktrees",
   "setup": [
     ["", "uv sync"],
     ["src/nn/tools/gdocs_tools/nn_gdocs", "uv sync --frozen"]
@@ -11,5 +13,8 @@
   ],
   "tests": [["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ >/dev/null"]],
   "required_test": "uv run python -m nn.test_systems.affected_tests_run",
-  "test_selection": "NN_tests_by_links"
+  "test_selection": "NN_tests_by_links",
+  "branch_owner_from_session_name": true,
+  "pages_line": true,
+  "trials": true
 }
