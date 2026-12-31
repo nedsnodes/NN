@@ -22,6 +22,7 @@ from nn.common.command_frame__common import ToolArgumentParser, run_and_print_to
 from nn.common.file_lock__common import hold_lock
 from nn.common.nn_agents_config__common import find_branch_agent
 from nn.common.nn_gdocs_run__common import Runner
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import CLAUDE_USAGE_LIMIT_PATTERN
 from nn.pinfo.page_owners__common import RecipientFinder, find_last_morning
 from nn.pinfo.program_settings__common import ProgramSettings, read_program_settings
 from nn.pinfo.pull_request_pages_find.find_messages import send_to_author, send_to_owner
@@ -54,6 +55,18 @@ class FindsLog(CorrectionsLog):
     def list_over(self) -> set[int]:
         """The pull requests whose search is over."""
         return {line["number"] for line in self.read() if line["kind"] in ("searched", "left_out") or line.get("skipped")}
+
+    def list_priced(self) -> list[dict[str, Any]]:
+        """The lines whose prices count. A search that broke off has only its line search_started, whose price isn't known."""
+        lines, ended = [], set()
+        for line in reversed(self.read()):
+            if line["kind"] in ("searched", "search_failed"):
+                ended.add(line["number"])
+            elif line["kind"] == "search_started" and line["number"] in ended:
+                ended.discard(line["number"])
+                continue
+            lines.append(line)
+        return lines
 
     def list_open_finds(self) -> list[Find]:
         with_outcome = {line["find_id"] for line in self.list_kind("outcome")}
@@ -258,11 +271,15 @@ class PagesFind:
         """Whether claude itself failed."""
         claude_failed = False
         with TemporaryDirectory(prefix=f"{TOOL_NAME}_") as parent, ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
-            searches = {}
-            for pull_request, change in group:
-                folder = Path(parent) / str(pull_request.number)
+            folders = [Path(parent) / str(pull_request.number) for pull_request, _ in group]
+            for folder, (_, change) in zip(folders, group, strict=True):  # all before the first search, whose answer a failure here would lose
                 self._write_folder(folder, change, repository)
-                searches[pool.submit(ask_pages_finder, pull_request, change, folder, self.pages, self.home, self.run)] = pull_request, change
+            for pull_request, _ in group:
+                self._add_line("search_started", number=pull_request.number, cost_usd=None)
+            searches = {
+                pool.submit(ask_pages_finder, pull_request, change, folder, self.pages, self.home, self.run): (pull_request, change)
+                for folder, (pull_request, change) in zip(folders, group, strict=True)
+            }
             for search in as_completed(searches):
                 pull_request, change = searches[search]
                 answer = search.result()
@@ -282,7 +299,7 @@ class PagesFind:
             (folder / "pages" / f"{title}.md").write_text(text, encoding="utf-8")
 
     def _has_reached_limit(self) -> bool:
-        return add_prices_of_day(self.log.read(), self.log.now()) >= self.settings.max_usd_a_day
+        return add_prices_of_day(self.log.list_priced(), self.log.now()) >= self.settings.max_usd_a_day
 
     def _is_by_test_side(self, pull_request: PullRequest) -> bool:
         author = self._find_author(pull_request)
@@ -312,7 +329,8 @@ class PagesFind:
                 self._tell_author(searched)
 
     def _log_failure(self, number: int, answer: FinderAnswer) -> None:
-        is_skipped = self._is_last_try(number, answer.claude_failed)
+        is_at_limit = answer.claude_failed and CLAUDE_USAGE_LIMIT_PATTERN.search(answer.problem or "") is not None
+        is_skipped = not is_at_limit and self._is_last_try(number, answer.claude_failed)
         self._add_line("search_failed", number=number, cost_usd=answer.cost_usd, claude_failed=answer.claude_failed, problem=answer.problem, skipped=is_skipped)
         what = f"the search for NN PR {number} failed"
         if is_skipped:
