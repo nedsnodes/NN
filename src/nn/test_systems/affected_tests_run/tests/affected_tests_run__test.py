@@ -1006,6 +1006,57 @@ def test_a_passed_test_runs_again_only_when_something_it_depends_on_changed(work
     assert worktree.run()[1] == []
 
 
+WALKERS = {
+    TESTS + "walk__test.py": "import os\n\nimport nn\n\nFILES = list(os.walk(os.path.dirname(str(nn.__file__))))\n",
+    TESTS + "glob__test.py": 'import glob\n\nimport nn\n\nFILES = glob.glob(nn.__file__.replace("__init__.py", "**/*.py"), recursive=True)\n',
+    TESTS + "rglob__test.py": 'from pathlib import Path\n\nimport nn\n\nFILES = list(Path(nn.__file__).parent.rglob("*.py"))\n',
+}
+NO_WALKERS = {
+    TESTS + "only_nn__test.py": "import nn\n\nFOLDER = nn.__file__\n",
+    TESTS + "only_rglob__test.py": 'from pathlib import Path\n\nFILES = list(Path("/zoo").rglob("*.py"))\n',
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "tests"),
+    [
+        (lambda tree: tree.write(ZOO + "zoo_from_module.py"), [*WALKERS, *_names("from_module")]),
+        (lambda tree: tree.write("src/nn/zoo_new/zoo_newer.py"), [*WALKERS]),
+        (lambda tree: _delete(tree, ZOO + "zoo_unlinked.py"), [*WALKERS]),
+        (lambda tree: tree.write(BOTH), [*WALKERS]),
+        (lambda tree: tree.write(ZOO + "zoo_unlinked.py"), [*WALKERS, *NO_WALKERS, *TEST_FILES]),
+        (lambda tree: tree.write(TESTS + "zoo_helper.py"), _names("dot")),
+        (lambda tree: tree.write(FAR + "zoo_alone__outside_dependency_test.py"), []),
+        (lambda tree: tree.write(GDOCS + "tests/zoo_gdocs__test.py"), []),
+        (lambda tree: tree.write("experiments/zoo_trial.py"), []),
+    ],
+    ids=[
+        "code with a test of its own",
+        "code added",
+        "code deleted",
+        "code of nn_gdocs",
+        "code that no other test leads to",
+        "a helper of tests",
+        "a test that isn't run by default",
+        "a test of nn_gdocs",
+        "code outside src/nn/",
+    ],
+)
+def test_a_test_that_goes_through_the_whole_code_runs_after_each_change_of_code(worktree, change, tests):
+    worktree.commit_on_main(WALKERS | NO_WALKERS)
+    worktree.write(FAR + "zoo_table.json")  # So that each case runs a test, named__test.py.
+    change(worktree)
+
+    out, ran = worktree.run()
+
+    runs_all = len(tests) > len(TEST_FILES)
+    assert out["test_files"] == ran == sorted({*tests, *_names("named")})
+    assert (out["all_tests"], "zoo_unlinked.py" in str(out["reasons"])) == (runs_all, runs_all)
+
+    worktree.write(ZOO + "zoo_inside.py")  # The passes of the tests that go through the whole code no longer count.
+    assert worktree.run()[1] == sorted([*WALKERS, *_names("inside")])
+
+
 @pytest.mark.parametrize("outcome", [1, 2, 5, SLOW, FileNotFoundError("zoo")], ids=["failed", "stopped", "no tests", "too slow", "not started"])
 def test_a_run_that_did_not_pass_adds_nothing_and_takes_nothing_away(worktree, outcome):
     worktree.write(WHOLE)
