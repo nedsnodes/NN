@@ -82,3 +82,9 @@ Test each new definition, and each one whose meaning you change, before you edit
 ## Deferred
 
 - A check of how other subsystems' docs and code use a term, which would notice when a second subsystem starts to use it, or uses it in another sense.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [NN\_glossary](./docs/NN_glossary.md): the terms that several subsystems use, and every #tag, $state and \_\_subtype

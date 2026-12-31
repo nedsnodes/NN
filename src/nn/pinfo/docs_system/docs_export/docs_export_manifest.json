@@ -2,8 +2,7 @@
   "files": {
     "NN__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.g40rt2q9ax1m",
-        "suggest.jovdf6bzoknf"
+        "suggest.lucpwvwx5c79"
       ]
     },
     "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
@@ -121,7 +120,9 @@
     },
     "src/nn/marketing/marketing__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.pj2edqj6ybhj"
+        "suggest.aye5n0dbzgi",
+        "suggest.pj2edqj6ybhj",
+        "suggest.z3ghi6rr0mne"
       ]
     },
     "src/nn/operations/docs/ned_box_restart__runbook.md": {
@@ -198,9 +199,6 @@
     "src/nn/pinfo/docs_system/docs_system__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/pinfo/docs_system/documentation_expert/docs/documentation_expert__HLD.md": {
-      "applied_suggestion_ids": []
-    },
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": {
       "applied_suggestion_ids": []
     },
@@ -211,7 +209,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.c2fs6ricoezm"
+      ]
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
       "applied_suggestion_ids": []

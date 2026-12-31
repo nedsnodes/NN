@@ -49,6 +49,7 @@ class FakeMachine:
         self.folder = folder
         self.caller, self.gate, self.test = folder / "caller", folder / "gate", folder / "test"
         self.launcher, self.sudoers = folder / "bin" / "nn-merge-gate", folder / "sudoers.d" / "nn-merge-gate"
+        self.limits = folder / "limits.d" / "nn-merge-test.conf"
         self.shared = folder / "shared"
         self.users: set[str] = set()
         self.owners: dict[Path, str] = {}
@@ -66,6 +67,7 @@ class FakeMachine:
         (self.caller / KEY_FOLDER / "nn-merge.pem").write_text("a fake key")
         self.sudoers.parent.mkdir()
         self.launcher.parent.mkdir()
+        self.limits.parent.mkdir()
 
     def installer(self, dry_run: bool = False) -> MergeGateInstaller:
         return MergeGateInstaller(
@@ -76,6 +78,7 @@ class FakeMachine:
             gate_home=self.gate,
             launcher_path=self.launcher,
             sudoers_path=self.sudoers,
+            limits_path=self.limits,
             shared_folder=self.shared,
             test_home=self.test,
             is_user_present=lambda user: user in self.users,
@@ -198,6 +201,8 @@ def assert_installed(machine):
     rules = [line for line in machine.sudoers.read_text().splitlines() if line.strip() and not line.startswith("#")]
     assert rules == [f"agentuser ALL=({GATE}) NOPASSWD: {machine.launcher}", f"{GATE} ALL=({TESTER}) NOPASSWD: ALL"]
     assert mode(machine.sudoers) == 0o440 and list(machine.sudoers.parent.iterdir()) == [machine.sudoers]
+    limits = [line for line in machine.limits.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    assert limits == [f"{TESTER} - priority -10"] and mode(machine.limits) == 0o644 and list(machine.limits.parent.iterdir()) == [machine.limits]
     assert mode(machine.shared) & 0o055 == 0o055 and not mode(machine.shared) & 0o022
     for link, name in LOG_LINKS.items():
         logs = machine.shared / name
@@ -223,11 +228,13 @@ def test_a_second_install_has_no_steps_and_changes_nothing(machine):
     assert again.done == [] and snapshot(machine.folder) == before
 
 
-@pytest.mark.parametrize("changed", ["uv", "claude", "agy", "launcher"])
+@pytest.mark.parametrize("changed", ["uv", "claude", "agy", "launcher", "limits"])
 def test_a_second_install_replaces_only_what_differs_from_its_source(machine, changed):
     machine.installer().install()
     if changed == "launcher":
         machine.launcher.write_text("# an older launcher\n")
+    elif changed == "limits":
+        machine.limits.write_text(f"{TESTER} - priority 0\n")
     else:
         (machine.caller / ".local" / "bin" / changed).write_text("#!/bin/sh\necho newer\n")
     again = machine.installer()

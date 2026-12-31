@@ -36,7 +36,6 @@ _NN_PROGRAM = re.compile(
     r"-m\s+nn\.\w"
     r"|(?<![\w-])nn-gdocs(?=[\s\"'])"
     r"|/nn-merge-gate(?=\s+[a-z])"  # by its path: the user after sudo -u has the same name
-    r"|(?:^|[\s;&|(/])ask_docs(?=\s)"
     r"|\b(?:python[\d.]*|uv run|sh|bash)\s+(?:-\S+\s+)*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b"
     r"|(?:^|[;&|(])\s*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b",
     re.MULTILINE,

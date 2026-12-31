@@ -16,12 +16,15 @@ When something breaks or costs too much, message the agent that owns it:
 - A machine that goes down, along with any agent sessions that crash with it, or anything not listed here: operations\_manager. If ned-box itself is down, tell nn-leader on the Mac instead, because operations\_manager runs on ned-box.
 - ned-box's operating system settings (systemd, /etc, updates and restarts), even when NN's setup made the setting that broke: operations\_manager, until there is an ubuntu-manager, which the agents roster plans. Only operations\_manager restarts ned-box, so message it if you want a restart. It follows the steps in [ned\_box\_restart\_\_runbook](./docs/ned_box_restart__runbook.md).
 
-| **Doc** | **What it covers** |
-| --- | --- |
-| [setup\_\_AA](./setup/setup__AA.md) | Our two machines: what each one does, the paths and venv rules, and what they run now. To set one up or update it, or to keep a page about our machines: [machine\_setup\_\_runbook](./setup/docs/machine_setup__runbook.md) |
-| [maintenance\_\_AA](./maintenance/maintenance__AA.md) | Regular checks that find and fix what goes wrong between tasks, such as repeated mistakes, stale state and drifted copies |
-| [efficiency\_\_AA](./efficiency/efficiency__AA.md) | Measuring and lowering what agents cost in tokens, context and time |
-
 ## Notes
 
 - On a page about our machines, keep the designed system apart from the hardware and software now running (logical and physical architecture).
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [setup\_\_AA](./setup/setup__AA.md): our two machines: what each one does, the paths and venv rules, and what they run now
+- [maintenance\_\_AA](./maintenance/maintenance__AA.md): regular checks that find and fix what goes wrong between tasks, such as repeated mistakes, stale state and drifted copies
+- [efficiency\_\_AA](./efficiency/efficiency__AA.md): measuring and lowering what agents cost in tokens, context and time
+- [ned\_box\_restart\_\_runbook](./docs/ned_box_restart__runbook.md): how to restart ned-box

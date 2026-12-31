@@ -15,7 +15,6 @@ JSONObject = dict[str, Any]
 
 IN_WEEK = "2026-12-16T10:00:00.000Z"
 MINI_AGENT_LOG = ".local/state/NN_logs/agent_systems/mini_agent_runs/2026-12-16.jsonl"
-ASKS_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
 FOLDER_ID = "folder-for-tests"
 MODEL = "claude-opus-5-6"
 SMALL_USAGE = {

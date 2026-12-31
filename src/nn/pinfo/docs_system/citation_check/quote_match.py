@@ -1,6 +1,6 @@
 """Find a quote in a text: the same whole words and punctuation in the same order, however the source marks them up.
 
-Not a tool: run citation_check instead. documentation_expert uses this module too.
+Not a tool: run citation_check instead.
 """
 
 from __future__ import annotations

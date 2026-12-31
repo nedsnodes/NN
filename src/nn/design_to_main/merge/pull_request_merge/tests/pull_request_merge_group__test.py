@@ -185,14 +185,14 @@ NOT_GOOD = {
 }
 
 
-@pytest.mark.parametrize(("why", "with_a_good_one"), [*((why, True) for why in [*NOT_GOOD, "killed", "alone"]), ("draft", False)])
+@pytest.mark.parametrize(("why", "with_a_good_one"), [*((why, True) for why in [*NOT_GOOD, "killed"]), ("draft", False)])
 def test_a_waiting_pr_that_is_not_good_is_left_out(combined_tests, state, wait, why, with_a_good_one):
     gh = GroupGh(7, 8, 9)
     gh.put(8, **NOT_GOOD.get(why, {}))
     if why == "killed":
         write_note(state, 8)  # and no run holds it
     else:
-        wait(8, state="alone" if why == "alone" else "waiting")
+        wait(8)
     if with_a_good_one:
         wait(9)
     result = merge(gh)
@@ -326,6 +326,62 @@ def test_a_run_whose_group_was_not_merged_takes_no_others_on_its_own_turn(combin
     assert lock.closed and result.output_state == "merged" and (result.group, result.group_state) == ([], None)
     assert combined_tests["group_calls"] == [] and len(combined_tests["calls"]) == 1 and gh.merge_calls == [8]
     assert_still_waits(state, 9)
+
+
+MARKED = 1_800_000_000  # when PR 8 was marked alone
+
+
+@pytest.mark.parametrize(
+    ("options", "mark_7", "waits"),
+    [
+        ({}, None, True),
+        ({"dry_run": True}, None, True),
+        ({"base": "release"}, None, True),
+        ({"marked": "during the wait"}, None, True),
+        ({"killed": True}, None, False),
+        ({}, MARKED + 1, True),
+        ({}, MARKED - 1, False),
+    ],
+)
+def test_a_pr_marked_alone_goes_before_all_others_but_those_marked_before_it(combined_tests, state, wait, monkeypatch, options, mark_7, waits):
+    """The run for PR 7 meets PR 8, which is marked alone. If mark_7 is a time, PR 7 is marked alone too, at that time, while it waits."""
+    dry_run, base = options.get("dry_run", False), options.get("base", "main")
+    gh = GroupGh(7)
+    gh.put(8, base=base)
+    lock = (state / "nedsnodes-NN.lock").open("a")
+    runs, sleeps_with_free_lock = [], []
+
+    def mark_8():
+        runs.append(wait(8, since=MARKED, state="alone", base=base))
+        if options.get("killed"):
+            runs[0].close()
+
+    def sleep(_seconds):
+        if not lock.closed:  # the first sleep: the run that had the lock marks the notes and ends
+            if not runs:
+                mark_8()
+            if mark_7:
+                write_note(state, 7, state="alone")
+                os.utime(note_of(state, 7), (mark_7, mark_7))
+            lock.close()
+            return
+        with hold(state / "nedsnodes-NN.lock"):  # fails if the run keeps the lock from PR 8 while it waits
+            sleeps_with_free_lock.append(len(combined_tests["calls"]))
+        if len(sleeps_with_free_lock) == 3:
+            note_of(state, 8).unlink()
+            runs[0].close()
+
+    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    if options.get("marked") != "during the wait":
+        mark_8()
+    if mark_7 or options.get("marked") == "during the wait":
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    else:
+        lock.close()  # it is free from the start
+    result = merge(gh, dry_run=dry_run)
+    assert lock.closed and sleeps_with_free_lock == ([0, 0, 0] if waits else [])
+    assert (result.output_state, result.group) == ("merged", []), result.reasons
+    assert len(combined_tests["calls"]) == 1 and gh.merge_calls == ([] if dry_run else [7])
 
 
 class NoGoodAnswerGh(GroupGh):
@@ -808,11 +864,21 @@ def test_a_log_that_cannot_be_written_is_only_a_warning(state):
 
 
 @pytest.mark.parametrize("group_state", ["passed", "failed"])
-def test_two_runs_that_wait_at_the_same_time_both_get_their_pr_merged(monkeypatch, state, group_state):
-    """Real runs in threads: 8 and 9 start while 7 is tested alone. Main moves with each merge."""
-    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: time.sleep(0.02)))
-    gh, results, alone, groups = GroupGh(7, 8, 9), {}, [], []
-    threads = [threading.Thread(target=lambda number=number: results.update({number: merge(gh, number=number)})) for number in (8, 9)]
+def test_runs_that_wait_at_the_same_time_all_get_their_pr_merged(monkeypatch, state, group_state):
+    """Real runs in threads: 8, 9 and 10 start while 7 is tested alone. Main moves with each merge. After a failed group, two are
+    marked alone at the same time, as notes written right after each other often are, and must not wait for each other."""
+
+    def sleep(_seconds):
+        for number in (8, 9, 10):
+            with contextlib.suppress(FileNotFoundError):
+                if '"alone"' in note_of(state, number).read_text():
+                    os.utime(note_of(state, number), (MARKED, MARKED))
+        time.sleep(0.02)
+
+    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_WAIT_LIMIT_S", 10)
+    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    gh, results, alone, groups = GroupGh(7, 8, 9, 10), {}, [], []
+    threads = [threading.Thread(target=lambda number=number: results.update({number: merge(gh, number=number)})) for number in (8, 9, 10)]
 
     def find_main():
         return merged_sha_of(gh.merged[-1]) if gh.merged else MAIN
@@ -829,7 +895,7 @@ def test_two_runs_that_wait_at_the_same_time_both_get_their_pr_merged(monkeypatc
             for thread in threads:
                 thread.start()
             deadline = time.monotonic() + 20
-            while not all(note_of(state, other).exists() and note_of(state, other).read_text() for other in (8, 9)):
+            while not all(note_of(state, other).exists() and note_of(state, other).read_text() for other in (8, 9, 10)):
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
         return CombinedTestResult("passed", find_main())
@@ -844,16 +910,17 @@ def test_two_runs_that_wait_at_the_same_time_both_get_their_pr_merged(monkeypatc
     for thread in threads:
         thread.join(20)
     assert {number: (result.output_state, result.changed, result.merged_sha) for number, result in results.items()} == {
-        number: ("merged", True, merged_sha_of(number)) for number in (7, 8, 9)
+        number: ("merged", True, merged_sha_of(number)) for number in (7, 8, 9, 10)
     }
-    assert sorted(gh.merge_calls) == [7, 8, 9] and sorted(gh.deleted) == [f"claude/topic-{number}" for number in (7, 8, 9)]
+    assert sorted(gh.merge_calls) == [7, 8, 9, 10] and set(gh.deleted) == {f"claude/topic-{number}" for number in (7, 8, 9, 10)}
     [group] = groups
-    assert sorted(group) == [8, 9]
-    first, second = group
+    assert sorted(group) == [8, 9, 10]
+    first, *others = group
     assert (results[first].group, results[first].group_state) == (group, group_state)
-    assert (results[second].group, results[second].group_state) == ((group, "passed") if group_state == "passed" else ([], None))
-    assert sorted(alone) == ([7] if group_state == "passed" else [7, 8, 9])
-    assert len(read_log(state)) == 3
+    for other in others:
+        assert (results[other].group, results[other].group_state) == ((group, "passed") if group_state == "passed" else ([], None))
+    assert sorted(alone) == ([7] if group_state == "passed" else [7, 8, 9, 10])
+    assert len(read_log(state)) == 4
 
 
 # Merges PR 7 with fakes, and sends itself SIGTERM twice at one point of the run: MERGE_RUN STOP_AT OPTIONS ...
