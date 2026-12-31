@@ -15,6 +15,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -44,11 +45,51 @@ TOLD_OF_PUT_BACK = "docs_manager"
 EXIT_CODES = {"changed": 0, "blocked": 1}
 _FIELDS = {"replace": {"op", "find", "text"}, "insert_after": {"op", "find", "text"}, "insert_before": {"op", "find", "text"}, "append": {"op", "text"}}
 
+DOC_UPDATE_WAIT_S = 60.0  # one changed page takes about 5 seconds, and a run of the timer may have to end first
+# What the timer's runs have too. Nothing of the agent's session: nn-gdocs would count the program's reads as the agent's own.
+DOC_UPDATE_ENVIRONMENT = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "SHELL", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+UpdateGoogleDocs = Callable[[str], str]  # the title; returns why its Google Doc may not have the file's text yet, or nothing
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
 
 def send_as_page_change(recipient: str, text: str, can_wait: bool) -> None:
     send_to_named_agent(recipient, text, can_wait, TOOL_NAME)
+
+
+def update_google_docs(title: str, command: Sequence[str] | None = None, wait_s: float = DOC_UPDATE_WAIT_S) -> str:
+    """Have google_docs_from_files_update write the change into the Google Doc now, and not at its timer's next run, so that whoever reads the doc next sees it."""
+    home = Path.home()
+    # From ~/NN, as the timer does: the caller's worktree can have an older program.
+    command = command or [
+        str(home / ".local/bin/uv"),
+        "run",
+        "--project",
+        str(home / "NN"),
+        "python",
+        "-m",
+        "nn.pinfo.docs_system.google_docs_from_files_update",
+    ]
+    environment = {name: os.environ[name] for name in DOC_UPDATE_ENVIRONMENT if name in os.environ}
+    try:  # the page is committed by now, so no error may get out: the caller would take the page for unchanged, and change it once more
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as stdout:
+            # A session of its own, and never killed: stopped during a write, it couldn't tell its own text from typed text.
+            program = subprocess.Popen(
+                command, cwd=home, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True
+            )
+            exit_code = program.wait(wait_s)
+            stdout.seek(0)
+            output = stdout.read()
+    except subprocess.TimeoutExpired:
+        return f"google_docs_from_files_update still ran after {wait_s:g} seconds, and goes on"
+    except (OSError, UnicodeDecodeError) as error:
+        return f"google_docs_from_files_update couldn't be run, or its answer couldn't be read: {error}"
+    try:
+        result = json.loads(output)
+    except ValueError:
+        return f"google_docs_from_files_update gave no result (exit {exit_code})"
+    if exit_code == 0 or (exit_code == 1 and title not in result.get("not_up_to_date", [title])):
+        return ""  # with exit 1, only other pages have trouble
+    return "; ".join(result.get("reasons", [])) or f"google_docs_from_files_update ended with exit {exit_code}"
 
 
 class ChangeRefused(Exception):
@@ -144,7 +185,9 @@ def build_page_change_parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         tool_name=TOOL_NAME,
         description="Change a page whose home is its file in ~/NN-pages or ~/NN-closed-pages, and commit that with your name. All changes of a list are made, or none. "
-        "Exit 0 if the page now has the new text, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was.",
+        "Exit 0 if the page now has the new text, 1 if the change was refused, 2 if the command couldn't do its work. After 1 or 2 the page is as it was. "
+        f"After a change, it runs google_docs_from_files_update, which writes the change into the page's Google Doc, and waits for it. If that takes over {DOC_UPDATE_WAIT_S:g} seconds, "
+        "it stops waiting, leaves that program running, and says so in warnings.",
     )
     parser.add_argument("title", help="The page's exact title, such as docs_system__contract.")
     what = parser.add_mutually_exclusive_group(required=True)
@@ -171,11 +214,14 @@ def main(
     stdin: Callable[[], str] = sys.stdin.read,
     lock_wait_s: float = LOCK_WAIT_S,
     send_message: SendMessage = send_as_page_change,
+    update_docs: UpdateGoogleDocs | None = None,
 ) -> int:
     args = build_page_change_parser().parse_args(arguments)
     git = run_git or run_real_git
     home = Path.home()
     title = args.title
+    if update_docs is None and pages_folder is closed_folder is pages_with_file_as_home is None:
+        update_docs = update_google_docs  # it knows only the real folders and the real list
     output: dict[str, Any] = {
         "output_state": "error",
         "changed": False,
@@ -229,6 +275,11 @@ def main(
                     send_message(TOLD_OF_PUT_BACK, f"{TOOL_NAME}: {text}", True)
                 except RuntimeError as error:
                     output["warnings"].append(f"{TOLD_OF_PUT_BACK} couldn't be told of that: {error}")
+        # Without the lock, which google_docs_from_files_update takes too.
+        if output["commit"] and update_docs and (problem := update_docs(title)):
+            output["warnings"].append(
+                f"the page is changed, but its Google Doc may not have the change yet. Look at the doc before you or a cold read rely on its text; a timer goes on trying every 2 minutes: {problem}"
+            )
         return {**output, "output_state": "changed", "changed": output["commit"] is not None}
 
     def change_or_refuse() -> dict[str, Any]:

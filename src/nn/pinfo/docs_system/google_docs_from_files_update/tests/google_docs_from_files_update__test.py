@@ -412,6 +412,7 @@ class World:
             assert not words_of_the_page(printed.out + printed.err), "the system's journal would show the page"
         assert (code, output["output_state"]) in ((0, "up_to_date"), (1, "incomplete"), (2, "error"))
         assert bool(output["reasons"]) == (code != 0) and output["changed"] == bool(output.get("updated")), output
+        assert code == 2 or arguments or bool(output["not_up_to_date"]) == (code == 1), output
         assert not any(draft.exists() for draft in self.drafts), "a draft of a page was left behind"
         kept = self.state.read_text(encoding="utf-8") if self.state.exists() else ""
         assert not any(words in kept for words in ("rule", "secret", "no_such_page")), "the state has words of a page"
@@ -492,7 +493,8 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
     doc["suggestions"] = int(why == "an open suggestion")
     before = world.path().read_text(encoding="utf-8"), world.doc()
     for _ in range(3):
-        assert world.run(minutes_later=11)[0] == 1
+        code, output = world.run(minutes_later=11)
+        assert (code, output["not_up_to_date"]) == (1, [PAGE])
         assert (world.path().read_text(encoding="utf-8"), world.doc()) == before
     ((recipient, message),) = world.messages
     assert recipient == "docs_manager" and (PAGE in message or f"ID_{PAGE}" in message) and says_to_take_the_page_out(message)
@@ -675,7 +677,8 @@ def test_a_page_without_a_file_stops_no_other_page(world: World) -> None:
     git(world.folder, "commit", "-q", "-m", "Gone")
     code, output = world.run()
     assert code == 1 and any(PAGE in reason for reason in output["reasons"]) and world.messages == []
-    assert output["updated"] == ["b__contract"] and "page_change b__contract" in world.path("b__contract").read_text(encoding="utf-8")
+    assert (output["updated"], output["not_up_to_date"]) == (["b__contract"], [PAGE])
+    assert "page_change b__contract" in world.path("b__contract").read_text(encoding="utf-8")
     for _ in range(90):
         assert world.run()[0] == 1
     assert world.told() == ["docs_manager"]  # after an hour, and once
@@ -816,9 +819,9 @@ def test_the_owner_hears_once_of_typed_text_and_it_stays_until_they_have_replace
     world.type("Middle.", "Middle, as the user typed it.")
     world.edit("Last rule.", "The very last rule.")
     typed = world.doc()
-    assert world.run(minutes_later=8)[0] == 1 and world.messages == []
+    assert world.run(minutes_later=8)[1]["not_up_to_date"] == [PAGE] and world.messages == []
     for _ in range(3):
-        assert world.run(minutes_later=3)[0] == 1
+        assert world.run(minutes_later=3)[1]["not_up_to_date"] == [PAGE]  # also once the owner has been told
     assert world.doc() == typed
     ((recipient, message),) = world.messages
     assert (recipient, world.can_wait) == ("a_manager", [False])
@@ -1228,7 +1231,7 @@ def test_a_failed_question_to_google_is_tried_again(world: World, command: str) 
     full_change(world)
     world.failing = {command}
     code, output = world.run()
-    assert code == 1 and output["reasons"]
+    assert (code, output["not_up_to_date"]) == (1, [PAGE])
     world.failing = set()
     assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
 

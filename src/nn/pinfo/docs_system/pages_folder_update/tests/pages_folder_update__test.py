@@ -1883,6 +1883,16 @@ def test_a_page_whose_home_is_a_file_never_changes_with_google(pages: Pages) -> 
     assert pages.messages == [] and undone(pages) == {}
 
 
+def test_nobody_is_told_here_what_the_user_types_in_the_doc_of_a_page_whose_home_is_a_file(pages: Pages) -> None:
+    page(pages)
+    pages.run(once=True)
+    pages.home_files.write_text(json.dumps({"a__AA": "A"}))
+    assert change_page(pages, "An agent's words.") == 0
+    pages.capsys.readouterr()
+    pages.follow({30: change(pages, "short words", "plain words")}, until=400)
+    assert pages.messages == [] and "plain words" not in pages.read("a__AA.md")
+
+
 @pytest.mark.parametrize("deleted", [False, True])
 def test_a_page_whose_home_is_a_file_is_put_back_as_page_change_left_it(pages: Pages, deleted: bool) -> None:
     move_home_to_file(pages)
