@@ -133,7 +133,7 @@ def open_agent_tabs(file: Path, run: Runner, output: dict[str, Any]) -> None:
     known = [line for line in saved if line in listed or line.partition(":")[0] in unlisted]
     due = [start for start in starts if start.line not in known and not NAMES_WITHOUT_TAB.fullmatch(start.name)]
     if output["dry_run"]:
-        output["planned_actions"] = [f"open a tab for {start.name}: {start.attach_command}" for start in due]
+        output["planned_actions"] = [f"open a tab for {start.name} on {MACHINE_NAMES[start.machine]}" for start in due]
         if due:
             output.update(output_state="would_open", changed=True)
         return
