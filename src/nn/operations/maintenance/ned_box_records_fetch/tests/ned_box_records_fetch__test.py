@@ -414,6 +414,44 @@ def test_unreadable_file_in_a_changing_folder_is_named_and_saved_once_it_can_be_
     assert records.unpack(SESSIONS, _compressed_archive_name(records.clock)) == records.on_box(SESSIONS)
 
 
+def test_folder_without_any_permission_is_left_out_and_other_closed_folders_are_errors(records: Records) -> None:
+    without_permission = [records.write(f"{folder}/deep/work/a", "left out").parent for folder in (SESSIONS, AGENTS)]
+    empty = records.box / ".local/state/a_tool/work"  # as an overlay mount leaves it
+    empty.mkdir(parents=True)
+    records.write(".local/state/a_tool/a", "kept")
+    without_permission.append(empty)
+    expected = {folder: records.on_box(folder) for folder in CHANGING}
+    for folder in (SESSIONS, AGENTS):
+        del expected[folder]["deep/work/a"]
+    for path in without_permission:
+        path.chmod(0)
+    try:
+        assert len(records.plan()) == len(CHANGING) + 1 + 3 * len(OLD_LOGS)  # 1 for .local/state
+        closed = {SESSIONS: 0o300, ".claude/projects": 0o600}
+        for folder, mode in closed.items():
+            path = records.write(f"{folder}/closed/deep/a", "kept back")
+            expected[folder] |= {"closed/deep/a": _files(path)["."]}
+            path.parents[1].chmod(mode)
+        code, output = records.run("--apply")
+        reasons = " ".join(output["reasons"])
+        assert code == 2 and "work" not in reasons
+        first = _compressed_archive_name(records.clock)
+        for folder in CHANGING:
+            assert (_names(reasons, folder), records.compressed_archives(folder)) == ((True, set()) if folder in closed else (False, {first})), folder
+
+        for folder in closed:
+            (records.box / folder / "closed").chmod(0o700)
+        records.clock += timedelta(days=1)
+        records.fetch()
+        for folder in CHANGING:
+            name = _compressed_archive_name(records.clock) if folder in closed else first
+            assert records.unpack(folder, name) == expected[folder], folder
+        assert records.unpack(".local/state", first).keys() == {"a_tool/a"}
+    finally:
+        for path in without_permission:
+            path.chmod(0o700)
+
+
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
 def test_missing_folder_is_named_and_the_others_are_done(records: Records, argv: list[str]) -> None:
     missing = {SESSIONS, "archive"}

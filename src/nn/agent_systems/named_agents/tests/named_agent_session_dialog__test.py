@@ -1,8 +1,9 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog
+from nn.agent_systems.named_agents.named_agent_session_dialog import list_turns_by_time, read_session_dialog
 from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
 
 HUMAN = {"kind": "human"}
@@ -191,3 +192,21 @@ def test_an_unread_message_is_matched_only_to_its_own_sender(read):
 )
 def test_what_the_user_pasted_stays_theirs(read, pasted):
     assert said(read(user(pasted))) == [("USER", pasted)]
+
+
+def test_turns_are_listed_in_the_order_in_which_they_were_sent(tmp_path):
+    def at(clock):
+        return f"2026-12-26T{clock}.000Z"
+
+    def agent_writes(text, clock):
+        message = {"role": "assistant", "content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}
+        return {"type": "assistant", "entrypoint": "cli", "timestamp": at(clock), "message": message}
+
+    typed = {"type": "user", "entrypoint": "cli", "origin": {"kind": "human"}, "timestamp": at("12:01:00"), "message": {"role": "user", "content": "SECOND"}}
+    never_read = {"type": "queue-operation", "operation": "enqueue", "timestamp": at("12:01:30"), "content": "THIRD"}
+    transcript = tmp_path / "session.jsonl"
+    records = [agent_writes("FIRST", "12:00:00"), agent_writes("FOURTH", "12:02:00"), typed, never_read]
+    transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+    listed = [(datetime.fromisoformat(moment), turn.text) for moment, turn in list_turns_by_time(read_session_dialog(transcript))]
+    minutes = {"FIRST": (0, 0), "SECOND": (1, 0), "THIRD": (1, 30), "FOURTH": (2, 0)}
+    assert listed == [(datetime(2026, 12, 26, 12, *clock, tzinfo=UTC), text) for text, clock in minutes.items()]
