@@ -61,7 +61,7 @@ from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "changed_paragraphs_cold_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
 QUIET_TIME_OF_CONTRACT = timedelta(minutes=20)  # so that code and tests are seldom built from a changed promise before it was checked
-MAX_CHANGED_PARAGRAPHS_COLD_READS = 100  # in LIMIT_PERIOD: about $4 to $8
+MAX_CHANGED_PARAGRAPHS_COLD_READS = 100  # in LIMIT_PERIOD: about $4 to $8, and up to about $1.70 more for each long contract
 LIMIT_PERIOD = timedelta(hours=24)
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 FAILURES_TO_STOP = 3  # in a row: then the cause is probably not the doc, as when claude has hit its usage limit
