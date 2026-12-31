@@ -340,8 +340,6 @@ def tell_owner(lines: list[dict], log_file: Path, folder: Path, run: Runner) -> 
     for line in lines:
         name, last = line["exercise"], [one["output_state"] for one in log if one["exercise"] == line["exercise"]][-NO_RESULT_IN_A_ROW - 1 :]
         reasons = "; ".join(line["reasons"])
-        if line["output_state"] == "failed" and name == "lifecycle":
-            continue  # the suite tells maintenance_manager itself
         if line["output_state"] == "failed":
             texts.append(f"The exercise {name} failed: {reasons}. What the agents left is in {folder / name}, until its next run.")
         elif last[-NO_RESULT_IN_A_ROW:] == ["no_result"] * NO_RESULT_IN_A_ROW and last[:-NO_RESULT_IN_A_ROW] != ["no_result"]:
