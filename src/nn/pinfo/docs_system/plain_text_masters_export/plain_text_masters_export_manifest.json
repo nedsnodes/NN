@@ -36,6 +36,7 @@
   "named_agent_context_handoff_hook_automatic_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_automatic_park_waits__prompt.md",
   "named_agent_context_handoff_hook_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_park_waits__prompt.md",
   "link_lines_message__prompt": "src/nn/pinfo/docs_system/doc_header_sweep/link_lines_message__prompt.md",
+  "user_rewrite_review_message__prompt": "src/nn/pinfo/docs_system/pages_folder_update/user_rewrite_review_message__prompt.md",
   "user_typing_message__prompt": "src/nn/pinfo/docs_system/pages_folder_update/user_typing_message__prompt.md",
   "user_edits_message__prompt": "src/nn/pinfo/docs_system/comment_thread_sweep/user_edits_message__prompt.md",
   "documentation_expert_system__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_system__prompt.md",
