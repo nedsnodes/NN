@@ -1,4 +1,4 @@
-"""The practice program's test before the exercise. code_exercise copies it as word_report__test.py."""
+"""The practice program's test before the exercise. run_code_exercise copies it as word_report__test.py."""
 
 from experiments.practice.word_report import build_report
 

@@ -724,10 +724,7 @@ def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: R
         END_TO_END_TEST_SUITE,
         subject=f"end_to_end_test {END_TO_END_TEST_SUITE}, on {sha[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},",
         details=details,
-        next_run=(
-            "The timer runs it again only after a merge that changes what it tests, or 7 days after the timer's own last run. "
-            "If that is too late, run it again as soon as what was unavailable is back."
-        ),
+        next_run=("The standard exercises run it again within a day, at 05:30. If that is too late, run it again as soon as what was unavailable is back."),
         sender=END_TO_END_TEST_SENDER,
         run=run,
     )
@@ -776,7 +773,7 @@ def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: 
             "reasons": [reason],
             "warnings": [],
         }
-    if not args.dry_run:  # a crash is recorded too, so a timer run never fails silently
+    if not args.dry_run:  # a crash is recorded too, so the daily run never fails silently
         try:
             record_end_to_end_test_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached

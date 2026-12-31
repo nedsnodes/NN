@@ -1,4 +1,4 @@
-"""What the agent's program must do. The agent never sees this file; code_exercise copies it in once the agent is done."""
+"""What the agent's program must do. The agent isn't told of this file; run_code_exercise copies it in once the agent is done."""
 
 import json
 

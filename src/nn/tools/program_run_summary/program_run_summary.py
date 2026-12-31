@@ -35,9 +35,9 @@ TOOL_NAME = "program_run_summary"
 SENDER = "program-run-summary"
 RECIPIENTS = "maintenance_manager,efficiency_manager"
 END_TO_END_TEST_CHECKOUT = "NN-test"
-END_TO_END_TEST_STARTERS = ("nn-end-to-end-tests.service", "nn-lifecycle-trial")  # for what those tests run from the main checkout, such as nn-gdocs
+END_TO_END_TEST_STARTERS = ("nn-standard-exercises.service", "nn-lifecycle-trial")  # for what those tests run from the main checkout, such as nn-gdocs
 END_TO_END_TEST_PROGRAMS = (
-    "nn.test_systems.end_to_end_test_timer_run",
+    "nn.test_systems.standard_exercises_run",
     "nn.test_systems.named_agent_lifecycle_end_to_end_test",
 )  # their own runs are left out too
 UNUSED_AFTER_DAYS = 60
