@@ -12,8 +12,8 @@ A parked agent is started first, as for an agent's own SendMessage: the headless
 on its command line, since it runs outside the repo and so doesn't load the repo's settings. If it can't be started, or runs on another machine, it is refused. The file stays
 either way, as the record.
 
-If claude fails before it has sent the message, as at a usage limit, TEXT is kept for that recipient instead, and due_agent_messages_send sends it
-at one of its next runs (waiting_messages__common.py). With --never_keep, on the Mac, or if the recipient isn't in nn-agents.json, it counts as refused.
+If claude fails before it has sent the message, as at a usage limit, or can't be started at all, TEXT is kept for that recipient instead. The recipient
+gets it at its next prompt or from due_agent_messages_send, whichever comes first (waiting_messages__common.py). With --never_keep, on the Mac, or if the recipient isn't in nn-agents.json, it counts as refused.
 
 --can_wait is for a message that nobody is held up by, from an agent or a program on ned-box. It only keeps TEXT, in that file and in
 one for each recipient, and runs nothing: no model, no agent. The recipient gets it at its next prompt, or after a day as an ordinary
@@ -126,7 +126,7 @@ class SendResultUnknownError(Exception):
 
 
 class ClaudeFailedError(Exception):
-    """The headless claude ended with an error and never called SendMessage, so the message surely didn't go. The text says what claude said."""
+    """The headless claude never started, or ended with an error without a call of SendMessage, so the message surely didn't go. The text says why."""
 
 
 def build_send_command(sender: str, recipient: str, message: str, wake_paths: WakePaths) -> list[str]:
@@ -213,8 +213,10 @@ def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, r
             cwd=folder,
             stdin=subprocess.DEVNULL,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise SendResultUnknownError(f"the headless claude failed to finish: {type(error).__name__}: {error}") from error
+    except OSError as error:
+        raise ClaudeFailedError(f"claude couldn't be started: {type(error).__name__}: {error}") from error
+    except subprocess.TimeoutExpired as error:
+        raise SendResultUnknownError(f"the headless claude didn't finish in time: {error}") from error
     failure = read_failure_before_send(done.stdout)
     if failure:
         raise ClaudeFailedError(failure)
@@ -290,7 +292,8 @@ def send_named_agent_message(
                 output[state][recipient] = reason
             if state == "kept":
                 kept_reasons.append(
-                    f"{recipient} doesn't have the message yet: {reason}. It is kept, and due_agent_messages_send sends it later, so don't send it again."
+                    f"The message for {recipient} is kept: {reason}. {recipient} gets it at its next prompt or from due_agent_messages_send, "
+                    "whichever comes first, so don't send it again."
                 )
     states = {"error": output["unknown"], "not_sent": output["refused"], "kept": output["kept"]}
     output["output_state"] = next((state for state, names in states.items() if names), "sent")
