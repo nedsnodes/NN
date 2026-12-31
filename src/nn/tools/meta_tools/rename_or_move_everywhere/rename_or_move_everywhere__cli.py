@@ -59,6 +59,7 @@ HOW_TO_DECIDE = (
     'For each, add to decisions in the names file {"find": the text with enough words around it, "new": the new text, or null to leave it, "why", "path"}, '
     "or put the whole file or doc under keep. Then run plan again"
 )
+HOW_TO_FINISH = "Part 5, step 1, of the skill rename-or-move-everywhere says which of them may stay, and what to do with the others"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -146,7 +147,8 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         still = [place for place in plan.places if not (place.decided or "").startswith("keep")]
         names = len(plan.moves) + len(plan.machine_moves)
         state = "names_left" if still or names else "not_all_searched" if plan.unread else "nothing_left"
-        reasons = [f"{len(still)} places and {names} file names still hold an old name"] if state == "names_left" else []
+        where = f"they are under places, moves and machine_moves in {args.plan_file}. {HOW_TO_FINISH}"
+        reasons = [f"{len(still)} places and {names} file names still hold an old name; {where}"] if state == "names_left" else []
         reasons += [f"An old name may still be in {what}" for what in plan.unread] if state == "not_all_searched" else []
     return {
         "output_state": state,
