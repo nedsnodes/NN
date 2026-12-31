@@ -127,32 +127,19 @@ class NedBox:
     def sweep(self, hours: float) -> None:
         self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat(), "output_state": "error"}))
 
-    def digest(self, hours: float) -> None:
-        """The digest's next search has been due for this long: its last round was the sixth empty one, after which it waits 64 hours."""
-        self.digest_rounds(*[hours + 64 + 10 * later for later in range(5, -1, -1)])
-        self.digest_runs((hours + 64, 0.02))
-
-    def digest_rounds(self, *hours: float) -> None:
-        """Empty rounds, the oldest first: after one, the digest waits 2 hours, and after each more twice as long."""
-        times = [self.ago(age).isoformat() for age in hours]
-        self.write(self.own / "failed-calls-digest-rounds.jsonl", *[json.dumps({"round": time, "at": time, "result": "empty"}) for time in times])
-
-    def digest_runs(self, *runs: tuple[float, float | None], signs: float | None = 27 - A_BIT) -> None:
-        """Runs that searched the failed calls: how long ago, and what the model cost, or None if it wasn't asked.
-        Another run searched only for signs, that long ago, or never."""
-        lines = []
-        for age, cost in runs:
-            model = None if cost is None else {"model": "m", "cost_usd": cost, "wall_s": 1.0, "output_state": "answered"}
-            lines.append((age, {"window": {"minutes": 1440}, "model": model, "sign_hits": None}))
+    def digest(self, hours: float | None, signs: float | None = 27 - A_BIT) -> None:
+        """The digest's next count of the failed calls has been due for this long, or there was none. It searched for signs that long ago, or never."""
+        lines: list[tuple[float, dict[str, Any]]] = []
+        if hours is not None:
+            lines.append((WEEK_OF_HOURS + hours, {"window": {"minutes": 1440}, "sign_hits": None}))  # without mistakes, as in the log's older lines
         if signs is not None:
-            lines.append((signs, {"window": None, "model": None, "sign_hits": {}}))
+            lines.append((signs, {"window": None, "mistakes": None, "sign_hits": {}}))
         lines.sort(key=lambda line: -line[0])  # the oldest first
         self.write(self.own / "failed-calls-digest.jsonl", *[json.dumps({"time": self.ago(age).isoformat(), **fields}) for age, fields in lines])
 
     def late_signs(self, signs: float | None) -> None:
-        """The digest still waits for 10 hours, and has run since the last search for signs."""
-        self.digest(-10)
-        self.digest_runs((54, 0.02), (1, None), signs=signs)
+        """The digest counted the failed calls an hour ago, but its last search for signs worked that long ago, or never."""
+        self.digest(1 - WEEK_OF_HOURS, signs=signs)
 
     def moments(self, hours: float) -> None:
         """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
@@ -482,7 +469,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
-    "a log with only a late search for signs": (lambda box: box.digest_runs(signs=27 + A_BIT), "failed-calls-digest.jsonl"),
+    "a log with only a late search for signs": (lambda box: box.digest(None, signs=27 + A_BIT), "failed-calls-digest.jsonl"),
     "a late search for signs": (lambda box: box.late_signs(27 + A_BIT), "signs"),
     "no search for signs": (lambda box: box.late_signs(None), "signs"),
     "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
@@ -545,7 +532,7 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a push log whose last line is cut off": (lambda box: box.cut_off_push(), "mac-transcripts-push.log"),
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
     "code that isn't Python": (lambda box: box.add_code("orders", "a", "(", file="broken.py"), "broken.py"),
-    "the digest's rounds aren't JSON": (lambda box: box.write(box.own / "failed-calls-digest-rounds.jsonl", "{half"), "digest"),
+    "a digest that isn't JSON": (lambda box: box.write(box.own / "failed-calls-digest.jsonl", "{half"), "failed-calls-digest.jsonl"),
     "systemctl can't show the updates": (lambda box: box.failures.update({"updates": (1, "")}), "apt-daily-upgrade"),
     "stat fails": (lambda box: box.failures.update({"stat": (1, "")}), "reboot-required"),
     "Livepatch fails": (lambda box: setattr(box, "livepatch_exit_code", 3), "ivepatch"),
@@ -769,13 +756,6 @@ def test_a_few_repeats_wait_until_the_ordinary_wait_is_over(box: NedBox) -> None
         box.now += wait
         box.refresh()
         check_round(box, 2, is_told=is_told)
-
-
-def test_after_a_search_that_asked_no_model_the_digest_is_late_3_hours_later(box: NedBox) -> None:
-    box.digest_rounds(32)
-    for last_run, is_late in ((3 - A_BIT, False), (3 + A_BIT, True)):  # the next search was due at once
-        box.digest_runs((32, 0.02), (last_run, None))
-        assert len(box.check("--dry-run")[1]["problems"]) == is_late
 
 
 def test_a_due_round_is_told_once_until_there_is_another_round(box: NedBox) -> None:
