@@ -12,7 +12,7 @@ How NN tests a whole tool against the real programs, and why it is built that wa
 
 An `end_to_end_test` runs an `NN` tool against real tmux, Claude Code, nn-gdocs and Google Docs, to catch what a fake can't, such as a changed Claude Code start-up screen, a tmux quirk or a time limit that is too short.
 
-There is one suite so far, for the life of a named agent: named\_agent\_lifecycle\_end\_to\_end\_test. This page says why it works as it does. What it promises exactly, with its commands, inputs, steps, time limits and results, is in test\_systems\_\_contract (Drive only), sections 1, 2 and 4. What starts it is in [test\_systems\_\_HLD](./test_systems__HLD.md), sections 2 and 5.
+There are two suites: named\_agent\_lifecycle\_end\_to\_end\_test, for the life of a named agent, which this page describes, and nn\_gdocs\_end\_to\_end\_test, which tries nn-gdocs on real Google Docs before a change of it merges ([test\_systems\_\_HLD](./test_systems__HLD.md), section 5). This page says why it works as it does. What it promises exactly, with its commands, inputs, steps, time limits and results, is in test\_systems\_\_contract (Drive only), sections 1, 2 and 4. What starts it is in [test\_systems\_\_HLD](./test_systems__HLD.md), sections 2 and 5.
 
 ## 1. Plain Code Runs the Test
 
@@ -41,7 +41,7 @@ Each run, except a dry run and one that reports busy (section 4), adds one line 
 - step\_malfunctioned means that something outside NN was unavailable, such as Claude because of a usage limit, or the network, also before the first step.
 - error means that the driver's checks before the first step found something wrong, such as the test config, a tmux session left by an earlier run, the trial agent's instructions, or a start that would write \~/.claude.json (section 4). It also means that the driver itself hit an error it didn't expect.
 
-Only after a result other than pass, the driver sends one message to maintenance\_manager, with the step, the reason and where to find the report, a file in \~/.local/state/nn-tests/alerts/. If the driver is killed, it sends nothing. When the timer started the run, systemd also tells maintenance\_manager, at most once a day, about any run that didn't pass or was killed. If neither message can be sent, the report and systemd's log of failed jobs are still on ned-box, and maintenance\_manager looks through that log once a week. maintenance\_manager passes each failure to the agent who can fix it or, if only the `user` can act, adds it to user\_tasks\_\_list (Drive only).
+Only after a result other than pass, the driver sends one message to maintenance\_manager, with the step, the reason and where to find the report, a file in \~/.local/state/nn-tests/alerts/. If the driver is killed, it sends nothing. When the standard exercises started the run ([test\_systems\_\_HLD](./test_systems__HLD.md), section 5) and it gives no result three days in a row, they tell test\_systems\_manager. If the message can't be sent, the report and systemd's log of failed jobs are still on ned-box, and maintenance\_manager looks through that log once a week. maintenance\_manager passes each failure to the agent who can fix it or, if only the `user` can act, adds it to user\_tasks\_\_list (Drive only).
 
 A suite that silently stopped running would look like one that always passes. No program notices that: maintenance\_manager looks at the last run of every timer once a week.
 
@@ -53,7 +53,7 @@ A test must never wake a real agent, change a real agent's state or alert the us
 2. A name that ends in -trial. The driver refuses any other name, so it can't be pointed at a real agent: named\_agent\_create gives a real agent only a name such as SYSTEM\_manager, SYSTEM\_expert or SYSTEM\_test\_manager. Trial agents aren't in [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The trial agent's instructions doc, trial\_nn-lifecycle-trial\_\_instructions (Drive only), is in the NN folder in Google Drive, like those of real agents.
 3. Its own instructions. They tell the trial agent to do no project work, and to run only the commands that it is given.
 4. ned-box only. A second session with the same name is refused only on the same machine, so a trial agent must live on one machine. This also avoids the notification that a failed park shows on a Mac.
-5. One run at a time. The driver holds a lock file, so a run by hand and a run by the timer can't overlap: the second one reports busy and does nothing.
+5. One run at a time. The driver holds a lock file, so a run by hand and the daily run can't overlap: the second one reports busy and does nothing.
 6. An end to every run. However a run ends once its first step has begun, the driver then ends the tmux sessions of the trial agent, its park helper and the test's wake daemon, so that nothing keeps running or spending. If the driver itself is killed, the next run finds the leftover session, stops with error, and names the command that ends it.
 7. Its own checkout, \~/NN-test. The driver moves it to the commit to test, which is the newest on main unless --sha names another, and the NN tools that start, park and wake the trial agent run from there. It never touches \~/NN, because real agents run their tools from there. The trial agent's own worktree doesn't move with it: each new session's start moves that to the newest main, unless it has uncommitted or untracked files, or a commit that hasn't reached main, directly or in a merged pull request. The driver doesn't check for that. So with --sha, only those tools and send\_named\_agent\_message come from the commit named. The agent's skills, project settings and most of its hooks come from its worktree, two hooks (agent\_tool\_call\_check and browser\_use\_runbook\_hook) from \~/NN, the driver's own code from the checkout it was started from, which is \~/NN for the timer, and nn-gdocs from its installed copy.
 
@@ -63,6 +63,6 @@ One more thing is still shared: the user's list of Remote Control sessions, wher
 
 ## 5. Time and Cost
 
-A run takes about 6 minutes and costs about $0.035. A timer starts a run when main has a change to the tools that start, park and wake agents, or to the suite's own code, and once a week if nothing changes.
+A run takes about 6 minutes and costs about $0.035. It runs once a day, at 05:33, as one of the standard exercises ([test\_systems\_\_HLD](./test_systems__HLD.md), section 5).
 
 The trial agent runs on Claude Haiku, a small and cheap model. That is enough, because the suite tests NN's tools and Claude Code's start-up, not the model's judgment. The model is set in .claude/settings.local.json in the trial agent's worktree, because every start reads that file, including the ones by the park helper and the wake daemon. An option on the first start would miss those.
