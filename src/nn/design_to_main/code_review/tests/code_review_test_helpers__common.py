@@ -225,7 +225,7 @@ class FakeGitHub:
         pr["mergeable"] = self.mergeable
         pr |= {"merged": self.merged, "merged_at": "2026-12-20T11:00:00Z" if self.merged else None}
         pr["user"] = {"login": self.opened_by, "type": "User"}
-        pr |= {"changed_files": len(self.files), "additions": 1, "deletions": 1}
+        pr |= {"changed_files": len(self.files)} | {name: sum(file[name] for file in self.files) for name in ("additions", "deletions")}
         return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": {"ref": self.base}}).encode()
 
     def save_review(self, path: str, args: list[str]) -> bytes:

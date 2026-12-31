@@ -49,6 +49,8 @@ AGENT_TEXT_CHECK = "pull_request_mini_agent_review_agent_text_check__prompt.md"
 AGENT_TEXT_CHECK_ROLE = "pull_request_mini_agent_review_agent_text_check_role__prompt.md"
 AGENT_TEXT_RULES = "pull_request_mini_agent_review_agent_text_rules__prompt.md"
 PRIVATE_DATA_RULES = "pull_request_mini_agent_review_private_data_rules__prompt.md"
+TEXT_BESIDE_CODE_FIND = "pull_request_mini_agent_review_text_beside_code_find__prompt.md"
+TEXT_BESIDE_CODE_CHECK_ROLE = "pull_request_mini_agent_review_text_beside_code_check_role__prompt.md"
 PRIVATE_DATA_CHECK_ROLE = "pull_request_mini_agent_review_private_data_check_role__prompt.md"
 # For each focus: the files of a PR that has it, and the prompts that only the first pass gets, only the second, and both. The main prompt isn't listed.
 FOCUSES = {
@@ -60,6 +62,12 @@ FOCUSES = {
         set(),
     ),
     "private_data": ({"x.py": "x = 0\n", "docs/a.md": "B.\n"}, {OPENING}, {AGENT_TEXT_CHECK, PRIVATE_DATA_CHECK_ROLE}, {PRIVATE_DATA_RULES}),
+    "text_beside_code": (
+        {"AGENTS.md": "Do it.\n"},
+        {OPENING, TEXT_BESIDE_CODE_FIND},
+        {AGENT_TEXT_CHECK, TEXT_BESIDE_CODE_CHECK_ROLE, AGENT_TEXT_RULES},
+        set(),
+    ),
 }
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)
@@ -114,7 +122,7 @@ class ReplayWorld(World):
 
     def replay(self, *argv: str) -> tuple[int, dict]:
         """Runs the command, and checks that it posts, logs and mints nothing."""
-        self.calls, self.reviews, self.minted = [], [], []
+        self.calls, self.reviews, self.text_reviews, self.minted = [], [], [], []
         log = self.log.read_text()
         fakes = {"runner": self, "nn_dir": self.nn_dir, "pack_dir": self.pack_dir, "log_path": self.log}
         code, result = run_command(run_pull_request_review_replay_cli, list(argv), self.capsys, **fakes)
@@ -238,6 +246,24 @@ def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     code, result = world.replay_case(case)
     assert (code, result["output_state"], len(world.reviews)) == (0, "replayed", 2)
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
+
+
+def test_a_replay_of_the_review_of_agent_texts_beside_code_gives_claude_what_the_real_one_gave_it(world):
+    change_pr(world, FOCUSES["text_beside_code"][0])
+    world.github.files.append({"filename": "AGENTS.md", "additions": 1, "deletions": 0})
+    world.text_claude = [FOUND, CHECKED]
+    world.run()
+    real = [seen(call) for call in world.text_reviews]
+    world.github.reviews, world.github.calls = [], []
+    _, case = world.build_case()
+    code, result = world.replay_case(case, "--text_beside_code")
+    assert (code, result["focus"], result["check"]["answer"], world.reviews) == (0, "text_beside_code", CHECKED, [])
+    assert len(real) == 2 and [seen(call) for call in world.text_reviews] == real
+
+
+def test_a_case_without_agent_texts_beside_code_has_no_such_review_to_replay(world):
+    code, result = world.replay_case(case_of(world), "--text_beside_code")
+    assert (code, result["output_state"], world.reviews, world.text_reviews) == (2, "error", [], [])
 
 
 def test_a_pr_with_an_even_number_gets_the_setups_rules_in_a_replay(world):
@@ -405,10 +431,12 @@ def test_each_prompt_of_a_focus_reaches_its_pass(world, focus):
     files, only_first, only_second, both = FOCUSES[focus]
     change_pr(world, files)
     folder = copy_prompts(world, {MAIN_PROMPT} | only_first | only_second | both)
-    world.claude = [FOUND, CHECKED]
-    code, result = world.replay_case(case_of(world), "--prompts", folder)
+    world.claude = world.text_claude = [FOUND, CHECKED]
+    beside = focus == "text_beside_code"
+    code, result = world.replay_case(case_of(world), "--prompts", folder, *(["--text_beside_code"] if beside else []))
+    assert code == 0, result["reasons"]
     assert (code, result["prompts"], result["focus"]) == (0, folder, focus), result["reasons"]
-    given = [f"{call.request}\n{call.rules}\n{' '.join(call.argv)}" for call in world.reviews]
+    given = [f"{call.request}\n{call.rules}\n{' '.join(call.argv)}" for call in (world.text_reviews if beside else world.reviews)]
     marks = [{file.name for file in Path(folder).iterdir() if f"MARK OF {file.name}" in text} for text in given]
     assert [found - {MAIN_PROMPT} for found in marks] == [only_first | both, only_second | both]
     assert focus != "code" or MAIN_PROMPT in marks[1]  # only here does a pass get the main prompt whole
