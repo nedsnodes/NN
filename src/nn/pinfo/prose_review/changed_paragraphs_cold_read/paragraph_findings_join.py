@@ -21,7 +21,8 @@ PAGE_READER = "page_reader"
 GENERAL_READER = "general_prompt_reader"
 NAME_READER = "name_reader"
 CONFLICT_CHECK = "glossary_conflict_check"
-# The finding of the first of them stays when several are joined. The other two readers look for something else.
+SOURCE_CHECKER = "source_checker"
+# The finding of the first of them stays when several are joined. The others look for something else.
 ORDER_OF_RULE = (PLACE_READER, PAGE_READER, GENERAL_READER)
 ORDER_OF_JUDGE = (GENERAL_READER, PLACE_READER, PAGE_READER)
 JUDGES_AT_ONCE = 10  # only a file of messages has more than one

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER, SOURCE_CHECKER
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER
 
 COLUMNS = (
@@ -27,7 +27,7 @@ COLUMNS = (
     "cost_per_taken",
 )
 COLD_READS = ("fast", "full", "reader_choice", "changed_paragraphs")  # their owners can't record a mistaken finding
-READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER)  # no finding of theirs is ever compared with another reader's
+READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER, SOURCE_CHECKER)  # no finding of theirs is ever compared with another reader's
 Json = dict[str, Any]
 
 
@@ -87,7 +87,7 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
     judged = [
         finding
         for run, _ in row.runs
-        if sum(reader["output_state"] == "answered" for reader in run["readers"]) >= 2
+        if sum(reader["output_state"] == "answered" and reader["reader"] != SOURCE_CHECKER for reader in run["readers"]) >= 2
         for finding in own_findings(run)
         if finding["repeats_judged"]
     ]

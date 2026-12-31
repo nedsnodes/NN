@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc DOC [--account ACCOUNT] [--no_hurry] [--dry_run]
-    uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--no_hurry] [--dry_run]
+    uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--sources FILE [FILE ...]] [--no_hurry] [--dry_run]
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
 NN_glossary, with the glossary of the subsystem of the page's owner if it has one, and nothing else. The owner is the doc's
@@ -17,6 +17,9 @@ glossary_conflict_check compares its changed entries with all entries of all glo
 page, or if the doc has had none, it runs no reader and gives the command for a read of the whole page. After its read, it notes in the
 doc's cold_read_snapshot which text was read. It works only on ned-box, which keeps these.
 With --file but without --old_file, every paragraph counts as changed.
+--sources names the files that the text goes by, such as a file of results: one more reader, the source checker, compares what the text claims
+with them, and source_findings lists what they don't carry. It misses more than half of the mistakes that can be seen from the sources, so no
+finding doesn't mean that all is right.
 To compare a file with its version on main:
     git show origin/main:PATH | uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file PATH --old_file -
 This doesn't replace run_cold_read, which reads a whole page. prose_review__contract, section 5, says the rest.
@@ -70,6 +73,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join 
     NAME_READER,
     PAGE_READER,
     PLACE_READER,
+    SOURCE_CHECKER,
     JudgedFindings,
     PlacedFinding,
     join_by_judge,
@@ -83,6 +87,9 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_readers_run im
     ReaderResult,
     ask_reader,
 )
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.source_checker import PROMPT_FILE as SOURCES_PROMPT_FILE
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.source_checker import SETUP_FILE as SOURCES_SETUP_FILE
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.source_checker import build_source_checker, list_source_findings, read_sources
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.finding_repeats__common import read_judge_prompt
@@ -438,6 +445,12 @@ def _plain(text: str) -> str:
     return " ".join(text.replace(CHANGED_MARK, "").split())
 
 
+def find_quote(quote: str, text: str) -> str | None:
+    """The quote as it stands in the text, which is in the form that _plain gives, or None if it doesn't."""
+    whole_quote = _plain(quote)  # tried first, because its last dot can tell it from an earlier place
+    return next((form for form in (whole_quote, whole_quote.strip(ANCHOR_TRIM)) if form and form in text), None)
+
+
 def place_findings(
     findings: Sequence[dict[str, Any]], shown: Sequence[int], first_heading: str | None, change: Change
 ) -> list[tuple[tuple[int, float], dict[str, Any]]]:
@@ -452,8 +465,7 @@ def place_findings(
     placed = []
     for finding in findings:
         anchor = finding["anchor"] if isinstance(finding.get("anchor"), str) else None
-        whole_quote = _plain(anchor or "")  # tried first, because its last dot can tell it from an earlier place
-        quote = next((quote for quote in (whole_quote, whole_quote.strip(ANCHOR_TRIM)) if quote and quote in text), None)
+        quote = find_quote(anchor or "", text)
         if quote:
             index = bisect.bisect_right(starts, text.index(quote)) - 1
             where, section = (shown[index], text.index(quote) - starts[index]), change.lines[shown[index]].heading
@@ -469,6 +481,7 @@ def place_findings(
 def log_review(
     listed: Sequence[PlacedFinding],
     placed: Sequence[PlacedFinding],
+    source_findings: Sequence[dict[str, Any]],
     results: dict[str, tuple[MiniAgentSetup, list[Path], list[ReaderResult]]],
     sections: Sequence[int],
     change: Change,
@@ -479,19 +492,25 @@ def log_review(
 ) -> str | None:
     """Write the run line and return its run_id.
 
-    listed: the findings as they are given out. placed: all of them, before any were joined. results: of each reader that ran, by its name.
+    listed: the findings as they are given out. placed: all of them, before any were joined.
+    source_findings: those of the source checker. results: of each reader that ran, by its name.
     sections: in a file of messages, the number of the message that each place_reader, and the general_prompt_reader beside it, got.
     """
     text_form = compare_form("\n".join(line.text for line in change.lines))
 
-    def is_judged(finding: PlacedFinding) -> bool:
-        section = find_message(finding, change)
-        names = {name for name in results if name not in (finding.reader, NAME_READER)}  # no finding of the name_reader is ever joined
-        others_found = any(other.reader in names and find_message(other, change) == section for other in placed)
+    def others_found_nothing(reader: str, section: int | None) -> bool:
+        names = {name for name in results if name not in (reader, NAME_READER, SOURCE_CHECKER)}  # no finding of these two is ever joined
+        others_found = any(other.reader in names and section in (None, find_message(other, change)) for other in placed)
         others = [result for name in names for result in _in_section(results[name][2], sections, section)]
-        return finding.is_judged or (not others_found and all(result.findings is not None for result in others))
+        return not others_found and all(result.findings is not None for result in others)
+
+    def is_judged(finding: PlacedFinding) -> bool:
+        return finding.is_judged or others_found_nothing(finding.reader, find_message(finding, change))
 
     lines = [build_finding(number, item.finding, item.found_by, text_form, repeats_judged=is_judged(item)) for number, item in enumerate(listed, 1)]
+    for number, finding in enumerate(source_findings, len(lines) + 1):
+        line = build_finding(number, {"anchor": finding["claim"]}, [SOURCE_CHECKER], text_form, repeats_judged=others_found_nothing(SOURCE_CHECKER, None))
+        lines.append(replace(line, severity=finding["kind"]))
     readers = [
         add_up_reader(
             name,
@@ -549,6 +568,7 @@ def read_change(
         title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     if not text.strip():
         raise ValueError(f"{'stdin' if args.file == '-' else args.doc or args.file} has no text, so there is nothing to read.")
+    sources = read_sources(args.sources or [])
     change = find_change(text, old, doc.headings if doc else None)
     about_message = ""
     if is_file_of_messages(title):
@@ -578,6 +598,8 @@ def read_change(
         to_compare = find_entries_to_compare(title, text, doc, change, glossaries)
         if shares and (new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings)):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
+    checked_text = "\n".join(line.text for line in change.lines)
+    source_checker = build_source_checker(sources, checked_text, REPO_ROOT) if sources and checked_text else None
     output = {
         "title": title,
         "model": setup.model,
@@ -586,6 +608,7 @@ def read_change(
         "readers": len(shares),
         "general_prompt_readers": {"started": len(shares), "answered": 0},
         "page_reader": page_reader is not None,
+        "source_checker": source_checker is not None,
         "new_names": new_names,
         "glossary_conflict_check": to_compare is not None,
     }
@@ -595,18 +618,21 @@ def read_change(
         return {"output_state": "clean", "dry_run": True, **output}
 
     pack_dir, run_job = home / PACK_FOLDER, job_runner or run_mini_agent_job
-    if shares or page_reader:
+    has_reader = bool(shares or page_reader or source_checker)
+    if has_reader:
         logged["review_run_id"] = None
     with DroppableReaders(job_runner, pack_dir) as beside:
         with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-            # These three first, so that they don't wait for a thread.
+            # These four first, so that they don't wait for a thread.
             conflicts_job = pool.submit(compare_changed_entries, to_compare, home, run_job) if to_compare else None
-            name_job, page_job = (pool.submit(ask_reader, reader, run_job, pack_dir) if reader else None for reader in (name_reader, page_reader))
+            name_job, page_job, source_job = (
+                pool.submit(ask_reader, reader, run_job, pack_dir) if reader else None for reader in (name_reader, page_reader, source_checker)
+            )
             place_jobs = [pool.submit(ask_reader, reader, run_job, pack_dir) for reader in readers]
             beside.start(general_readers)
         general_results = beside.collect(is_waiting=args.no_hurry)
     results = [job.result() for job in place_jobs]
-    name_result, page_result = (job.result() if job else ReaderResult([], "", ()) for job in (name_job, page_job))
+    name_result, page_result, source_result = (job.result() if job else ReaderResult([], "", ()) for job in (name_job, page_job, source_job))
     failures = [
         (f"reader {number} of {len(results)}", result.why_failed, "Its places weren't read.")
         for number, result in enumerate(results, 1)
@@ -616,6 +642,8 @@ def read_change(
         failures.append(("the reader for new names", name_result.why_failed, "The new names weren't checked."))
     if page_result.findings is None:
         failures.append(("the page reader", page_result.why_failed, "The change wasn't checked against the rest of the page."))
+    if source_result.findings is None:
+        failures.append(("the source checker", source_result.why_failed, "The text wasn't compared with the sources."))
     reasons = [
         f"{who} failed {TRIES_PER_READER} times: {why}. {what_is_missing} Run the same command again once. "
         "If it fails the same way, tell prose_review_system_manager."
@@ -655,6 +683,8 @@ def read_change(
     list_order = {name: number for number, name in enumerate((PLACE_READER, PAGE_READER, GENERAL_READER, NAME_READER, CONFLICT_CHECK))}
     listed = sorted(joined.findings, key=lambda item: (item.where, list_order[item.reader]))
     findings = [{"id": f"f{number}", **item.finding, "found_by": item.found_by} for number, item in enumerate(listed, 1)]
+    plain_text = _plain(checked_text)
+    source_findings = list_source_findings(source_result.findings or [], lambda claim: find_quote(claim, plain_text) is not None, len(findings) + 1)
     ran = {
         PLACE_READER: (setup, [PROMPT_FILE, *([ONE_MESSAGE_FILE] if change.messages else []), SETUP_FILE], results),
         PAGE_READER: (page_reader and page_reader.setup, [PAGE_PROMPT_FILE, PAGE_SETUP_FILE], [page_result]),
@@ -664,6 +694,7 @@ def read_change(
             [GENERAL_PROMPT_FILE, *([ONE_MESSAGE_FILE] if change.messages else []), GENERAL_SETUP_FILE],
             general_results,
         ),
+        SOURCE_CHECKER: (source_checker and source_checker.setup, [SOURCES_PROMPT_FILE, SOURCES_SETUP_FILE], [source_result]),
     }
     ran = {name: read for name, read in ran.items() if any(result.calls for result in read[2])}
     costs = {name: sum(result.cost_usd for result in given) for name, (_, _, given) in ran.items()}
@@ -674,16 +705,17 @@ def read_change(
         "answered": sum(result.findings is not None for result in general_results),
     }
     output = {
-        "output_state": "error" if reasons else "findings_listed" if findings else "clean",
+        "output_state": "error" if reasons else "findings_listed" if findings or source_findings else "clean",
         **({"reasons": reasons} if reasons else {}),
         **output,
         "findings": findings,
+        **({"source_findings": source_findings} if source_checker and source_result.findings is not None else {}),
         "cost_usd": round(sum(costs.values()) + joined.cost_usd, 4),
         "cost_usd_by_reader": {name: round(cost, 4) for name, cost in costs.items()},
         **({"repeats_judge_cost_usd": round(joined.cost_usd, 4)} if args.no_hurry else {}),
         "wall_s": round(time.monotonic() - started, 1),
     }
-    if shares or page_reader:
+    if has_reader:
         target = ReviewTarget(
             type="google_doc" if doc else "file",
             id=doc.cold_read_snapshot_file.stem if doc else args.file if args.file == "-" else str(Path(args.file).resolve()),
@@ -693,12 +725,15 @@ def read_change(
         )
         sections = [number for share in shares for number, message in enumerate(change.messages) if change.paragraphs[share[0].start] in message]
         other_cost_usd = conflicts_found.cost_usd + joined.cost_usd
-        logged["review_run_id"] = log_without_fail(lambda: log_review(listed, placed, ran, sections, change, target, home=home, other_cost_usd=other_cost_usd))
-    if (shares or page_reader) and not reasons:
+        logged["review_run_id"] = log_without_fail(
+            lambda: log_review(listed, placed, source_findings, ran, sections, change, target, home=home, other_cost_usd=other_cost_usd)
+        )
+    if has_reader and not reasons:
         file = Path(args.file) if args.file and args.file != "-" else None
         if reminder := build_kept_cases_reminder(title, home=home, account=args.account or "claude", doc=args.doc, file=file):
             output["steps_after_the_read"] = reminder
-    problems = [write_log(output, [part for parts in shown for part in parts], home)] if shares or page_reader else []
+    of_sources = {"sources": [str(source.path) for source in sources], "checked_text": checked_text} if source_checker else {}
+    problems = [write_log(output | of_sources, [part for parts in shown for part in parts], home)] if has_reader else []
     if to_compare and conflicts_found.why_failed:
         problems.append(build_failure_warning(conflicts_found, to_compare, [] if doc else list_glossary_files(title, args.file, glossaries)))
     if doc and not reasons:
@@ -739,6 +774,13 @@ def build_parser() -> ToolArgumentParser:
         "SKILL.md, give the doc's whole title: the cases kept for a text that once misled an agent are found only by it",
     )
     parser.add_argument(
+        "--sources",
+        nargs="+",
+        metavar="FILE",
+        help="with --file: UTF-8 files that the text goes by, such as a file of results. One more reader compares what the text claims with them. It misses more "
+        "than half of the mistakes that can be seen from the sources, so no finding doesn't mean that all is right",
+    )
+    parser.add_argument(
         "--no_hurry",
         action="store_true",
         help="wait for every general_prompt_reader, and have an AI judge join the findings that are the same problem. For a program for which nobody waits",
@@ -761,6 +803,8 @@ def main(
     args = parser.parse_args(argv)
     if args.doc and (args.old_file or args.title):
         parser.error("--doc takes no --old_file and no --title: the doc has its title, and its cold_read_snapshot has the old text")
+    if args.sources and (args.doc or "-" in args.sources):
+        parser.error("--sources goes only with --file, and each source is a file, not -")
     if args.account and not args.doc:
         parser.error("--account goes only with --doc")
     if args.file and args.file == args.old_file == "-":
