@@ -15,8 +15,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 
@@ -218,8 +220,8 @@ def repo(first_repo: Path, tmp_path: Path) -> Repo:
 
 @pytest.fixture
 def start(repo: Repo, capsys):
-    def _start(*arguments: str, fake: FakeRun | None = None, folder: Path | None = None, code: Path | None = None) -> tuple[int, dict]:
-        exit_code = main(list(arguments), folder=folder or repo.top, code=code or repo.top / CODE, run=fake or FakeRun())
+    def _start(*arguments: str, fake: FakeRun | None = None, folder: Path | None = None, code: Path | None = None, **turn) -> tuple[int, dict]:
+        exit_code = main(list(arguments), folder=folder or repo.top, code=code or repo.top / CODE, run=fake or FakeRun(), **turn)
         captured = capsys.readouterr()
         out = json.loads(captured.out)
         assert ("warnings" in out) == ("results" in out), out
@@ -585,6 +587,7 @@ def test_slow(tmp_path):
 FULL_DISK = """
 import os
 from types import SimpleNamespace
+from typing import Self
 os.statvfs = lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12, f_bfree=0, f_bavail=0, f_flag=0)
 """
 
@@ -600,41 +603,111 @@ def _copy_own_code(repo: Repo) -> None:
             repo.write(f"src/{path.relative_to(source)}", path.read_text(encoding="utf-8"))
 
 
+class RealCommand:
+    """The real command and the real pytest, in a repository that holds a copy of the command's code. For the command, the merge gate always tests."""
+
+    def __init__(self, folder: Path, **environment: str):
+        self.repo, start, self.usual = Repo(folder / "repo"), folder / "start", folder / "usual"
+        _copy_own_code(self.repo)
+        self.repo.git("init", "--quiet", "--initial-branch=zoo_branch")
+        self.repo.commit()
+        self.repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.repo.write(TESTS + "whole__test.py", SLOW_TEST)
+        start.mkdir()
+        self.usual.mkdir()
+        (start / "sitecustomize.py").write_text(FULL_DISK, encoding="utf-8")
+        (start / "pgrep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (start / "pgrep").chmod(0o755)
+        kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
+        paths = {"TMPDIR": str(self.usual), "PYTHONPATH": f"{start}:{self.repo.top / 'src'}", "PATH": f"{start}:{os.environ['PATH']}"}
+        self.out, self.err = folder / "out", folder / "err"
+        command = [sys.executable, "-m", "nn.test_systems.affected_tests_run"]
+        with self.out.open("w") as out, self.err.open("w") as err:
+            self.run = subprocess.Popen(command, cwd=self.repo.top, env=kept | paths | environment, stdout=out, stderr=err, start_new_session=True)
+        self.test_started = self.repo.top / TESTS / "started"
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.run.pid, signal.SIGKILL)
+        self.run.wait()
+
+    def wait_until(self, happened: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 30
+        while not happened():
+            assert self.run.poll() is None and time.monotonic() < deadline, self.err.read_text()[-300:]
+            time.sleep(0.05)
+
+
 @pytest.mark.parametrize("whole_group", [True, False], ids=["every process", "the command alone"])
 def test_sigterm_leaves_no_temporary_folder_and_exits_2_without_a_result(tmp_path, whole_group):
-    """The real command and the real pytest, in a repository that holds a copy of the command's code."""
-    repo, start, usual = Repo(tmp_path / "repo"), tmp_path / "start", tmp_path / "usual"
-    _copy_own_code(repo)
-    repo.git("init", "--quiet", "--initial-branch=zoo_branch")
-    repo.commit()
-    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    repo.write(TESTS + "whole__test.py", SLOW_TEST)
-    start.mkdir()
-    usual.mkdir()
-    (start / "sitecustomize.py").write_text(FULL_DISK, encoding="utf-8")
-    kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
-    # With PYTEST_CURRENT_TEST, the command doesn't wait for its turn, so a merge that tests at the same time can't hold up this test.
-    environment = {**kept, "PYTEST_CURRENT_TEST": "zoo", "TMPDIR": str(usual), "PYTHONPATH": f"{start}:{repo.top / 'src'}"}
-    command = [sys.executable, "-m", "nn.test_systems.affected_tests_run"]
-    with (tmp_path / "out").open("w") as out, (tmp_path / "err").open("w") as err:
-        run = subprocess.Popen(command, cwd=repo.top, env=environment, stdout=out, stderr=err, start_new_session=True)
-    started = repo.top / TESTS / "started"
-    try:
-        deadline = time.monotonic() + 30
-        while not started.exists():
-            assert run.poll() is None and time.monotonic() < deadline, (tmp_path / "err").read_text()[-300:]
-            time.sleep(0.05)
-        folder, home, test_folder = map(Path, started.read_text().splitlines())
-        assert folder.is_dir() and folder.is_relative_to(usual)
+    # A run that a test starts, as this one, doesn't wait for the merge gate.
+    with RealCommand(tmp_path, PYTEST_CURRENT_TEST="zoo") as real:
+        real.wait_until(real.test_started.exists)
+        folder, home, test_folder = map(Path, real.test_started.read_text().splitlines())
+        assert folder.is_dir() and folder.is_relative_to(real.usual)
         assert home.is_relative_to(folder) and test_folder.is_relative_to(folder)
-        os.killpg(run.pid, signal.SIGTERM) if whole_group else run.terminate()
-        assert run.wait(timeout=10) == 2
-        assert list(usual.iterdir()) == []
-        assert (tmp_path / "out").read_text() == ""
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(run.pid, signal.SIGKILL)
-        run.wait()
+        os.killpg(real.run.pid, signal.SIGTERM) if whole_group else real.run.terminate()
+        assert real.run.wait(timeout=10) == 2
+        assert list(real.usual.iterdir()) == []
+        assert real.out.read_text() == ""
+
+
+def test_the_real_command_waits_for_the_merge_gate(tmp_path):
+    with RealCommand(tmp_path) as real:
+        real.wait_until(lambda: bool(real.err.read_text()))
+        time.sleep(0.2)
+        assert real.run.poll() is None and not real.test_started.exists(), real.err.read_text()[-300:]
+        assert "20 minutes" in real.err.read_text()
+
+
+class Turn:
+    """What a caller gives main as turn. at_start is called when the run may test."""
+
+    def __init__(self, at_start: Callable[[], object] = lambda: None):
+        self.at_start = at_start
+        self.turns = 0
+        self.is_inside = False
+
+    @contextlib.contextmanager
+    def __call__(self):
+        self.turns += 1
+        self.at_start()
+        self.is_inside = True
+        try:
+            yield
+        finally:
+            self.is_inside = False
+
+
+class FakeRunInTurn(FakeRun):
+    def __init__(self, turn: Turn, **outcomes: int | Exception):
+        super().__init__(**outcomes)
+        self.turn = turn
+
+    def __call__(self, command, **kwargs):
+        assert self.turn.is_inside or "pytest" not in command, "pytest starts only in a turn"
+        return super().__call__(command, **kwargs)
+
+
+@pytest.mark.parametrize("outcomes", [{}, {"nn": 1}, {"nn": subprocess.TimeoutExpired("pytest", 1200)}], ids=["passed", "failed", "too slow"])
+def test_all_pytest_runs_are_in_one_turn(repo, start, outcomes):
+    repo.write(BOTH)
+    turn = Turn()
+    fake = FakeRunInTurn(turn, **outcomes)
+    start("--then-others", fake=fake, turn=turn)
+    assert "nn" in fake.started and (turn.turns, turn.is_inside) == (1, False)
+
+
+def test_a_run_that_starts_no_pytest_takes_no_turn(repo, start):
+    turn = Turn()
+    start(turn=turn)
+    repo.write(WHOLE)
+    start("--dry-run", turn=turn)
+    start("--base", "zoo_missing", turn=turn)
+    assert turn.turns == 0
 
 
 def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo, start):
@@ -1073,6 +1146,14 @@ def test_a_run_that_did_not_pass_adds_nothing_and_takes_nothing_away(worktree, o
     worktree.write(ZOO + "zoo_inside.py", "# fixed\n")
     assert worktree.run()[1] == _names("inside", "relative")
     assert worktree.run()[1] == []
+
+
+def test_a_pass_does_not_count_for_what_changed_while_the_run_waited(worktree, start):
+    worktree.write(WHOLE, "# as it was before the wait\n")
+    turn = Turn(at_start=lambda: worktree.write(WHOLE, "# edited while the run waited\n"))
+    start(folder=worktree.top, code=worktree.top / CODE, fake=FakeRunInTurn(turn), turn=turn)
+    worktree.write(WHOLE, "# as it was before the wait\n")
+    assert worktree.run()[1] == _names("whole")
 
 
 @pytest.mark.parametrize("arguments", [["--passed_too"], ["--then-others"], ["--", "-k", "zoo"]])

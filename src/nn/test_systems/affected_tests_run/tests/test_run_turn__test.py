@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import nn
-from nn.test_systems.affected_tests_run.test_run_turn import wait_for_turn
+from nn.test_systems.affected_tests_run.test_run_turn import merge_gate_tests, wait_for_turn
 
 LIMIT = 20 * 60
 
@@ -100,3 +100,18 @@ def test_a_killed_run_leaves_its_place_free(computer: Computer) -> None:
     assert killed.returncode == -9, killed.stderr[-300:]
     with computer.turn(), computer.turn():
         assert computer.waited() == 0
+
+
+@pytest.mark.parametrize(
+    ("outcome", "tests"),
+    [(0, True), (1, False), (2, False), (FileNotFoundError("pgrep"), False), (subprocess.TimeoutExpired("pgrep", 10), False)],
+    ids=["found", "none", "pgrep failed", "no pgrep", "too slow"],
+)
+def test_the_merge_gate_tests_only_if_pgrep_finds_its_programs(outcome: int | Exception, tests: bool) -> None:
+    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        assert Path(command[0]).name == "pgrep" and "nn-merge-test" in command and options["timeout"] == 10
+        if isinstance(outcome, Exception):
+            raise outcome
+        return subprocess.CompletedProcess(command, outcome, "", "")
+
+    assert merge_gate_tests(run=run) is tests
