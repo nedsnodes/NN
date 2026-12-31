@@ -39,6 +39,8 @@ STATE = ".local/state/NN_logs/pinfo/pull_request_pages_find"
 MAIN_FILES = {
     "AGENTS.md": "RULES OF MAIN\n",
     "uv.lock": "lock of main\n",
+    "pyproject.toml": "[project]\n",
+    ".github/workflows/check.yml": "on: push\n",
     "src/nn/demo/tool.py": "TOOL OF MAIN\n",
     "src/nn/demo/other.py": "OTHER OF MAIN\n",
     "src/nn/demo/demo__prompt.md": "PROMPT OF MAIN\n",
@@ -106,7 +108,7 @@ class PullRequest:
     is_draft: bool = False
     merged: datetime | None = None
     merge_commit: str | None = None
-    is_closed: bool = False
+    closed: datetime | None = None  # without a merge
 
     def for_gh(self) -> Record:
         return {
@@ -118,8 +120,9 @@ class PullRequest:
             "isDraft": self.is_draft,
             "createdAt": _github_time(self.created),
             "mergedAt": _github_time(self.merged),
+            "closedAt": _github_time(self.merged or self.closed),
             "mergeCommit": {"oid": self.merge_commit} if self.merge_commit else None,
-            "state": "MERGED" if self.merged else "CLOSED" if self.is_closed else "OPEN",
+            "state": "MERGED" if self.merged else "CLOSED" if self.closed else "OPEN",
         }
 
 

@@ -28,6 +28,7 @@ from nn.pinfo.pull_request_pages_find.tests.pull_request_pages_find_fakes__commo
     find,
     finder_answer,
     git,
+    minute,
 )
 
 HOUR = 60
@@ -154,29 +155,35 @@ def test_the_finder_sees_the_code_and_no_tests(world: World) -> None:
         "uv.lock": "LOCK WORDS\n",
         "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": '{"MANIFEST": "WORDS"}\n',
     }
-    for number in (1, 2, 3):
-        world.open(number, files=files)
-    world.pull_requests[3].files = {CODE: "CODE OF THE CHANGE\n"}
-    world.merge(3, at=-5)
-    world.main_gets({"src/nn/demo/other.py": "OTHER, LATER\n", CODE: "CODE OF THE CHANGE\n"})
-    world.pull_requests[2].head = world.push(2, {CODE: "IN CONFLICT WITH MAIN\n"}, world.pull_requests[2].head)
+    world.open(1, files=files | {"src/nn/demo/parent.py": "FROM THE PARENT\n"})
+    world.open(2, files={CODE: "CODE OF THE CHANGE\n"})
+    world.merge(2, at=-5)
+    world.main_gets({"src/nn/demo/other.py": "OTHER, LATER\n", CODE: MAIN_FILES[CODE], "src/nn/demo/parent.py": "FROM THE PARENT\n"})
     world.start(0)
 
     seen = {search.number: search for search in world.searches}
-    assert sorted(seen) == [1, 2, 3]
-    expected = {
-        1: ("CODE OF THE CHANGE\n", "OTHER, LATER\n"),
-        2: ("IN CONFLICT WITH MAIN\n", "OTHER OF MAIN\n"),
-        3: ("CODE OF THE CHANGE\n", "OTHER OF MAIN\n"),
-    }
-    for number, (code, other) in expected.items():
-        folder = seen[number].files
-        assert (folder[f"repo/{CODE}"], folder["repo/src/nn/demo/other.py"]) == (code, other), number
-        assert (folder["repo/AGENTS.md"], folder[f"pages/{PAGE}.md"]) == (MAIN_FILES["AGENTS.md"], PAGE_TEXT)
+    assert sorted(seen) == [1, 2]
+    for number, other in {1: "OTHER, LATER\n", 2: "OTHER OF MAIN\n"}.items():
+        folder, brief = seen[number].files, seen[number].brief
+        assert (folder[f"repo/{CODE}"], folder["repo/src/nn/demo/other.py"], folder[f"pages/{PAGE}.md"]) == ("CODE OF THE CHANGE\n", other, PAGE_TEXT)
+        for name in ("AGENTS.md", "pyproject.toml", ".github/workflows/check.yml"):
+            assert folder[f"repo/{name}"] == MAIN_FILES[name]
         assert "TEST WORDS" not in "".join(folder.values()), number
-        assert code.strip() in seen[number].brief
-        assert not any(words in seen[number].brief for words in ("TEST WORDS", "LOCK WORDS", "MANIFEST", "OTHER, LATER")), number
-    assert "PROMPT OF THE CHANGE" in seen[1].brief and "PROMPT" not in seen[3].brief
+        assert "CODE OF THE CHANGE" in brief
+        assert not any(words in brief for words in ("TEST WORDS", "LOCK WORDS", "MANIFEST", "OTHER, LATER", "FROM THE PARENT")), number
+    assert "PROMPT OF THE CHANGE" in seen[1].brief and "PROMPT" not in seen[2].brief
+
+
+def test_a_pull_request_in_conflict_with_main_waits(world: World) -> None:
+    pull_request = world.open(7, find(), files={CODE: "OF THE CHANGE\n"})
+    main_sha = world.main_gets({CODE: "LATER ON MAIN\n"})
+    before = world.log_path.read_text()
+    for at in (0, 2, 4):
+        assert state(world.start(at)) == (0, "nothing_to_check")
+    assert world.searches == [] and world.log_path.read_text() == before
+    pull_request.head = world.push(7, {CODE: "BOTH\n"}, main_sha)
+    world.start(6)
+    assert world.searched() == [7] and len(world.messages) == 1
 
 
 @pytest.mark.parametrize(
@@ -548,11 +555,43 @@ def test_nobody_hears_of_a_pull_request_that_was_closed(world: World) -> None:
     world.refusing = {"demo_manager"}
     world.start(0)
     world.refusing = set()
-    world.pull_requests[7].is_closed = True
-    for at in (2, 3 * HOUR, NEXT_08_00):
+    world.pull_requests[7].closed = minute(1)
+    outcomes = []
+    for at in (2, HOUR, HOUR + 1, 3 * HOUR, NEXT_08_00):
         world.start(at)
+        outcomes.append(world.outcomes())
     assert world.messages == []
-    assert world.outcomes() == ["closed", "closed"]
+    assert outcomes == [[], []] + [["closed", "closed"]] * 3
+
+
+def test_a_pull_request_that_is_opened_again_within_an_hour_loses_no_find(world: World) -> None:
+    pull_request = world.open(7, find())
+    world.refusing = {"demo_manager"}
+    world.start(0)
+    world.refusing = set()
+    pull_request.closed = minute(1)
+    world.start(2)
+    assert world.messages == []
+    pull_request.closed = None
+    world.start(4)
+    world.merge(7, at=5)
+    world.start(5 + 2 * HOUR)
+    assert [name for name, _ in world.messages] == ["demo_manager", "other_manager"]
+
+
+def test_nothing_is_done_while_the_folder_of_pages_is_empty(world: World) -> None:
+    leave_a_due_find_and_a_new_pull_request(world)
+    pages = {title: world.page_path(title).read_text() for title in (PAGE, OTHER_PAGE)}
+    for title in pages:
+        world.page_path(title).unlink()
+    before = world.log_path.read_text(), list(world.messages), list(world.searches)
+    exit_code, output = world.start(2 * HOUR)
+    assert (exit_code, output["output_state"], sorted(output)) == (2, "error", ["output_state", "reasons"])
+    assert (world.log_path.read_text(), world.messages, world.searches) == before
+    for title, text in pages.items():
+        world.write_page(title, text)
+    world.start(2 * HOUR + 2)
+    assert "THE PROBLEM" in world.told("other_manager") and world.searched() == [7, 8, 9]
 
 
 LAST_SENTENCE = "Omega leaves the house."
@@ -626,6 +665,7 @@ def leave_a_due_find_and_a_new_pull_request(world: World) -> None:
     world.start(2)
     world.refusing = set()
     world.open(9, at=3)
+    world.open(10, at=3, branch="demo_test_manager/task")
     world.programs.clear()
 
 
