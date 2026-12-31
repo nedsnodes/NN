@@ -189,6 +189,34 @@ def test_a_bucket_that_cannot_be_read_is_an_error(ready: Mac, listing: str) -> N
     assert not ready.cloud.uploads() and ready.messages
 
 
+@pytest.mark.parametrize("fault", ["closed folder", "damaged line"])
+def test_what_cannot_be_read_on_the_mac_is_told_and_nothing_is_uploaded(ready: Mac, fault: str) -> None:
+    assert _upload(ready) == OK
+    ready.compressed_archive("archive/new.tar.zst", "new")
+    folder, listed = ready.compressed_archives / ".codex", ready.list_file.read_bytes()
+    if fault == "closed folder":
+        folder.chmod(0)
+    else:
+        ready.list_file.write_bytes(listed[:-20])  # as after a full disk
+    before = ready.list_file.read_bytes()
+    assert _upload(ready) == ERROR
+    assert not ready.cloud.uploads() and ready.messages and ready.list_file.read_bytes() == before
+
+    folder.chmod(0o700)
+    ready.list_file.write_bytes(listed)
+    assert _upload(ready) == OK
+    assert ready.cloud.uploads() == ["archive/new.tar.zst.age"]
+
+
+def test_a_second_upload_at_the_same_time_does_nothing(ready: Mac) -> None:
+    second: list[tuple[int, dict[str, Any], list[list[str]]]] = []
+    ready.cloud.during_upload = lambda: second.append(ready.upload_beside_another())
+    assert _upload(ready) == OK
+    ((code, output, started),) = second
+    assert (code, output["output_state"], started) == (2, "error", [])
+    assert len(ready.cloud.uploads()) == len(ready.uploaded_lines()) == 3 and not ready.messages
+
+
 @pytest.mark.parametrize(("missing", "command"), [("storage key", "storage_set_up"), ("public key", "encryption_key_make")])
 def test_upload_needs_both_keys(ready: Mac, missing: str, command: str) -> None:
     (ready.storage_key_file if missing == "storage key" else ready.public_key_file).unlink()
@@ -499,6 +527,28 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     assert _restored(folder) == {SMALL: good, LARGE: large}
     assert mac.clipboard == "" and mac.cloud.calls[0] == ["account", "get"]
     assert mac.programs[: mac.programs.index("pbcopy")].count("uvx") == 1  # only the test of the master key
+
+
+def test_restore_all_replaces_an_empty_file_and_goes_on_after_a_folder_that_cannot_be_written(mac: Mac) -> None:
+    mac.cloud.add_bucket()
+    contents = {name: _zstd(name) for name in (SMALL, SAME_TIME, LARGE)}
+    for name, content in contents.items():
+        mac.cloud.add_version(f"{name}.age", seal(content))
+    folder = mac.home / "restored"
+    empty, closed = folder / SAME_TIME, folder / ".codex"  # closed comes first by name
+    for path in (folder, closed, folder / ".local", empty.parent):
+        path.mkdir(mode=0o700)
+    empty.touch(mode=0o600)
+    closed.chmod(0o500)
+    mac.answers = [MASTER_ID, MASTER_KEY, SECRET]
+    code, output = mac.run("restore_all", "--to", str(folder))
+    assert code == 2 and SMALL in " ".join(output["reasons"])
+    assert _restored(folder) == {name: contents[name] for name in (SAME_TIME, LARGE)}
+
+    closed.chmod(0o700)
+    mac.answers = [MASTER_ID, MASTER_KEY, SECRET]
+    assert _run(mac, "restore_all", "--to", str(folder)) == (0, "all_restored")
+    assert _restored(folder) == contents
 
 
 @pytest.mark.parametrize("fault", ["wrong key", "no list", "age stops halfway"])
