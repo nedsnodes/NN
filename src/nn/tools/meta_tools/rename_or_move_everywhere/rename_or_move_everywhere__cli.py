@@ -60,10 +60,7 @@ HOW_TO_DECIDE = (
     'For each, add to decisions in the names file {"find": the text with enough words around it, "new": the new text, or null to leave it, "why", "path"}, '
     "or put the whole file or doc under keep. Then run plan again"
 )
-HOW_TO_FINISH = (
-    "Places whose group is exported, machine_exported or AGENTS.md get the new name with their next export. Change the others with the apply actions, "
-    "or give those that must stay a decision with new null, or put their file or doc under keep. Then run check again"
-)
+HOW_TO_FINISH = "Part 5, step 1, of the skill rename-or-move-everywhere says which of them may stay, and what to do with the others"
 
 
 def _parser() -> argparse.ArgumentParser:
