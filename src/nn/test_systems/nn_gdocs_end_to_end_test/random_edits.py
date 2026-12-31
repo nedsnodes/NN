@@ -298,7 +298,11 @@ class Episode:
         else:
             new = self.paragraph(choice.replace("plain", "normal"))
             mark = {"bullet": "- ", "h3": "### ", "plain": ""}[choice]
-        edit = Edit(put_beside(beside.key, [new], below=below), {beside.key, new.key})
+        touched = {beside.key, new.key}
+        if below:  # below a heading, nn-gdocs puts the new line in at the start of the next paragraph, which then has a pending change too
+            keys = [one.key for one in self.page(with_suggestions=True)]
+            touched.add(keys[keys.index(beside.key) + 1])
+        edit = Edit(put_beside(beside.key, [new], below=below), touched)
         anchor = beside.words.split()[-1 if below else 0]
         if below:
             return Change({"op": "insert_after", "find": anchor, "text": f"\n{mark}{new.words}"}, edit)
@@ -439,16 +443,15 @@ class Episode:
             return
         suggest = self.random.random() < 0.4
         others, changed, deleted = self.random.sample(plain, 3)
-        if self.random.random() < 0.4:  # right below the table, where most agents add things
-            others, deleted = page[0], page[1]
+        first, second = page[0], page[1]
+        if self.random.random() < 0.4 and first in plain and second in plain and changed not in (first, second):
+            others, deleted = first, second  # right below the table, where most agents add things
         applies = []
 
         def line_of(paragraph: Paragraph) -> int:
             return next(number for number, line in enumerate(lines) if paragraph.words in line)
 
         touched = {changed.key, deleted.key}
-        if others.key in taken or deleted.key in taken or len({others.key, changed.key, deleted.key}) < 3:
-            return
         old = self.random.choice(changed.words.split())
         new_word = self.word()
         lines[line_of(changed)] = lines[line_of(changed)].replace(old, new_word)

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from nn.common.file_lock__common import hold_lock
-from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import LANES, LOCK_WAIT_S, lock_file
+from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import LANES, lock_file
 from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import run_random_edits
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
@@ -19,6 +19,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     validate_nn_gdocs_accounts,
 )
 
+LOCK_WAIT_S = 5 * 60  # all outside_dependency_tests together get 20 minutes
 NN_GDOCS_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin"
 
 

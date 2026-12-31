@@ -45,7 +45,7 @@ LANES = (
     ("1OCmgWyaDwPX-Y1PERRdcKFRhH1etp-lxzl1V4iNVVnE", "agy"),
 )
 EPISODES = 24
-EPISODES_TO_REACH_GOOGLE = 3
+EPISODES_TO_REACH_GOOGLE = 6  # more than there are lanes, so that a slow Google shows: the last ones begin only when others are done
 RUN_LIMIT_S = 300  # no episode begins after this; a run takes about 2 minutes
 LOCK_WAIT_S = 20 * 60
 EXIT_CODES = {"passed": 0, "google_unavailable": 0, "failed": 1}
@@ -106,7 +106,7 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
     output = {"episodes": first.episodes, "seconds": first.seconds, "failures": [], "also_on_main": [], "only_once": []}
     if first.unavailable:  # is it Google, or a head that hangs or sends what Google can't answer?
         reasons = [first.unavailable]
-        if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S).unavailable:
+        if edits(install(MAIN), LANES, seed, range(EPISODES_TO_REACH_GOOGLE), RUN_LIMIT_S * EPISODES_TO_REACH_GOOGLE / EPISODES).unavailable:
             return output | {"output_state": "google_unavailable", "reasons": reasons}
         reasons.append("main's nn-gdocs reached Google right afterwards, so the cause is in this nn-gdocs")
         return output | {"output_state": "failed", "reasons": reasons}
