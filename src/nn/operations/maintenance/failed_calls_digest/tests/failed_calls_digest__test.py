@@ -48,10 +48,31 @@ IN_WINDOW = "2026-12-09T12:00:00.000Z"
         ("for a in x y; do\n  ls ~/foo/$a\ndone", "ls"),
         ("cd x && python3 - <<'EOF'\nimport os; os.listdir('a && b')\nEOF", "python3"),
         ("echo hi; true", "echo"),
+        ("git push || exit 1", "git push"),
+        ("git push || return 1", "git push"),
+        ("for a in x y; do git push || break; done", "git push"),
+        ("for a in x y; do git push || continue; done", "git push"),
+        ("nn-gdocs edit-replace DOC \\\n  --account claude", "nn-gdocs edit-replace"),
+        ("state=$(gh pr view 5 --json state)", "gh pr"),
+        ("while ! gh pr checks 5; do sleep 30; done", "gh pr"),
+        ("until gh pr checks 5; do sleep 30; done", "gh pr"),
+        ("if false; then true; elif ! gh pr checks 5; then sleep 30; fi", "gh pr"),
+        ("if ! gh pr checks 5; then sleep 30; fi", "gh pr"),
+        ("PYTHONPATH=$(pwd) pytest -q", "pytest"),
+        ("HOME=$(mktemp -d) git push", "git push"),
+        ("while true; do s=$(gh pr view 5); case $s in MERGED|CLOSED) break;; esac; sleep 30; done", "gh pr"),
+        ("git push &\nwait", "git push"),
+        ("git push; unset TOKEN", "git push"),
+        ("git push; shift", "git push"),
+        ('state="$(gh pr view 5)"; echo "$state"', "gh pr"),
     ],
 )
 def test_name_command_names_the_program_that_ran(command, expected):
     assert name_command("Bash", command) == expected
+
+
+def test_name_command_does_not_name_the_read_of_a_loop():
+    assert name_command("Bash", "cat FILE | while read line; do echo $line; done") != "read"
 
 
 def test_name_command_keeps_non_bash_tool_names():

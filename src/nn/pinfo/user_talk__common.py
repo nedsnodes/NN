@@ -11,8 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import list_turns_by_time
-from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, keep_user_talk, read_session_dialog, read_typed_text
+from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, keep_user_talk, list_turns_by_time, read_session_dialog, read_typed_text
 from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
 from nn.common.transcript_read__common import LAUNCH_OPENING, hide_secrets
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote

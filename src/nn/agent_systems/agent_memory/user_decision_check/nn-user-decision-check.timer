@@ -1,9 +1,0 @@
-[Unit]
-Description=Daily, bring the copy of the NN Google Docs up to date
-
-[Timer]
-OnCalendar=*-*-* 06:20
-# Not Persistent: the next run reads what a missed one left.
-
-[Install]
-WantedBy=timers.target

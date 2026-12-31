@@ -93,14 +93,14 @@ def save_compressed_archive(script: str, compressed_archive: Path, run: Runner) 
 def build_find_command(folder: str, target: Path) -> str:
     """Find the folder's files that changed since its last compressed archive, or all if it has none."""
     compressed_archives = sorted(target.glob("*.tar.zst"))
-    changed = ""
+    since = 0  # with a time to compare, find looks at each file, so a folder that it may list but not enter is an error
     if compressed_archives:
-        since = datetime.strptime(compressed_archives[-1].name.removesuffix(".tar.zst"), COMPRESSED_ARCHIVE_TIME).replace(tzinfo=UTC) - OVERLAP
-        changed = f" -newerct @{int(since.timestamp())}"
-    left_out = " -o ".join(f"-path {shlex.quote(f'./{name}')}" for name in CHANGING_FOLDERS[folder])
-    prune = f"\\( {left_out} \\) -prune -o " if left_out else ""
+        newest = datetime.strptime(compressed_archives[-1].name.removesuffix(".tar.zst"), COMPRESSED_ARCHIVE_TIME).replace(tzinfo=UTC)
+        since = int((newest - OVERLAP).timestamp())
+    # An overlay mount leaves an empty folder without any permission behind, which find can't list.
+    left_out = " -o ".join(["-type d -perm 0", *(f"-path {shlex.quote(f'./{name}')}" for name in CHANGING_FOLDERS[folder])])
     # Agents work there all night, so files may vanish while find runs.
-    return f"cd {folder} && find . -ignore_readdir_race {prune}-type f -not -name {SIGN_IN_FILE}{changed}"
+    return f"cd {folder} && find . -ignore_readdir_race \\( {left_out} \\) -prune -o -type f -not -name {SIGN_IN_FILE} -newerct @{since}"
 
 
 def save_changed_files(folder: str, target: Path, run: Runner, now: datetime) -> int:
