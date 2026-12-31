@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import nn
+from nn.common.project_settings__common import has_required_test, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import (
@@ -78,6 +79,9 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     assert NN_SETTINGS["tests"] == [["", f"{tests[1]} >/dev/null"]]
     assert sorted([setup[0], *NN_SETTINGS["checks"], tests]) == sorted(in_ci)
     assert NN_SETTINGS["required_test"] == AFFECTED
+    # The gate tests a PR with main's reader. If a PR's new reader refused NN's file, it would block every later merge, its repair too.
+    read = parse_project_settings((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
+    assert has_required_test(read.tests, read.required_test)
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):

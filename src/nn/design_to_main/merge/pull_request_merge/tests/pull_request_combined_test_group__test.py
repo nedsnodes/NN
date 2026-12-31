@@ -35,10 +35,11 @@ def run_group(machine, heads, limit_s=200):
     return node.run_pull_request_group_combined_test(REPO, heads, "main", limit_s, runner=machine)
 
 
-def find_answers(origin, tmp_path, heads, questions, last):
-    """Test the group with settings in PR last's head whose tests ask these questions. Return each one's answer, in words."""
+def find_answers(origin, tmp_path, heads, questions, number, *, is_first=False):
+    """Test the group with one more PR, its first or last, whose settings ask these questions. Return each one's answer, in words."""
     script = " && ".join(f"{question} >> {shlex.quote(str(tmp_path / name))}" for name, question in questions.items())
-    heads |= {last: add_pr(origin, last, {SETTINGS_FILE: settings([["", PYTEST], ["", script]])})}
+    asking = {number: add_pr(origin, number, {SETTINGS_FILE: settings([["", PYTEST], ["", script]])})}
+    heads = asking | heads if is_first else heads | asking
     result = run_group(StandInMachine(origin, tmp_path), heads)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     return {name: (tmp_path / name).read_text().split() for name in questions}
@@ -61,7 +62,7 @@ def test_a_group_is_tested_once_in_one_commit_with_the_changes_of_all_its_prs(or
         "files": "git ls-files",
         "uncommitted": "git status --porcelain",
     }
-    assert find_answers(origin, tmp_path, {7: origin.head, 9: nine}, questions, last=8) == {
+    assert find_answers(origin, tmp_path, {7: origin.head, 9: nine}, questions, number=8, is_first=True) == {
         "parents": [origin.main],
         "count": ["2"],
         "changes": ["A", "from_pr.txt", "A", "nine.txt", "M", SETTINGS_FILE, "D", "shared.txt"],
@@ -87,7 +88,7 @@ def test_commits_that_two_prs_share_do_not_conflict(origin, tmp_path, cut_from):
         first = add_pr(origin, 6, {"six.txt": "6\n"}, start=origin.head)
     second = add_pr(origin, 8, {"eight.txt": "8\n"}, start=origin.head)
     heads = {6: first, 8: second} if cut_from == "a commit they share" else {7: first, 8: second}
-    answers = find_answers(origin, tmp_path, heads, {"contents": "cat from_pr.txt eight.txt from_main.txt"}, last=9)
+    answers = find_answers(origin, tmp_path, heads, {"contents": "cat from_pr.txt eight.txt from_main.txt"}, number=9)
     assert answers == {"contents": ["pr", "8", "main"]}
 
 
