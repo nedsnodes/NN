@@ -60,18 +60,23 @@ def suggestion_statuses(raw: dict[str, Any]) -> dict[str, SuggestionStatus]:
     return statuses
 
 
+def post_time(thread: dict[str, Any], post: dict[str, Any]) -> str:
+    """When this post of the thread got the words that it has now, as Google gives it: the time of its last edit, or else of its creation."""
+    edited, created = post.get("updateTime"), post["createTime"]
+    # Google also moves the first post's updateTime to the time of each new reply, so there only a later one shows an edit.
+    others = thread.get("replies") or [] if post is thread.get("headPost") else []
+    newest = max(datetime.fromisoformat(other["createTime"]) for other in (post, *others))
+    return edited if edited and datetime.fromisoformat(edited) > newest else created
+
+
 def last_act_of_a_person(thread: dict[str, Any], is_agent: IsAgent) -> PersonsAct | None:
-    """The last act in the thread by an account that isn't an agent's, or None if there is none."""
+    """The last act in the thread by an account that isn't an agent's, or None if there is none. A deleted post, which may have no author, is none."""
     posts = [thread.get("headPost") or {}, *(thread.get("replies") or [])]
-    newest = max(datetime.fromisoformat(post["createTime"]) for post in posts)
-    acts = []
-    for post in posts:
-        if is_agent(post.get("author") or {}):
-            continue
-        # Google also moves the first post's updateTime to the time of each new reply, so only a later one shows an edit.
-        edited = post.get("updateTime")
-        is_edited = edited and datetime.fromisoformat(edited) > newest
-        acts.append(PersonsAct(edited if is_edited else post["createTime"], str(post.get("content") or "").strip()))
+    acts = [
+        PersonsAct(post_time(thread, post), str(post.get("content") or "").strip())
+        for post in posts
+        if post.get("deleted") is not True and not is_agent(post.get("author") or {})
+    ]
     return max(acts, key=lambda act: datetime.fromisoformat(act.time), default=None)
 
 

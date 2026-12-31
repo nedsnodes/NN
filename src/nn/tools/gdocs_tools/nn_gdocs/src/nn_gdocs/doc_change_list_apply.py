@@ -42,7 +42,15 @@ from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
 from nn_gdocs.doc_paragraph_place__common import paragraph_at
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, find_text_range
 from nn_gdocs.find_new_suggestions__common import _ids_in, _NewSuggestions, _visible_text
-from nn_gdocs.google_docs_client import FOUND_DOC_FIELDS, GoogleDocsClient, doc_name_linker, is_thread_of_a_person, note_found_by_title, thread_settle_refusals
+from nn_gdocs.google_docs_client import (
+    FOUND_DOC_FIELDS,
+    GoogleDocsClient,
+    agent_account_matcher,
+    doc_name_linker,
+    is_thread_of_a_person,
+    note_found_by_title,
+    thread_settle_refusals,
+)
 from nn_gdocs.new_line_kinds import LineWithoutKind, lines_without_kind, missing_kinds_warning
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
@@ -133,7 +141,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     else:
         state = "refused" if len(refused) == len(results) else "partly_applied"
     reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
-    if refused:
+    if refused and (written or not any(r["status"] == "not_written" for r in refused)):  # a note that Drive didn't confirm may be there
         reasons.append(AFTER_REFUSALS if written else "Nothing was written.")
     return state, reasons
 
@@ -600,6 +608,8 @@ def apply_doc_change_list(
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
+    if any(answers_a_comment(change) for change in changes):
+        agent_account_matcher()  # if the agent accounts can't be looked up, that is an error before anything is written in any of the docs
     refs = [str(change.get("doc") or default_doc or "") for change in changes]
     if "" in refs:
         raise ValueError(f'change {refs.index("")} names no doc; give it a "doc" field or pass the doc argument.')
