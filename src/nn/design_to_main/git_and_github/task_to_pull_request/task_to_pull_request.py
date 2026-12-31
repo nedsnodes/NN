@@ -230,7 +230,11 @@ class Task:
             except CommandFailed as error:
                 raise CommandFailed(fill_message("pull_request_not_opened", error=error)) from error
         number = url.rsplit("/", 1)[-1]
-        return {**result, "url": url, "next": fill_message("after_pull_request_opened", number=number)}
+        return {
+            **result,
+            "url": url,
+            "next": fill_message("after_pull_request_opened" if self.is_nn else "after_pull_request_opened_in_project", number=number),
+        }
 
 
 def run_task_to_pull_request_cli(
