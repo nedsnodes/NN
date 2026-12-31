@@ -1,0 +1,78 @@
+"""Compare the file of a page with the draft that nn-gdocs doc_draft_save makes of its Google Doc, and bring the file's changes into the draft.
+
+A draft has no bold and no code marks, other empty lines than the file, and no owner, whom only Drive holds. The rest is the same.
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import re
+import sys
+
+_OWNER_RE = re.compile(r"Owner: \S+\s*")
+_MAIL_LINK_RE = re.compile(r"\[([^\]]+)\]\(mailto:[^)\s]*\)")
+_BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
+
+
+def list_plain_lines(text: str) -> list[str]:
+    """The lines that have text, without what a draft doesn't show or has otherwise than the file."""
+    return [plain for _, plain in _list_lines(text)]
+
+
+def _list_lines(text: str) -> list[tuple[int, str]]:
+    lines = [(place, _make_plain(line)) for place, line in enumerate(text.splitlines()) if line.strip()]
+    owner = next((number for number, (_, line) in enumerate(lines) if _OWNER_RE.fullmatch(line)), None)
+    return [line for number, line in enumerate(lines) if number != owner]
+
+
+def _make_plain(line: str) -> str:
+    return _MAIL_LINK_RE.sub(r"\1", re.sub(r"\*\*|`", "", line)).replace("\\|", "|").strip()
+
+
+def build_digest(text: str) -> str:
+    return hashlib.sha256("\n".join(list_plain_lines(text)).encode()).hexdigest()[:16]
+
+
+def bring_changes_into_draft(draft: str, page: str) -> str:
+    """The draft with the page's lines where the two differ. Lines that are the same stay as the draft has them, so nn-gdocs leaves them alone in the doc."""
+    old_raw, new_raw = draft.splitlines(), page.splitlines()
+    old, new = _list_lines(draft), _list_lines(page)
+    result = old_raw[: old[0][0]] if old else []
+    for kind, i1, i2, j1, j2 in _compare(old, new):
+        if kind == "equal":
+            end = old[i2][0] if i2 < len(old) else len(old_raw)
+            result += old_raw[old[i1][0] : end]
+            continue
+        for place, _ in new[j1:j2]:
+            if place and not new_raw[place - 1].strip():
+                result.append("")
+            result.append(_BOLD_RE.sub(lambda part: part["code"] or part["bold"], new_raw[place]))  # nn-gdocs can't make bold
+        result.append("")
+    return "\n".join(result).rstrip("\n") + "\n"
+
+
+def list_deleted_rows(draft: str, page: str) -> list[str]:
+    """The first cells of the table rows that the page no longer has. A draft can't delete a row, so doc_change_list_apply does it."""
+    old, new = _list_lines(draft), _list_lines(page)
+    deleted = []
+    for kind, i1, i2, j1, j2 in _compare(old, new):
+        old_rows, new_rows = ([line for _, line in lines if line.startswith("|")] for lines in (old[i1:i2], new[j1:j2]))
+        if kind == "equal" or len(old_rows) <= len(new_rows):
+            continue
+        kept = {_read_first_cell(row) for row in new_rows}
+        deleted += [cell for row in old_rows if (cell := _read_first_cell(row)) not in kept]
+    return deleted
+
+
+def _read_first_cell(row: str) -> str:
+    return row.strip("|").partition(" | ")[0].strip()
+
+
+def _compare(old: list[tuple[int, str]], new: list[tuple[int, str]]) -> list[tuple[str, int, int, int, int]]:
+    return difflib.SequenceMatcher(None, [line for _, line in old], [line for _, line in new], autojunk=False).get_opcodes()
+
+
+if __name__ == "__main__":
+    sys.stderr.write("draft_text: Run the package instead: uv run python -m nn.pinfo.docs_system.google_docs_from_files_update\n")
+    sys.exit(2)

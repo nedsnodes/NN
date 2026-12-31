@@ -13,6 +13,10 @@ COPY_NOTICE = (
     "(A copy of the Google Doc {title}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {quoted_title} --changes FILE. "
     "Changes made with nn-gdocs on ned-box show here within seconds, others after about 3 minutes.{readers})"
 )
+HOME_NOTICE = (
+    "(The home of the page {title} is this file. Never edit it by hand: change it with uv run --project ~/NN python -m nn.pinfo.docs_system.page_change {quoted_title} "
+    "--changes FILE. Its Google Doc is a copy, which gets each change within a few minutes.{readers})"
+)
 # Read from left to right, so that each part is taken for what it is: a backslash before a backtick starts no code, and one in code is no escape.
 _ESCAPE_RE = re.compile(
     r"""
@@ -70,7 +74,18 @@ def build_page_text(markdown: str, title: str, owner: str | None, titles: Mappin
     return f"{COPY_NOTICE.format(title=title, quoted_title=shlex.quote(title), readers=readers and ' ' + readers)}\n\n{text.strip()}\n"
 
 
+def build_home_notice(title: str, readers: str = "") -> str:
+    """The first line of a page whose home is its file. readers: as in build_page_text."""
+    return HOME_NOTICE.format(title=title, quoted_title=shlex.quote(title), readers=readers and " " + readers)
+
+
+def is_home_file(page_text: str) -> bool:
+    """Whether the page has moved to its file, as its first line says."""
+    return page_text.startswith("(The home of the page ")
+
+
 def remove_copy_notice(page_text: str) -> str:
+    """The page without its first line, which one of the two notices is."""
     return page_text.partition("\n\n")[2]
 
 

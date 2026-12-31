@@ -1,0 +1,297 @@
+"""Bring the Google Docs of the pages whose home is a file up to date with their files in ~/NN-pages and ~/NN-closed-pages.
+
+docs_system__contract, section 15, has the rules, and docs_system__HLD, section 4b, the reasons. A timer runs it every 2 minutes on ned-box.
+It asks Google only about a page whose file or doc has changed since the last time, and never overwrites what somebody typed in the doc.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
+from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import read_JSON_file, write_state_file
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
+from nn.pinfo.docs_system.docs_export.docs_export import write_owner_line
+from nn.pinfo.docs_system.google_docs_from_files_update.draft_text import bring_changes_into_draft, build_digest, list_deleted_rows, list_plain_lines
+from nn.pinfo.docs_system.page_change.page_change import save
+from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
+    LOCK_WAIT_S,
+    PAGES_WITH_FILE_AS_HOME,
+    RunGit,
+    hold_folder_lock,
+    list_changed_files,
+    read_pages_with_file_as_home,
+)
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, remove_copy_notice
+from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import RunGdocs, find_closed_kind, find_page_path
+from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import find_live_recipient, run_git, send_to_named_agent
+from nn.pinfo.docs_system.pages_folder_update.user_typing import list_passages
+from nn.pinfo.session_end_page_corrections.corrections__common import may_read_test_plans
+
+TOOL_NAME = "google_docs_from_files_update"
+TOLD_OF_PROBLEMS = "docs_manager"
+EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
+MAX_SHOWN_CHARACTERS = 6000
+QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
+
+SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
+
+
+def send_as_this_program(recipient: str, text: str, can_wait: bool) -> None:
+    send_to_named_agent(recipient, text, can_wait, TOOL_NAME)
+
+
+def run_gdocs_as_claude(arguments: list[str]) -> dict[str, Any]:
+    return run_nn_gdocs(arguments, account="claude")
+
+
+class NotUpToDate(Exception):
+    """The page's doc stays as it is; the message says why."""
+
+    def __init__(self, reason: str, *, recipient: str = TOLD_OF_PROBLEMS, message: str = "", can_be_told: bool = True) -> None:
+        super().__init__(reason)
+        self.can_be_told = can_be_told
+        self.recipient = recipient
+        self.message = message or reason
+
+
+@dataclass
+class KnownPage:
+    """What the program remembers of a page."""
+
+    commit: str = ""  # the file's commit that the doc had at the last update
+    doc_changed_at: str = ""  # Drive's time of the doc's newest change, when the doc was last found to be up to date
+    our_texts: list[str] = field(default_factory=list)  # digests of the doc's texts that this program wrote, the last one and any that a stop can have left
+    told: str = ""  # digest of the last message, so that a problem is told once
+
+
+class GoogleDocsFromFiles:
+    def __init__(
+        self,
+        pages_folder: Path,
+        closed_folder: Path,
+        *,
+        run_gdocs: RunGdocs,
+        run_git: RunGit,
+        find_recipient: Callable[[str], str],
+        now: Callable[[], datetime],
+        lock_wait_s: float,
+    ) -> None:
+        self._pages_folder, self._closed_folder = pages_folder, closed_folder
+        self._run_gdocs, self._run_git, self._find_recipient, self._now, self._lock_wait_s = run_gdocs, run_git, find_recipient, now, lock_wait_s
+
+    def update(self, title: str, doc_id: str, known: KnownPage, drive_page: dict[str, Any], keep: Callable[[], None], replaced_text: str) -> bool:
+        """Returns whether the doc or the file was changed. Raises NotUpToDate. keep: write the state file.
+
+        drive_page: what pages_folder_update knows of the doc. replaced_text: the digest of a text whose changes the owner has carried into the file."""
+        path = find_page_path(title, self._pages_folder, self._closed_folder)
+        folder = self._pages_folder if path.is_relative_to(self._pages_folder) else self._closed_folder
+        name = str(path.relative_to(folder))
+        doc_changed_at = drive_page.get("changed_at") or ""
+        is_moved = not known.commit
+        if is_moved:
+            self._check_that_it_can_move(title, doc_id, self._read_committed(folder, name))
+        has_new_header = self._write_header(path, folder, name, title, drive_page.get("owner") or "")
+        commit = self._run_git(["log", "-1", "--format=%H", "--", name], folder).strip()
+        page = remove_copy_notice(self._run_git(["show", f"{commit}:{name}"], folder))
+        if is_moved:
+            known.commit, known.doc_changed_at, known.our_texts = commit, doc_changed_at, [build_digest(page)]
+            return True
+        if not replaced_text and (known.commit, known.doc_changed_at) == (commit, doc_changed_at):
+            return has_new_header
+        with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:  # only this user can read it, as a test plan needs
+            draft_path, draft = self._save_draft(doc_id, Path(drafts) / "before")
+            is_same = list_plain_lines(draft) == list_plain_lines(page)
+            if not is_same:
+                if build_digest(draft) not in [*known.our_texts, replaced_text]:
+                    old_page = remove_copy_notice(self._run_git(["show", f"{known.commit}:{name}"], folder))
+                    is_quiet = not doc_changed_at or self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME
+                    raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, draft, is_quiet=is_quiet)
+                self._write_doc(doc_id, draft_path, draft, page, known, keep)
+                _, after = self._save_draft(doc_id, Path(drafts) / "after")
+                if list_plain_lines(after) != list_plain_lines(page):
+                    # Somebody typed meanwhile, or nn-gdocs wrote a line otherwise than the file has it. The next run takes it for typed, which is right in the first case.
+                    known.our_texts = [build_digest(page)]
+                    raise NotUpToDate(f"{title}: after the update, the Google Doc {doc_id} still differs from the file, commit {commit}: compare the two")
+        known.commit, known.doc_changed_at, known.our_texts = commit, doc_changed_at, [build_digest(page)]
+        return has_new_header or not is_same
+
+    def _read_committed(self, folder: Path, name: str) -> str:
+        return self._run_git(["show", f"HEAD:{name}"], folder)
+
+    def _check_that_it_can_move(self, title: str, doc_id: str, page: str) -> None:
+        with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:
+            _, draft = self._save_draft(doc_id, Path(drafts), may_have_suggestions=False)
+        doc_lines, file_lines = list_plain_lines(draft), list_plain_lines(remove_copy_notice(page))
+        if doc_lines != file_lines:
+            count = len(set(doc_lines) ^ set(file_lines))
+            raise NotUpToDate(
+                f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ in {count} lines, bold, code marks and empty lines aside. "
+                "Make them the same in the doc, or take the page out of pages_with_file_as_home.json. Until then nobody can change it"
+            )
+
+    def _write_header(self, path: Path, folder: Path, name: str, title: str, owner: str) -> bool:
+        """The first line, which says how the page is changed, and the owner, whom Drive holds."""
+        kind = find_closed_kind(title)
+        with hold_folder_lock(folder, self._lock_wait_s):
+            old = self._read_committed(folder, name)
+            body = remove_copy_notice(old)
+            new = f"{build_home_notice(title, kind.readers if kind else '')}\n\n{write_owner_line(body, owner) if owner else body}"
+            if new == old:
+                return False
+            if list_changed_files(folder, self._run_git, name):
+                raise NotUpToDate(f"{title}: its file differs from its last commit; pages_folder_update puts it back within seconds")
+            save(path, folder, title, new, TOOL_NAME, self._run_git)
+        return True
+
+    def _save_draft(self, doc_id: str, folder: Path, *, may_have_suggestions: bool = True) -> tuple[Path, str]:
+        saved = self._run_gdocs(["doc_draft_save", doc_id, "--dir", str(folder)])
+        if saved["open_suggestions"] and not may_have_suggestions:  # the file has them as if accepted, and a draft as if rejected
+            raise NotUpToDate(f"the Google Doc {doc_id} has {saved['open_suggestions']} open suggestions: settle them, so that its page can move to its file")
+        path = Path(saved["draft"])
+        return path, path.read_text(encoding="utf-8")
+
+    def _write_doc(self, doc_id: str, draft_path: Path, draft: str, page: str, known: KnownPage, keep: Callable[[], None]) -> None:
+        rows = list_deleted_rows(draft, page)
+        known.our_texts = [*known.our_texts, build_digest(draft), build_digest(page)]
+        keep()  # before each write, else after a stop the doc's new text would count as typed by somebody
+        try:
+            if rows:
+                changes = draft_path.with_name("rows.json")
+                changes.write_text(json.dumps([{"op": "table_row_delete", "row_key": row} for row in rows]), encoding="utf-8")
+                self._run_gdocs(["doc_change_list_apply", doc_id, "--changes", str(changes), "--from_home_file"])
+                draft_path, draft = self._save_draft(doc_id, draft_path.parent / "without_rows")
+                known.our_texts.append(build_digest(draft))
+                keep()
+            draft_path.write_text(bring_changes_into_draft(draft, page), encoding="utf-8")
+            self._run_gdocs(["doc_draft_apply", str(draft_path), "--from_home_file"])
+        except NnGdocsError as error:
+            not_made = (error.output or {}).get("not_made")
+            raise NotUpToDate(f"the Google Doc {doc_id} couldn't be brought up to date from its file: {json.dumps(not_made) if not_made else error}") from error
+
+    def _describe_typing(self, title: str, doc_id: str, owner: str, old_page: str, draft: str, *, is_quiet: bool) -> NotUpToDate:
+        recipient = self._find_recipient(normalize_agent_name(owner))
+        digest = build_digest(draft)
+        reason = (
+            f"somebody typed in the Google Doc of {title}, whose home is its file, so the doc isn't updated until {recipient} has carried that into the file"
+        )
+        if title.endswith("__test_plan") and not may_read_test_plans(recipient):
+            what_changed = "You may not read this page, so ask test_systems_manager to do it."
+        else:
+            passages = list_passages("\n".join(list_plain_lines(old_page)), "\n".join(list_plain_lines(draft)))
+            what_changed = "\n\n".join(passages)
+            if len(what_changed) > MAX_SHOWN_CHARACTERS:
+                what_changed = f"{what_changed[:MAX_SHOWN_CHARACTERS]}\n(Cut here: compare the doc with the file for the rest.)"
+        message = (
+            f"Somebody typed in the Google Doc [{title}](https://docs.google.com/document/d/{doc_id}/edit), but the home of this page is its file. Please make the same changes in the file, "
+            f"with page_change, and do what they ask for. If it was the user, answer in the doc, in a comment. Until then the doc gets no changes from the file.\n\n{what_changed}\n\n"
+            f"When the file has them, run this on ned-box, which writes the file's text over what was typed:\n"
+            f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
+        )
+        return NotUpToDate(reason, recipient=recipient, message=message, can_be_told=is_quiet)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    home = Path.home()
+    parser = ToolArgumentParser(
+        prog=TOOL_NAME,
+        tool_name=TOOL_NAME,
+        description="Bring the Google Docs of the pages whose home is a file up to date with their files. Exit 0 if all are, 1 if a doc couldn't be, and its owner or docs_manager was told, "
+        "2 if the command couldn't do its work.",
+    )
+    parser.add_argument(
+        "--replace_typed_text",
+        metavar="ID",
+        default="",
+        help="Write the file's text over what somebody typed in the doc, once it is in the file. The message on the typed text gives the ID.",
+    )
+    parser.add_argument("--pages_folder", type=Path, default=home / "NN-pages", help="Default: %(default)s.")
+    parser.add_argument("--closed_folder", type=Path, default=home / "NN-closed-pages", help="Default: %(default)s.")
+    parser.add_argument("--pages_with_file_as_home", type=Path, default=PAGES_WITH_FILE_AS_HOME, help="The list of these pages (default: %(default)s).")
+    parser.add_argument(
+        "--pages_state",
+        type=Path,
+        default=home / ".local/state/nn-agents/pages_folder_update/state.json",
+        help="What pages_folder_update knows of the docs; it is only read (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--state", type=Path, default=home / f".local/state/nn-agents/{TOOL_NAME}/state.json", help="What this program remembers (default: %(default)s)."
+    )
+    return parser
+
+
+def main(
+    arguments: Sequence[str],
+    run_gdocs: RunGdocs = run_gdocs_as_claude,
+    run_git: RunGit = run_git,
+    send_message: SendMessage = send_as_this_program,
+    find_owner_recipient: Callable[[str], str] = find_live_recipient,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    lock_wait_s: float = LOCK_WAIT_S,
+) -> int:
+    args = build_parser().parse_args(arguments)
+
+    def work() -> dict[str, Any]:
+        homes = read_pages_with_file_as_home(args.pages_with_file_as_home)
+        output: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "updated": [], "reasons": []}
+        if not homes:
+            return output
+        with hold_lock(args.state.with_suffix(".lock"), lock_wait_s) as held:
+            if not held:
+                raise RuntimeError(f"another {TOOL_NAME} is running; wait until it has ended")
+            what_to_do = "tell docs_manager"
+            state = read_JSON_file(args.state, dict, what_to_do) if args.state.exists() else {}
+            pages = {title: KnownPage(**state.get(title, {})) for title in homes}
+            drive_pages = read_JSON_file(args.pages_state, dict, "pages_folder_update writes it")["pages"]
+
+            def keep() -> None:
+                write_state_file(args.state, {title: asdict(page) for title, page in pages.items()})
+
+            docs = GoogleDocsFromFiles(
+                args.pages_folder,
+                args.closed_folder,
+                run_gdocs=run_gdocs,
+                run_git=run_git,
+                find_recipient=find_owner_recipient,
+                now=now,
+                lock_wait_s=lock_wait_s,
+            )
+            for title, doc_id in homes.items():
+                known = pages[title]
+                try:
+                    if docs.update(title, doc_id, known, drive_pages.get(doc_id) or {}, keep, args.replace_typed_text):
+                        output["updated"].append(title)
+                    known.told = ""
+                except NotUpToDate as problem:
+                    output["reasons"].append(str(problem))
+                    told = build_digest(problem.message)  # not the text, which can be from a test plan
+                    if problem.can_be_told and known.told != told:
+                        try:
+                            send_message(problem.recipient, f"{TOOL_NAME}: {problem.message}", False)
+                            known.told = told
+                        except RuntimeError as error:
+                            output["reasons"].append(f"{problem.recipient} couldn't be told: {error}")
+                except NnGdocsError as error:  # Google's quota, for example: the next run tries again
+                    output["reasons"].append(f"{title}: {error}")
+                keep()
+        if output["reasons"]:
+            output["output_state"] = "incomplete"
+        output["changed"] = bool(output["updated"])
+        return output
+
+    return run_and_print_tool_output(TOOL_NAME, work, EXIT_CODES, error_fields={"changed": False})
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.pinfo.docs_system.{TOOL_NAME}\n")
+    sys.exit(2)
