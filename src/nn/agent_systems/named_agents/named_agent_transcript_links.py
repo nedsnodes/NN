@@ -6,7 +6,7 @@ transcript of an NN session that has no link yet a hard link in transcript_links
 session ID. A link takes no space, follows the transcript while the session writes it, and outlives it.
 
 It covers this machine's sessions and, on ned-box, the copies of the Mac's. A session can have two files: a changed copy of
-the Mac's is a new file, and agent_session_fork leaves a copy in another project folder. The link leads to the one changed last.
+the Mac's is a new file, and another project folder can hold a copy. The link leads to the one changed last.
 
 It is a helper of named_agent_start, not a command.
 """
