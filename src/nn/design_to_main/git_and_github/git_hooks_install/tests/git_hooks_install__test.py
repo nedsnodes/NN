@@ -658,6 +658,7 @@ def test_one_refused_branch_stops_the_whole_push(machine):
 
 # Projects other than NN. Their one hook runs the check of the home folder's NN.
 
+READER = "src/nn/common/project_settings__common.py"
 PROJECT_SETTINGS = {
     "main_branch": "trunk",
     "worktrees": "../project-worktrees",
@@ -689,9 +690,19 @@ class Project(Machine):
 
 
 @pytest.fixture
-def bare_project(bare_machine) -> Project:
+def bare_project(bare_machine, monkeypatch) -> Project:
+    """As in real use, only the home folder's NN can give the hook its settings reader: the hook's Python has no nn installed."""
     project = Project(bare_machine.home)
     project.build()
+    for name in ("src/nn/__init__.py", "src/nn/common/__init__.py", READER):
+        (bare_machine.nn / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(FOLDER.parents[4] / name, bare_machine.nn / name)
+    programs = bare_machine.home / "programs"
+    programs.mkdir()
+    (programs / "python3").write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n')
+    (programs / "python3").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     return project
 
 
@@ -725,12 +736,20 @@ def test_nobody_pushes_to_or_deletes_a_projects_main_branch(project, place):
         assert project.remote("trunk") == before and not project.remote(f"{ME}/fine")
 
 
-def test_the_refusal_of_a_push_to_a_projects_main_branch_pushes_the_commit_to_ones_own(project):
+@pytest.mark.parametrize("branch", ["trunk", f"{OTHER}/x"])
+def test_the_refusal_in_a_project_pushes_the_refused_commit_to_ones_own_branch(project, branch):
     project.prepare_commit(project.worktree)
-    done = project.push("HEAD:trunk", check=False)
-    assert "pull request" in done.stderr
+    commit = project.head(project.worktree)
+    project.prepare_commit(project.worktree, "later")
+    done = project.push(f"{commit}:refs/heads/{branch}", check=False)
+    assert refused(done, "pre-push") and "manager" in done.stderr
     run_step(project, done, r"git push origin [\w:/]+", project.worktree, OWNER=ME, TASK="mine")
-    assert project.remote(f"{ME}/mine") == project.head(project.worktree)
+    assert project.remote(f"{ME}/mine") == commit
+
+
+def test_the_refusal_to_delete_a_projects_main_branch_gives_no_command(project):
+    done = project.push("--delete", "trunk", check=False)
+    assert refused(done, "pre-push") and "git push" not in done.stderr
 
 
 @pytest.mark.parametrize("agent", [OTHER, None])
@@ -759,18 +778,23 @@ def test_a_push_from_a_projects_main_checkout_goes_through_with_one_line_that_th
     assert project.remote(f"{OTHER}/x") == project.head(project.worktree)
 
 
-@pytest.mark.parametrize("fault", ["missing", "not JSON", "main_branch", "worktrees"])
-def test_a_project_whose_main_checkout_has_no_usable_settings_refuses_every_push(project, fault):
-    right = project.settings.read_text()
-    if fault == "missing":
-        project.settings.unlink()
+@pytest.mark.parametrize("fault", ["missing", "not JSON", "main_branch", "worktrees", "no reader"])
+def test_a_project_whose_settings_cannot_be_read_from_its_main_checkout_refuses_every_push(project, fault):
+    project.push(f"HEAD:refs/heads/{ME}/old")
+    broken = project.home / "NN" / READER if fault == "no reader" else project.settings
+    right = broken.read_text()
+    if fault in ("missing", "no reader"):
+        broken.unlink()
     else:
-        broken = {name: value for name, value in PROJECT_SETTINGS.items() if name != fault}
-        project.settings.write_text("{" if fault == "not JSON" else json.dumps(broken))
+        broken.write_text("{" if fault == "not JSON" else json.dumps({name: value for name, value in PROJECT_SETTINGS.items() if name != fault}))
     project.prepare_commit(project.worktree)
-    done = project.push(f"{ME}/task", check=False)
-    assert refused(done, "pre-push") and "project_settings.json" in done.stderr and not project.remote()
-    project.settings.write_text(right)
+    project.git(project.worktree, "tag", "t")
+    before = project.git(project.origin, "for-each-ref").stdout
+    for ref in ("HEAD:trunk", f"{ME}/task", "t", f":{ME}/old"):
+        done = project.push(ref, check=False)
+        assert refused(done, "pre-push") and "manager" in done.stderr and (fault == "no reader" or "project_settings.json" in done.stderr)
+    assert project.git(project.origin, "for-each-ref").stdout == before
+    broken.write_text(right)
     (project.worktree / "project_settings.json").write_text("{")  # the worktree's own file doesn't count
     project.push(f"{ME}/task")
     assert project.remote() == project.head(project.worktree)
