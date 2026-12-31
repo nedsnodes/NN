@@ -12,39 +12,50 @@ import sys
 
 _OWNER_RE = re.compile(r"Owner: \S+\s*")
 _MAIL_LINK_RE = re.compile(r"\[([^\]]+)\]\(mailto:[^)\s]*\)")
-# A link to a Google Doc is [[TITLE]], WORDS ([[TITLE]]) or [WORDS](ADDRESS), and file and draft don't always have the same one of these.
-_LINK_AFTER_WORDS_RE = re.compile(r" \(\[\[[^\[\]]+\]\]\)")
+# If a link's words aren't the title of the Google Doc that it leads to, a draft has [WORDS](ADDRESS), and the file WORDS ([[TITLE]]) if the doc is a page.
 _DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https://docs\.google\.com/document/[^)\s]*\)|\[\[([^\[\]]+)\]\]")
 _INDENTED_ITEM_RE = re.compile(r"^\s+(?:[-*]|\w+[.)]) ")  # a draft shows it without its mark, like a line of ordinary text
 _SEPARATOR_RE = re.compile(r"\|(?:\s*:?-+:?\s*\|)+\s*")
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
 
 
-def list_plain_lines(text: str) -> list[str]:
-    """The lines that have text, without what a draft doesn't show or has otherwise than the file."""
-    return [plain for _, plain in _list_lines(text)]
+def is_same_text(draft: str, page: str) -> bool:
+    return list_plain_lines(draft) == list_plain_lines(page, draft)
 
 
-def _list_lines(text: str) -> list[tuple[int, str]]:
-    lines = [(place, _make_plain(line)) for place, line in enumerate(text.splitlines()) if line.strip()]
+def list_plain_lines(text: str, draft: str = "") -> list[str]:
+    """The lines that have text, without what a draft doesn't show or has otherwise than the file. draft: the one that a file is compared with."""
+    return [plain for _, plain in _list_lines(text, draft)]
+
+
+def _list_lines(text: str, draft: str = "") -> list[tuple[int, str]]:
+    link_words = {_remove_marks(link[1]) for link in _DOC_LINK_RE.finditer(draft) if link[1]}
+    title_after_words = re.compile(rf"({'|'.join(map(re.escape, sorted(link_words, key=len, reverse=True)))}) \(\[\[[^\[\]]+\]\]\)") if link_words else None
+    lines = [(place, _make_plain(line, title_after_words)) for place, line in enumerate(text.splitlines()) if line.strip()]
     owner = next((number for number, (_, line) in enumerate(lines) if _OWNER_RE.fullmatch(line)), None)
     return [line for number, line in enumerate(lines) if number != owner]
 
 
-def _make_plain(line: str) -> str:
-    unmarked = re.sub(r"[*`]", "", _INDENTED_ITEM_RE.sub("", line))
-    words = _DOC_LINK_RE.sub(lambda link: link[1] or link[2], _LINK_AFTER_WORDS_RE.sub("", _MAIL_LINK_RE.sub(r"\1", unmarked)))
-    return words.replace("\\|", "|").strip()
+def _make_plain(line: str, title_after_words: re.Pattern[str] | None = None) -> str:
+    unmarked = _MAIL_LINK_RE.sub(r"\1", _remove_marks(_INDENTED_ITEM_RE.sub("", line)))
+    if title_after_words:
+        unmarked = title_after_words.sub(r"\1", unmarked)
+    return " ".join(_DOC_LINK_RE.sub(lambda link: link[1] or link[2], unmarked).replace("\\|", "|").replace("<br>", " ").split())
 
 
-def build_digest(text: str) -> str:
-    return hashlib.sha256("\n".join(list_plain_lines(text)).encode()).hexdigest()[:16]
+def _remove_marks(text: str) -> str:
+    return re.sub(r"[*`]", "", text)
+
+
+def build_digest(doc_text: str) -> str:
+    """doc_text: as a draft has it."""
+    return hashlib.sha256("\n".join(list_plain_lines(doc_text)).encode()).hexdigest()[:16]
 
 
 def bring_changes_into_draft(draft: str, page: str) -> str:
     """The draft with the page's lines where the two differ. Lines that are the same stay as the draft has them, so nn-gdocs leaves them alone in the doc."""
     old_raw, new_raw = draft.splitlines(), page.splitlines()
-    old, new = _list_lines(draft), _list_lines(page)
+    old, new = _list_lines(draft), _list_lines(page, draft)
     result = old_raw[: old[0][0]] if old else []
     for kind, i1, i2, j1, j2 in _compare(old, new):
         if kind == "equal":
@@ -62,13 +73,13 @@ def bring_changes_into_draft(draft: str, page: str) -> str:
 
 def list_deleted_rows(draft: str, page: str) -> list[tuple[int, list[str]]]:
     """The line and the cells of each row in the draft that the page no longer has. It can also be typed text that only looks like a row.
-    None if a table's first row went, because then the whole table has to go, and nn-gdocs can't do that."""
-    raw, new_raw = draft.splitlines(), page.splitlines()
-    old, new = _list_lines(draft), _list_lines(page)
+    Empty if a table's first row went, because then the whole table has to go, and nn-gdocs can't do that."""
+    raw = draft.splitlines()
+    old, new = _list_lines(draft), _list_lines(page, draft)
     deleted: list[tuple[int, list[str]]] = []
     for kind, i1, i2, j1, j2 in _compare(old, new):
         old_rows = [place for place, line in old[i1:i2] if line.startswith("|")]
-        new_rows = [_make_plain(new_raw[place]) for place, line in new[j1:j2] if line.startswith("|")]
+        new_rows = [line for _, line in new[j1:j2] if line.startswith("|")]
         excess = len(old_rows) - len(new_rows)
         if kind == "equal" or excess <= 0:
             continue
