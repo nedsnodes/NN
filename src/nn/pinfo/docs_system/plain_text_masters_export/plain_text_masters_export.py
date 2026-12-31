@@ -194,7 +194,6 @@ def export_plain_text_masters(
         f"{relative}: no cold read has covered all the text of its master {titles[relative]}, and agents would act on it at once, so {left}. "
         "If you neither own the master nor changed it, do nothing: the one who changed it has it read and exports it. "
         f"Otherwise run {command}, and deal with the findings as the cold-read skill says. Then export again: {this_command}"
-        + (f" --master_is_right {relative}" if relative in (master_is_right or []) else "")
         for relative, command in needed_cold_reads.items()
     ]
     return {
