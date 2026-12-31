@@ -21,21 +21,22 @@ RUNBOOK, CAR, WHEEL = "src/nn/red/car__runbook.md", "src/nn/red/car.py", "src/nn
 UNOWNED, NAMING = "start_all.py", "src/nn/pinfo/naming__AA.md"  # NAMING is in the export manifest, so it stands for the doc naming__AA
 SKILL, SKILL_DOC = ".agents/skills/walrus/SKILL.md", "walrus_skill__instructions"
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
-COMMON_PAGE = "src/nn/common/clock__notes.md"  # it names no owner
+COMMON_PAGE = "src/nn/common/clock__notes.md"  # it names no owner, and the __AA page beside it doesn't count
 COMMON_TEST, RED_TEST = "src/nn/common/tests/clock__test.py", "src/nn/red/tests/doors/car__test.py"
 WHEEL_TEST, GREY_TEST = "src/nn/red/inner/tests/wheel__test.py", "src/nn/grey/tests/fog__test.py"  # blue_test_manager and grey_test_manager don't exist
 LOW_TEMP, TOP_TEMP = "src/nn/red/temp/door.py", "NN-worktrees/blue_manager/temp/draft.py"  # TOP_TEMP is a path from home. Git ignores that folder.
 UNLISTED_OWNER, HYPHEN_OWNER, LEADER_PAGE = "src/nn/grey/fog__notes.md", "src/nn/grey/rain__notes.md", "src/nn/grey/snow__notes.md"
 # What nn-agents.json lists. As in the real one, nn-leader isn't in it.
 AGENTS = ["walrus_manager", "red_manager", "red_test_manager", "green_manager", "blue_manager", "grey_manager", "sea_manager", "docs_manager"]
-AGENTS += ["pinfo_manager", "misc_manager", "code_review_system_manager", "test_systems_manager", "nn-lifecycle-trial"]
+AGENTS += ["pinfo_manager", "maintenance_manager", "maintenance_test_manager", "code_review_system_manager", "test_systems_manager", "nn-lifecycle-trial"]
 FILES = {
     LOW_TEMP: "",
     "NN__AA.md": "Owner: docs_manager\n",
     "src/nn/grey/grey__AA.md": "Owner: grey_manager\n\nParent: NN__AA\n",
     **dict.fromkeys([COMMON_PAGE, COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
     UNLISTED_OWNER: "Owner: fog_manager\n",
-    HYPHEN_OWNER: "Owner: docs-manager\n",
+    HYPHEN_OWNER: "Owner: maintenance-manager\n",
+    "src/nn/common/common__AA.md": "Owner: docs_manager\n\nParent: NN__AA\n",
     LEADER_PAGE: "Owner: nn_leader\n",
     "src/nn/red/red__AA.md": "Owner: red_manager\n\nParent: NN__AA\n",
     RUNBOOK: "Owner: green_manager\n\nParent: red__AA\n",

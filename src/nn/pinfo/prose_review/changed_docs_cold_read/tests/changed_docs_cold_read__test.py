@@ -199,6 +199,7 @@ class World:
     def _changed_paragraphs_cold_read(self, command: list[str]) -> tuple[int, dict]:
         """What changed_paragraphs_cold_read --doc prints and saves (the contract, section 5)."""
         words = command[next(place for place, word in enumerate(command) if word.startswith(CHANGED_PARAGRAPHS_READ)) + 1 :]
+        words.remove("--no_hurry")
         options = dict(zip(words[::2], words[1::2], strict=True))
         name = options["--doc"].removeprefix("ID-")
         assert options == {"--doc": f"ID-{name}", "--account": "claude"}
