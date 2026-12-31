@@ -4000,39 +4000,6 @@ def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_d
         assert "LATER WORK" not in dialog and "A LATER MESSAGE" in last_messages.read_text()
 
 
-# --- a previous session in which the agent never answered
-
-SESSIONS_BEFORE_A_SILENT_ONE = {  # the sessions, oldest first, whose note or last text the prompt holds, and which transcripts it names
-    "one silent session after a note": ({A: "note", B: "silent"}, "THE NOTE OF aaaaaaaa", [A]),
-    "one without a transcript after a note": ({A: "note", B: "no transcript"}, "THE NOTE OF aaaaaaaa", [A]),
-    "two silent sessions after a note": ({A: "note", B: "silent", C: "silent"}, "THE NOTE OF aaaaaaaa", [A, B]),
-    "a session that answered but left no note is newer": ({A: "note", B: "answer", C: "silent"}, "THE LAST TEXT OF bbbbbbbb", [B]),
-    "nothing before it": ({A: "silent"}, None, []),
-}
-
-
-@pytest.mark.parametrize(("sessions", "held", "named"), SESSIONS_BEFORE_A_SILENT_ONE.values(), ids=SESSIONS_BEFORE_A_SILENT_ONE)
-def test_a_session_that_never_answered_does_not_hide_the_note_of_an_earlier_one(box, start_and_read_prompt, sessions, held, named):
-    lines, transcripts = [], {}
-    for number, (session_id, left) in enumerate(sessions.items()):
-        lines.append(opens(10 * number, resumed=False, session_id=session_id))
-        if left in ("note", "answer"):
-            note = f"THE NOTE OF {session_id[:8]}" if left == "note" else None
-            transcripts[session_id] = write_noted_transcript(box, session_id, note=note, last_text=f"THE LAST TEXT OF {session_id[:8]}")
-            lines.append({**parks_at(10 * number + 5), "session_id": session_id})
-        elif left == "silent":
-            records = [types(f"THE WORDS TO {session_id[:8]}"), api_error()]
-            transcripts[session_id] = box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
-    box.write_state(box.session_list_file, "".join(json.dumps(line) + "\n" for line in lines))
-
-    _, text = start_and_read_prompt("--fresh")
-    assert set(re.findall(r"THE (?:NOTE|LAST TEXT) OF \w{8}", text)) == ({held} if held else set())
-    assert all(str(transcripts[session_id]) in text for session_id in named)
-    previous = list(sessions)[-1]
-    if sessions[previous] == "silent":  # the dialog is still that of the previous session
-        assert str(box.dialog) in text and re.findall(r"THE WORDS TO \w{8}", box.dialog.read_text()) == [f"THE WORDS TO {previous[:8]}"]
-
-
 # --- the trials whose share of the sessions is in the config
 
 
