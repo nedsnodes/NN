@@ -391,6 +391,16 @@ def test_a_page_without_a_file_stops_no_other_page(world: World) -> None:
     code, output = world.run()
     assert code == 1 and any(PAGE in reason for reason in output["reasons"]) and world.messages == []
     assert output["updated"] == ["b__contract"] and "page_change b__contract" in world.path("b__contract").read_text(encoding="utf-8")
+    for _ in range(90):
+        assert world.run()[0] == 1
+    assert world.told() == ["docs_manager"]  # after an hour, and once
+
+
+def test_a_change_of_nothing_but_marks_stays_in_the_file(world: World) -> None:
+    world.add_moved()
+    before = world.doc()
+    world.edit("- Second rule.", "- **Second** `rule`.")
+    assert world.run()[0] == 0 and world.doc() == before and set(world.calls) == {"doc_draft_save"} and world.messages == []
 
 
 def test_a_new_owner_in_drive_stands_in_the_file(world: World) -> None:
