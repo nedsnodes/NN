@@ -113,12 +113,20 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
     return list(dict.fromkeys(asked))
 
 
+def list_prompt_files(reader: str, *, zero_context: bool) -> list[Path]:
+    """The files that tell the reader what to do and how to answer."""
+    return [(COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[_prompt_name(reader)], COLD_READ_ANSWER_FORMAT_FILE]
+
+
+def _prompt_name(reader: str) -> str:
+    return FAST_READER if reader == SECOND_FAST_READER else reader
+
+
 def build_cold_read_brief(
     reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False, contract: str | None = None
 ) -> str:
     """contract: what read_contract_of_test_plan gave, for a reader that gets it."""
-    if reader == SECOND_FAST_READER:
-        reader = FAST_READER
+    reader = _prompt_name(reader)
     if reader == WRITING_GUIDE_READER:
         guide = find_writing_guide(about)
         prompt = f"{read_prompt_file(COLD_READ_WRITING_GUIDE_FILE).rstrip()}\n\n===== WRITING GUIDE: {guide.stem} =====\n{guide.read_text(encoding='utf-8').rstrip()}\n===== END WRITING GUIDE ====="

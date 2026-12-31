@@ -51,6 +51,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
+from nn.common.review_results_log__common import ReviewTarget
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_entries_compare import (
     ConflictsFound,
     EntriesToCompare,
@@ -76,6 +77,13 @@ from nn.pinfo.prose_review.glossary_read__common import (
     find_text_owner,
     read_all_glossaries,
     warn_of_unknown_owner,
+)
+from nn.pinfo.prose_review.review_results.cold_read_run_line__common import (
+    add_up_reader,
+    build_finding,
+    compare_form,
+    log_without_fail,
+    write_run_line,
 )
 
 TOOL_NAME = "changed_paragraphs_cold_read"
@@ -134,7 +142,11 @@ class Reader:
 class ReaderResult:
     findings: list[dict[str, Any]] | None  # None if the reader failed
     why_failed: str
-    cost_usd: float
+    calls: tuple[dict[str, Any], ...]  # the answer record of each try
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(call.get("cost_usd") or 0.0 for call in self.calls)
 
 
 # --- The text ---
@@ -418,10 +430,10 @@ def list_glossary_files(title: str, file: str, glossaries: Sequence[Glossary]) -
 
 
 def ask_reader(reader: Reader, ask: Callable[[Reader], dict[str, Any]]) -> ReaderResult:
-    why, cost_usd = "", 0.0
+    why, calls = "", []
     for _ in range(TRIES_PER_READER):
         record = ask(reader)
-        cost_usd += record.get("cost_usd") or 0.0
+        calls.append(record)
         if record.get("output_state") == "unparsed_answer":
             why = "its reply held no JSON object with an output_state"
         elif record.get("output_state") != "answered":
@@ -431,8 +443,8 @@ def ask_reader(reader: Reader, ask: Callable[[Reader], dict[str, Any]]) -> Reade
         elif (findings := reader.read_findings(record["answer"])) is None:
             why = "its answer has no list of findings that each have what its prompt asks for"
         else:
-            return ReaderResult(findings, "", cost_usd)
-    return ReaderResult(None, why, cost_usd)
+            return ReaderResult(findings, "", tuple(calls))
+    return ReaderResult(None, why, tuple(calls))
 
 
 def _plain(text: str) -> str:
@@ -465,6 +477,33 @@ def place_findings(
     return placed
 
 
+# --- The log of review results ---
+
+
+def log_review(
+    findings: Sequence[tuple[str, dict[str, Any]]],
+    results: dict[str, tuple[MiniAgentSetup, list[Path], list[ReaderResult]]],
+    change: Change,
+    target: ReviewTarget,
+    *,
+    home: Path,
+    other_cost_usd: float,
+) -> str | None:
+    """Write the run line and return its run_id. findings: each with the reader that gave it. results: of each reader that ran, by its name."""
+    text_form = compare_form("\n".join(line.text for line in change.lines))
+
+    def found_all(name: str) -> bool:
+        """Whether every other reader answered and found nothing."""
+        return all(result.findings == [] for other, (_, _, given) in results.items() if other != name for result in given)
+
+    lines = [build_finding(number, finding, name, text_form, repeats_judged=found_all(name)) for number, (name, finding) in enumerate(findings, 1)]
+    readers = [
+        add_up_reader(name, setup, files, [call for result in given for call in result.calls], answered=all(result.findings is not None for result in given))
+        for name, (setup, files, given) in results.items()
+    ]
+    return write_run_line("changed_paragraphs", target, readers, lines, home=home, other_cost_usd=other_cost_usd)
+
+
 # --- The command ---
 
 
@@ -476,8 +515,17 @@ def read_text(source: str, stdin: TextIO) -> str:
 
 
 def read_change(
-    args: argparse.Namespace, *, stdin: TextIO, home: Path, repo: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]
+    args: argparse.Namespace,
+    *,
+    stdin: TextIO,
+    home: Path,
+    repo: Path,
+    runner: Runner,
+    job_runner: JobRunner,
+    warnings: list[str],
+    logged: dict[str, str | None],
 ) -> dict[str, Any]:
+    """logged: gets review_run_id once a reader was started, for the output, also if the read fails after that."""
     started = time.monotonic()
     doc: DocChange | None = None
     if args.doc:
@@ -537,12 +585,14 @@ def read_change(
             job_runner, reader.setup, reader.pack, reader.brief, pack_dir=home / PACK_FOLDER, folder_prefix="nn_changed_paragraphs_cold_read_"
         )
 
+    if shares or page_reader:
+        logged["review_run_id"] = None
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
         # These three first, so that they don't wait for a thread.
         conflicts_job = pool.submit(compare_changed_entries, to_compare, home, job_runner) if to_compare else None
         name_job, page_job = (pool.submit(ask_reader, reader, ask) if reader else None for reader in (name_reader, page_reader))
         results = list(pool.map(lambda reader: ask_reader(reader, ask), readers))
-    name_result, page_result = (job.result() if job else ReaderResult([], "", 0.0) for job in (name_job, page_job))
+    name_result, page_result = (job.result() if job else ReaderResult([], "", ()) for job in (name_job, page_job))
     failures = [
         (f"reader {number} of {len(results)}", result.why_failed, "Its places weren't read.")
         for number, result in enumerate(results, 1)
@@ -558,18 +608,24 @@ def read_change(
         for who, why, what_is_missing in failures
     ]
     conflicts_found = conflicts_job.result() if conflicts_job else ConflictsFound([])
+
+    def label(name: str, found: Sequence[tuple[tuple[int, float], dict[str, Any]]]) -> list[tuple[tuple[int, float], str, dict[str, Any]]]:
+        return [(where, name, finding) for where, finding in found]
+
     placed = []
     for share, result in zip(shares, results, strict=True):
         shown_lines = [number for part in share for number in find_shown_lines(part, change)]
-        placed += place_findings(result.findings or [], shown_lines, find_first_heading(share[0], change), change)
+        placed += label("place_reader", place_findings(result.findings or [], shown_lines, find_first_heading(share[0], change), change))
     # The page reader saw the whole page, but a quote that stands in it twice is meant where the change is.
     page_lines = [*(change.paragraphs[number] for number in change.changed), *range(len(change.lines))]
-    placed += place_findings(page_result.findings or [], page_lines, change.paragraph(change.changed[0]).heading if change.changed else None, change)
-    placed += place_name_findings(name_result.findings or [], new_names, change)
+    first_heading = change.paragraph(change.changed[0]).heading if change.changed else None
+    placed += label("page_reader", place_findings(page_result.findings or [], page_lines, first_heading, change))
+    placed += label("name_reader", place_name_findings(name_result.findings or [], new_names, change))
     if to_compare:
         for line, finding in list_conflict_findings(conflicts_found, to_compare):
-            placed.append(((line, math.inf), {"section": change.lines[line].heading, **finding}))
-    findings = [finding for _, finding in sorted(placed, key=lambda item: item[0])]
+            placed.append(((line, math.inf), "glossary_conflict_check", {"section": change.lines[line].heading, **finding}))
+    found = [(name, finding) for _, name, finding in sorted(placed, key=lambda item: item[0])]
+    findings = [{"id": f"f{number}", **finding} for number, (_, finding) in enumerate(found, 1)]
     output = {
         "output_state": "error" if reasons else "findings_listed" if findings else "clean",
         **({"reasons": reasons} if reasons else {}),
@@ -578,6 +634,21 @@ def read_change(
         "cost_usd": round(sum((result.cost_usd for result in [*results, name_result, page_result]), conflicts_found.cost_usd), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
+    if shares or page_reader:
+        ran = {
+            "place_reader": (setup, [PROMPT_FILE, SETUP_FILE], results),
+            "page_reader": (page_reader and page_reader.setup, [PAGE_PROMPT_FILE, PAGE_SETUP_FILE], [page_result]),
+            "name_reader": (name_reader and name_reader.setup, [NAMES_PROMPT_FILE, NAMES_SETUP_FILE], [name_result]),
+        }
+        ran = {name: read for name, read in ran.items() if any(result.calls for result in read[2])}
+        target = ReviewTarget(
+            type="google_doc" if doc else "file",
+            id=doc.cold_read_snapshot_file.stem if doc else args.file if args.file == "-" else str(Path(args.file).resolve()),
+            title=title,
+            version=doc.revision_id if doc else None,
+            words=sum(len(change.paragraph(number).text.split()) for share in shares for part in share for number in list_marked(part, change)) or None,
+        )
+        logged["review_run_id"] = log_without_fail(lambda: log_review(found, ran, change, target, home=home, other_cost_usd=conflicts_found.cost_usd))
     if (shares or page_reader) and not reasons:
         file = Path(args.file) if args.file and args.file != "-" else None
         if reminder := build_kept_cases_reminder(title, home=home, account=args.account or "claude", doc=args.doc, file=file):
@@ -644,10 +715,14 @@ def main(
     if args.file and args.file == args.old_file == "-":
         parser.error("--file and --old_file can't both be -, because there is only one stdin")
     warnings: list[str] = []
+    logged: dict[str, str | None] = {}
     try:
-        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), repo=repo, runner=runner, job_runner=job_runner, warnings=warnings)
+        output = read_change(
+            args, stdin=stdin or sys.stdin, home=home or Path.home(), repo=repo, runner=runner, job_runner=job_runner, warnings=warnings, logged=logged
+        )
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [str(error) if isinstance(error, ValueError) else f"unexpected {type(error).__name__}: {error}"]}
+    output |= logged
     if warnings:
         output["warnings"] = warnings
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)

@@ -52,6 +52,7 @@ class DocChange:
     cold_read_snapshot_file: Path
     cold_read_snapshot: dict[str, Any]
     fetched_at: str
+    revision_id: str | None
 
     def mark_headings(self, text: str) -> str:
         return "\n".join(f"## {line}" if line.strip() in self.headings else line for line in text.splitlines())
@@ -97,6 +98,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         cold_read_snapshot_file=cold_read_snapshot_file,
         cold_read_snapshot=snapshot,
         fetched_at=fetched_at,
+        revision_id=check.get("revision_id"),
     )
 
 
