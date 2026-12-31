@@ -21,6 +21,7 @@ MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 EXPORTED_DOC, NO_LONGER_EXPORTED = "src/nn/x/docs/x__AA.md", "src/nn/x/docs/old__AA.md"
 # Midnight in Pacific time is 08:00 UTC in December.
 TODAY = date(2026, 12, 17)
+RENAMED_DOC = ("src/nn/x/docs/before__AA.md", "src/nn/x/docs/after__AA.md")
 LAST_SECOND_OF_15TH, FIRST_SECOND_OF_16TH = "2026-12-16T07:59:59.000Z", "2026-12-16T08:00:00.000Z"
 LAST_SECOND_OF_16TH, FIRST_SECOND_OF_17TH = "2026-12-17T07:59:59.000Z", "2026-12-17T08:00:00.000Z"
 
@@ -40,7 +41,13 @@ class CostMachine(Machine):
         self.git(self.root, "init", "-q", "-b", "main", str(self.other_clone))
         self.git(self.other_clone, "remote", "add", "origin", str(self.origin))
         self.merge(
-            "2026-11-01T12:00:00Z", {MANIFEST: manifest(EXPORTED_DOC, NO_LONGER_EXPORTED), NO_LONGER_EXPORTED: lines(400, "old text"), "old.py": lines(40)}
+            "2026-11-01T12:00:00Z",
+            {
+                MANIFEST: manifest(EXPORTED_DOC, NO_LONGER_EXPORTED, *RENAMED_DOC),
+                RENAMED_DOC[0]: lines(60, "doc text"),
+                NO_LONGER_EXPORTED: lines(400, "old text"),
+                "old.py": lines(40),
+            },
         )
         self.git(self.root, "clone", "-q", str(self.origin), str(self.checkout))
 
@@ -143,12 +150,12 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.merge(LAST_SECOND_OF_15TH, {"a.py": lines(50)})
     not_counted = {"uv.lock": lines(700), "web/package-lock.json": lines(600), EXPORTED_DOC: lines(500), "picture.png": b"\0\1\n" * 90}
     tests = {"src/nn/x/tests/b__test.py": lines(43), "src/nn/x/tests/cases.md": lines(7)}
-    no_longer_exported = {NO_LONGER_EXPORTED: None, MANIFEST: manifest(EXPORTED_DOC)}
+    no_longer_exported = {NO_LONGER_EXPORTED: None, MANIFEST: manifest(EXPORTED_DOC, *RENAMED_DOC)}
     # 20 lines deleted and 178 added.
     machine.merge(FIRST_SECOND_OF_16TH, {"a.py": lines(30), "b.py": lines(98), "src/nn/x/y__AA.md": lines(30), **tests, **not_counted, **no_longer_exported})
     renamed = lines(40).replace("line 7\n", "another line\n")
     machine.merge(LAST_SECOND_OF_16TH, {"src/new.py": renamed}, renamed=("old.py", "src/new.py"))
-    machine.merge(LAST_SECOND_OF_16TH, {"d.py": lines(10)})
+    machine.merge(LAST_SECOND_OF_16TH, {"d.py": lines(10), RENAMED_DOC[1]: lines(67, "doc text")}, renamed=RENAMED_DOC)
     machine.merge(FIRST_SECOND_OF_17TH, {"c.py": lines(9)})
 
     exit_code, shown = machine.run_program(TODAY, "--dry-run")
