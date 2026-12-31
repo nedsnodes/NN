@@ -1,7 +1,4 @@
-"""When failed_calls_digest searches next: once the wait since its last round is over.
-
-A round is a run that asked the model. The rounds are in a record of their own (reviewed_items__common).
-"""
+"""When failed_calls_digest last counted the failed calls and last searched for signs, by its run log."""
 
 from __future__ import annotations
 
@@ -9,17 +6,16 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from nn.common.json_file__common import read_JSON_lines
-from nn.common.reviewed_items__common import ReviewedItems
 from nn.operations.maintenance.recurrence_patterns.cut_names import CUT_NAMES_FILE
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
 
-SHORTEST_WAIT = timedelta(hours=1)  # as often as the timer starts it
-FIRST_WAIT = timedelta(hours=1)
 EARLY_START = timedelta(minutes=5)  # the timer's starts aren't exactly an hour apart, and one that comes a little early shouldn't lose the hour
-SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own
+COUNT_WAIT = timedelta(days=7)
+SIGNS_WAIT = timedelta(days=1)
 
 
 @dataclass
@@ -38,51 +34,39 @@ class DigestPaths:
         return self.state_folder / "failed-calls-digest.jsonl"
 
     @property
-    def rounds_file(self) -> Path:
-        return self.state_folder / "failed-calls-digest-rounds.jsonl"
-
-    @property
     def known_file(self) -> Path:
         return self.state_folder / "failed-calls-known.json"
 
     @property
     def unsent_file(self) -> Path:
-        """The message that maintenance_manager didn't get, for the next run to send: that run won't find its repeats again."""
+        """The message that maintenance_manager didn't get, for the next run to send: that run won't find the same again."""
         return self.state_folder / "failed-calls-digest-unsent.md"
-
-    @property
-    def pack_dir(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
 class DigestPace:
-    """What the log of runs and the record of rounds say, as they were when this object was made."""
+    """What the log of runs says, as it was when this object was made."""
 
     def __init__(self, paths: DigestPaths) -> None:
         self.runs = read_JSON_lines(paths.runs_log)
-        self.rounds = ReviewedItems(paths.rounds_file)
 
-    def find_last_search(self) -> datetime | None:
+    def find_last_count(self) -> datetime | None:
         """The last run that read the failed calls. One that only searched for signs has no window."""
         return self._find_last_time("window")
 
     def find_last_signs_search(self) -> datetime | None:
         return self._find_last_time("sign_hits")
 
+    def find_last_mistakes(self) -> dict[str, Any] | None:
+        """The last run that counted each mistake, or None before the first one."""
+        return next((run for run in reversed(self.runs) if run.get("mistakes") is not None), None)
+
     def _find_last_time(self, field_name: str) -> datetime | None:
         return next((datetime.fromisoformat(run["time"]) for run in reversed(self.runs) if run.get(field_name) is not None), None)
 
-    def find_last_round(self) -> datetime | None:
-        return max((past.ended_at for past in self.rounds.rounds.values()), default=None)
 
-    def find_wait_end(self) -> datetime | None:
-        """None before the first round, which means now."""
-        return self.rounds.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
-
-
-def is_over(end: datetime | None, now: datetime) -> bool:
+def is_over(end: datetime, now: datetime) -> bool:
     """Whether a wait is over, or so nearly that the next start would come too late."""
-    return end is None or now >= end - EARLY_START
+    return now >= end - EARLY_START
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.common.command_run__common import Runner, run_command
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import COUNT_WAIT, SIGNS_WAIT, DigestPace, DigestPaths
 from nn.operations.maintenance.mac_files_push.pages_fetch import PAGES_FOLDERS
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
@@ -192,21 +192,18 @@ class Check:
                 yield Problem(f"record {what}", f"{what[0].upper()}{what[1:]} {when}. It should be at most {hours} hours old.")
 
     def find_late_digest(self) -> Iterator[Problem]:
-        """Its pace changes, so what counts is how long ago it should have searched."""
-        log = DigestPaths(self.paths.home).runs_log
-        pace = DigestPace(DigestPaths(self.paths.home))
-        last = pace.find_last_search()
-        if last is None:
-            yield Problem("failed-calls digest", f"No search of the failed-calls digest was found ({log}).")
-            return
-        due = max(filter(None, (last, pace.find_wait_end())))
-        if self.now - due > LATE_DIGEST:
-            text = f"The failed-calls digest last searched at {last.isoformat(timespec='minutes')} ({log}), and the next search has been due since {due.isoformat(timespec='minutes')}."
-            yield Problem("failed-calls digest", text)
-        signs = pace.find_last_signs_search()
-        if signs is None or self.now - signs > SIGNS_WAIT + LATE_DIGEST:
-            when = f"was at {signs.isoformat(timespec='minutes')}" if signs else "wasn't found"
-            yield Problem("search for signs", f"The digest's last search for signs of recurring problems {when} ({log}). It should come once a day.")
+        paths = DigestPaths(self.paths.home)
+        pace = DigestPace(paths)
+        for name, what, last, wait in (
+            ("failed-calls digest", "count of the failed calls", pace.find_last_count(), COUNT_WAIT),
+            ("search for signs", "search for signs of recurring problems", pace.find_last_signs_search(), SIGNS_WAIT),
+        ):
+            if last is None or self.now - last > wait + LATE_DIGEST:
+                when = f"was at {last.isoformat(timespec='minutes')}" if last else "wasn't found"
+                often = "every 7 days" if wait == COUNT_WAIT else "once a day"
+                yield Problem(name, f"The digest's last {what} {when} ({paths.runs_log}). It should come {often}.")
+                if pace.find_last_count() is None:
+                    return  # without a log, both are missing, for one reason
 
     def find_untested_main(self) -> Iterator[Problem]:
         last = read_last_record(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")

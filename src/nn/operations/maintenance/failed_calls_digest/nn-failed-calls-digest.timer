@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly, digest failed NN tool calls if a search is due
+Description=Hourly, count failed NN tool calls or search for signs of known problems, if that is due
 
 [Timer]
 OnCalendar=*-*-* *:45:00
