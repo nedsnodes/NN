@@ -6,9 +6,21 @@ Parent: [NN\_\_AA](../../../NN__AA.md)
 
 # External projects: what the subsystem is for, how to work on a project other than NN, and its limits
 
+- What it is for: `NN` is to be a harness that takes other projects from start to end. Building `NN` with `NN` tests it all the time, but only on building `NN`. An outside project shows what that can't: for example, `NN` had no way to test a `user` interface until a project needed one. So after each job, what was in the way becomes a fix in `NN`.
 - external\_projects\_manager leads the work on each project. The user chooses the projects.
 - Writing a design from a project's code is on [code\_to\_design\_\_AA](../code_to_design/code_to_design__AA.md). Public benchmarks belong to external\_benchmarks\_manager.
 - Limit: our programs for branches, tests, code reviews and merging work only on `NN`'s own repo. In a project, do the job by hand, as below.
+
+## Harness or Project
+
+`#aspirational`
+
+`NN` is two things: a harness that every project uses, and the first project built with it. For each program, skill, prompt or page, ask: would another project need it?
+
+- If yes, it belongs to the harness: the way from design to merge, tests, reviews, how prose is written and kept right, starting and waking agents, and the loop that learns from mistakes. It may not name `NN`, ned-box or our accounts. What differs between projects is a setting of the project.
+- If no, it belongs to one project: its code, pages, tests, tasks and settings, and the managers, coders and test agents of its own subsystems, as many as its size asks for. `NN`'s managers work on `NN`'s subsystems and don't go along to other projects.
+
+Making the harness usable is a limited job. It ends when a fresh project goes from start to end without anyone changing the harness's code for it by hand. Improving the harness never ends. A lesson from a project goes into the harness if it would help other projects, and otherwise stays with the project.
 
 ## Start Work on a Project
 
@@ -21,9 +33,11 @@ Send external\_projects\_manager the job and where the project is, also if the u
 
 A doc about a project may be in `NN`'s Google Drive folder only if the project isn't private and other companies' models may read it. If either isn't so, keep the doc in the project's own folders on ned-box. So protecting a project is never a reason to mark a doc in the Drive folder, or to leave it out of a cold read: it gets the one that its kind of doc needs, as [prose\_review\_\_AA](../pinfo/prose_review/prose_review__AA.md) says.
 
+Settled for JHawk: the `user` leaves it to us whether it is public or private ("Do whatever you want with jhawk. I don't care if it's public or private", nn-leader's chat, 2026-12-28). So all companies' models may read about it, and docs about it may be in `NN`'s Drive folder. This doesn't cover keys, and what club members sent or shared stays with Claude alone.
+
 Give no agent, app or person new access to the project without the user's yes.
 
-Work on `NN` itself goes first, because it helps every later project. While its jobs need the same usage limit, start no new project until nn-leader says so.
+Work on other projects is one of `NN`'s main goals and doesn't wait for work on `NN` itself. If both need the same usage limit at the same time, nn-leader decides which goes first.
 
 ## Contribute to Somebody Else's Open-Source Project
 
@@ -31,7 +45,7 @@ Choose a project that `NN` itself uses and whose rules allow AI help.
 
 1. Read its open issues first, then the closed ones, open changes and the manual, so that you don't report what is known, declined or intended.
 2. For a fault that you suspect, have a second agent write a test that triggers it. No trigger, no report. Report only what someone would meet in ordinary use.
-3. Send one small thing at a time, with its test, and say that an AI helped.
+3. Prepare one small thing at a time, with its test, and say in it that an AI helped.
 4. Explain it to the `user` so carefully that they can explain it themselves: what goes wrong, what each changed line does, and what the maintainer may ask.
 5. The `user` approves the exact text and sends it. What might be a security hole goes only to nn-leader, and from the `user` to the maintainer in private.
 
@@ -48,7 +62,7 @@ Choose a project that `NN` itself uses and whose rules allow AI help.
 
 1. Work in a copy or worktree of the project, never inside \~/NN or \~/NN-worktrees. [directory\_structure\_\_AA](../pinfo/directory_structure/directory_structure__AA.md), "Outside the repo", says where it goes.
 2. Make the change on a branch, with plain git. Don't push it, unless the user has said that you may. If the project's code can reach a live service, leave its keys out of your copy. If a check needs them, don't run it, and say so when you hand over.
-3. Run the project's own checks, such as tests, type check, lint and build, on its main branch too, so that you can tell a new failure from an old one. To find out who can read or change its database, list the access rules in the live database: the repo may not hold them all.
+3. Run the project's own checks, such as tests, type check, lint and build, on its main branch too, so that you can tell a new failure from an old one. To find out who can read or change its database, list the access rules in the live database: the repo may not hold them all. For a Supabase database, look things up with Supabase's official MCP, read only and limited to that one project, not by clicking through the browser or with an unofficial MCP. The `user` has to sign in once. Make changes with Supabase's command-line program, from files in the project's repo, so that each can be tested first and stays on record.
 4. Have a fresh Claude agent review the change, against the project's rules, and fix what it finds in your change. Then run the checks of step 3 again.
 5. Give external\_projects\_manager the path of your copy, the branch, the results, what still fails and what you didn't test. It checks the change, and either sends it back to you or shows it to the project's owner.
 
