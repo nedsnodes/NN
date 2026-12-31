@@ -140,6 +140,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import (
     build_cold_read_zero_context_pack,
     choose_readers,
     describe_cold_read_target,
+    list_prompt_files,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_test_plan import is_test_plan, read_contract_of_test_plan
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
@@ -318,20 +319,17 @@ def _run(
     def build_job(reader: str, section: MessageSection | None) -> ReaderJob:
         shown = replace(target, text=target.text[section.start : section.end]) if section else target
         shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
+        own_setup = codex_setup if reader in CODEX_READERS else setup
+        own_contract = contract if reader in CODEX_READERS else None
+        prompt_files = list_prompt_files(reader, zero_context=args.zero_context, is_one_message=section is not None, has_contract=own_contract is not None)
         return ReaderJob(
             reader=reader,
-            setup=codex_setup if reader in CODEX_READERS else setup,
+            setup=own_setup,
             pack=no_context_pack if reader == WRITING_GUIDE_READER else pack,
             target=shown,
-            brief=build_cold_read_brief(
-                reader,
-                shown,
-                shown_about,
-                zero_context=args.zero_context,
-                is_one_message=section is not None,
-                contract=contract if reader in CODEX_READERS else None,
-            ),
+            brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None, contract=own_contract),
             section=section,
+            prompt_files=(*prompt_files, setup_files[own_setup.kind]),
         )
 
     jobs = [build_job(reader, section) for section in due for reader in readers]
@@ -387,9 +385,7 @@ def _run(
         # Without a fingerprint or a revision_id, the cold_read_snapshot can be of a later revision than the one that the readers got.
         has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"] and target.revision_id
         text, header = (cold_read_snapshot["text"], None) if has_same_text else (target.text, about.header)
-        logged["review_run_id"] = log_without_fail(
-            lambda: log_cold_read(records, kind, read, text=text, header=header, zero_context=args.zero_context, setup_files=setup_files, home=home)
-        )
+        logged["review_run_id"] = log_without_fail(lambda: log_cold_read(records, kind, read, text=text, header=header, home=home))
     if args.full:
         failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
         failed_in = [job.section for job in failed_runs]

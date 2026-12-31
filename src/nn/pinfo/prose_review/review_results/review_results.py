@@ -27,7 +27,7 @@ TOOL_NAME = "review_results"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 GATE_FOLDER = Path("/var/lib/nn-merge-gate/code-review/review_results")  # code reviews run as another Unix user, and write there
 TOO_YOUNG, TOO_OLD = timedelta(hours=3), timedelta(hours=48)  # a page's fixes are mostly made in between
-DOCS_AT_ONCE = 4
+DOCS_AT_ONCE = 2  # Google's quota is that of all agents of an account together
 EXIT_CODES = {"settled": 0, "reported": 0}
 _FIELDS = {
     RUNS_FILE: ("run_id", "at", "kind", "target", "readers", "findings"),
