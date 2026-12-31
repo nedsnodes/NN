@@ -526,7 +526,6 @@ class ReconnectAndContinueRun:
                     f"{session.name} couldn't be connected to Remote Control in {state.failed_reconnects} tries in a row. "
                     f"Look at its screen: tmux capture-pane -p -t '={session.name}:'. This program tries again every 10 minutes"
                 )
-
         return connected
 
     def rename(self, sessions: list[AgentSession]) -> None:
