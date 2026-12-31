@@ -54,7 +54,7 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     tag = (
         "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
         "needs no approval: make it directly, with --mode edit, in a call apart from the others. With the edit commands and doc_change_list_apply, "
-        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. In the doc AGENTS, only suggest "
+        "nn-gdocs turns every other change into a suggestion, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. In the doc AGENTS, only suggest "
         "changes, even PAC, without --mode edit; a suggestion there needs no yes first. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
