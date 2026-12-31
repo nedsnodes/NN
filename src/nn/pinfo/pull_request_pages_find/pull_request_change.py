@@ -73,7 +73,9 @@ def _run_gh(run: Runner, *arguments: str) -> Any:
 
 
 def list_pull_requests(run: Runner, state: str) -> list[PullRequest]:
-    entries = _run_gh(run, "list", "--repo", REPO, "--base", "main", "--state", state, "--limit", str(LIMITS[state]), "--json", LIST_FIELDS)
+    entries = _run_gh(
+        run, "list", "--repo", REPO, "--base", "main", "--state", state, "--search", "sort:updated-desc", "--limit", str(LIMITS[state]), "--json", LIST_FIELDS
+    )
     return [
         PullRequest(
             number=entry["number"],

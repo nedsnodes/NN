@@ -23,7 +23,7 @@ class PagePlace:
 
 def find_place(page_text: str, sentence: str) -> PagePlace | None:
     """The first place, compared by letters and digits only."""
-    wanted = _letters(sentence)
+    wanted = "".join(_letters(text) for text in _list_sentences(sentence))
     if not wanted:
         return None
     sentences = _list_sentences(page_text)

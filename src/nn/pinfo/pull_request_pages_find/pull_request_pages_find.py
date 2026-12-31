@@ -6,6 +6,7 @@ pinfo__contract, section 4, has the promises, and pull_request_pages_find__HLD t
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 from collections import defaultdict
@@ -34,7 +35,8 @@ TOOL_NAME = "pull_request_pages_find"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.{TOOL_NAME}"
 SWITCH_KEY = "pull_request_pages_find_on"
 MAX_USD_KEY = "pull_request_pages_find_max_usd_a_day"
-LOG_FOLDER = Path(f".local/state/NN_logs/pinfo/{TOOL_NAME}")  # in the home folder
+PAGES_UPDATER_STATE = Path(".local/state/nn-agents/pages_folder_update/state.json")  # in the home folder, as is the next
+LOG_FOLDER = Path(f".local/state/NN_logs/pinfo/{TOOL_NAME}")
 EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "switched_off": 0, "busy": 1}
 SIDE_BY_SIDE = 6
 AUTHOR_HAS = timedelta(hours=2)  # after the merge, before an owner is told
@@ -49,10 +51,9 @@ class FindsLog(CorrectionsLog):
     def list_kind(self, kind: str) -> list[dict[str, Any]]:
         return [line for line in self.read() if line["kind"] == kind]
 
-    def is_over(self, number: int) -> bool:
-        """Whether the pull request's search is over."""
-        lines = [line for line in self.read() if line.get("number") == number]
-        return any(line["kind"] in ("searched", "left_out") or line.get("skipped") for line in lines)
+    def list_over(self) -> set[int]:
+        """The pull requests whose search is over."""
+        return {line["number"] for line in self.read() if line["kind"] in ("searched", "left_out") or line.get("skipped")}
 
     def list_open_finds(self) -> list[Find]:
         with_outcome = {line["find_id"] for line in self.list_kind("outcome")}
@@ -86,6 +87,7 @@ class PagesFind:
 
         if not self.pages:  # as while the folder is being restored: every page would count as gone
             raise FileNotFoundError(f"there is no page in {self.home / 'NN-pages'}, so nothing was done")
+        self.titles = read_page_titles(self.home)
 
     def go(self) -> None:
         if not self.log.list_kind("started"):
@@ -133,9 +135,17 @@ class PagesFind:
                     self._add_line("ended", number=number, state=end.state, merged_at=end.merged_at)
         return ends
 
+    def list_open_finds(self) -> Iterator[Find]:
+        """Each with the title that its page has now."""
+        for searched, find in self.log.list_open_finds():
+            title = self.titles.get(find.get("doc_id"), find["page"])
+            if find.get("doc_id") in self.titles and title not in self.pages:
+                continue  # the page exists, but its file is just being written under another title: the next run sees it
+            yield searched, find | {"page": title}
+
     def list_outcomes(self, ends: dict[int, End]) -> Iterator[tuple[Find, str]]:
         told = self.log.read_told("owner")
-        for searched, find in self.log.list_open_finds():
+        for searched, find in self.list_open_finds():
             if not (end := ends.get(searched["number"])) or not end.is_final:
                 continue
             place = PagePlace(find["place"], find["before"], find["after"], find["count"])
@@ -153,7 +163,7 @@ class PagesFind:
         """Those without an outcome in the log that no owner has been told of."""
         told = self.log.read_told("owner")
         due = []
-        for searched, find in self.log.list_open_finds():
+        for searched, find in self.list_open_finds():
             end = ends.get(searched["number"])
             if find["id"] in told or not end or end.state == "closed":
                 continue
@@ -209,7 +219,8 @@ class PagesFind:
         waiting = [
             pull_request for pull_request in found.values() if (pull_request.merged_at >= started if pull_request.merged_at else not pull_request.is_draft)
         ]
-        return sorted((pull_request for pull_request in waiting if not self.log.is_over(pull_request.number)), key=lambda pull_request: pull_request.number)
+        over = self.log.list_over()
+        return sorted((pull_request for pull_request in waiting if pull_request.number not in over), key=lambda pull_request: pull_request.number)
 
     def _search(self, waiting: list[PullRequest]) -> None:
         with open_repository(self.home / "NN", self.run) as repository:
@@ -281,6 +292,7 @@ class PagesFind:
         return find_branch_agent(pull_request.branch, self.settings.agents | {LEADER})
 
     def _log_search(self, pull_request: PullRequest, change: Change, answer: FinderAnswer) -> None:
+        doc_ids = {title: doc_id for doc_id, title in self.titles.items()}
         self._add_line(
             "searched",
             number=pull_request.number,
@@ -292,7 +304,7 @@ class PagesFind:
             dropped=answer.dropped,
             cost_usd=answer.cost_usd,
             seconds=answer.seconds,
-            finds=answer.finds,
+            finds=[find | {"doc_id": doc_ids.get(find["page"])} for find in answer.finds],
         )
         self.searched.append(pull_request.number)
         for searched in self.list_untold_authors(self.log.read_ends()):
@@ -334,6 +346,15 @@ class PagesFind:
             "warnings": self.warnings,
             "reasons": self.reasons,
         }
+
+
+def read_page_titles(home: Path) -> dict[str | None, str]:
+    """The title of each page's file in ~/NN-pages, by the ID of its Google Doc, which stays when the page gets another title."""
+    file = home / PAGES_UPDATER_STATE
+    if not file.is_file():
+        return {}
+    pages = json.loads(file.read_text(encoding="utf-8"))["pages"]
+    return {doc_id: page["written_title"] for doc_id, page in pages.items() if page["written_title"]}
 
 
 def build_parser() -> argparse.ArgumentParser:
