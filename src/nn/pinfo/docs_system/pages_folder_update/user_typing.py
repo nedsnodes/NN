@@ -9,14 +9,19 @@ from __future__ import annotations
 import difflib
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from nn.common.prompt_file__common import read_prompt_file
 
 WHAT_TO_DO_FILE = Path(__file__).with_name("user_typing_message__prompt.md")
+REVIEW_FILE = Path(__file__).with_name("user_rewrite_review_message__prompt.md")
 QUIET_TIME = timedelta(minutes=2)
+# After so many changed words and so long a quiet, the text counts as finished, and the owner reviews the page.
+REWRITE_WORDS = 100
+FINISHED_AFTER = timedelta(minutes=10)
 MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
 LEFT_OUT_TITLES = ("user_tasks__list",)
@@ -50,6 +55,25 @@ class VersionInDoubt:
     previous_read_at: float  # when the page was read before it, 0.0 if that isn't known
     read_at: float
     is_agents: bool = False  # whether Google has named an agent for a change in it
+
+
+@dataclass
+class UserRewrite:
+    """What the owner has been told that the user changed in a page, for a review of the whole page once the user has finished."""
+
+    changes: list[list[Any]] = field(default_factory=list)  # [when the user stopped, the number of words] for each message
+    not_before: str = ""  # after a message that failed
+
+    def leave_out_reviewed(self, last_review: str) -> None:
+        if last_review:
+            self.changes = [change for change in self.changes if datetime.fromisoformat(change[0]) > datetime.fromisoformat(last_review)]
+
+    def count_words(self) -> int:
+        return sum(words for _, words in self.changes)
+
+    def find_finish(self) -> datetime | None:
+        """When the text counts as finished, if the user types nothing more; None if they changed too little."""
+        return datetime.fromisoformat(max(at for at, _ in self.changes)) + FINISHED_AFTER if self.count_words() > REWRITE_WORDS else None
 
 
 def is_quiet(watched: WatchedPage, now: datetime) -> bool:
@@ -98,6 +122,37 @@ def _list_headings_above(lines: list[str]) -> list[str]:
     return headings
 
 
+def count_changed_words(before: str, after: str) -> int:
+    """The words that were put in, taken out or replaced; a replaced one counts once."""
+    count = 0
+    old, new = before.splitlines(), after.splitlines()
+    for _, i1, i2, j1, j2 in _list_changes(old, new):
+        old_words, new_words = " ".join(old[i1:i2]).split(), " ".join(new[j1:j2]).split()
+        count += sum(max(b - a, d - c) for _, a, b, c, d in _list_changes(old_words, new_words))
+    return count
+
+
+def _list_changes(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+    return [change for change in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if change[0] != "equal"]
+
+
+def build_review_message(title: str, doc_id: str, words: int, *, owner: str, recipient: str) -> str:
+    return "\n\n".join(
+        [
+            (
+                f"The user has finished rewriting [{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}): they have changed about "
+                f"{words} words since its last full review, and nothing for 10 minutes. Please review the page now."
+            ),
+            *_ask_to_pass_on(owner, recipient),
+            read_prompt_file(REVIEW_FILE),
+        ]
+    )
+
+
+def _ask_to_pass_on(owner: str, recipient: str) -> list[str]:
+    return [f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []
+
+
 def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str, show_versions: str) -> str:
     shown, length = [], 0
     for passage in passages:
@@ -108,7 +163,7 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], watched: 
     left_out = len(passages) - len(shown)
     parts = [
         f"The user typed in [{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}). What changed:",
-        *([f"You get this because a program can't message {owner}: please pass it on."] if owner and owner != recipient else []),
+        *_ask_to_pass_on(owner, recipient),
         *shown,
         *([f"{left_out} more changed passages aren't shown: read the page."] if left_out else []),
         *(

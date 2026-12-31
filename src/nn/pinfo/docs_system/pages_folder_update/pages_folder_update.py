@@ -37,9 +37,12 @@ from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_page_text, list_linked_docs, remove_copy_notice
 from nn.pinfo.docs_system.pages_folder_update.user_typing import (
     LEFT_OUT_TITLES,
+    UserRewrite,
     VersionInDoubt,
     WatchedPage,
+    build_review_message,
     build_typing_message,
+    count_changed_words,
     is_quiet,
     list_passages,
 )
@@ -92,6 +95,7 @@ class Page:
     written_mark: int = 0  # the time of nn-gdocs' newest mark on this doc before the version in the file was read
     is_changed_by_user: bool = False  # whether the user made the newest change that is known
     owner: str | None = None
+    last_review: str = ""  # when the whole page was last reviewed, as Drive has it
     linked_docs: list[str] = field(default_factory=list)  # IDs of the docs that the version in the file links to
     open_to_anyone: bool = True  # then its pending suggestions stay out, because someone outside NN could have made them
 
@@ -104,6 +108,7 @@ class UpdateState:
     left_out: list[str] = field(default_factory=list)  # a reason for each doc whose file name another doc has
     watched_pages: dict[str, WatchedPage] = field(default_factory=dict)  # by doc ID
     versions_in_doubt: dict[str, list[VersionInDoubt]] = field(default_factory=dict)  # by doc ID, oldest first, until Google must have reported them
+    user_rewrites: dict[str, UserRewrite] = field(default_factory=dict)  # by doc ID, until a review or the message that asks for one
     waiting_for_author: list[str] = field(default_factory=list)  # IDs of the docs whose change stays out until Google names who made it
     may_have_moved: bool = False  # whether Google named a doc without a new text since the last look
     newest_mark: int = 0  # the newest that a look at the whole folder has covered
@@ -131,8 +136,10 @@ def load_update_state(path: Path) -> UpdateState:
         pages = {doc_id: Page(**page) for doc_id, page in saved["pages"].items()}
         watched = {doc_id: WatchedPage(**page) for doc_id, page in saved.get("watched_pages", {}).items()}
         in_doubt = {doc_id: [VersionInDoubt(**version) for version in versions] for doc_id, versions in saved.get("versions_in_doubt", {}).items()}
+        rewrites = {doc_id: UserRewrite(**rewrite) for doc_id, rewrite in saved.get("user_rewrites", {}).items()}
         known = {one.name for one in fields(UpdateState)}  # a file of an earlier version of this program can have others
-        return UpdateState(**{**{k: v for k, v in saved.items() if k in known}, "pages": pages, "watched_pages": watched, "versions_in_doubt": in_doubt})
+        known_fields = {k: v for k, v in saved.items() if k in known}
+        return UpdateState(**{**known_fields, "pages": pages, "watched_pages": watched, "versions_in_doubt": in_doubt, "user_rewrites": rewrites})
     except FileNotFoundError:
         return UpdateState()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -245,6 +252,7 @@ class PagesFolderUpdate:
             done.new_failures = True
         if done.knows_changes and self._state.page_token:  # empty after a question to Google that failed, also in rounds that ask nothing
             self._tell_typing()
+            self._tell_finished_rewrites()
         if asks_google:
             self._note_if_behind(done)
         done.reasons += [
@@ -348,6 +356,7 @@ class PagesFolderUpdate:
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
             # Before the owner is told, because the page can have another owner, title or sharing by now.
             or any(page.has_news and is_quiet(page, self._now()) and state.full_look_at < page.changed_at for page in state.watched_pages.values())
+            or any(self._is_finished(doc_id) and not self._has_looked_since_finish(doc_id) for doc_id in state.user_rewrites)
         )
         by_user: dict[tuple[str, str], bool] = {}  # by doc ID and modified time
         for change in changes["changes"]:
@@ -407,6 +416,7 @@ class PagesFolderUpdate:
                 title=file["name"],
                 changed_at=file["modifiedTime"],
                 owner=(file.get("drive_values") or {}).get("owner"),
+                last_review=((file.get("drive_values") or {}).get("last_full_review") or {}).get("time") or "",
                 open_to_anyone=file.get("open_to_anyone") is not False,  # null: Drive doesn't say
             )
             if old:
@@ -590,6 +600,8 @@ class PagesFolderUpdate:
                     "typed_until": watched.changed_at,
                 }
                 append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
+                rewrite = self._state.user_rewrites.setdefault(doc_id, UserRewrite())
+                rewrite.changes.append([watched.changed_at, count_changed_words(watched.known_text, text)])
             if page:
                 known_at = self._read_at.get(doc_id, now).timestamp()
                 self._state.watched_pages[doc_id] = WatchedPage(text, known_at, watched.started_at, watched.changed_at, has_news=False)
@@ -597,6 +609,42 @@ class PagesFolderUpdate:
                 del self._state.watched_pages[doc_id]
             self._state.versions_in_doubt.pop(doc_id, None)  # the message had them
             self.save()  # after each message, because the next can take long, and a stop would send this one again
+
+    def _is_finished(self, doc_id: str) -> bool:
+        """Whether the user changed much in the page, and then nothing for 10 minutes."""
+        rewrite, watched = self._state.user_rewrites[doc_id], self._state.watched_pages.get(doc_id)
+        finish = rewrite.find_finish()
+        waits = (watched is not None and watched.has_news) or rewrite.not_before > format_time(self._now())
+        return finish is not None and self._now() >= finish and not waits
+
+    def _has_looked_since_finish(self, doc_id: str) -> bool:
+        """Whether a look at the whole folder would have shown a review that the owner has made meanwhile, and a new owner."""
+        finish = self._state.user_rewrites[doc_id].find_finish()
+        return finish is not None and bool(self._state.full_look_at) and datetime.fromisoformat(self._state.full_look_at) >= finish
+
+    def _tell_finished_rewrites(self) -> None:
+        """Ask the owner of each page that the user has rewritten for a review, unless it has made one since."""
+        if not self._user_permission_ids:
+            return
+        for doc_id, rewrite in list(self._state.user_rewrites.items()):
+            page = self._state.pages.get(doc_id)
+            if page and not self._is_left_out(page):
+                rewrite.leave_out_reviewed(page.last_review)
+            if not page or self._is_left_out(page) or not rewrite.changes:
+                del self._state.user_rewrites[doc_id]
+                continue
+            if not self._is_finished(doc_id) or not self._has_looked_since_finish(doc_id):
+                continue
+            owner = normalize_agent_name(page.owner or "")
+            recipient, words = self._find_recipient(owner), rewrite.count_words()
+            if recipient and (not page.title.endswith("__test_plan") or may_read_test_plans(recipient)):
+                if not self._send(build_review_message(page.title, doc_id, words, owner=owner, recipient=recipient), recipient=recipient):
+                    rewrite.not_before = format_time(self._now() + RETRY_MESSAGE_AFTER)
+                    continue
+                told = {"at": format_time(self._now()), "title": page.title, "doc_id": doc_id, "told": recipient, "words": words}
+                append_json_line(self._log_path.with_name("user_rewrite_told.jsonl"), told)
+            del self._state.user_rewrites[doc_id]
+            self.save()  # because the next message can take long, and a stop would send this one again
 
     def _build_versions_command(self, page: Page, watched: WatchedPage) -> str:
         """Each round's versions are a commit of their own."""
