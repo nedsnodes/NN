@@ -8,7 +8,7 @@ Read to change: [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD
 
 ---
 
-For whoever designs, builds or reviews a peer agent. No codex agent works as a peer yet, and the rule in section 5 isn't built. To ask another company's model something today, read models\_\_AA (Drive only) instead. Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and messages) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)), which stay the right choice for one small job.
+No codex agent works as a peer yet, and the rule in section 5 isn't built. To ask another company's model something today, read models\_\_AA (Drive only) instead. Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and messages) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better.
 
 ## 1. Why
 
@@ -24,17 +24,14 @@ When one agent calls another like a subagent, the brief it writes and the findin
 
 ## 3. What a Peer Needs
 
-Each line says what codex has today. No codex agent works as an independent peer yet: agents start codex from a shell for one job at a time (models\_\_AA (Drive only)), and the merge gate runs it for pull request reviews.
+Each line says what codex has today.
 
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: nn-codex. Today only the merge gate can read its token, to post codex's reviews, so a codex peer would need its own way to sign in.
-- A way to hear about work: codex has none. Starting a codex session when a message comes for it isn't built, and whether to build it is open (section 6).
+- A way to hear about work: codex has none.
 - A way to save its state, such as a session handoff note ([named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md), section 4), so it can be stopped and restored: codex has no handoff. It does save its sessions, and an agent can resume one by its ID ([coordination\_\_AA](../../coordination__AA.md)).
-- A session the user starts, or a headless session that a watcher starts when a message comes for it. Which of the two codex should use is open (section 6).
 
 ## 4. Testing It on Real History
-
-Google Docs keep their revision history, so a past review can be replayed:
 
 1. Pick past review rounds, for example the 2026-12-04 Codex reviews on [NN\_\_AA](../../../../../../NN__AA.md) and [naming\_\_AA](../../../../pinfo/naming__AA.md).
 2. For each, export the doc's revision from just before the review to Markdown. The export leaves out the comments and suggestions that the first reviewers saw, so pick rounds that started with none open.
@@ -43,7 +40,7 @@ Google Docs keep their revision history, so a past review can be replayed:
 
 ## 5. Working With Any Subset of Agents
 
-Someone who picks up NN with access to only one or two of claude, agy and codex must still be able to use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without access to that company's models, the task can't run.
+Someone who picks up NN with access to only one or two of claude, agy and codex must still be able to use it.
 
 Rule (`#aspirational`: today a mini-agent setup names one model): every node that calls a model names its task kind, and the code holds one ranked list of choices for each task kind, best first. A choice is an `agent_binary`, a model and an optional effort, which agy takes as part of the model name. At run time it uses the first choice whose CLI is installed and signed in, and records which one ran (in the run record), so the A/B harness can keep tuning the ranking. If a choice fails before starting (not signed in, out of quota), it goes on to the next and records why. If every choice fails, the node fails and lists each reason.
 
