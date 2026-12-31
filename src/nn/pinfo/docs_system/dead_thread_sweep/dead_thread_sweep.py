@@ -87,8 +87,11 @@ def _threads(doc: dict[str, Any]) -> dict[ThreadKey, dict[str, Any]]:
 
 
 def _text_of_open_threads(threads: dict[ThreadKey, dict[str, Any]]) -> str:
+    """What the open threads say, and the IDs of the suggestions that nn-gdocs notes as their answers."""
     # A thread whose status is missing may be open.
-    return "\n".join(_text(post) for (kind, _), thread in threads.items() if thread.get("status") not in _CLOSED_STATUSES[kind] for post in _posts(thread))
+    still_open = [thread for (kind, _), thread in threads.items() if thread.get("status") not in _CLOSED_STATUSES[kind]]
+    noted = [suggestion_id for thread in still_open for suggestion_id in (thread.get("answered_by") or {}).get("suggestion_ids", [])]
+    return "\n".join([*(_text(post) for thread in still_open for post in _posts(thread)), *noted])
 
 
 def _newest_time(thread: dict[str, Any]) -> datetime:
@@ -129,7 +132,7 @@ def _why_kept(key: ThreadKey, thread: dict[str, Any], *, open_text: str, agent_i
         if any(not by_agent(post) and post.get("updateTime") and _time(post["updateTime"]) > answered for post in with_text):
             why.append("a message that isn't by an agent was edited after the agents' last message")
     if kind == "suggestion" and thread_id in open_text:
-        why.append("an open thread names this suggestion")
+        why.append("an open thread names this suggestion, or it answers one")
     if thread.get("status") == "OPEN":
         last = posts[-1]
         done = by_agent(last) and _DONE_RE.match(_text(last)) and "?" not in _text(last)
