@@ -71,7 +71,9 @@ class World:
         self.messages: list[tuple[str, str]] = []
         self.can_wait: list[bool] = []
         self.undelivered = 0
-        self.failing: set[str] = set()  # commands of nn-gdocs
+        self.failing: set[str] = set()  # commands of nn-gdocs, or "a conflict"
+        self.unverified = False  # nn-gdocs deletes a row, but can't confirm it
+        self.deleted: list[str] = []  # rows
         self.shown_as: dict[str, str] = {}  # what Google makes of text that is written into a doc
         self.typed_rows: set[str] = set()  # lines of a doc that only look like table rows
         self.unknown: set[str] = set()  # docs that pages_folder_update doesn't know yet
@@ -183,6 +185,8 @@ class World:
 
     def apply(self, draft: Path) -> dict[str, Any]:
         """Writes the lines that the draft changes and keeps what others have changed since, or nothing if both changed the same line."""
+        if "a conflict" in self.failing:
+            self.refuse(not_made=[], conflicts=[{"line": "a line that both changed"}])
         doc_id, base = self.drafts[draft]
         doc, new = self.docs[doc_id], draft.read_text(encoding="utf-8")
         added = [line for line in new.splitlines() if line not in base.splitlines()]
@@ -219,7 +223,10 @@ class World:
         if lines.count(row) != 1 or row in self.typed_rows:
             self.refuse(changes=[{"status": "ambiguous" if row in lines else "not_found"}])
         lines.remove(row)
+        self.deleted.append(row)
         self.write(doc, "\n".join(lines) + "\n")
+        if self.unverified:
+            self.refuse(output_state="unverified", changes=[{"status": "unverified"}])
         return {"output_state": "applied", "changed": True, "changes": [{"status": "applied"}], "reasons": []}
 
     # The program
@@ -336,8 +343,10 @@ def test_a_page_whose_doc_differs_from_its_file_does_not_move_until_they_agree(w
 
 def test_lines_that_a_draft_shows_in_another_form_keep_no_page_from_moving_and_stay_as_they_are(world: World) -> None:
     url = "https://docs.google.com/document/d/SOME_DOC/edit"
-    in_file = f"See [some doc]({url}), or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n- Outer.\n  - Nested.\n  - Last."
-    in_doc = f"See [[some doc]], or ask ann@example.com.  \nGo by [the rules]({url}).\n\n- Outer.\nNested.\nLast."
+    in_file = f"See [some doc]({url}), or ask [ann@example.com](mailto:ann@example.com).\n\nGo by the rules ([[b__AA]]).\n\n| Key | Value |\n| --- | --- |\n| a | x<br>y |\n\n- Outer.\n  - Nested.\n  - Last."
+    in_doc = (
+        f"See [[some doc]], or ask ann@example.com.  \nGo by [the rules]({url}).\n\n| Key | Value |\n| --- | --- |\n| a | x y |\n\n- Outer.\nNested.\nLast."
+    )
     world.add(doc_text=as_draft(BODY).replace("Middle.", in_doc))
     world.edit("Middle.", in_file)
     before = world.doc()
@@ -345,6 +354,43 @@ def test_lines_that_a_draft_shows_in_another_form_keep_no_page_from_moving_and_s
     world.edit("  - Nested.", "  - Changed.")
     assert world.run()[0] == 0 and world.messages == []
     assert [line for line in world.doc().splitlines() if line] == [line for line in before.replace("Nested.", "Changed.").splitlines() if line]
+    world.edit("Go by the rules", "Always go by the rules")
+    assert world.run()[0] == 0 and "Always go by" in world.doc() and world.messages == []
+
+
+def test_a_reference_that_the_file_gets_after_a_sentence_gets_into_the_doc(world: World) -> None:
+    world.add_moved()
+    world.edit("Middle.", "Middle ([[b__AA]]).")
+    assert world.run()[0] == 0 and "Middle ([[b__AA]])." in world.doc() and world.messages == []
+
+
+def test_a_page_that_gets_another_doc_moves_anew(world: World) -> None:
+    world.add_moved()
+    old = world.docs[f"ID_{PAGE}"]
+    world.type("Middle.", "Middle, typed in the old doc.")
+    new = world.docs["NEW"] = {**old, "text": as_draft(BODY).replace("Last rule.", "Other words.")}
+    world.titles[PAGE] = "NEW"
+    world.list.write_text(json.dumps(world.titles))
+    world.edit("Middle.", "Center.")
+    before = old["text"], new["text"]
+    for _ in range(2):
+        assert world.run(minutes_later=11)[0] == 1
+    assert (old["text"], new["text"]) == before and world.told() == ["docs_manager"]
+    world.write(new, as_draft(BODY).replace("Middle.", "Center."))
+    assert world.run()[0] == 0
+    world.edit("Last rule.", "The very last rule.")
+    assert world.run()[0] == 0 and "The very last rule." in new["text"] and old["text"] == before[0]
+    assert world.told() == ["docs_manager"]
+
+
+def test_a_page_without_a_file_stops_no_other_page(world: World) -> None:
+    world.add()
+    world.add("b__contract")
+    git(world.folder, "rm", "-q", f"{PAGE}.md")
+    git(world.folder, "commit", "-q", "-m", "Gone")
+    code, output = world.run()
+    assert code == 1 and any(PAGE in reason for reason in output["reasons"]) and world.messages == []
+    assert output["updated"] == ["b__contract"] and "page_change b__contract" in world.path("b__contract").read_text(encoding="utf-8")
 
 
 def test_a_new_owner_in_drive_stands_in_the_file(world: World) -> None:
@@ -390,6 +436,40 @@ def test_a_row_whose_first_cell_stands_twice_never_takes_another_row_with_it(wor
     assert world.run()[0] == 0
     world.edit("| good | 7 |\n", "")
     assert world.run()[0] == 0 and world.is_up_to_date()
+
+
+@pytest.mark.parametrize(
+    "gone, old, new",
+    [
+        ("| good | 0 |", "| bad \\| worse | 1 |", "| bad \\| worse | 1, as before |"),
+        ("| bad \\| worse | 1 |", "| ugly | 2 |", "| ugly | 2, as before |"),
+        ("| ugly | 2 |", "| good | 0 |", "| good | 0, as before |"),
+        ("| ugly | 2 |", "| bad \\| worse | 1 |", "| bad \\| worse | 1, as before |"),
+    ],
+)
+def test_only_the_row_that_is_gone_is_deleted_when_another_row_changes(world: World, gone: str, old: str, new: str) -> None:
+    world.add_moved()
+    world.edit(f"{gone}\n", "")
+    world.edit(old, new)
+    assert world.run()[0] == 0 and world.is_up_to_date()
+    assert world.deleted == [as_draft(gone)] and world.messages == []
+
+
+def test_no_row_is_deleted_when_the_whole_table_is_gone(world: World) -> None:
+    world.add_moved()
+    before = world.doc()
+    table = BODY[BODY.index("| Case") : BODY.index("Middle.")]
+    world.edit(table, "")
+    for _ in range(2):
+        assert world.run()[0] == 1
+    assert world.doc() == before and world.deleted == [] and world.told() == ["docs_manager"]
+
+
+def test_a_deleted_row_that_nn_gdocs_could_not_confirm_stops_nothing(world: World) -> None:
+    world.add_moved()
+    full_change(world)
+    world.unverified = True
+    assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
 
 
 def test_typed_text_that_only_looks_like_a_row_goes_with_a_real_row(world: World) -> None:
@@ -596,6 +676,49 @@ def test_after_a_stop_at_any_moment_the_next_run_goes_on_and_takes_nothing_for_t
         assert number > 3
 
 
+@pytest.mark.parametrize("begins_with", ["the move", "a change"])
+def test_a_change_by_page_change_at_any_moment_of_a_run_reaches_the_doc(tmp_path: Path, capsys: pytest.CaptureFixture[str], begins_with: str) -> None:
+    number = changed = 0
+    while True:
+        number += 1
+        assert number < 80, "the program calls Git and Google without end"
+        reached = False
+        for when in ("before", "after"):
+            world = World(tmp_path / f"{number}_{when}", capsys)
+            if begins_with == "the move":
+                world.add()
+            else:
+                world.add_moved()
+                full_change(world)
+            done: list[int] = []
+
+            def step(at: int, moment: str, world: World = world, wanted: tuple[int, str] = (number, when), done: list[int] = done) -> None:
+                if (at, moment) != wanted:
+                    return
+                done.append(0)
+                with (world.folder / ".git/nn_pages_lock").open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return  # page_change waits
+                    if "page_change a__contract" in world.path().read_text(encoding="utf-8").split("\n")[0]:
+                        world.edit("Middle.", "Center.")
+                        done.append(1)
+
+            world.step = step
+            world.run()
+            world.step = lambda *_: None
+            reached |= bool(done)
+            if 1 not in done:
+                world.edit("Middle.", "Center.")
+            changed += 1 in done
+            world.run()
+            assert world.run()[0] == 0 and "Center." in world.doc() and world.is_up_to_date() and world.messages == [], (number, when)
+        if not reached:
+            break
+    assert changed or begins_with == "the move"
+
+
 def test_docs_manager_hears_of_text_that_google_shows_in_another_form_and_the_owner_does_not(world: World) -> None:
     world.add_moved()
     world.shown_as = {"Center.": "Centre."}
@@ -623,7 +746,7 @@ def test_what_somebody_types_after_a_line_in_another_form_goes_to_the_owner(worl
 # What goes wrong (15.4)
 
 
-@pytest.mark.parametrize("command", ["doc_draft_save", "doc_draft_apply", "doc_change_list_apply"])
+@pytest.mark.parametrize("command", ["doc_draft_save", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
 def test_a_failed_question_to_google_is_tried_again(world: World, command: str) -> None:
     world.add_moved()
     full_change(world)
@@ -631,10 +754,10 @@ def test_a_failed_question_to_google_is_tried_again(world: World, command: str) 
     code, output = world.run()
     assert code == 1 and output["reasons"]
     world.failing = set()
-    assert world.run()[0] == 0 and world.is_up_to_date() and "a_manager" not in world.told()
+    assert world.run()[0] == 0 and world.is_up_to_date() and world.messages == []
 
 
-@pytest.mark.parametrize("command", ["doc_draft_save", "doc_draft_apply", "doc_change_list_apply"])
+@pytest.mark.parametrize("command", ["doc_draft_save", "doc_draft_apply", "doc_change_list_apply", "a conflict"])
 def test_docs_manager_hears_once_of_questions_that_fail_for_an_hour_until_they_work_again(world: World, command: str) -> None:
     body = BODY.replace("Middle.", "".join(f"Line {number}.\n\n" for number in range(4)))
     body = body.replace("| ugly | 2 |\n", "| ugly | 2 |\n" + "".join(f"| row {number} | 0 |\n" for number in range(4)))
