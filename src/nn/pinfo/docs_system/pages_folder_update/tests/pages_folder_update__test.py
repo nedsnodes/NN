@@ -1349,7 +1349,7 @@ def test_an_agents_change_that_google_reported_before_the_users_first_words_is_n
     page(pages)
     pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=True), 150: change(pages, "short words", "plain words")}, until=600)
     ((_, message),) = pages.messages
-    assert "Write plain words." in message and "a saw" not in message and "can be an agent's" in message
+    assert "Write plain words." in message and "a saw" not in message and "can be an agent's" not in message
 
 
 def test_a_new_title_of_a_linked_page_is_in_the_waiting_message_with_the_warning(pages: Pages) -> None:
