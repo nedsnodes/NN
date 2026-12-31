@@ -1007,13 +1007,17 @@ def test_a_passed_test_runs_again_only_when_something_it_depends_on_changed(work
 
 
 WALKERS = {
-    TESTS + "walk__test.py": "import os\n\nimport nn\n\nFILES = list(os.walk(os.path.dirname(str(nn.__file__))))\n",
-    TESTS + "glob__test.py": 'import glob\n\nimport nn\n\nFILES = glob.glob(nn.__file__.replace("__init__.py", "**/*.py"), recursive=True)\n',
-    TESTS + "rglob__test.py": 'from pathlib import Path\n\nimport nn\n\nFILES = list(Path(nn.__file__).parent.rglob("*.py"))\n',
+    TESTS + "walk__test.py": "import os\n\nimport nn\n\n\ndef test_x():\n    assert list(os.walk(os.path.dirname(str(nn.__file__))))\n",
+    TESTS
+    + "glob__test.py": 'import glob\n\nimport nn\n\n\ndef test_x():\n    assert glob.glob(nn.__file__.replace("__init__.py", "**/*.py"), recursive=True)\n',
+    TESTS
+    + "rglob__test.py": 'from pathlib import Path\n\nimport nn\n\n\ndef test_x():\n    folder = Path(nn.__file__).parent\n    assert list(folder.rglob("*.py"))\n',
 }
 NO_WALKERS = {
-    TESTS + "only_nn__test.py": "import nn\n\nFOLDER = nn.__file__\n",
-    TESTS + "only_rglob__test.py": 'from pathlib import Path\n\nFILES = list(Path("/zoo").rglob("*.py"))\n',
+    TESTS + "only_nn__test.py": "import nn\n\n\ndef test_x():\n    assert nn.__file__\n",
+    TESTS + "only_rglob__test.py": 'from pathlib import Path\n\n\ndef test_x():\n    assert not list(Path("/zoo").rglob("*.py"))\n',
+    TESTS
+    + "apart__test.py": 'from pathlib import Path\n\nimport nn\n\n\ndef test_x():\n    assert nn.__file__\n\n\ndef test_y():\n    assert not list(Path("/zoo").rglob("*.py"))\n',
 }
 
 
