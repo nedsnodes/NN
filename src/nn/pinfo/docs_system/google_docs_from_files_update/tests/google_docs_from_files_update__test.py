@@ -120,7 +120,11 @@ def as_page(text: str) -> list[str]:
             return found[0]
         return f"[[{words}]]" if words == title[1] else f"{words} ([[{title[1]}]])"
 
-    lines = (re.sub(r"^ *(- |\d+\. )?", lambda found: "- " if found[1] else "", LINK.sub(link, line)) for line in text.splitlines() if line.strip())
+    lines = (
+        re.sub(r"^ *(- |\d+\. )?", lambda found: "- " if found[1] else "", LINK.sub(link, line.replace("<br>", " ")))
+        for line in text.splitlines()
+        if line.strip()
+    )
     return ["|---|" if re.fullmatch(r"[|\s:-]+", line) else " ".join(re.sub(r"\\`|[*`]", "", line).split()) for line in lines]
 
 
@@ -153,7 +157,7 @@ class World:
         self.shown_as: dict[str, str] = {}  # what Google makes of text that is written into a doc
         self.typed_rows: set[str] = set()  # lines of a doc that only look like table rows
         self.linked: dict[str, str] = {}  # the titles of pages that others link, by doc ID
-        self.lost_line = False  # a draft that lacks a line of the export
+        self.draft_shows = ("\0", "")  # a text of the doc, and what only the draft has in its place
         self.unknown: set[str] = set()  # docs that pages_folder_update doesn't know yet
         self.calls: list[str] = []
         self.step: Callable[[int, str], None] = lambda number, when: None  # called before and after each call of nn-gdocs and Git
@@ -252,7 +256,7 @@ class World:
             assert any(stat.S_IMODE(place.stat().st_mode) == 0o700 for place in (folder, *folder.parents[:2])), "others can read the draft"
             draft = folder / f"{doc['title']}.md"
             assert not draft.exists(), "nn-gdocs refuses to save over a draft"
-            text = as_draft(doc["text"]).replace("Middle.\n" if self.lost_line else "\0", "")
+            text = as_draft(doc["text"]).replace(*self.draft_shows)
             draft.write_text(text, encoding="utf-8")
             self.drafts[draft] = (target, text)
             return {"output_state": "ok", "title": doc["title"], "draft": str(draft), "open_suggestions": doc["suggestions"]}
@@ -279,6 +283,7 @@ class World:
         doc, new = self.docs[doc_id], draft.read_text(encoding="utf-8")
         added = [line for line in new.splitlines() if line not in base.splitlines()]
         assert not any("**" in line for line, in_block in with_blocks(new) if line in added and not in_block), "Google would show the asterisks"
+        assert not any("<br>" in line for line in rows("\n".join(added))), "Google would show <br> as text"
         old_lines, new_lines = base.splitlines(), new.splitlines()
         for _, start, end, new_start, new_end in SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes():
             lost = [line for line in old_lines[start:end] if line not in self.typed_rows]
@@ -518,22 +523,39 @@ def test_a_code_block_is_written_as_it_stands(world: World) -> None:
     assert "```\n1. one_two\n  - new: **y**\n  - more: `z`\nlast\n```" in world.doc()
 
 
-@pytest.mark.parametrize("why", ["a second tab", "a second tab before the move", "a line that the draft lacks"])
-def test_a_doc_that_a_draft_cannot_show_whole_is_not_written(world: World, why: str) -> None:
-    world.add()
-    if why != "a second tab before the move":
-        world.run()
+@pytest.mark.parametrize("moved", [False, True])
+@pytest.mark.parametrize(
+    "in_draft",
+    [None, ("Middle.\n", ""), ("Middle.\n\nMore.\n", "Middle.\vMore.\n"), ("Middle.\n", "Middle.\n<!-- something that the draft can't show -->\n")],
+    ids=["a second tab", "a line less", "a soft line break", "a picture"],
+)
+def test_a_doc_that_a_draft_cannot_show_whole_neither_moves_nor_is_written(world: World, in_draft: tuple[str, str] | None, moved: bool) -> None:
+    world.add(doc_text=BODY.replace("Middle.", "Middle.\n\nMore."))
+    world.edit("Middle.", "Middle.\n\nMore.")
+    if moved:
+        assert world.run()[0] == 0
         world.edit("Last rule.", "The very last rule.")
     before = world.doc(), world.path().read_text(encoding="utf-8")
     doc = world.docs[f"ID_{PAGE}"]
-    if why == "a line that the draft lacks":
-        world.lost_line = True
+    if in_draft:
+        world.draft_shows = in_draft
     else:
         world.write(doc, doc["text"])
         doc["tabs"] = [{"tab_id": "t.1", "title": "Second"}]
     for _ in range(3):
         assert world.run()[0] == 1
     assert (world.doc(), world.path().read_text(encoding="utf-8")) == before and world.told() == ["docs_manager"]
+
+
+@pytest.mark.parametrize("old, new", [("| z |", "| z, changed |"), ("x<br>y", "x<br>y, changed")])
+def test_a_line_break_in_a_changed_row_is_written_as_a_space(world: World, old: str, new: str) -> None:
+    table = "| Key | Value |\n| --- | --- |\n| x<br>y | z |"
+    add_with(world, table, table)
+    world.edit(old, new)
+    assert world.run()[0] == 0 and world.is_up_to_date() and "changed" in world.doc()
+    world.calls.clear()
+    world.run()
+    assert world.run()[0] == 0 and world.messages == []
 
 
 def test_a_reference_that_the_file_gets_after_a_sentence_gets_into_the_doc(world: World) -> None:
