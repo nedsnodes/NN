@@ -165,6 +165,24 @@ def test_with_no_hurry_it_waits_for_every_general_prompt_reader_and_the_judge_jo
     assert all(sum(place in brief for brief in calls) == 1 for place in ran.place_texts for calls in (ran.calls, ran.general_calls))
 
 
+@pytest.mark.parametrize(
+    ("options", "of_place", "of_general", "stay"),
+    [
+        pytest.param([], SAME, "Nobody can tell which letters stand here.", SAME, id="by hand, and all are the same by the rule of section 1"),
+        pytest.param(["--no_hurry"], ["the first way", "the second way"], OTHER, ["the first way", "the second way", OTHER], id="the judge groups all"),
+    ],
+)
+def test_two_findings_of_one_reader_are_never_joined(tool, options, of_place, of_general, stay):
+    """By hand, the general_prompt_reader's finding is joined into one of the two. A group of the judge with two findings of one reader is ignored."""
+    tool.general_first = 1
+    tool.answer = lambda brief, start: answered(*(finding("p01w1 p01w2", problem) for problem in of_place))
+    tool.general_answer = lambda brief, start: answered(finding("p01w1 p01w2", of_general))
+    tool.judge_answer = lambda brief, start: judged([[*find_ids(brief).values()]])
+    ran = tool.run_changes(TWO, [1], *options)
+    assert ran.code == 1 and sorted(found["problem"] for found in ran["findings"]) == sorted(stay)
+    assert sum(GENERAL in found["found_by"] for found in ran["findings"]) == 1
+
+
 def test_a_finding_on_a_name_leaves_the_others_judged(tool):
     """The log of reviews then counts the place_reader's finding as one that no other reader named."""
     tool.general_first = 1
