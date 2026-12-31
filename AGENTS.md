@@ -1,6 +1,6 @@
 # Working in NN (`AGENTS.md`)
 
-**Live Docs:** Google Drive (nn-gdocs list-folder) is the live source of truth; the docs in Git, listed in `src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json`, are a periodic export snapshot (never edit them directly unless running an export). Don't use an AI tool's own memory feature: what should be memorialized goes in the doc where a reader would look for it.
+**Live Docs:** Google Drive (nn-gdocs list-folder) is the live source of truth; the docs in Git, listed in `src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json`, are a periodic export snapshot (never edit them directly unless running an export). Don't use an AI tool's own memory feature: what should be memorialized goes in the doc where a reader would look for it. Put it there, and correct a page that your work shows to be wrong (in a `#suggest` doc, with a suggestion, unless it is `PAC`), right then, not only at the end of your session. If you have no wording, or may not change the page, such as the `__HLD` or `__contract` of a subsystem that you don't manage, leave a comment on the page.
 
 **Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/pinfo/glossaries/docs/NN_glossary.md) and the glossaries of single subsystems (look a term up in all of them with uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_term_find TERM), and names follow [NN Naming Rules](src/nn/pinfo/naming__AA.md) — use those terms and rules in all code and prose, and check them before coining a name.
 
