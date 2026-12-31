@@ -100,7 +100,8 @@ def judge(edits: Callable[..., RandomEditsReport], install: Callable[[str], list
     first = edits(nn_gdocs, LANES, seed, range(EPISODES), RUN_LIMIT_S)
     failed = {failure["episode"]: failure for failure in first.failures}
     second = edits(nn_gdocs, LANES, seed, sorted(failed), RUN_LIMIT_S).failures if failed else []
-    again = {failure["episode"]: failure for failure in second}  # shown rather than the first ones, which may only say that Google was away
+    # What the author sees of an episode that failed twice: the second failure, unless it only says that no answer came.
+    again = {failure["episode"]: failed[failure["episode"]] if failure["no_answer"] else failure for failure in second}
     third = edits(install(MAIN), LANES, seed, sorted(again), RUN_LIMIT_S).failures if again else []
     on_main = {failure["episode"]: failure for failure in third}
     failures = [again[number] for number in sorted(set(again) - set(on_main))]
