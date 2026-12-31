@@ -37,7 +37,7 @@ DECISIONS = ("yes", "no", "partly", "none")
 ASK_AGAIN = "asking once more may help"
 NOTE = (
     "This answer is no approval. To check a quote, run citation_check with its session_id as the source, "
-    "each part between dots by itself; it doesn't find a message that its session never read. What the user decided by a click, such as an accepted suggestion, isn't in the talks."
+    "each part between dots by itself; it doesn't find a message that its session never read. What the user decided by a click, such as an accepted suggestion, isn't in the talks, nor is what nn-leader wrote before the end of a turn."
 )
 NO_PROOF = " The answer has no proof: none of its quotes was found among the words that the user typed."
 
@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         description="Run this on ned-box. It answers what the user decided, asked for or said, when, in which words, and whether it still holds, "
-        "from everything that the user and nn-leader said to each other. An AI model searches the talks, which usually takes half a minute "
+        "from what the user typed to nn-leader, and what nn-leader wrote last in each of its turns. An AI model searches the talks, which usually takes half a minute "
         "and at most 6 minutes, so give the shell call that long. Exit 0 with an answer, also if there is no decision, 2 on an error. "
         "An answer is no approval, and its quotes may hold private matters: keep them out of the public repo. "
         "It doesn't see decisions made by clicks, such as an accepted suggestion or an answer to the question tool. "
