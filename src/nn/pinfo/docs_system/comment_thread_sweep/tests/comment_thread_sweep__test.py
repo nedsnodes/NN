@@ -1542,6 +1542,7 @@ def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None
         assert "137" in message and "tell that agent" in message
         assert ("pass it on" in message, "meant for nn-leader" in message) == (owner == "nn-leader",) * 2
         assert "go on with whatever waited" in message and "you own the doc" in message and WHY_NOT_THE_OWNER not in message
+        assert not has_advice(message)  # the user wrote nothing
         for heading, name, other in (("Accepted:", "yes", "no"), ("Rejected:", "no", "yes")):
             part = under(heading, message)
             assert f"suggest.{name}_{number}" in part and f"Summary of suggest.{name}_{number}" in part and f"suggest.{other}_" not in part
@@ -1832,14 +1833,15 @@ def removals(command: Command) -> int:
 
 
 WHY_NOT_THE_OWNER = "the agents to tell about this doc include"
-WHO_ANSWERS_AND_HOW = (
-    "The agent whose question or suggestion the user's words are about",
-    "the doc's Owner does",
-    "Start the answer with Done, Suggested, Question, Deferred or Answered",
-    "leave the thread open",
-    "right away",
-    "the ID of each suggestion",
-)
+ADVICE = " ".join((Path(__file__).parents[1] / "user_edits_message__prompt.md").read_text(encoding="utf-8").split())
+
+
+def has_advice(message: str) -> bool:
+    """Whether the message says who answers the user's words and how."""
+    assert ADVICE
+    return ADVICE in " ".join(message.split())
+
+
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]
 
 
@@ -1926,8 +1928,9 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
         text = message.partition("--to ")[2].partition(" ")[2]
         assert "Page DOC" in text and "Summary of suggest.a" in text
         assert ("tell that agent" in text) is (option(message.split(), "--to") == "tools_manager")
-        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter.", *WHO_ANSWERS_AND_HOW):
+        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter."):
             assert part in text
+        assert has_advice(text)
         assert all(name in text for name in names - {option(message.split(), "--to")})
     (listed,) = output["decided_suggestions"]
     assert output["counts"]["new_comments"] == 2
@@ -1945,7 +1948,7 @@ def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: C
     assert sorted(command.order()) == [*others, "tools_manager"]
     for to, message in zip(command.order(), command.messages, strict=True):
         assert "[Page DOC](https://docs.google.com/document/d/DOC" in message and "tools_manager" in message and "Why is this here?" in message
-        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
+        assert has_advice(message)
         assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited"))
         assert ("tell that agent" in message) is (to == "tools_manager")
         assert ("you own the doc" in message, WHY_NOT_THE_OWNER in message) == (to == "tools_manager", to != "tools_manager")
@@ -1989,7 +1992,7 @@ def test_a_decision_comes_with_what_the_user_wrote_on_that_suggestion(command: C
         assert [(decision["id"], decision["messages"]) for decision in listed["decisions"]] == [("suggest.a", words), ("suggest.b", []), ("suggest.c", [])]
     for message in command.messages:
         assert "Answered long ago." not in message and "The answer." not in message
-        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
+        assert has_advice(message)
         lines = [line for line in message.splitlines() if line.strip()]
         a, b, c = (next(number for number, line in enumerate(lines) if name in line) for name in ("suggest.a", "suggest.b", "suggest.c"))
         between = iter(lines[a + 1 : b])

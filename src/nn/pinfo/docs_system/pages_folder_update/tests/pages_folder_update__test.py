@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -23,6 +24,7 @@ GOOGLE_DOC = "application/vnd.google-apps.document"
 START = datetime(2026, 12, 30, 12, tzinfo=UTC)
 Step = Callable[[], object]
 USER, AGENT = "11", "22"  # permission IDs
+ADVICE = " ".join((Path(__file__).parents[1] / "user_typing_message__prompt.md").read_text(encoding="utf-8").split())
 
 
 def link(doc_id: str, words: str) -> str:
@@ -165,8 +167,14 @@ class Pages:
             if self.killed_by_git_call:
                 raise Killed
             raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
+        dates = {"GIT_AUTHOR_DATE": self.now.isoformat(), "GIT_COMMITTER_DATE": self.now.isoformat()}  # as if Git had the program's clock
         return subprocess.run(
-            ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=os.environ | dates,
         ).stdout
 
     def send(self, recipient: str, text: str, can_wait: bool) -> None:
@@ -825,6 +833,13 @@ def change(pages: Pages, old: str, new: str, by: str | None = USER, *, marked: b
     return step
 
 
+def shown_versions(message: str) -> str:
+    """What the owner sees who runs the message's Git command, with the marks of a word diff taken out."""
+    (command,) = [line[line.index("git -C") :].strip().strip("`") for line in message.splitlines() if "git -C" in line]
+    shown = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True).stdout
+    return re.sub(r"\[-.*?-\]|\{\+|\+\}", "", shown)
+
+
 OWNERS = [
     ("a_manager", None, "a_manager"),
     ("gone_manager", None, "pinfo_manager"),
@@ -835,7 +850,9 @@ OWNERS = [
 
 
 @pytest.mark.parametrize("in_drive, in_header, told", OWNERS)
-def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(pages: Pages, in_drive: str | None, in_header: str | None, told: str) -> None:
+def test_the_owner_hears_once_what_the_user_typed_with_a_warning_of_an_agents_words(
+    pages: Pages, in_drive: str | None, in_header: str | None, told: str
+) -> None:
     page(pages, owner=in_drive)
     if in_header:
         pages.put("A", text=f"Owner: {in_header}\n\n#live\n\n---\n\n{PAGE}")
@@ -852,8 +869,9 @@ def test_the_owner_hears_once_what_the_user_typed_and_nothing_that_agents_wrote(
     assert (recipient, pages.can_wait) == (told, [False])
     assert "[a__AA](https://docs.google.com/document/d/A" in message and "Rules" in message
     assert all(words in message for words in ("Write short words.", "Write plain words.", "Test each rule.", "Test every rule."))
-    assert not any(words in message for words in ("hammer", "saw", "can be an agent's"))
+    assert "a hammer" in message and "a saw" in message and "can be an agent's" in message
     assert f"Owner: {in_drive or 'none'}" in message and ("pass it on" in message) == (in_drive not in (None, told))
+    assert ADVICE and " ".join(message.split()).endswith(ADVICE)
 
 
 def test_an_owner_named_just_before_the_message_goes_out_gets_it(pages: Pages) -> None:
@@ -949,9 +967,15 @@ def test_words_that_come_with_a_new_title_are_told_without_the_files_first_line(
 @pytest.mark.parametrize("owner, told", [("a_manager", []), (None, []), ("a_test_manager", ["a_test_manager"])])
 def test_what_the_user_typed_in_a_test_plan_is_told_only_to_an_agent_that_may_read_it(pages: Pages, owner: str | None, told: list[str]) -> None:
     page(pages, "a__test_plan", owner)
-    pages.follow({30: change(pages, "short words", "plain words")}, until=400)
+    pages.fake_git = True
+    pages.follow({}, until=60)
+    pages.later(hours=2)  # after this start, the program doesn't know when it read the page
+    pages.follow({30: change(pages, "short words", "plain words"), 60: change(pages, "a hammer", "a saw", AGENT, marked=True)}, until=400)
     assert [recipient for recipient, _ in pages.messages] == told
     assert "plain words" in (pages.closed / "test_plans/a__test_plan.md").read_text()
+    for _, message in pages.messages:
+        versions = shown_versions(message)
+        assert 0 < versions.index("Write plain words.") < versions.index("Use a saw.")
 
 
 def test_words_that_the_user_goes_on_typing_are_the_users_before_google_reports_them(pages: Pages) -> None:
@@ -1133,7 +1157,8 @@ def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: 
         pages.failing = {"A"} if second_export_fails else set()
 
     def write() -> None:
-        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), named=False)
+        assert len(pages.messages) == 1
+        pages.put("A", text=pages.docs["A"]["text"].replace("a hammer", "a saw"), by=AGENT, named=False)
         pages.before_second_look = mark
 
     def recover() -> None:
@@ -1141,12 +1166,13 @@ def test_an_agents_text_whose_mark_comes_a_moment_later_is_not_the_users(pages: 
         pages.failing = set()
 
     def type_unreported() -> None:
-        assert "a saw" in pages.read("a__AA.md")
+        assert "a saw" in pages.read("a__AA.md") and len(pages.messages) == 1  # the agent's text alone brought no message
         pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=USER, named=False)  # the agent's mark doesn't cover this
 
-    pages.follow({30: change(pages, "short words", "plain words"), 60: write, 67: recover, 90: type_unreported}, until=400)
-    ((_, message),) = pages.messages
-    assert "plain words" in message and "Ask Bob" in message and "a saw" not in message and "can be an agent's" not in message
+    pages.follow({30: change(pages, "short words", "plain words"), 300: write, 307: recover, 600: type_unreported}, until=900)
+    first, second = [message for _, message in pages.messages]
+    assert "plain words" in first and "can be an agent's" not in first
+    assert "Ask Bob" in second and "a saw" in second and "can be an agent's" in second and "plain words" not in second
 
 
 def test_the_users_text_stays_theirs_when_an_agent_writes_a_moment_later(pages: Pages) -> None:
@@ -1157,23 +1183,15 @@ def test_the_users_text_stays_theirs_when_an_agent_writes_a_moment_later(pages: 
         pages.mark("A")
 
     def type_unreported() -> None:
+        assert len(pages.messages) == 1
         pages.put("A", text=pages.docs["A"]["text"].replace("each rule", "every rule"), by=USER, named=False)
         pages.before_second_look = write
 
-    pages.follow({30: change(pages, "short words", "plain words"), 60: type_unreported, 150: lambda: pages.name_change("A")}, until=500)
+    # Google names only the agent, so nothing but the program's own look shows that the user typed again.
+    pages.follow({30: change(pages, "short words", "plain words"), 300: type_unreported, 390: lambda: pages.name_change("A")}, until=800)
     assert pages.before_second_look is None and "a saw" in pages.read("a__AA.md")
-    ((_, message),) = pages.messages
-    assert "Write plain words." in message and "Test every rule." in message
-    assert "a saw" not in message and "can be an agent's" not in message
-
-
-def test_an_agents_change_in_the_line_next_to_the_users_is_not_in_the_message(pages: Pages) -> None:
-    pages.put("A", "a__AA", "## Before release\n\n- Ask Ann.\n- Ship on Friday.\n", owner="a_manager")
-    pages.mark("A")
-    pages.follow({30: change(pages, "Ann", "Bob"), 60: change(pages, "Friday", "Monday", AGENT, marked=True)}, until=400)
-    ((_, message),) = pages.messages
-    assert "Ship on Monday." in pages.read("a__AA.md") and "Ask Ann." in message and "Ask Bob." in message
-    assert "Monday" not in message and "Friday" not in message
+    _, second = [message for _, message in pages.messages]
+    assert "Test every rule." in second and "a saw" in second and "can be an agent's" in second
 
 
 def test_a_late_report_on_known_words_of_the_users_does_not_make_an_agents_change_theirs(pages: Pages) -> None:
@@ -1208,30 +1226,206 @@ def test_the_users_words_just_after_an_agents_are_told_once_though_google_report
     pages.follow(events | {280: report_late}, until=600)
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "Test every rule." in message
-    assert "a saw" not in message and "can be an agent's" not in message
+    assert "a saw" in message and "can be an agent's" in message
 
 
-def test_words_that_the_owner_was_told_of_are_not_told_again_when_google_reports_a_later_version(pages: Pages) -> None:
+@pytest.mark.parametrize("types_on", [False, True], ids=["Google reports it later", "the user types on"])
+def test_the_users_words_in_an_agents_version_are_told_without_those_that_the_owner_knows(pages: Pages, types_on: bool) -> None:
     page(pages)
+    pages.fake_git = True
+
+    def both() -> None:
+        assert len(pages.messages) == 1
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("each rule", "every rule")
+        pages.put("A", text=text, by=USER, named=False)
+        pages.mark("A")
+
+    def go_on() -> None:
+        assert "every rule" in pages.read("a__AA.md") and len(pages.messages) == 1  # the program took the version for the agent's
+        if types_on:
+            pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=USER, named=False)
+        else:
+            pages.name_change("A")
+
+    pages.follow({30: change(pages, "short words", "plain words"), 300: both, 460: go_on}, until=800)
+    first, second = [message for _, message in pages.messages]
+    assert "plain words" in first and "every rule" in second and "a saw" in second and "can be an agent's" in second
+    assert ("Ask Bob" in second) == types_on
+    assert "plain words" not in second and "short words" not in second
+    versions = shown_versions(second)
+    assert "Test every rule." in versions and "Use a saw." in versions
+    assert not types_on or versions.index("Use a saw.") < versions.index("Ask Bob.")
+
+
+@pytest.mark.parametrize("user_was_there", [True, False])
+def test_an_agents_words_are_not_told_when_the_user_only_comments_after_them(pages: Pages, user_was_there: bool) -> None:
+    page(pages)
+
+    def comment() -> None:
+        assert "a saw" in pages.read("a__AA.md") and len(pages.messages) == user_was_there
+        pages.put("A", text=pages.docs["A"]["text"], by=USER, named=False)  # a comment moves Google's time, and changes no text
+
+    events: dict[int, Step] = {300: change(pages, "a hammer", "a saw", AGENT, marked=True), 340: comment, 460: lambda: pages.name_change("A")}
+    if user_was_there:
+        events[30] = change(pages, "short words", "plain words")
+    pages.follow(events, until=800)
+    assert len(pages.messages) == user_was_there
+    assert all("plain words" in message and "a saw" not in message for _, message in pages.messages)
+
+
+def test_a_late_report_of_the_users_words_in_an_agents_version_starts_the_quiet_minutes_again(pages: Pages) -> None:
+    page(pages)
+    sent_too_soon = []
 
     def both() -> None:
         text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("each rule", "every rule")
         pages.put("A", text=text, by=USER, named=False)
         pages.mark("A")
 
-    pages.listed_late = {"A"}  # or the look before the first message would find the later version too
-    pages.follow({30: change(pages, "short words", "plain words"), 100: both, 280: lambda: pages.name_change("A")}, until=600)
-    first, second = [message for _, message in pages.messages]
-    assert "plain words" in first and "every rule" in second and "can be an agent's" in second
-    assert "plain words" not in second and "short words" not in second
+    def report_late() -> None:
+        assert "every rule" in pages.read("a__AA.md") and pages.messages == []
+        pages.name_change("A")
+
+    # Without the late report, the message would go out about 2 minutes after the user's first change.
+    events = {30: change(pages, "short words", "plain words"), 100: both, 140: report_late, 255: lambda: sent_too_soon.extend(pages.messages)}
+    pages.follow(events, until=600)
+    ((_, message),) = pages.messages
+    assert sent_too_soon == []
+    assert "Write plain words." in message and "Test every rule." in message and "can be an agent's" in message
 
 
-def test_a_new_title_of_a_linked_page_is_no_typing_while_a_message_waits(pages: Pages) -> None:
+@pytest.mark.parametrize("agent_writes_since", [False, True])
+def test_a_late_report_on_a_version_that_the_message_had_brings_no_second_message(pages: Pages, agent_writes_since: bool) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports = []
+
+    def both() -> None:
+        named_before = pages.docs["A"]["named"]
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("each rule", "every rule")
+        pages.put("A", text=text, by=USER)
+        pages.mark("A")
+        late_reports.append(pages.changes.pop())  # Google shows the change neither here nor in the folder's list
+        pages.docs["A"]["named"] = named_before
+
+    def write() -> None:
+        assert len(pages.messages) == 1
+        if agent_writes_since:
+            pages.put("A", text=pages.docs["A"]["text"].replace("Ask Ann", "Ask Bob"), by=AGENT, named=False)
+            pages.mark("A")
+
+    events = {30: change(pages, "short words", "plain words"), 100: both, 220: write, 250: lambda: pages.changes.extend(late_reports)}
+    pages.follow(events, until=700)
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "Test every rule." in message and "Ask Bob" not in message
+    assert ("Ask Bob" in pages.read("a__AA.md")) == agent_writes_since
+
+
+def test_the_users_first_words_in_an_agents_version_are_told_though_google_reports_the_agents_change_first(pages: Pages) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports = []
+
+    def both() -> None:
+        change(pages, "a hammer", "a saw", AGENT, marked=True)()
+        late_reports.append(pages.changes.pop())
+        pages.later(seconds=1)
+        pages.put("A", text=pages.docs["A"]["text"].replace("short words", "plain words"), by=USER, named=False)
+
+    def report_the_agents() -> None:
+        text = pages.read("a__AA.md")
+        assert "a saw" in text and "plain words" in text
+        pages.changes.extend(late_reports)
+
+    def report_the_users() -> None:
+        assert pages.messages == []
+        pages.name_change("A")
+
+    pages.follow({90: both, 200: report_the_agents, 320: report_the_users}, until=700)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "Write short words." in message and "Write plain words." in message
+    assert "a hammer" in message and "a saw" in message and "can be an agent's" in message
+
+
+def test_the_users_first_words_in_an_agents_version_are_told_when_google_reports_only_their_later_words(pages: Pages) -> None:
+    page(pages)
+
+    def both() -> None:
+        text = pages.docs["A"]["text"].replace("a hammer", "a saw").replace("short words", "plain words")
+        pages.put("A", text=text, by=USER, named=False)
+        pages.mark("A")
+
+    def type_again() -> None:
+        assert "plain words" in pages.read("a__AA.md")
+        change(pages, "each rule", "every rule")()
+
+    pages.follow({90: both, 150: type_again}, until=600)
+    ((_, message),) = pages.messages
+    assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
+    assert "a saw" in message and "can be an agent's" in message
+
+
+def test_the_quiet_minutes_start_again_when_google_reports_the_users_words_in_a_second_agents_version(pages: Pages) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports: list[tuple[dict[str, Any], datetime]] = []
+    sent_too_soon = []
+
+    def both(*replacements: tuple[str, str]) -> Step:
+        def step() -> None:
+            named_before, text = pages.docs["A"]["named"], pages.docs["A"]["text"]
+            for old, new in replacements:
+                assert old in text
+                text = text.replace(old, new)
+            pages.put("A", text=text, by=USER)
+            pages.mark("A")
+            late_reports.append((pages.changes.pop(), pages.docs["A"]["named"]))  # Google shows the change neither here nor in the folder's list
+            pages.docs["A"]["named"] = named_before
+
+        return step
+
+    def report_next() -> None:
+        assert "every rule" in pages.read("a__AA.md") and pages.messages == []
+        report, pages.docs["A"]["named"] = late_reports.pop(0)
+        pages.changes.append(report)
+
+    events = {
+        90: both(("a hammer", "a saw"), ("short words", "plain words")),
+        130: both(("Ask Ann", "Ask Bob"), ("each rule", "every rule")),
+        200: report_next,
+        260: report_next,
+        375: lambda: sent_too_soon.extend(pages.messages),  # 2 minutes after the first report, but not after the second
+    }
+    pages.follow(events, until=700)
+    ((_, message),) = pages.messages
+    assert sent_too_soon == []
+    assert "Write short words." in message and "Write plain words." in message and "Test every rule." in message
+    assert "a saw" in message and "Ask Bob" in message and "can be an agent's" in message
+
+
+def test_an_agents_change_without_a_mark_that_google_has_reported_brings_no_message_after_the_first(pages: Pages) -> None:
+    page(pages)
+    events = {30: change(pages, "short words", "plain words"), 300: change(pages, "a hammer", "a saw", AGENT)}
+    pages.follow(events, until=700, interval=5)  # each round asks Google, so the report is there before the program reads the page
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "a saw" not in message and "a saw" in pages.read("a__AA.md")
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages, marked: bool) -> None:
+    page(pages)
+    pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=marked), 150: change(pages, "short words", "plain words")}, until=600)
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "a saw" not in message and "can be an agent's" not in message
+
+
+def test_a_new_title_of_a_linked_page_is_in_the_waiting_message_with_the_warning(pages: Pages) -> None:
     pages.put("B", "b__AA", "B.\n")
     pages.put("A", "a__AA", PAGE + f"\nSee {link('B', 'b__AA')}.\n", owner="a_manager")
     pages.follow({30: change(pages, "short words", "plain words"), 60: lambda: pages.put("B", "new__AA")}, until=400)
     ((_, message),) = pages.messages
-    assert "new__AA" in pages.read("a__AA.md") and "plain words" in message and "new__AA" not in message
+    assert "new__AA" in pages.read("a__AA.md") and "plain words" in message
+    assert "new__AA" in message and "can be an agent's" in message
 
 
 def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
@@ -1240,15 +1434,19 @@ def test_the_list_of_the_users_tasks_is_left_out(pages: Pages) -> None:
     assert pages.messages == [] and "plain" in pages.read("user_tasks__list.md")
 
 
-def test_the_next_message_has_only_what_is_new_and_a_new_title_of_a_linked_page_is_no_typing(pages: Pages) -> None:
+def test_the_next_message_has_only_what_is_new_and_a_new_title_of_a_linked_page_alone_brings_none(pages: Pages) -> None:
     pages.put("B", "b__AA", "B.\n")
     pages.put("A", "a__AA", PAGE + f"\nSee {link('B', 'b__AA')}.\n", owner="a_manager")
-    events = {30: change(pages, "short words", "plain words"), 300: lambda: pages.put("B", "new__AA"), 600: change(pages, "each rule", "every rule")}
-    pages.follow(events, until=900)
-    assert "new__AA" in pages.read("a__AA.md")
+
+    def type_again() -> None:
+        assert "new__AA" in pages.read("a__AA.md") and len(pages.messages) == 1
+        change(pages, "each rule", "every rule")()
+
+    pages.follow({30: change(pages, "short words", "plain words"), 300: lambda: pages.put("B", "new__AA"), 600: type_again}, until=900)
     first, second = [message for _, message in pages.messages]
-    assert "plain words" in first and "every rule" in second
-    assert not any(words in second for words in ("plain words", "short words", "new__AA"))
+    assert "plain words" in first and "can be an agent's" not in first
+    assert "every rule" in second and "new__AA" in second and "can be an agent's" in second
+    assert "plain words" not in second and "short words" not in second
 
 
 @pytest.mark.parametrize("accounts_missing", [False, True])
@@ -1287,6 +1485,7 @@ def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> No
     shown = [number for number in range(10, 30) if f"New passage {number}." in message]
     assert shown[0] == 10 and len(message) < 9000
     assert str(20 - len(shown)) in message.replace("New passage", "").replace("Part", "")
+    assert "New passage 29." in shown_versions(message)
 
 
 @pytest.mark.parametrize("config", [None, "{}", '{"human_permission_ids": []}', "{not JSON"])
