@@ -175,8 +175,13 @@ def test_a_case_holds_what_the_reviewer_could_know(world):
     assert result["case"] == wanted | {"head_sha": world.head}
 
 
-@pytest.mark.parametrize("edited_before", [True, False], ids=["edited before", "only the first text before"])
-def test_the_description_is_the_one_at_the_reviews_start(world, edited_before):
+@pytest.mark.parametrize(
+    ("edited_before", "wall_s", "text_wall_s"),
+    [(True, REVIEW_S, None), (False, REVIEW_S, None), (True, 60, REVIEW_S), (True, REVIEW_S, 60)],
+    ids=["edited before", "only the first text before", "the review of agent texts took longer", "the review of code took longer"],
+)
+def test_the_description_is_the_one_at_the_reviews_start(world, edited_before, wall_s, text_wall_s):
+    world.write_log(world.line | {"wall_s": wall_s} | ({"text_beside_code": {"verdict": "approve", "wall_s": text_wall_s}} if text_wall_s else {}))
     minute = timedelta(minutes=1)
     edits = [(world.began - 90 * minute, "The first text."), (world.began - minute, "The text at the start.")]
     during_and_after = [(world.began + minute, "Edited while the review ran."), (world.began + 60 * minute, "It tells what the review found.")]

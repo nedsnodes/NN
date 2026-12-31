@@ -345,6 +345,10 @@ def test_private_data_found_in_a_doc_is_checked_by_the_second_run_and_posted(wor
 
 SKILL = "skills/some-skill/SKILL.md"
 TEXT_FINDINGS = {severity: finding(severity, SKILL, 1, "Agents will skip the check.") for severity in ("minor", "important")}
+# Two serious findings that count only with evidence: the quote of the first stands in the skill, that of the second nowhere
+TEXT_FAILURE, TEXT_GUESS = (
+    finding("important", SKILL, 1, "Agents will skip the check.", kind="failure", evidence_file=SKILL, evidence_quote=quote) for quote in ("Do it.", "Skip it.")
+)
 
 
 @pytest.fixture
@@ -406,11 +410,17 @@ def test_when_either_of_the_two_reviews_gives_no_answer_nothing_is_posted(mixed,
         assert_reasons_say(result, "run this again once")
 
 
-@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
-def test_agent_texts_that_passed_are_not_reviewed_again_when_only_code_changes(mixed, state):
+@pytest.mark.parametrize(
+    ("state", "found"),
+    [("APPROVED", TEXT_FINDINGS["minor"]), ("APPROVED", TEXT_GUESS), ("CHANGES_REQUESTED", TEXT_FINDINGS["minor"]), ("DISMISSED", TEXT_FINDINGS["minor"])],
+    ids=["approved", "approved, with a failure without evidence", "changes requested in the code", "dismissed"],
+)
+def test_agent_texts_that_passed_are_not_reviewed_again_when_only_code_changes(mixed, state, found):
     mixed.claude = SERIOUS if state == "CHANGES_REQUESTED" else answer()
-    mixed.text_claude = answer("approve", TEXT_FINDINGS["minor"])
-    mixed.run()
+    mixed.text_claude = answer("request_changes", found)
+    assert mixed.run()[1]["output_state"] == ("request_changes" if state == "CHANGES_REQUESTED" else "approve")
+    beside = mixed.logged()[0]["text_beside_code"]
+    assert (len(beside["kept"]), len(beside["dropped"])) == ((0, 1) if found is TEXT_GUESS else (1, 0))
     mixed.github.reviews[0]["state"] = state
     mixed.claude, mixed.text_claude, mixed.text_reviews = answer(), Raw("never asked"), []
     for value in (2, 3):  # the second time, the review that passed the texts isn't the latest
@@ -420,10 +430,14 @@ def test_agent_texts_that_passed_are_not_reviewed_again_when_only_code_changes(m
         assert "text_beside_code" not in mixed.logged()[-1]
 
 
-@pytest.mark.parametrize("why", ["they had a serious finding", "a text changed", "another text came", "another account's review", "a person's review"])
+@pytest.mark.parametrize(
+    "why",
+    ["they had a serious finding", "they had a failure with evidence", "a text changed", "another text came", "another account's review", "a person's review"],
+)
 def test_agent_texts_are_reviewed_again_unless_nn_review1_passed_the_same_changes(mixed, why):
-    mixed.text_claude = answer("request_changes", TEXT_FINDINGS["important"]) if why == "they had a serious finding" else answer()
-    mixed.run()
+    found = {"they had a serious finding": [TEXT_FINDINGS["important"]], "they had a failure with evidence": [TEXT_FAILURE]}.get(why, [])
+    mixed.text_claude = answer("approve", *found)
+    assert mixed.run()[1]["output_state"] == ("request_changes" if found else "approve")
     if why == "another account's review":
         mixed.github.reviews[0]["user"]["login"] = "someone-else[bot]"
     elif why == "a person's review":
