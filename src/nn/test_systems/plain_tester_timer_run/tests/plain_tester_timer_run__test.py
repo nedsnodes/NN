@@ -151,7 +151,7 @@ class World:
         return self._done(command, self.proofs[proof.name.removesuffix("__test.py")][version == "without"], TEST_CODE)
 
     def _send(self, command: list[str], text: str) -> subprocess.CompletedProcess:
-        if self.broken == "send":
+        if self.broken == "send" or (self.broken == "send at once" and "--can_wait" not in command):
             return self._done(command, 1, "", "zoo: its session has ended")
         self.messages.append((command[command.index("--to") + 1], text))
         return self._done(command, 0, "{}")
@@ -357,6 +357,14 @@ def test_findings_that_reach_nobody_are_an_error_and_stay_in_the_log(world):
     (line,) = world.lines()
     assert (line["sent_to"], [one["title"] for one in line["findings"]], len(world.tested)) == (None, ["fault-title"], 1)
     assert line["reasons"]
+
+
+def test_a_refused_message_is_sent_again_to_wait_for_the_author(world):
+    world.broken = "send at once"
+    out = world.start()
+    assert (out["output_state"], out["sent_to"]) == ("tested", "zoo_coder")
+    ((receiver, text),) = world.messages
+    assert receiver == "zoo_coder" and "fault-title" in text
 
 
 @pytest.mark.parametrize("program", ["codex", "proof"])
