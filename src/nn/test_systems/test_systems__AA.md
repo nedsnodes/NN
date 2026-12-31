@@ -16,7 +16,8 @@ NN tests its code, a few prompts and skills, and the outside programs and logins
 
 - Unit tests: before a merge, those that the change can affect, on GitHub and in the merge gate. All of them run on the newest main every few hours, on ned-box. When a test fails there, the author of the merge that broke it gets a message.
 - The `end_to_end_test` of starting, parking and waking agents, with a real agent: after a merge that changes those tools or the test's own code, and weekly.
-- The outside\_dependency\_tests of those programs and logins: daily.
+- The outside\_dependency\_tests of those programs and logins: once a week, within about an hour after an update of claude, codex, agy or gh, and each day while a run doesn't pass.
+- The plain tester, on trial: before a merge, codex tries out some of the pull requests that change code. If it finds something, the author gets a message that says what to do.
 
 ## What You Do
 
@@ -39,5 +40,5 @@ Run any test or trial that is worth its cost, without asking the user. For it, y
 
 ## Limits
 
-- Nothing tests the instructions of named agents, skills other than merge and cold-read, or prompts whose model has tools or isn't Claude.
+- Nothing tests the instructions of named agents, skills other than merge and cold-read, or prompts whose model has tools or isn't Claude. If a text really misled an agent, [prose\_review\_\_AA](../pinfo/prose_review/prose_review__AA.md), "Try Out a Mended Text", shows whether the mended one does better.
 - On the Mac, only one check runs, daily: whether codex obeys our hook. If you change named\_agent\_park's notification or named\_agent\_start's Mac part, have it tried there by hand before you merge.

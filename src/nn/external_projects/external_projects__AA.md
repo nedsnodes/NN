@@ -6,8 +6,6 @@ Parent: [NN\_\_AA](../../../NN__AA.md)
 
 # External projects: what the subsystem is for, how to work on a project other than NN, and its limits
 
-`NN` develops and improves other projects, not only itself. Each job should also improve `NN`: what gets in the way becomes a fix here.
-
 - external\_projects\_manager leads the work on each project. The user chooses the projects.
 - Writing a design from a project's code is on [code\_to\_design\_\_AA](../code_to_design/code_to_design__AA.md). Public benchmarks belong to external\_benchmarks\_manager.
 - Limit: our programs for branches, tests, code reviews and merging work only on `NN`'s own repo. In a project, do the job by hand, as below.
@@ -38,30 +36,29 @@ Give no agent, app or person new access to the project without the user's yes.
 
 1. Work in a copy or worktree of the project, never inside \~/NN or \~/NN-worktrees. [directory\_structure\_\_AA](../pinfo/directory_structure/directory_structure__AA.md), "Outside the repo", says where it goes.
 2. Make the change on a branch, with plain git. Don't push it, unless the user has said that you may. If the project's code can reach a live service, leave its keys out of your copy. If a check needs them, don't run it, and say so when you hand over.
-3. Run the project's own checks, such as tests, type check, lint and build, on its main branch too, so that you can tell a new failure from an old one. Fix the new ones. To find out who can read or change its database, list the access rules in the live database: the repo may not hold them all.
+3. Run the project's own checks, such as tests, type check, lint and build, on its main branch too, so that you can tell a new failure from an old one. To find out who can read or change its database, list the access rules in the live database: the repo may not hold them all.
 4. Have a fresh Claude agent review the change, against the project's rules, and fix what it finds in your change. Then run the checks of step 3 again.
 5. Give external\_projects\_manager the path of your copy, the branch, the results, what still fails and what you didn't test. It checks the change, and either sends it back to you or shows it to the project's owner.
 
 ## Find Faults That Nobody Thought Of
 
-Do this when the job is to find or fix faults in a project that reads files or data from outside. The method itself needs no paid model calls.
+Do this when the job is to find or fix faults in a project that reads files or data from outside.
 
-1. Collect inputs from the test folders of open-source programs that read the same format. Many are there because they once broke something. Keep them out of the project's repo and `NN`'s, because of licenses and privacy.
+1. Collect inputs from the test folders of open-source programs that read the same format. Keep them out of the project's repo and `NN`'s, because of licenses and privacy.
 2. Run the project's own code on all of them. Compare what goes in with what comes out in a few numbers that its users go by, such as a total. Where a file holds its own total, compare with that too.
 3. Read only the outliers, and the files on which the code crashed, hung or gave no result. Find the cause of each, and check it in the real environment, such as a browser: a stand-in for it, or a time limit in your own script, can raise a false alarm.
 4. For each fault, make up a small input that fails on the old code. Add it to the project's tests together with the fix. If your job is only to find faults, hand it over with your findings.
 
-To see whether the project's tests would notice a fault, put some into a separate copy of its code on purpose, one at a time, and run the tests (`mutation_testing`). If a test still passes with a fault in the very code that it is meant to check, read it, and repair it if it can't fail.
+To see whether the project's tests would notice a fault, use `mutation_testing` on a separate copy of its code, and repair a test that can't fail.
 
 ## Keep a Private Project Private
 
-`NN`'s repo is public. `NN` has a check for ned-box and the Mac that refuses a push or a gh call that holds a private project's names, copied text, map coordinates or copied files. It is off until external\_projects\_manager has it switched on for a project that must stay private, before anyone starts work there ([identity\_and\_security\_\_AA](../identity_and_security/identity_and_security__AA.md)). If it refuses your push or call, do what the refusal says. It can't recognize a private fact in your own words, and it doesn't cover Google Docs. So:
+`NN`'s repo is public. `NN` has a check for ned-box and the Mac that refuses a push or a gh call that holds a private project's names, copied text, map coordinates or copied files. It is off until external\_projects\_manager has it switched on for a project that must stay private, before anyone starts work there ([identity\_and\_security\_\_AA](../identity_and_security/identity_and_security__AA.md)). It can't recognize a private fact in your own words, and it doesn't cover Google Docs. So:
 
-- Keep all notes, designs, findings and reports that you write about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo. Session transcripts and the cold read's log are saved elsewhere, outside every repo: copy nothing from them into `NN`.
+- Keep all notes, designs, findings and reports that you write about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo.
 - Put nothing of it, not even its name, in `NN`'s repo, branches, commit messages, pull requests, issues or Google Docs.
 - An `NN` issue or pull request that the work leads to describes the general case only, with an example made up for it. Don't say that it came from a project.
 - The check knows only the folders on its list, which external\_projects\_manager keeps. Tell external\_projects\_manager of each new folder that holds anything of the project. Before you move or delete a listed folder, ask it to take the folder off, and wait until it has: while a listed folder is missing, every push from ned-box is refused.
-- Send nothing of it to a model other than Claude, unless the `user` has allowed it.
 
 If something of it got out, stop what still sends it, and tell the user and identity\_and\_security\_manager at once. They decide how it is removed.
 
