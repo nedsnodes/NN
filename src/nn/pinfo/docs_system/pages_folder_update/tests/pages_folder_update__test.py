@@ -1319,6 +1319,39 @@ def test_a_late_report_on_a_version_that_the_message_had_brings_no_second_messag
     assert ("Ask Bob" in pages.read("a__AA.md")) == agent_writes_since
 
 
+def test_the_users_first_words_in_an_agents_version_are_told_though_google_reports_the_agents_change_first(pages: Pages) -> None:
+    page(pages)
+    pages.listed_late = {"A"}
+    late_reports = []
+
+    def both() -> None:
+        change(pages, "a hammer", "a saw", AGENT, marked=True)()
+        late_reports.append(pages.changes.pop())
+        pages.later(seconds=1)
+        pages.put("A", text=pages.docs["A"]["text"].replace("short words", "plain words"), by=USER, named=False)
+
+    def report_the_agents() -> None:
+        text = pages.read("a__AA.md")
+        assert "a saw" in text and "plain words" in text
+        pages.changes.extend(late_reports)
+
+    def report_the_users() -> None:
+        assert pages.messages == []
+        pages.name_change("A")
+
+    pages.follow({90: both, 200: report_the_agents, 320: report_the_users}, until=700)
+    ((recipient, message),) = pages.messages
+    assert recipient == "a_manager" and "Write short words." in message and "Write plain words." in message
+    assert "a hammer" in message and "a saw" in message and "can be an agent's" in message
+
+
+def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages) -> None:
+    page(pages)
+    pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=True), 150: change(pages, "short words", "plain words")}, until=600)
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "a saw" not in message and "can be an agent's" in message
+
+
 def test_a_new_title_of_a_linked_page_is_in_the_waiting_message_with_the_warning(pages: Pages) -> None:
     pages.put("B", "b__AA", "B.\n")
     pages.put("A", "a__AA", PAGE + f"\nSee {link('B', 'b__AA')}.\n", owner="a_manager")
