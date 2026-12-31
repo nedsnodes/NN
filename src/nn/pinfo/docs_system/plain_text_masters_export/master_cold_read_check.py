@@ -2,7 +2,7 @@
 
 nn-gdocs check_cold_read decides, with one exception: a read that this session made covers the fixes made from it. The Stop hook
 cold_read_linked_docs_hook puts them into the cold_read_snapshot, but only when the agent ends its reply, and an agent usually reads, fixes
-and exports in one turn.
+and exports in one turn. The caller doesn't ask about a master whose present text has a full read on record in Drive.
 """
 
 from __future__ import annotations
