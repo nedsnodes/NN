@@ -362,6 +362,8 @@ def mixed(world) -> World:
 def test_the_reviews_of_code_and_agent_texts_are_posted_as_one_and_both_must_approve(mixed, in_code, in_text):
     code_finding, text_finding = finding(in_code, "x.py", 1, "x must stay 0."), TEXT_FINDINGS[in_text]
     mixed.claude, mixed.text_claude = answer("approve", code_finding, summary="Code read."), answer("approve", text_finding, summary="Skill read.")
+    rejected = [{"file": file, "line": 1, "reason": f"Nobody reads {file} twice."} for file in ("x.py", SKILL)]
+    mixed.claude["rejected"], mixed.text_claude["rejected"] = rejected[:1], rejected[1:]
     code, result = mixed.run()
     verdict = "request_changes" if "important" in (in_code, in_text) else "approve"
     assert (code, result["output_state"], result["findings"]) == (int(verdict == "request_changes"), verdict, [code_finding, text_finding])
@@ -373,8 +375,10 @@ def test_the_reviews_of_code_and_agent_texts_are_posted_as_one_and_both_must_app
     for summary in ("Code read.", "Skill read."):
         assert summary in result["summary"]
         assert_posted_review_holds(post["body"], verdict, summary, [code_finding, text_finding])
+    assert "Nobody reads" not in json.dumps(mixed.github.posts)
     (line,) = mixed.logged()
     beside = line["text_beside_code"]
+    assert (line["rejected"], beside["rejected"]) == (rejected[:1], rejected[1:])
     assert (line["verdict"], line["focus"], line["kept"], beside["kept"]) == (verdict, "code", [code_finding], [text_finding])
     assert beside["verdict"] == ("request_changes" if in_text == "important" else "approve")
     assert (line["suspected"], beside["suspected"]) == (as_the_second_run_gets(code_finding), as_the_second_run_gets(text_finding))
@@ -420,6 +424,7 @@ def test_agent_texts_that_passed_are_not_reviewed_again_when_only_code_changes(m
     mixed.text_claude = answer("request_changes", found)
     assert mixed.run()[1]["output_state"] == ("request_changes" if state == "CHANGES_REQUESTED" else "approve")
     beside = mixed.logged()[0]["text_beside_code"]
+    assert beside["rejected"] is None  # the answer has no such key
     assert (len(beside["kept"]), len(beside["dropped"])) == ((0, 1) if found is TEXT_GUESS else (1, 0))
     mixed.github.reviews[0]["state"] = state
     mixed.claude, mixed.text_claude, mixed.text_reviews = answer(), Raw("never asked"), []
@@ -499,6 +504,7 @@ def test_a_finding_whose_quote_is_not_found_is_only_in_the_log_and_does_not_coun
     assert "Only a guess." not in post["body"] + json.dumps(result)
     (line,) = world.logged()
     assert (line["verdict"], line["findings"]) == ("approve", {"blocking": 0, "important": 0, "minor": 1})
+    assert line["rejected"] is None  # the answer has no such key
     assert [found["summary"] for found in line["dropped"]] == ["Only a guess."]
 
 
