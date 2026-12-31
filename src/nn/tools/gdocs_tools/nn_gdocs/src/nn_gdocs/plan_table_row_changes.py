@@ -118,24 +118,30 @@ def _with_suggestions_settled(node: Any, *, accepted: bool) -> Any:
     settled = {key: _with_suggestions_settled(value, accepted=accepted) for key, value in node.items()}
     for change in (node.get("suggestedTextStyleChanges") or {}).values() if accepted else ():
         if (change.get("textStyleSuggestionState") or {}).get("linkSuggested"):
-            settled["textStyle"] = {**settled.get("textStyle", {}), "link": (change.get("textStyle") or {}).get("link")}
+            link = (change.get("textStyle") or {}).get("link")  # none if the suggestion takes the link off
+            other_style = {key: value for key, value in settled.get("textStyle", {}).items() if key != "link"}
+            settled["textStyle"] = other_style | ({"link": link} if link else {})
     return settled
 
 
 def _rows_with_cells(body: list[dict[str, Any]], cells: list[str], names: DocNameLinker | None) -> list[tuple[dict[str, Any], int]]:
-    """Each table row whose cells all read so, as _rows_with_key gives it, with the pending suggestions accepted, as read shows them, or rejected."""
+    """Each table row whose cells all read so, as _rows_with_key gives it, with the pending suggestions accepted, rejected or marked, as a read shows them."""
     typed = [_reading(cell) for cell in cells]
     is_short_link = names.is_short_link if names else lambda _words, _url: True  # without names, the plan only shows where changes land
 
+    def is_written_so(given: _Reading, cell: dict[str, Any], accepted: bool) -> bool:
+        return given.is_of(_reading(render_table_cell(_with_suggestions_settled(cell, accepted=accepted))), is_short_link)
+
+    def is_marked_so(given: str, cell: dict[str, Any]) -> bool:
+        shown = (render_table_cell(cell, is_short_link=form, keeps_marks=True) for form in (is_short_link, lambda _words, _url: False))
+        return given.replace(r"\|", "|").split() in [text.split() for text in shown]
+
     def reads_so(row: dict[str, Any]) -> bool:
         found = row.get("tableCells") or []
-        return len(found) == len(typed) and any(
-            all(
-                given.is_of(_reading(render_table_cell(_with_suggestions_settled(cell, accepted=accepted))), is_short_link)
-                for given, cell in zip(typed, found, strict=True)
-            )
-            for accepted in (True, False)
-        )
+        if len(found) != len(cells):
+            return False
+        is_settled_so = any(all(is_written_so(given, cell, accepted) for given, cell in zip(typed, found, strict=True)) for accepted in (True, False))
+        return is_settled_so or all(is_marked_so(given, cell) for given, cell in zip(cells, found, strict=True))
 
     return [(el, r) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if reads_so(row)]
 
