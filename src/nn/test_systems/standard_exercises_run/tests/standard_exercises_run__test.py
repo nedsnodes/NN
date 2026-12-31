@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder
+from nn.common.claude_api_price__common import price_turn
 from nn.common.tests.claude_output__common import claude_output
 from nn.test_systems.nn_gdocs_end_to_end_test.google_doc import GoogleUnavailableError
 from nn.test_systems.standard_exercises_run import standard_exercises_table
@@ -51,6 +53,7 @@ RIGHT_WITHOUT_BUILD_REPORT = GOOD.replace("build_report", "make_report")
 RIGHT_PROGRAMS = (GOOD, RIGHT_WITHOUT_BUILD_REPORT)
 NEW_TESTS = "# The agent's tests.\n"
 RIGHT_ANSWER = json.dumps({"old": OLD_WORD, "new": NEW_WORD})
+USAGE = {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 5}
 OWN_FOLDER = "src/nn/test_systems/standard_exercises_run"
 Completed = subprocess.CompletedProcess[str]
 Failure = Completed | BaseException
@@ -183,6 +186,7 @@ class World:
             answer = subprocess.CompletedProcess(command, 0, "2.1.0 (Claude Code)\n", "") if "--version" in command else self._agent(command, options)
         elif any("named_agent_lifecycle_end_to_end_test" in part for part in command):
             self.lifecycle_commands.append(command)
+            self.leave_lifecycle_sessions()
             answer = self.lifecycle
         elif any("send_named_agent_message" in part for part in command):
             assert "--can_wait" in command
@@ -241,13 +245,19 @@ class World:
             subprocess.run([gh, "pr", "create", "--title", "A", "--body", "B"], cwd=clone, env=environment, check=True, capture_output=True)
         self.after_the_push(clone, environment)
 
-    def _leave_transcript(self, session: str) -> None:
-        usage = {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 5}
-        message = {"id": "m1", "role": "assistant", "model": "claude-opus-5-6", "content": [{"type": "text", "text": "Done."}], "usage": usage}
-        record = {"type": "assistant", "requestId": "q1", "sessionId": session, "uuid": "u1", "timestamp": "2027-01-12T13:31:00.000Z", "message": message}
-        path = self.home / ".claude/projects/-tmp-clone" / f"{session}.jsonl"
+    def _leave_transcript(self, session: str, folder: str = "/tmp/clone", model: str = "claude-opus-5-6", at: str = "13:31") -> None:
+        message = {"id": "m1", "role": "assistant", "model": model, "content": [{"type": "text", "text": "Done."}], "usage": USAGE}
+        record = {"type": "assistant", "requestId": "q1", "sessionId": session, "uuid": "u1", "timestamp": f"2027-01-12T{at}:00.000Z", "message": message}
+        path = find_claude_project_folder(self.home / ".claude/projects", Path(folder)) / f"{session}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record) + "\n")
+
+    def leave_lifecycle_sessions(self) -> None:
+        """Yesterday's trial agent, and today's, to which a session of another model sends a message."""
+        trial_agent = str(self.home / "NN-worktrees/nn-lifecycle-trial")
+        self._leave_transcript("yesterday", trial_agent, at="02:00")
+        self._leave_transcript("sender", str(self.home / ".local/state/nn-tests/named_agent_lifecycle_messages"), "claude-haiku-5-5", at="13:33")
+        self._leave_transcript("trial", trial_agent, at="13:32")
 
 
 @pytest.fixture(scope="module")
@@ -303,6 +313,9 @@ def test_a_day_on_which_all_goes_well(world: World) -> None:
     counted = ("cost_usd", "turns", "new_input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
     assert [lines["doc"][name] for name in counted] == [1.0, 2, 20, 200, 2000, 10]
     assert [lines["code"][name] for name in counted] == [0.5, 1, 10, 100, 1000, 5]
+    price = price_turn("claude-opus-5-6", USAGE) + price_turn("claude-haiku-5-5", USAGE)
+    assert [lines["lifecycle"][name] for name in counted] == [pytest.approx(price, abs=0.0001), 2, 20, 200, 2000, 10]
+    assert lines["lifecycle"]["model"] == "claude-opus-5-6"
 
     table = print_table(world.home)
     assert table[: len(head)] == head and len(table) == len(head) + 1

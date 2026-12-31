@@ -444,6 +444,7 @@ def test_runs_of_tests_and_what_has_no_name_are_left_out(machine: IssueMachine) 
     test_runs: list[dict[str, Any]] = [
         {"checkout": "/home/someone/NN-test"},
         {"started_by": "nn-standard-exercises.service"},
+        {"started_by": "nn-end-to-end-tests.service"},
         {"started_by": "nn-lifecycle-trial"},
     ]
     for number, options in enumerate(test_runs):

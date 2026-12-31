@@ -273,7 +273,7 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
     trial.add_run(MONDAY + timedelta(days=3), "nn.tools.blue_van", started_by="nn-red-car.service")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", checkout="/home/x/NN-test")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", checkout="/home/x/NN-test")
-    for starter in ("nn-standard-exercises.service", "nn-lifecycle-trial"):
+    for starter in ("nn-standard-exercises.service", "nn-end-to-end-tests.service", "nn-lifecycle-trial"):
         trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", started_by=starter)
         trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", started_by=starter)
     trial.run()
