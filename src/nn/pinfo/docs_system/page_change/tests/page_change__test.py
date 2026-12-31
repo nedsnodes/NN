@@ -96,9 +96,11 @@ class Home:
         code = page_change.main(arguments, pages_folder=self.folder, closed_folder=self.closed, pages_with_file_as_home=self.list, **given)
         self.shown = self.capsys.readouterr()
         output = json.loads(self.shown.out)
-        assert {"output_state", "changed", "title", "path", "commit", "reasons", "warnings"} <= output.keys()
+        dry_run = "--dry_run" in arguments
+        assert {"output_state", "changed", "title", "path", "commit", "reasons", "warnings", "dry_run"} <= output.keys()
         assert (code, output["output_state"]) in ((0, "changed"), (1, "blocked"), (2, "error"))
-        assert output["changed"] == (code == 0 and "--dry_run" not in arguments) == bool(output["commit"])
+        assert output["dry_run"] == dry_run and bool(output["commit"]) == (output["changed"] and not dry_run)
+        assert not output["changed"] or (code == 0 and (not dry_run or output["planned_actions"]))
         assert bool(output["reasons"]) == (code != 0) and (code != 2 or self.shown.err)
         return code, output
 
@@ -111,7 +113,7 @@ class Home:
 
     def changed(self, changes: list[Change], **more: Any) -> str:
         code, output = self.change(changes, **more)
-        assert code == 0, output
+        assert code == 0 and output["changed"], output
         return str(output["commit"])
 
     def snapshot(self) -> dict[str, object]:
@@ -177,15 +179,27 @@ GOOD = replace("Middle.", "Center.")
         ([GOOD, replace("rule.", "Four times.")], "2"),
         ([replace("Middle.", "aaa"), replace("aa", "b")], "2"),
         ([replace("middle.", "Another case.")], "1"),
-        ([replace("Middle.", "Middle.")], ""),
-        ([GOOD, replace("Center.", "Middle.")], ""),
     ],
-    ids=["not there", "several", "overlapping", "capitals", "the same", "there and back"],
+    ids=["not there", "several", "overlapping", "capitals"],
 )
 def test_a_list_that_cannot_be_made_whole_changes_nothing(home: Home, changes: list[Change], number: str) -> None:
     before = home.snapshot()
     code, output = home.change(changes)
     assert code == 1 and number in output["reasons"][0]
+    assert home.snapshot() == before
+
+
+@pytest.mark.parametrize("options", [[], ["--dry_run"]], ids=["real run", "dry run"])
+def test_what_would_leave_the_page_as_it_is_succeeds_without_a_commit(home: Home, options: list[str]) -> None:
+    undone_already = home.changed([replace("First rule.", "Rule one.")])
+    assert home.undo(undone_already)[1]["changed"]
+    before = home.snapshot()
+    results = [
+        home.change([replace("Middle.", "Middle.")], "a__contract", *options),
+        home.change([GOOD, replace("Center.", "Middle.")], "a__contract", *options),
+        home.undo(undone_already, *options),
+    ]
+    assert [(code, output["changed"]) for code, output in results] == [(0, False)] * 3
     assert home.snapshot() == before
 
 
@@ -225,13 +239,18 @@ def test_bad_input_changes_nothing(home: Home, changes: object) -> None:
         ("", "NN", None),
     ],
 )
-def test_the_commit_has_the_name_of_the_agent_or_there_is_none(home: Home, agent: str, folder: str, expected: str | None) -> None:
+def test_the_commit_has_the_name_of_the_agent_or_there_is_none(
+    home: Home, monkeypatch: pytest.MonkeyPatch, agent: str, folder: str, expected: str | None
+) -> None:
     before = home.snapshot()
+    for variable in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(variable, "somebody_else")  # as named agents' sessions set them for Git
     code, _ = home.change([GOOD], agent=agent, current_folder=Path.home() / folder)
     if expected is None:
         assert code == 2 and home.snapshot() == before
     else:
-        assert code == 0 and git(home.folder, "log", "-1", "--format=%an|%s").strip() == f"{expected}|{expected}: a__contract"
+        assert code == 0 and git(home.folder, "log", "-1", "--format=%an|%cn|%s").strip() == f"{expected}|{expected}|{expected}: a__contract"
+        assert "somebody_else" not in git(home.folder, "log", "-1", "--format=%ae|%ce")
 
 
 def test_on_another_machine_nothing_changes(home: Home) -> None:
@@ -245,9 +264,11 @@ def test_a_dry_run_goes_by_the_newest_commit_and_touches_nothing(home: Home) -> 
     home.put(home.page, "Changed by hand.\n")
     before = home.snapshot()
     with home.locked():
-        assert home.change([replace("Center.", "New.")], "a__contract", "--dry_run")[0] == 0
+        code, output = home.change([replace("Center.", "New.")], "a__contract", "--dry_run")
+        assert code == 0 and output["changed"]
         assert home.change([replace("Changed by hand.", "New.")], "a__contract", "--dry_run")[0] == 1
-        assert home.undo(commit, "--dry_run")[0] == 0
+        code, output = home.undo(commit, "--dry_run")
+        assert code == 0 and output["changed"]
     assert home.snapshot() == before and home.messages == []
 
 
@@ -278,7 +299,7 @@ def test_an_undo_of_a_commit_with_two_pages_takes_back_only_this_page(home: Home
     assert git(home.folder, "show", "--format=", "--name-only", "HEAD").split() == ["a__contract.md"]
 
 
-@pytest.mark.parametrize("case", ["same line", "next line", "undone already", "no such commit", "another page", "made the page"])
+@pytest.mark.parametrize("case", ["same line", "next line", "no such commit", "another page", "made the page"])
 def test_an_undo_that_cannot_be_made_is_refused(home: Home, case: str) -> None:
     made = git(home.folder, "rev-parse", "HEAD").strip()
     commit = home.changed([replace("First rule.", "Rule one.")])
@@ -286,8 +307,6 @@ def test_an_undo_that_cannot_be_made_is_refused(home: Home, case: str) -> None:
         home.changed([replace("Rule one.", "Rule number one.")])
     elif case == "next line":
         home.changed([replace("Second rule.", "Rule two.")])
-    elif case == "undone already":
-        assert home.undo(commit)[0] == 0
     else:
         other = home.changed([GOOD], title="b__contract")
         commit = {"no such commit": "0123456789" * 4, "another page": other, "made the page": made}[case]
@@ -366,15 +385,21 @@ def test_a_lock_that_a_killed_git_left_stops_nobody(home: Home) -> None:
     assert "Center." in git(home.folder, "show", "HEAD:a__contract.md")
 
 
-@pytest.mark.parametrize("delivered", [True, False])
-def test_a_change_by_hand_is_kept_apart_and_docs_manager_hears_of_it(home: Home, delivered: bool) -> None:
+@pytest.mark.parametrize("delivered, staged", [(True, False), (False, True)])
+def test_a_change_by_hand_is_kept_apart_and_docs_manager_hears_of_it(home: Home, delivered: bool, staged: bool) -> None:
     by_hand = TEXT + "By hand.\n"
     home.put(home.page, by_hand)
     home.put(home.other, by_hand)
+    home.put(home.folder / "new.md", by_hand)
+    if staged:
+        git(home.folder, "add", "--all")  # as a pages_folder_update leaves the index that was stopped before its commit
     home.delivered = delivered
     code, output = home.change([GOOD])
     assert code == 0 and home.page.read_text() == TEXT.replace("Middle.", "Center.") == git(home.folder, "show", "HEAD:a__contract.md")
     assert home.kept() == [by_hand] and home.other.read_text() == by_hand
+    (kept,) = git(home.folder, "for-each-ref", "--format=%(objectname)", "refs/heads/undone").split()
+    for commit in ("HEAD", kept):
+        assert git(home.folder, "show", "--format=", "--name-only", commit).split() == ["a__contract.md"]
     assert output["warnings"]
     assert [recipient for recipient, _ in home.messages] == ["docs_manager"] * delivered
     assert all("a__contract" in text and "b__contract" not in text for _, text in home.messages)
