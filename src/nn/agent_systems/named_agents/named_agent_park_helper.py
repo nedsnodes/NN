@@ -60,6 +60,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
     is_coder,
 )
 from nn.agent_systems.named_agents.named_agent_hand_off_chime import play_hand_off_chime
+from nn.agent_systems.named_agents.named_agent_long_park_wait_trial import start_long_park_wait
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
 from nn.agent_systems.named_agents.named_agent_page_corrections_start import (
     ProgramStarter,
@@ -304,6 +305,7 @@ def wait_until_ready_to_close(
     ignores_background_command = not automatic and read_session_status(name, paths) == SESSION_BACKGROUND_COMMAND_STATUS
     transcripts: dict[str, Path] = {}  # by session ID, because finding one takes long for a check in every second
     had_new_turn = automatic  # nothing has checked the worktree since the session was reopened
+    quiet_s = 0  # of the present wait
 
     def is_quiet() -> bool:
         status = read_session_status(name, paths)
@@ -312,8 +314,10 @@ def wait_until_ready_to_close(
         return status is None or not is_stopped_by_usage_limit(name, paths, transcripts)  # None: the session is gone, and nothing will tell it to go on
 
     def stays_quiet(seconds: int) -> bool:
+        nonlocal quiet_s
         for _ in range(seconds):
             sleep(1)  # a model's turn takes longer than this, so no turn goes unseen
+            quiet_s += 1
             if not is_quiet():
                 return False
         return True
@@ -322,20 +326,30 @@ def wait_until_ready_to_close(
         stop_if_session_is_gone(name, run, log)
         sleep(1)
     while True:
-        wait_s = choose_quiet_wait_s(name, quiet_wait_s, paths, log, wall_time())
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waiting until {name} has been quiet for {wait_s}s")
-        if stays_quiet(wait_s):
+        quiet_s, started_ts, helper = 0, wall_time(), waiting
+        wait_s = choose_quiet_wait_s(name, quiet_wait_s, paths, log, started_ts)
+        trial_wait = None if automatic else start_long_park_wait(name, wait_s, paths, lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"), started_ts)
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waiting until {name} has been quiet for {wait_s + (trial_wait.extra_s if trial_wait else 0)}s")
+        if stays_quiet(wait_s) and (trial_wait is None or trial_wait.stays_quiet_longer(stays_quiet)):
             unsaved = find_unsaved_work(name, paths.worktree(name), run) if had_new_turn else []
             needs_note = automatic and not find_session_to_reopen(name, find_ending_session_transcript(name, paths, log), paths, run, log)
             if automatic:
                 stop_if_session_is_gone(name, run, log)
             if is_quiet():  # the checks can take a while
                 if unsaved or needs_note:
+                    if trial_wait:
+                        trial_wait.log_end("cancelled", quiet_s, wall_time())
                     cancel_park(name, waiting, unsaved, run, log, needs_note=needs_note)
                 rename_park_helper(name, waiting, closing, run)
+                helper = closing
                 if stays_quiet(NAMED_AGENT_PARK_HELPER_DELAY_S):
+                    if trial_wait:
+                        trial_wait.log_close(quiet_s, wall_time())
                     return
-                rename_park_helper(name, closing, waiting, run)
+        if trial_wait:
+            trial_wait.log_end("new_turn", quiet_s, wall_time())
+        if helper == closing:
+            rename_park_helper(name, closing, waiting, run)
         had_new_turn = True
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} started a new turn; the park goes on when it has ended")
         while not is_quiet():

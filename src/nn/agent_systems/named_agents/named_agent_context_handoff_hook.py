@@ -111,15 +111,29 @@ def count_context_tokens(usage: Mapping[str, Any]) -> int:
     return add_input_tokens(requests[-1] if requests else usage)
 
 
-def context_tokens_or_none(transcript: Path) -> int | None:
-    """Context in use at the transcript's last main-thread assistant entry, or None if it has none yet."""
+@dataclass(frozen=True)
+class LastRequest:
+    """The last request of the session's own agent that a transcript tells the context of."""
+
+    entry: dict[str, Any]  # its assistant entry
+    context_tokens: int
+
+
+def find_last_request(transcript: Path) -> LastRequest | None:
+    """From the transcript's last main-thread assistant entry that says how large the context is; None if it has none yet."""
     if not transcript.exists():
         return None  # a session's first prompt comes before its transcript file
     for entry in read_assistant_entries_from_end(transcript, TRANSCRIPT_TAIL_BYTES):
         tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
         if tokens:
-            return tokens
+            return LastRequest(entry, tokens)
     return None
+
+
+def context_tokens_or_none(transcript: Path) -> int | None:
+    """Context in use at the transcript's last request, or None if it has none yet."""
+    request = find_last_request(transcript)
+    return request.context_tokens if request else None
 
 
 def read_assistant_entries_from_end(transcript: Path, tail_bytes: int) -> Iterator[dict]:

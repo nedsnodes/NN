@@ -318,26 +318,28 @@ def build_named_agent_park_next_step(name: str, note: Path | None, *, is_note_sa
     if note and is_note_saved:
         note_step = describe_saved_note(note)
     elif note:
-        note_step = (
-            f"write your session handoff note to {note} now, or bring it up to date if it is there already, and then end your turn. "
-            "Don't put the note in the chat: end with what the user still needs to hear, or with one short line."
-        )
+        note_step = f"write your session handoff note to {note} now, or bring it up to date if it is there already."
     else:
-        note_step = (
-            "end your turn now with your session handoff note as your last message, because no file can be named for it: it isn't known which session you run."
-        )
+        note_step = "your session handoff note belongs in your last message, because no file can be named for it: it isn't known which session you run."
+    park_or_hand_off = "hand-off" if hand_off else "park"
+    last_message = (
+        "Don't put the note in the chat: end with what the user still needs to hear, or with one short line."
+        if note
+        else "Write the note as your last message."
+    )
+    end_step = f"When you have done all of this that applies, end your turn, unless you have cancelled the {park_or_hand_off}. {last_message}"
     later_turn = " A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again."
     next_step = read_prompt_file(
         NEXT_NOTE_SAVED_PROMPT_FILE if is_note_saved else NEXT_PROMPT_FILE,
         note_step=note_step,
-        park_or_hand_off="hand-off" if hand_off else "park",
+        park_or_hand_off=park_or_hand_off,
         helper=f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}",
         later_turn=later_turn if quiet_wait_s else "",
     )
     if not hand_off:
-        return next_step
+        return f"{next_step} {end_step}"
     add_to_note = " Where the next sentences say to write something in the note, add it to the saved file if it isn't there yet." if is_note_saved else ""
-    return f"{next_step}{add_to_note} {read_prompt_file(NEXT_HAND_OFF_PROMPT_FILE, name=name)}"
+    return f"{next_step}{add_to_note} {read_prompt_file(NEXT_HAND_OFF_PROMPT_FILE, name=name)} {end_step}"
 
 
 if __name__ == "__main__":
