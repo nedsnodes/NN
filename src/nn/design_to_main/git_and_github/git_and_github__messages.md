@@ -28,7 +28,7 @@ Write {rewrite}, or write the folder's full path.
 
 ## rm_of_tmpdir
 
-this rm would delete your session's own scratch folder, $TMPDIR. It also holds the socket through which messages reach you, which only a restart makes again, and the output of your background commands.
+this rm would delete your session's own scratch folder, $TMPDIR. In a named agent's session, it also holds the socket through which messages reach you, which only a restart makes again, and the output of your background commands.
 A variable that an earlier call set is gone in the next call, so $TMPDIR is your scratch folder again. To delete a folder that an earlier call made, write its full path.
 To tidy your scratch folder, name the files and folders in it that you made, such as "${TMPDIR:?}"/my_test.
 
