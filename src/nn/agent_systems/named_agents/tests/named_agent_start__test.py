@@ -1942,6 +1942,18 @@ A_REPORT = {
     "origin": {"kind": "task-notification", "producer": "session-task"},
     "promptSource": "system",
 }
+A_PARK = [  # the call, its result and what follows it when a hook ends the turn, in the form of real records
+    says([{"type": "tool_use", "id": "toolu_park", "name": "Bash", "input": {"command": "GONE named_agent_park"}}]),
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_park", "content": "GONE"}]}},
+    *(
+        {"type": "attachment", "attachment": {**attachment, "hookName": "PostToolUse:Bash", "toolUseID": "toolu_park", "hookEvent": "PostToolUse"}}
+        for attachment in (
+            {"type": "hook_success", "content": "", "stdout": "", "stderr": "", "exitCode": 0},
+            {"type": "hook_stopped_continuation", "message": "GONE parked"},
+        )
+    ),
+    {"type": "system", "subtype": "turn_duration", "durationMs": 5, "isMeta": False},
+]
 USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in the order of their numbers, and none with GONE
     "the user writes in a turn that another agent started": [
         hears("GONE"), writes("KEPT 1 The review is done."),
@@ -1978,6 +1990,9 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
     ],
     "the user interrupts the agent": [
         types("KEPT 1 Clean up."), works("KEPT 2 I delete the logs."), A_CALL, AN_INTERRUPTION, types("KEPT 3 No, keep them."), writes("KEPT 4 They stay."),
+    ],
+    "a hook ends the turn at a park, and the user answers": [
+        hears("GONE"), works("GONE"), works("KEPT 1 The draft is ready. Shall I send it?"), *A_PARK, types("KEPT 2 Yes, please."), writes("KEPT 3 Sent."),
     ],
     "the session ends in the middle of a turn": [types("KEPT 1 Go."), works("GONE"), works("KEPT 2 I push it now."), A_CALL],
     "an answer after a thought": [types("KEPT 1 Go."), A_THOUGHT, writes("KEPT 2 Done.")],

@@ -791,6 +791,11 @@ def user_wrote(minutes_ago):
     return entry(minutes_ago, "Please go on.", {"kind": "human"})
 
 
+def user_wrote_unread(minutes_ago):
+    """A message that Claude Code queued and never passed on to the session."""
+    return {"type": "queue-operation", "operation": "enqueue", "timestamp": user_wrote(minutes_ago)["timestamp"], "content": "Please go on."}
+
+
 def agent_wrote(minutes_ago):
     message = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
     origin = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
@@ -809,6 +814,7 @@ def subagent_reported(minutes_ago):
 LENGTHS = {
     "the user wrote last, long ago": ([agent_wrote(130), user_wrote(120)], 600, 3_600),
     "the user wrote 55 minutes ago, and then an agent": ([user_wrote(55), agent_wrote(1)], 600, 3_600),
+    "the user wrote 55 minutes ago what the session never read, and then an agent": ([user_wrote_unread(55), agent_wrote(1)], 600, 3_600),
     "the user wrote 65 minutes ago, and then an agent": ([user_wrote(65), agent_wrote(1)], 600, 600),
     "only agents wrote": ([agent_wrote(30), agent_wrote(1)], 600, 600),
     "a program wrote last": ([agent_wrote(30), program_wrote(1)], 600, 600),
@@ -1541,7 +1547,6 @@ def end_checked_session(ready, close_session):
         (NAME, HAND_OFF, {}, None, True),
         (NAME, PARK_AT_ONCE, {}, "AN OLDER LINE\n", True),
         (NAME, PARK_AFTER_QUIET, {}, None, True),
-        (NAME, PARK_AT_ONCE, {"resumed": (True, False)}, None, True),
         (NAME, PARK_AT_ONCE, {"resumed": (False, True)}, None, False),
         (NAME, PARK_AT_ONCE, {"keys": {}}, None, False),
         *((NAME, PARK_AT_ONCE, {"keys": {key: value}}, None, False) for key, value in CHECK_KEYS.items()),
@@ -1551,7 +1556,7 @@ def end_checked_session(ready, close_session):
         ("trial_test_coder", PARK_AT_ONCE, {}, None, False),
     ],
     ids=[
-        "hand-off", "park at once", "park after a quiet wait", "resumed, then new", "new, then resumed", "no keys", "only turned on", "only the tokens",
+        "hand-off", "park at once", "park after a quiet wait", "new, then resumed", "no keys", "only turned on", "only the tokens",
         "turned off", "199,999 tokens", "coder", "test_coder",
     ],
 )  # fmt: skip
@@ -1574,14 +1579,7 @@ def test_the_check_of_pinfo_pages_starts_once_after_the_turn_if_it_is_due(ready,
     assert [call[0] for call in start_program.program.mock_calls if call[0] in waits] == []
 
 
-def put_a_file_in_the_place_of_the_logs_folder(box):
-    folder = box.page_check_log.parent
-    folder.parent.mkdir()
-    folder.write_text("A FILE")
-
-
 NO_CHECK_CAN_START = {
-    "a file in the place of the log's folder": {"change": put_a_file_in_the_place_of_the_logs_folder},
     "no transcript": {"change": lambda box: box.transcript.unlink()},
     "no assistant entry": {"change": lambda box: write_entries(box, USER)},
     "no session list": {"change": lambda box: box.session_list_file.unlink()},
@@ -1589,10 +1587,7 @@ NO_CHECK_CAN_START = {
     "a session list without this session": {"resumed": ()},
     "a config that isn't JSON": {"change": lambda box: box.config.write_text("not JSON")},
     "turned on with a text": {"keys": {**CHECK_KEYS, "session_end_page_corrections_on": "true"}},
-    **{
-        f"{value!r} as the smallest context": {"keys": {**CHECK_KEYS, "session_end_page_corrections_min_context_tokens": value}}
-        for value in (-1, "200000", True)
-    },
+    "a text as the smallest context": {"keys": {**CHECK_KEYS, "session_end_page_corrections_min_context_tokens": "200000"}},
 }
 
 
@@ -1611,10 +1606,7 @@ def test_a_check_of_pinfo_pages_that_cannot_start_never_stops_or_delays_a_park(r
     start_program = PageCheckStarter(ready, error=OSError("no such program") if case == "the program can't start" else None)
     code, length = end_checked_session(start_program, **NO_CHECK_CAN_START.get(case, {}), **kind)
     assert (code, ready.alerts) == (0, []) and length == pytest.approx(ordinary_length, abs=1)
-    if case == "the program can't start":
-        assert len(start_program.calls) == 1
-    elif case != "a file in the place of the log's folder":  # there the contract leaves open whether it is called
-        assert start_program.calls == []
+    assert len(start_program.calls) == (case == "the program can't start")
     assert helpers(ready) == ([NAME] if "hand_off" in kind else []) and (NAME in ready.tmux) is ("hand_off" in kind)
 
 

@@ -41,6 +41,11 @@ def record(role, moment, content, **fields):
     return {"type": role, "timestamp": timestamp, "message": {"role": role, "content": content}, **fields}
 
 
+def user_wrote_unread(moment):
+    """A message of the user's that Claude Code queued and never passed on to the session."""
+    return {"type": "queue-operation", "operation": "enqueue", "timestamp": user_wrote(moment)["timestamp"], "content": "Please stay here."}
+
+
 def agent_said(block, message_id, minutes_ago=0):
     """One line of a message of trial's. Claude Code writes each block of a message on a line of its own, with the message's ID."""
     line = record("assistant", NOW - timedelta(minutes=minutes_ago), [block])
@@ -144,6 +149,7 @@ def test_a_park_with_a_saved_note_ends_the_turn(turn, change):
 
 
 THREE_HOURS_AGO = NOW - timedelta(hours=3)
+LAUNCH_COMMANDS_LAST_LINE = NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE.read_text()
 
 
 def user_wrote_and_then_came(text, **fields):
@@ -159,6 +165,27 @@ def user_wrote_and_got_a_waiting_message(turn):
     turn.box.write_record(SESSION_ID)
     prompt = user_wrote(THREE_HOURS_AGO)
     turn.write_transcript(prompt, {"type": "attachment", "timestamp": prompt["timestamp"], "attachment": added})
+
+
+def user_wrote_unread_and_then_came(*messages):
+    """The user's message is 8 minutes old."""
+    before = [agent_wrote(NOW - timedelta(minutes=10)), user_wrote_unread(NOW - timedelta(minutes=8))]
+    return lambda turn: turn.write_transcript(*before, *messages)
+
+
+RESTART_PROMPT = record(
+    "user", NOW - timedelta(minutes=5), f"You were restarted after a probable crash.\n\n{LAUNCH_COMMANDS_LAST_LINE}", origin={"kind": "human"}
+)
+
+
+def prints_the_park_of_an_earlier_session(turn):
+    """trial runs a new session, and reads there what the park of its earlier one had printed."""
+    turn.box.start_session(status="busy", sessionId=ANOTHER_ID)
+    turn.box.write_record(ANOTHER_ID)
+    output = turn.park("--note", "-")
+    assert output["output_state"] == "parking" and Path(output["note_file"]).stem == ANOTHER_ID and not output["warnings"]
+    turn.box.start_session(status="busy", sessionId=SESSION_ID)
+    turn.box.write_record(SESSION_ID)
 
 
 def is_refused(turn):
@@ -202,6 +229,7 @@ THE_TURN_GOES_ON = {
     "a park without --note": saves_no_note,
     "an empty note": has_an_empty_note,
     "a warning": lambda turn: turn.change_object(warnings=["The helper of an earlier park didn't end."]),
+    "the object of an earlier session": prints_the_park_of_an_earlier_session,
     "the object of another agent": lambda turn: turn.change_object(name="trial_coder"),
     "a subagent's call": lambda turn: turn.hook_input.update(agent_id="a1b2c3d4", agent_type="general-purpose"),
     "no named agent": lambda turn: turn.environment.clear(),
@@ -217,13 +245,15 @@ THE_TURN_GOES_ON = {
     "no JSON object": lambda turn: setattr(turn, "stdout", "The park has begun.\n"),
     "the user wrote last, long ago": lambda turn: turn.write_transcript(agent_wrote(NOW - timedelta(hours=4)), user_wrote(THREE_HOURS_AGO)),
     "only a waiting message came after the user's": user_wrote_and_got_a_waiting_message,
-    "only a program's text came after the user's": user_wrote_and_then_came(
-        f"You had parked.\n\n{NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE.read_text()}", origin={"kind": "human"}
-    ),
+    "only a program's text came after the user's": user_wrote_and_then_came(f"You had parked.\n\n{LAUNCH_COMMANDS_LAST_LINE}", origin={"kind": "human"}),
     "only a subagent's report came after the user's": user_wrote_and_then_came(
         "<task-notification>\ndone</task-notification>", origin={"kind": "task-notification"}
     ),
     "the user wrote within the hour": lambda turn: turn.write_transcript(user_wrote(NOW - timedelta(seconds=3_599)), agent_wrote(NOW - timedelta(minutes=5))),
+    "the user wrote what the session never read, and then an agent": user_wrote_unread_and_then_came(agent_wrote(NOW - timedelta(minutes=2))),
+    "the user wrote what the session never read, and then came a restart and an agent": user_wrote_unread_and_then_came(
+        RESTART_PROMPT, agent_wrote(NOW - timedelta(minutes=2))
+    ),
     "no transcript": lambda turn: Path(turn.hook_input["transcript_path"]).unlink(),
 }
 
