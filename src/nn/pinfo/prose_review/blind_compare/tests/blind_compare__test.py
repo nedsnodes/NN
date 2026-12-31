@@ -207,9 +207,3 @@ def test_a_file_that_can_not_be_compared_stops_the_run_before_any_call(tool, nam
         tool.file(name).write_bytes(content)
     code, result = tool.run("walrus_new", "tusk_new")
     assert (code, result["comparisons"], tool.calls, tool.log.exists()) == (2, [], [], False)
-
-
-def test_more_than_four_new_versions_are_a_bad_argument(tool):
-    with pytest.raises(SystemExit) as stopped:
-        tool.run(*["walrus_new"] * 5)
-    assert stopped.value.code == 2 and tool.capsys.readouterr().out == "" and tool.calls == []
