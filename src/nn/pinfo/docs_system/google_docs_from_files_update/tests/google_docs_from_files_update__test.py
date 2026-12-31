@@ -1061,6 +1061,28 @@ def test_a_line_that_google_shows_in_another_form_counts_as_the_files_also_after
     assert world.run()[0] == 0 and "The very last rule." in world.doc() and shown in world.doc() and world.messages == []
 
 
+@pytest.mark.parametrize("killed", [False, True], ids=["nn-gdocs's answer is lost", "the program is killed"])
+def test_the_owner_is_not_told_that_somebody_typed_what_the_program_wrote_before_it_was_stopped(world: World, killed: bool) -> None:
+    world.add_moved()
+    shown = change_in_another_form(world)
+
+    def step(_number: int, when: str) -> None:
+        if (world.calls[-1:], when) == (["doc_draft_apply"], "after"):
+            world.step = lambda *_: None
+            raise Killed if killed else NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]})
+
+    world.step = step
+    try:
+        world.run()
+    except Killed:
+        world.put_back()
+        world.drafts.clear()
+    assert shown in world.doc()
+    for _ in range(3):
+        world.run(minutes_later=11)
+    assert "a_manager" not in world.told()
+
+
 def test_what_somebody_types_after_a_line_in_another_form_goes_to_the_owner(world: World) -> None:
     world.add_moved()
     change_in_another_form(world)
