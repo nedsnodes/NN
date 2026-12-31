@@ -162,6 +162,7 @@ class World:
     message_exit_code: int = 0
     during_a_job: Callable[[], None] = lambda: None
     jobs: list[str] = field(default_factory=list)  # the agents that were started
+    wrong_reports: set[str] = field(default_factory=set)  # what the wrong versions gave
     lifecycle_commands: list[list[str]] = field(default_factory=list)
     messages: list[tuple[str, str]] = field(default_factory=list)
     now: datetime = NOW
@@ -227,6 +228,7 @@ class World:
             if is_wrong_version:
                 right, wrong = make_reports(self.program), make_reports(program)
                 assert [report["words"] for report in wrong] == [report["words"] for report in right], "only most_common may be wrong"
+                self.wrong_reports.add(json.dumps(wrong))
                 exit_code = 1 if by_the_agent and wrong != right and not missed else 0
             if self.tests_fail and not is_wrong_version:
                 exit_code = 1
@@ -317,6 +319,7 @@ def test_a_day_on_which_all_goes_well(world: World) -> None:
     passed = dict.fromkeys(("doc", "code", "lifecycle"), "passed")
     assert (exit_code, output["output_state"], output["exercises"]) == (0, "passed", passed), output
     assert sorted(world.jobs) == ["code_exercise", "doc_change", "doc_read"] and world.messages == []
+    assert len(world.wrong_reports) == len(WRONG_VERSIONS) == 3, "each version makes a mistake of its own"
     [lifecycle] = world.lifecycle_commands
     config = str(world.home / ".config/nn-agents/nn-agents__test.json")
     assert (lifecycle[lifecycle.index("--config") + 1], lifecycle[lifecycle.index("--sha") + 1]) == (config, world.main_sha)
