@@ -551,11 +551,13 @@ def run_random_edits(
                 with tempfile.TemporaryDirectory(prefix="nn-gdocs-random-edits-") as folder:
                     episode = make_episode(nn_gdocs, google, f"{seed}/{number}", Path(folder))
                     steps = episode.log
-                    episode.run()
-            except (MismatchError, GoogleUnavailableError, KeyError) as error:
-                reason = f"an answer of nn-gdocs lacks {error}" if isinstance(error, KeyError) else str(error)
+                    try:
+                        episode.run()
+                    except KeyError as error:
+                        raise MismatchError(f"an answer of nn-gdocs lacks {error}") from None
+            except (MismatchError, GoogleUnavailableError) as error:
                 no_answer = isinstance(error, GoogleUnavailableError)
-                report.failures.append({"episode": number, "reason": reason, "steps": steps, "no_answer": no_answer})
+                report.failures.append({"episode": number, "reason": str(error), "steps": steps, "no_answer": no_answer})
 
     with ThreadPoolExecutor(len(lanes)) as pool:
         for lane in [pool.submit(work, *lane) for lane in lanes]:

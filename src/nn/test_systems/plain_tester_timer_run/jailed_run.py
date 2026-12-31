@@ -158,10 +158,12 @@ def run_claude(case: Path, handin: Path, brief: str, folder: Path) -> tuple[int 
     exit_code = run_in_model_jail("claude", [*jail, *command], brief, socket, output, errors)
     answer = output.read_text(encoding="utf-8")
     try:
-        cost = json.loads(answer)["total_cost_usd"]
-    except (ValueError, KeyError, TypeError):
-        cost = None
-    return exit_code, cost, describe_claude_failure(answer, errors.read_text(encoding="utf-8"))
+        result = json.loads(answer)
+    except ValueError:  # it was stopped before it said anything
+        result = {}
+    if exit_code == 0 and result.get("is_error"):  # as at a usage limit
+        exit_code = 1
+    return exit_code, result.get("total_cost_usd"), describe_claude_failure(answer, errors.read_text(encoding="utf-8"))
 
 
 def run_tester(tester: str, case: Path, handin: Path, brief: str) -> dict:

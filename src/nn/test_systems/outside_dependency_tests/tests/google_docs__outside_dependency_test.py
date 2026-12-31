@@ -8,6 +8,7 @@ from __future__ import annotations
 import subprocess
 import time
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 from nn.common.file_lock__common import hold_lock
@@ -33,13 +34,16 @@ def test_nn_gdocs_random_edits() -> None:
     with hold_lock(lock_file(Path.home()), LOCK_WAIT_S) as is_mine:
         if not is_mine:
             raise OutsideDependencyStepMalfunctioned("another run has held the scratch docs all the time")
-        report = run_random_edits([str(NN_GDOCS_BIN / "nn-gdocs")], LANES, time.strftime("%Y-%m-%d"), range(9), limit_s=120)
-    if report.failures:  # first, because a run that was cut short can have found some before
+        run = partial(run_random_edits, [str(NN_GDOCS_BIN / "nn-gdocs")], LANES, time.strftime("%Y-%m-%d"), limit_s=120)
+        report = run(range(9))
+        if report.failures:  # one that comes only once can be a moment's trouble at Google
+            report = run([failure["episode"] for failure in report.failures])
+    if wrong := [failure for failure in report.failures if not failure["no_answer"]]:
         log = Path.home() / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl"  # the message is cut after 400 characters
         append_json_line(log, {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "weekly_check": True, **asdict(report)})
-        raise OutsideDependencyFailed(f"the steps are in the last line of {log}; seed {report.seed}: {report.failures[0]['reason']}")
-    if report.unavailable:
-        raise OutsideDependencyStepMalfunctioned(report.unavailable)
+        raise OutsideDependencyFailed(f"the steps are in the last line of {log}; seed {report.seed}: {wrong[0]['reason']}")
+    if report.failures:
+        raise OutsideDependencyStepMalfunctioned(report.failures[0]["reason"])
 
 
 def test_nn_gdocs_mcp_server_whoami() -> None:

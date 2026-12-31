@@ -225,9 +225,9 @@ def run_tester(run: Runner, case: Path, line: dict) -> None:
     tester, began = line["tester"], time.monotonic()
     handin = case / tester / "handin"
     handin.mkdir(parents=True)
-    line["cost_usd"] = None  # from here on, it isn't known
     try:
         brief = read_prompt_file(PROMPT_FILE, case=case, handin=handin, findings_max=FINDINGS_MAX)
+        line["cost_usd"] = None  # from here on, it isn't known
         command = [*JAILED_RUN, "--tester", tester, "--handin", str(handin), "--case", str(case)]
         answer = json.loads(run_command(command, run, timeout=JAILED_RUN_LIMIT_S, error=PlainTesterError, input=brief).stdout)
         line["cost_usd"] = answer["cost_usd"]

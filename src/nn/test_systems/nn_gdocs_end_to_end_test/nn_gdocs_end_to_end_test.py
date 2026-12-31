@@ -50,7 +50,7 @@ EPISODES = 12
 RUN_LIMIT_S = 240  # no episode begins after this; a run takes 1 to 3 minutes, by how busy ned-box and Google are
 LOCK_WAIT_S = 20 * 60
 EXIT_CODES = {"passed": 0, "failed": 1}
-NOT_TRIED_ON_MAIN = "episodes {episodes} failed twice, and main's nn-gdocs got no answer on them either or ran out of time, so nothing is known about them"
+NOT_TRIED_ON_MAIN = "episodes {episodes} failed twice, and main's nn-gdocs could not be tried on them, because no answer came or the time ran out, so nothing is known about them"
 STATES_IN_WORDS = {
     "passed": "The nn-gdocs of this pull request did {done} of {episodes} random series of edits on real Google Docs without a mistake, and none of the others counts against it.",
     "failed": "The nn-gdocs of this pull request did something wrong on a real Google Doc that main's doesn't do. The author has the steps.",
