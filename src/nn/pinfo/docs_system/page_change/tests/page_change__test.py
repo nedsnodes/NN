@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -431,3 +432,89 @@ def test_in_a_folder_that_is_no_git_repository_nothing_is_made(home: Home, optio
     shutil.rmtree(home.folder / ".git")
     assert home.change([GOOD], "a__contract", *options)[0] == 2
     assert not (home.folder / ".git").exists() and home.page.read_text() == TEXT
+
+
+def test_after_each_commit_the_google_doc_is_brought_up_to_date_and_trouble_is_only_a_warning(home: Home) -> None:
+    asked: list[tuple[str, bool]] = []
+    trouble = ""
+
+    def update_docs(title: str) -> str:
+        with (home.folder / ".git/nn_pages_lock").open("a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)  # fails if page_change still has the lock
+        asked.append((title, "Center." in git(home.folder, "show", "HEAD:a__contract.md")))
+        return trouble
+
+    code, output = home.change([GOOD], update_docs=update_docs)
+    assert (code, output["changed"], output["warnings"], asked) == (0, True, [], [("a__contract", True)])
+
+    trouble = "somebody typed in the doc"
+    code, output = home.undo(output["commit"], update_docs=update_docs)
+    assert (code, output["changed"], asked[1:]) == (0, True, [("a__contract", False)])
+    assert trouble in " ".join(output["warnings"]) and home.page.read_text() == TEXT
+
+    asked.clear()
+    results = [
+        home.change([GOOD], "a__contract", "--dry_run", update_docs=update_docs),
+        home.change([replace("Gone.", "New.")], update_docs=update_docs),
+        home.change([replace("Middle.", "Middle.")], update_docs=update_docs),
+    ]
+    assert [code for code, _ in results] == [0, 1, 0] and asked == []
+
+
+def program(tmp_path: Path, text: str) -> list[str]:
+    """A command that stands for google_docs_from_files_update."""
+    path = tmp_path / "program.py"
+    path.write_text(text)
+    return [sys.executable, str(path)]
+
+
+@pytest.mark.parametrize(
+    "exit_code, updated, reasons, warned",
+    [
+        (0, ["a__contract"], [], False),
+        (0, [], [], False),  # the timer's own run was faster
+        (1, ["a__contract"], ["b__contract: refused"], False),
+        (1, ["b__contract"], ["a__contract: somebody typed", "b__contract: refused"], True),
+        (2, [], ["another run held the lock"], True),
+    ],
+)
+def test_the_agent_hears_why_the_google_doc_may_lack_its_change(tmp_path: Path, exit_code: int, updated: list[str], reasons: list[str], warned: bool) -> None:
+    answer = json.dumps({"output_state": "any", "changed": bool(updated), "updated": updated, "reasons": reasons})
+    why = page_change.update_google_docs("a__contract", command=program(tmp_path, f"print({answer!r})\nraise SystemExit({exit_code})"), wait_s=30)
+    assert bool(why) == warned and (not warned or reasons[0] in why)
+
+
+def test_the_agent_hears_of_a_program_that_gives_no_answer_or_cannot_start(tmp_path: Path) -> None:
+    for command in (program(tmp_path, "print('Traceback')"), program(tmp_path, "raise SystemExit(1)"), [str(tmp_path / "missing")]):
+        assert page_change.update_google_docs("a__contract", command=command, wait_s=30)
+
+
+SLOW_PROGRAM = """
+import sys, time
+from pathlib import Path
+here = Path(__file__).parent
+while not (here / "go_on").exists():
+    time.sleep(0.02)
+print('{"updated": ["a__contract"], "reasons": []}', flush=True)
+print("done", file=sys.stderr, flush=True)
+(here / "at_its_end").touch()
+"""
+AGENT_THAT_WAITS = """
+import json, sys
+from nn.pinfo.docs_system.page_change import page_change
+print(page_change.update_google_docs("a__contract", command=json.loads(sys.argv[1]), wait_s=0.3))
+"""
+
+
+def test_a_slow_program_is_waited_for_no_longer_and_goes_on_to_its_end_after_page_change_has_ended(tmp_path: Path) -> None:
+    command = json.dumps(program(tmp_path, SLOW_PROGRAM))
+    try:
+        # The timeout is reached too if the program keeps the agent's stdout or stderr open.
+        waited = subprocess.run([sys.executable, "-c", AGENT_THAT_WAITS, command], capture_output=True, text=True, timeout=30, check=True)
+        assert waited.stdout.strip() and not (tmp_path / "at_its_end").exists()
+    finally:
+        (tmp_path / "go_on").touch()
+    end = time.monotonic() + 30
+    while not (tmp_path / "at_its_end").exists():
+        assert time.monotonic() < end, "the program was stopped"
+        time.sleep(0.02)
