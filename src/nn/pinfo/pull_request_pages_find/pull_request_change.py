@@ -16,7 +16,7 @@ from typing import Any
 from nn.common.command_run__common import Runner, run_command
 
 REPO = "nedsnodes/NN"
-LIST_FIELDS = "number,title,body,headRefName,headRefOid,isDraft,createdAt,mergedAt,mergeCommit"
+LIST_FIELDS = "number,title,body,headRefName,headRefOid,isDraft,isCrossRepository,createdAt,mergedAt,mergeCommit"
 LIMITS = {"open": 300, "merged": 100}  # more than ever are open, and more than are merged in an hour
 REFS = "refs/nn_pull_request_pages"
 LEFT_OUT = (":(exclude,glob)**/tests/**", ":(exclude,glob)**/*__test.py", ":(exclude,glob)**/uv.lock", ":(exclude,glob)**/docs_export_manifest.json")
@@ -78,6 +78,7 @@ def list_pull_requests(run: Runner, state: str) -> list[PullRequest]:
             merge_commit=(entry["mergeCommit"] or {}).get("oid"),
         )
         for entry in entries
+        if not entry["isCrossRepository"]  # the repo is public: a stranger's text, from a fork, must not reach our agents
     ]
 
 

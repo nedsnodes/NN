@@ -46,9 +46,12 @@ def is_corrected(page_text: str | None, place: PagePlace) -> bool:
     starts = [start for start in range(len(sentences) - len(held) + 1) if sentences[start : start + len(held)] == held]
 
     def is_beside(neighbor: str | None, number: int) -> bool:
-        if neighbor is None or _key(neighbor) not in sentences:  # a neighbor that was changed or taken out says nothing about the sentence
+        is_on_page = 0 <= number < len(sentences)
+        if neighbor is None:  # the page began or ended there
+            return not is_on_page
+        if _key(neighbor) not in sentences:  # a neighbor that was changed or taken out says nothing about the sentence
             return True
-        return 0 <= number < len(sentences) and sentences[number] == _key(neighbor)
+        return is_on_page and sentences[number] == _key(neighbor)
 
     return not any(is_beside(place.before, start - 1) and is_beside(place.after, start + len(held)) for start in starts)
 
