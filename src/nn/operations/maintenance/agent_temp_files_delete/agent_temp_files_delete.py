@@ -186,7 +186,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
 
     deleted = due
     kept: list[str] = []
-    changed = bool(due or expired) or closed != before
     if not dry_run:
         for file in expired:
             if os.path.isdir(file):
@@ -194,7 +193,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             else:
                 os.unlink(file)
         deleted = []
-        for name in due:
+        for name in list(due):
             if files_to_keep[name]:
                 target = paths.kept / name / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
                 try:
@@ -202,6 +201,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
                     kept.append(str(target))
                 except BlockingIOError as error:  # the other run still reads the files, and deletes them itself
                     waiting[name] = str(error)
+                    due.remove(name)
                     continue
                 except OSError as error:
                     reasons.append(describe_not_kept(name, error))
@@ -222,6 +222,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             del closed[name]  # else the agent's next session would count as closed since then
         if closed != before:
             write_closed(paths.closed_file, closed)
+    changed = bool(due or expired) or closed != before
 
     result: dict[str, Any] = {
         "output_state": "error" if reasons else "deleted" if deleted or expired else "nothing_due",
