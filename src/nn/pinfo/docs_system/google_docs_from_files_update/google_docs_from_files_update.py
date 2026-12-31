@@ -202,11 +202,13 @@ class GoogleDocsFromFiles:
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:
             doc = self._read_doc(title, doc_id, Path(drafts))
         if doc.open_suggestions:  # the file has them as if accepted, and the doc's text as if rejected
-            raise NotUpToDate(f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions: settle them, so that its page can move to its file")
+            raise NotUpToDate(
+                f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions, so its page can't move to its file. Take the page out of pages_with_file_as_home.json, settle them, and put it back"
+            )
         if not is_same_text(doc.text, page):
             raise NotUpToDate(
                 f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside. "
-                "Make them the same in the doc, or take the page out of pages_with_file_as_home.json. Until then nobody can change it"
+                "Take the page out of pages_with_file_as_home.json, because nobody can change it until then, make the two the same in the doc, and put it back"
             )
         try:
             check_that_lines_match(doc.draft, doc.text)
