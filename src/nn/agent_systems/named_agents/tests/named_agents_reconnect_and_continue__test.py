@@ -167,6 +167,9 @@ def test_a_window_too_small_for_the_prompt_is_enlarged_and_gets_its_size_back(tr
     for terminal in trial.terminals:
         terminal.is_small = True
     trial.add("wide", **DISCONNECTED)
+    just_fits = trial.add("just_fits", api_error())  # the empty prompt fits, but not the two rows of the line to go on
+    just_fits.height = 4
+    assert just_fits.shows_the_prompt()
     small = {"lost", "halted", "writes", "asks"}
 
     assert trial.check(dry_run=True)["output_state"] == "would_act" and trial.sent() == {} and set(trial.enlarged) == small
@@ -174,8 +177,10 @@ def test_a_window_too_small_for_the_prompt_is_enlarged_and_gets_its_size_back(tr
     result = trial.check(1)
     assert_got(disconnected, "reconnect")
     assert_got(stopped, "go_on")
-    assert (result["output_state"], result["waiting"].keys(), set(trial.enlarged)) == ("acted", {"writes", "asks"}, small)
-    assert trial.sent().keys() == {"lost", "halted", "wide"}
+    assert_got(just_fits, "go_on")
+    assert sorted(result["continued"]) == ["halted", "just_fits"]
+    assert (result["output_state"], result["waiting"].keys(), set(trial.enlarged)) == ("acted", {"writes", "asks"}, small | {"just_fits"})
+    assert trial.sent().keys() == {"lost", "halted", "wide", "just_fits"}
 
     disconnected.change(bridgeSessionId=None)
     disconnected.connects_after = None

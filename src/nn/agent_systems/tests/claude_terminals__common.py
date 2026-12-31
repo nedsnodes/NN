@@ -6,6 +6,7 @@ What the contract forbids, such as keys into a terminal in which the user is wri
 from __future__ import annotations
 
 import json
+import re
 import socket
 import subprocess
 import tempfile
@@ -150,6 +151,12 @@ class Terminal:
     def has_room(self) -> bool:
         return not (self.is_small or self.height) or (self.enlarged_at is not None and self.trial.clock >= self.enlarged_at + REDRAWN_AFTER)
 
+    def shows_the_prompt(self) -> bool:
+        """Whether the prompt is on the screen, with the line above it. A text of two rows can push that line out of a window that has room for an empty prompt."""
+        lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in self.screen().splitlines()]
+        starts = [number for number, line in enumerate(lines) if line.startswith("❯")]
+        return bool(starts) and starts[-1] > 0 and lines[starts[-1] - 1].startswith("─")
+
     def screen(self, lines_above: int = 0) -> str:
         """What the window shows, with up to this many lines above it."""
         lines = SMALL_SCREEN if self.is_small and not self.has_room() else self.lines()
@@ -177,7 +184,7 @@ class Terminal:
 
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
-        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None and self.has_room(), (
+        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None and self.shows_the_prompt(), (
             f"{keys} into {self.name}, which can't take them"
         )
         assert not self.prompt or self.is_the_programs, f"{keys} into the prompt of {self.name}, in which the user is writing"
