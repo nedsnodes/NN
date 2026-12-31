@@ -28,7 +28,7 @@ def _list_lines(text: str) -> list[tuple[int, str]]:
 
 
 def _make_plain(line: str) -> str:
-    unmarked = re.sub(r"\*\*|`", "", line)
+    unmarked = re.sub(r"[*`]", "", line)
     # A draft has [[TITLE]] for a link to any Google Doc whose title is the link's words, and the file only for a page.
     return _DOC_LINK_RE.sub(r"[[\1]]", _MAIL_LINK_RE.sub(r"\1", unmarked)).replace("\\|", "|").strip()
 

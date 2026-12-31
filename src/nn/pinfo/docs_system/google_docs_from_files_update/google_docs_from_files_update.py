@@ -174,9 +174,13 @@ class GoogleDocsFromFiles:
             rows = list_deleted_rows(draft, page)
             if not (error.output or {}).get("not_made") or not rows:
                 raise self._describe_not_made(title, doc_id, error) from error
-            self._delete_rows(doc_id, draft_path.with_name("row.json"), draft, rows, known, keep)
+            expected = self._delete_rows(doc_id, draft_path.with_name("row.json"), draft, rows, known, keep)
+            new_path, new_draft = self._save_draft(doc_id, draft_path.parent / "without_rows")
+            if list_plain_lines(new_draft) != list_plain_lines(expected):  # somebody typed meanwhile, and the new draft would overwrite that
+                known.unlike_file = build_digest(new_draft)
+                raise self._describe_unlike(title, doc_id, known.unlike_file) from error
             try:
-                self._apply_draft(*self._save_draft(doc_id, draft_path.parent / "without_rows"), page)
+                self._apply_draft(new_path, new_draft, page)
             except NnGdocsError as error_without_rows:
                 raise self._describe_not_made(title, doc_id, error_without_rows) from error_without_rows
 
@@ -184,8 +188,8 @@ class GoogleDocsFromFiles:
         draft_path.write_text(bring_changes_into_draft(draft, page), encoding="utf-8")
         self._run_gdocs(["doc_draft_apply", str(draft_path), "--from_home_file"])
 
-    def _delete_rows(self, doc_id: str, changes: Path, draft: str, rows: list[tuple[int, list[str]]], known: KnownPage, keep: Callable[[], None]) -> None:
-        """A draft can't delete the row of a table. One by one, so that after a stop the doc has a text that the state file knows."""
+    def _delete_rows(self, doc_id: str, changes: Path, draft: str, rows: list[tuple[int, list[str]]], known: KnownPage, keep: Callable[[], None]) -> str:
+        """The text that the doc has afterwards. A draft can't delete the row of a table. One by one, so that after a stop the state file knows the doc's text."""
         lines: list[str] = draft.splitlines()
         for place, cells in rows:
             without_row = [*lines[:place], "", *lines[place + 1 :]]
@@ -199,6 +203,7 @@ class GoogleDocsFromFiles:
                     raise
                 continue  # it is typed text, which the draft can delete, or it can't be deleted, and then the draft says so
             lines = without_row
+        return "\n".join(lines)
 
     def _describe_not_made(self, title: str, doc_id: str, error: NnGdocsError) -> NotUpToDate:
         not_made = (error.output or {}).get("not_made")
