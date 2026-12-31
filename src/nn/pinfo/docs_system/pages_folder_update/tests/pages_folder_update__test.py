@@ -1403,9 +1403,18 @@ def test_the_quiet_minutes_start_again_when_google_reports_the_users_words_in_a_
     assert "a saw" in message and "Ask Bob" in message and "can be an agent's" in message
 
 
-def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages) -> None:
+def test_an_agents_change_without_a_mark_that_google_has_reported_brings_no_message_after_the_first(pages: Pages) -> None:
     page(pages)
-    pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=True), 150: change(pages, "short words", "plain words")}, until=600)
+    events = {30: change(pages, "short words", "plain words"), 300: change(pages, "a hammer", "a saw", AGENT)}
+    pages.follow(events, until=700, interval=5)  # each round asks Google, so the report is there before the program reads the page
+    ((_, message),) = pages.messages
+    assert "Write plain words." in message and "a saw" not in message and "a saw" in pages.read("a__AA.md")
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_an_agents_change_that_google_reported_before_the_users_first_words_is_not_in_the_message(pages: Pages, marked: bool) -> None:
+    page(pages)
+    pages.follow({90: change(pages, "a hammer", "a saw", AGENT, marked=marked), 150: change(pages, "short words", "plain words")}, until=600)
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "a saw" not in message and "can be an agent's" not in message
 
