@@ -33,6 +33,7 @@ from nn.test_systems.nn_gdocs_end_to_end_test.result_comment import CHECK_NAME, 
 
 GITHUB_REPO = "nedsnodes/NN"
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
+LINKED_FROM_NN_GDOCS = "src/nn/common/program_run_log__common.py"  # nn-gdocs has a link to it, and drops its logging without a word if it isn't there
 MAIN = "origin/main"
 OWNER = "test_systems_manager"
 # Each account has its own limit of requests at Google, so each has its own doc.
@@ -77,7 +78,7 @@ def read_head(number: int, run: Runner) -> str:
 def install_nn_gdocs(repo: Path, commit: str, folder: Path, run: Runner) -> list[str]:
     """Put the commit's nn-gdocs in folder and return the command that runs it."""
     folder.mkdir()
-    archive = run(["git", "-C", str(repo), "archive", commit, NN_GDOCS_PROJECT], capture_output=True, timeout=60)
+    archive = run(["git", "-C", str(repo), "archive", commit, NN_GDOCS_PROJECT, LINKED_FROM_NN_GDOCS], capture_output=True, timeout=60)
     if archive.returncode != 0:
         raise EndToEndTestError(f"git archive {commit} exited {archive.returncode}: {archive.stderr.decode(errors='replace')[-300:]}")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:

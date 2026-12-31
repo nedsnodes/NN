@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.error
@@ -14,7 +15,8 @@ from nn.test_systems.nn_gdocs_end_to_end_test.page_record import HEADER_LINES, L
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
-TOKENS_FOLDER = Path.home() / ".config" / "nn-gdocs" / "tokens"
+# Google Drive gives its rate limit as HTTP 403 with one of these reasons.
+RATE_LIMIT_REASON = re.compile("rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED")
 CODE_FONT = re.compile(r"mono|courier|consolas", re.IGNORECASE)
 
 
@@ -34,29 +36,33 @@ class GoogleDoc:
         self.account = account
         self.token = self._fetch_token()
 
-    def _send(self, url: str, body: bytes | None, headers: dict[str, str], method: str | None = None) -> dict:
+    def _send(self, url: str, body: bytes | None, headers: dict[str, str], method: str | None = None, *, can_repeat: bool) -> dict:
+        """can_repeat: whether the request may be sent again when it isn't known what became of it. At a rate limit nothing was done, so any may."""
         for wait_s in (3, 10, 30, None):
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=60) as answer:
                     return json.loads(answer.read() or b"{}")
             except urllib.error.HTTPError as error:
-                problem = f"HTTP {error.code}: {error.read().decode(errors='replace')[:300]}"
-                if error.code != 429 and error.code < 500:
+                problem = f"HTTP {error.code}: {error.read().decode(errors='replace')[:600]}"
+                at_rate_limit = error.code == 429 or (error.code == 403 and RATE_LIMIT_REASON.search(problem) is not None)
+                if error.code < 500 and not at_rate_limit:
                     raise RuntimeError(f"Google refused a request of the test itself: {problem}") from None
             except (OSError, ValueError) as error:
-                problem = f"{type(error).__name__}: {error}"
-            if wait_s is not None:
-                time.sleep(wait_s)
+                problem, at_rate_limit = f"{type(error).__name__}: {error}", False
+            if wait_s is None or not (can_repeat or at_rate_limit):
+                break
+            time.sleep(wait_s)
         raise GoogleUnavailableError(problem)
 
     def _fetch_token(self) -> str:
-        saved = json.loads((TOKENS_FOLDER / f"{self.account}.json").read_text(encoding="utf-8"))
+        config = Path(os.environ.get("NN_GDOCS_CONFIG_DIR") or Path.home() / ".config" / "nn-gdocs").expanduser()  # as nn-gdocs finds it
+        saved = json.loads((config / "tokens" / f"{self.account}.json").read_text(encoding="utf-8"))
         form = {key: saved[key] for key in ("client_id", "client_secret", "refresh_token")} | {"grant_type": "refresh_token"}
-        return self._send(saved["token_uri"], urllib.parse.urlencode(form).encode(), {})["access_token"]
+        return self._send(saved["token_uri"], urllib.parse.urlencode(form).encode(), {}, can_repeat=True)["access_token"]
 
     def _call(self, url: str, body: dict | None = None, method: str | None = None) -> dict:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
-        return self._send(url, None if body is None else json.dumps(body).encode(), headers, method)
+        return self._send(url, None if body is None else json.dumps(body).encode(), headers, method, can_repeat=body is None and method is None)
 
     def read(self, view: str = "SUGGESTIONS_INLINE") -> dict:
         comments = "&commentsViewMode=COMMENTS_VIEW_MODE_INCLUDED" if view == "SUGGESTIONS_INLINE" else ""

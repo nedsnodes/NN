@@ -56,7 +56,8 @@ from nn.test_systems.nn_gdocs_end_to_end_test.page_record import (
 )
 
 GOOGLE_UNAVAILABLE = re.compile(
-    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error", re.IGNORECASE
+    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error|rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED",
+    re.IGNORECASE,
 )
 COMMAND_LIMIT_S = 120
 STEPS_IN_AN_EPISODE = 6
@@ -323,7 +324,6 @@ class Episode:
         for change in changes:
             change.edit.pending = suggest
         before = pending_suggestions(self.google.read()) if suggest else set()
-        named: set[str] = set()
         command = self.command_of(changes[0].listed, suggest=suggest) if len(changes) == 1 and self.random.random() < 0.6 else None
         if command:
             self.call(*command)
@@ -331,15 +331,15 @@ class Episode:
             answer = self.apply_list([change.listed for change in changes], "suggest" if suggest else "edit")
             for change, result in zip(changes, answer["changes"], strict=True):
                 change.edit.suggestion_ids = set(result.get("suggestion_ids", []))
-                named |= change.edit.suggestion_ids
         self.edits += [change.edit for change in changes]
         raw = self.check()
-        if suggest:
-            new = pending_suggestions(raw) - before
-            if named and new - named:
-                raise MismatchError(f"the result doesn't name these suggestions that the command made: {', '.join(sorted(new - named))}")
-            for change in changes:
-                change.edit.suggestion_ids |= new
+        if not suggest:
+            return
+        new = pending_suggestions(raw) - before
+        if command:  # its result names no suggestions
+            changes[0].edit.suggestion_ids = new
+        elif not_named := new.difference(*(change.edit.suggestion_ids for change in changes)):
+            raise MismatchError(f"the result doesn't name these suggestions that the command made: {', '.join(sorted(not_named))}")
 
     def are_beside(self, some: set[int], others: set[int]) -> bool:
         """Changes of one list that meet can overlap, which is refused. That isn't tried."""
