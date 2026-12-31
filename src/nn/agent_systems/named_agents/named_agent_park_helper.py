@@ -385,9 +385,12 @@ def did_user_write_lately(transcript: Path, now_ts: float) -> bool:
     """Whether the user wrote the last message that the agent got, or any in the NAMED_AGENT_PARK_USER_QUIET_WAIT_S before now_ts.
 
     Raises OSError or ValueError if the transcript can't be read."""
-    messages = [turn for turn in read_session_dialog(transcript).turns if not turn.speaker.startswith("AGENT")]
+    dialog = read_session_dialog(transcript)
+    messages = [turn for turn in dialog.turns if not turn.speaker.startswith("AGENT")]
     earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
-    return any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
+    return any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages) or any(
+        turn.speaker == "USER" and was_sent_since(turn, earliest) for turn in dialog.unread
+    )
 
 
 def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths, transcripts: dict[str, Path]) -> bool:
