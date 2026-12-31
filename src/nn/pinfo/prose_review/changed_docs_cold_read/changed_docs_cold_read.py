@@ -1,7 +1,7 @@
 """Have the docs cold-read that changed and that nobody had read, and send each doc's owner the findings.
 
 Usage:
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--if_due] [--dry_run]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--if_due] [--without_codex_until TIME] [--dry_run]
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_changed_paragraphs_cold_reads [--count_only]
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_findings_taken DOC_ID --taken_numbers NUMBERS --real_fault_numbers NUMBERS
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read findings_taken_report [--days N]
@@ -291,14 +291,14 @@ def choose_findings(
     return chosen, numbered
 
 
-def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
+def read_doc(outside: Outside, doc: DueDoc, without_codex: bool) -> tuple[DocRead, list[str]]:
     """The read, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id, "--pending_suggestions", "mark"))
     with tempfile.TemporaryDirectory() as folder:
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
-        command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else [])]
+        command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else ["--without_codex"] if without_codex else [])]
         done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
             output = read_failed_output(done)
@@ -373,8 +373,10 @@ def write_round_results(outside: Outside) -> None:
     outside.change_records(write)
 
 
-def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
+def run_reads(outside: Outside, dry_run: bool, if_due: bool, without_codex: bool) -> dict[str, Any]:
+    """without_codex: make no full reads, and the fast ones without codex."""
     output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
+    output["without_codex"] = without_codex
     kept_before, now = outside.read_kept_texts(), outside.now()
     pace = JobPace(outside.home / STATE_FOLDER)
     running_round = start_round(now, was_early=not pace.is_wait_over(now))
@@ -409,7 +411,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
         output["warnings"].append(f"how often agents read each doc isn't known: {error}. So full reads go first to the docs with the most changed words.")
 
     def choose(records: Records, kind: str, already_read: Collection[str] = ()) -> tuple[list[DueDoc], bool]:
-        if must_wait:
+        if must_wait or (kind == "full" and without_codex):
             return [], False
         failed_at = records.both_defect_hunts_failed_at
         is_paused = kind == "full" and if_due and failed_at is not None and now - datetime.fromisoformat(failed_at) < A_DAY
@@ -443,6 +445,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
             "to_record_in_drive": to_record,
             "reads_left_out_because": output["reads_left_out_because"],
             "next_round_at": pace.show_next_round_time(),
+            "without_codex": without_codex,
         }
     output["changed"] = outside.change_records(lambda records: note_due(records, due, unchecked, now))
     if kept_texts != kept_before:
@@ -484,7 +487,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
     full_docs, has_more_full = choose(outside.read_records(), "full")
     for doc in full_docs:
         try:
-            result = read_doc(outside, doc)
+            result = read_doc(outside, doc, without_codex)
         except Exception as error:  # noqa: BLE001 - one failed read doesn't stop the others
             note_failure(doc, error)
             both_failed = isinstance(error, BothDefectHuntsFailedError)
@@ -496,7 +499,7 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
             fully_read.add(doc.doc_id)
     fast_docs, has_more_fast = choose(outside.read_records(), "fast", fully_read)
     with ThreadPoolExecutor(READS_AT_ONCE) as pool:
-        docs_by_future = {pool.submit(read_doc, outside, doc): doc for doc in fast_docs}
+        docs_by_future = {pool.submit(read_doc, outside, doc, without_codex): doc for doc in fast_docs}
         for future in as_completed(docs_by_future):
             try:
                 result = future.result()
@@ -638,6 +641,19 @@ def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     }
 
 
+def read_minute(text: str) -> datetime:
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z", text):
+        raise argparse.ArgumentTypeError("give a time in UTC to the minute, such as 2027-01-06T01:48Z")
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{text} is no time: {error}") from error
+
+
+def is_codex_spared(outside: Outside, args: argparse.Namespace) -> bool:
+    return args.without_codex_until is not None and outside.now() < args.without_codex_until
+
+
 def read_numbers(text: str) -> list[int]:
     if text == "none":
         return []
@@ -677,6 +693,12 @@ def build_parser() -> ToolArgumentParser:
         action="store_true",
         help="for the timer: read only if the wait since the last round is over, which grows while no owner finds a real fault. "
         "The rest is done all the same. If another run is going, do nothing and exit 0",
+    )
+    run.add_argument(
+        "--without_codex_until",
+        type=read_minute,
+        metavar="TIME",
+        help="until this time, in UTC, such as 2027-01-06T01:48Z, make the fast reads without codex and no full ones. After it, the option changes nothing",
     )
     run.add_argument("--dry_run", action="store_true", help="list the docs that a run would read now; read, save and send nothing")
     changed_paragraphs_parser = commands.add_parser(
@@ -723,12 +745,12 @@ def build_parser() -> ToolArgumentParser:
     return parser
 
 
-def run_alone(outside: Outside, if_due: bool) -> dict[str, Any]:
+def run_alone(outside: Outside, if_due: bool, without_codex: bool) -> dict[str, Any]:
     """run, while no other run and no run_changed_paragraphs_cold_reads is going."""
     folder = outside.home / STATE_FOLDER
     with hold_lock(folder / "lock") as is_only_run:
         if not is_only_run and if_due:  # the timer starts it again soon
-            return build_other_run_output()
+            return {**build_other_run_output(), "without_codex": without_codex}
         if not is_only_run:
             raise ChangedDocsColdReadError("another run is still going, and makes the reads that are next. This one did nothing, and needn't be repeated.")
         with hold_lock(folder / CHANGED_PARAGRAPHS_LOCK, CHANGED_PARAGRAPHS_WAIT_S) as is_held:
@@ -737,7 +759,7 @@ def run_alone(outside: Outside, if_due: bool) -> dict[str, Any]:
                     f"run_changed_paragraphs_cold_reads was still going after {CHANGED_PARAGRAPHS_WAIT_S // 60} minutes, so this run did nothing. Run this again in an hour. "
                     "If it fails the same way, tell prose_review_system_manager."
                 )
-            return run_reads(outside, dry_run=False, if_due=if_due)
+            return run_reads(outside, dry_run=False, if_due=if_due, without_codex=without_codex)
 
 
 def build_other_run_output() -> dict[str, Any]:
@@ -776,9 +798,9 @@ def main(
         elif args.command == "run_changed_paragraphs_cold_reads":
             output = run_changed_paragraphs_cold_reads_alone(outside, args.count_only)
         elif args.dry_run:
-            output = run_reads(outside, dry_run=True, if_due=args.if_due)
+            output = run_reads(outside, dry_run=True, if_due=args.if_due, without_codex=is_codex_spared(outside, args))
         else:
-            output = run_alone(outside, args.if_due)
+            output = run_alone(outside, args.if_due, is_codex_spared(outside, args))
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
