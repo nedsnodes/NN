@@ -49,11 +49,16 @@ def wait_for_turn(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Iterator[None]:
-    """Wait until this run may start, and keep its place until the block ends. After LONGEST_WAIT_S it starts all the same."""
-    folder.mkdir(parents=True, exist_ok=True)
+    """Wait until this run may start, and keep its place until the block ends. After LONGEST_WAIT_S it starts all the same, and also
+    if folder can't be used, because a test run is worth more than its turn."""
     began, told, place = clock(), False, None
     while True:
-        place = place or take_free_place(folder)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            place = place or take_free_place(folder)
+        except OSError as error:
+            print(f"affected_tests_run: starts without waiting for its turn, because it can't use {folder}: {error}", file=sys.stderr)
+            break
         if place and not gate_tests():
             break
         if clock() - began >= LONGEST_WAIT_S:
