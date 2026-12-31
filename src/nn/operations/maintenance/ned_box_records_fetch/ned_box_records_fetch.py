@@ -72,6 +72,8 @@ def save_compressed_archive(script: str, compressed_archive: Path, run: Runner) 
     The script ends with COMPRESS or prints nothing. ssh doesn't fail when the Mac's disk is full, so the size that ned-box sent is compared."""
     compressed_archive.parent.mkdir(parents=True, exist_ok=True)
     with refuse_second_writer(compressed_archive.parent):
+        if compressed_archive.exists():
+            raise FileExistsError(f"another run that started in the same second has saved {compressed_archive.name}")
         unfinished = compressed_archive.parent / "unfinished"
         try:
             with unfinished.open("wb") as file:

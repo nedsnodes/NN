@@ -120,6 +120,7 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
         }
         was_cut_off = lines and not lines[-1].endswith("\n")
         moments.write(("\n" if was_cut_off else "") + json.dumps(moment) + "\n")
+        moments.flush()  # if that fails, as on a full disk, temp_paths.json stays as it is, so the next moment names what is gone by then
         write_file_atomically(temp_paths_file, json.dumps(sorted(temp_paths)), 0o600)
 
 
