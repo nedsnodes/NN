@@ -1535,7 +1535,7 @@ def test_the_changed_paragraphs_of_a_contract_are_read_after_20_quiet_minutes_al
     for name, new_words, quiet_for in (
         ("little__contract", 48, 21),
         ("much__contract", 120, 21),
-        ("busy__contract", 48, 19),
+        ("busy__contract", 120, 19),  # it is checked again, though other docs with so many changed words are not
         ("some__notes", 48, 21),
         ("much__HLD", 120, 120),
     ):
