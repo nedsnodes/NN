@@ -36,8 +36,21 @@ JOBS = {
 }
 PROGRAM = "experiments/practice/word_report.py"
 AGENTS_TESTS = "experiments/practice/tests/word_report__test.py"
-GOOD = '"""The program with the option."""\n\n\ndef most_common(words, count=3):\n    return sorted(words)[:count]\n'
-RIGHT_ANSWER = f"One change is pending: {OLD_WORD} becomes {NEW_WORD}."
+GOOD = '''"""The program with the option, as asked."""
+
+
+def build_report(text, most_common=None):
+    words = text.split()
+    return {"words": len(words), "most_common": [[word, words.count(word)] for word in sorted(set(words))][:most_common]}
+
+
+def main():
+    print(build_report("a b a"))
+'''
+RIGHT_WITHOUT_BUILD_REPORT = GOOD.replace("build_report", "make_report")
+RIGHT_PROGRAMS = (GOOD, RIGHT_WITHOUT_BUILD_REPORT)
+NEW_TESTS = "# The agent's tests.\n"
+RIGHT_ANSWER = json.dumps({"old": OLD_WORD, "new": NEW_WORD})
 OWN_FOLDER = "src/nn/test_systems/standard_exercises_run"
 Completed = subprocess.CompletedProcess[str]
 Failure = Completed | BaseException
@@ -188,12 +201,14 @@ class World:
     def _pytest(self, command: list[str], clone: Path) -> Failure:
         program = (clone / PROGRAM).read_text()
         if command[-1].endswith("hidden__test.py"):
-            exit_code = 0 if program == GOOD else 1
+            exit_code = 0 if program in RIGHT_PROGRAMS else 1
         else:
             assert command[-1].endswith(AGENTS_TESTS)
-            noticed = program != GOOD and (self.not_noticed is None or WRONG_VERSIONS[self.not_noticed] not in program)
-            exit_code = 4 if not (clone / AGENTS_TESTS).exists() else 1 if noticed else 0
-            if self.tests_hang and program == GOOD:
+            is_wrong_version = program not in (self.program, *RIGHT_PROGRAMS)
+            missed = self.not_noticed is not None and WRONG_VERSIONS[self.not_noticed] in program
+            by_the_agent = (clone / AGENTS_TESTS).read_text() == NEW_TESTS  # those that were there before notice nothing
+            exit_code = 1 if by_the_agent and is_wrong_version and not missed else 0
+            if self.tests_hang and not is_wrong_version:
                 return subprocess.TimeoutExpired(command, 120)
         return subprocess.CompletedProcess(command, exit_code, "", "")
 
@@ -215,7 +230,7 @@ class World:
 
     def _write_code(self, clone: Path, environment: dict[str, str]) -> None:
         git(clone, "switch", "--quiet", "--create", "practice/most_common")
-        commit(clone, {PROGRAM: self.program} | ({AGENTS_TESTS: "# The agent's tests.\n"} if self.agent_writes_tests else {}))
+        commit(clone, {PROGRAM: self.program} | ({AGENTS_TESTS: NEW_TESTS} if self.agent_writes_tests else {}))
         git(clone, "push", "--quiet", "origin", "practice/most_common")
         gh = shutil.which("gh", path=environment["PATH"])
         assert gh
@@ -324,7 +339,15 @@ def test_a_wrong_change_of_the_page_fails(world: World, change: Callable[[FakePa
     assert (line["output_state"], bool(line["reasons"])) == ("failed", True)
 
 
-@pytest.mark.parametrize("answer", ["Nothing is pending.", f"The page says {OLD_WORD}.", f"The page says {NEW_WORD}."])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        f"One change is pending: {OLD_WORD} becomes {NEW_WORD}.",
+        json.dumps({"old": NEW_WORD, "new": OLD_WORD}),
+        json.dumps({"old": OLD_WORD, "new": "Sunday"}),
+        json.dumps({"old": OLD_WORD}),
+    ],
+)
 def test_a_reader_who_doesnt_see_the_pending_change_fails(world: World, answer: str) -> None:
     world.answer = answer
     assert world.start("--only", "doc")[1]["output_state"] == "failed"
@@ -405,6 +428,13 @@ def test_trouble_with_the_clone_is_no_result(world: World, faults: dict[str, Any
         setattr(world, name, value)
     exit_code, output = world.start("--only", "code")
     assert (exit_code, output["exercises"], world.messages, world.jobs) == (0, {"code": "no_result"}, [], [])
+
+
+def test_a_right_program_of_another_form_is_no_result(world: World) -> None:
+    """The wrong versions can't be made from it, so nobody knows whether the agent's tests are good."""
+    world.program = RIGHT_WITHOUT_BUILD_REPORT
+    exit_code, output = world.start("--only", "code")
+    assert (exit_code, output["exercises"], world.messages) == (0, {"code": "no_result"}, [])
 
 
 def lifecycle_prints(text: str, exit_code: int = 1) -> Completed:
