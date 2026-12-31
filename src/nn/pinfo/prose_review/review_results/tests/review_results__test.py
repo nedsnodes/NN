@@ -179,14 +179,14 @@ def check_row(row, **expected):
 
 def test_each_number_of_the_table(tool):
     """The runs A to F of the plan. dh is defect_hunt and gpr general_prompt_reader. Two weeks have rows: that of 2026-12-28 and that of 2026-12-21."""
-    dh, gpr, late = "defect_hunt", "general_prompt_reader", datetime(2026, 12, 29, 12, tzinfo=UTC)
+    dh, gpr, guide, late = "defect_hunt", "general_prompt_reader", "writing_guide_checker", datetime(2026, 12, 29, 12, tzinfo=UTC)
     by_both = [finding(1, STANDS, dh, severity="wrong_action"), finding(2, STANDS, gpr), finding(3, STANDS, dh, gpr, severity="wrong_action")]
-    by_both.append(finding(4, STANDS, dh, severity="lost_time"))
+    by_both += [finding(4, STANDS, dh, severity="lost_time"), finding(5, STANDS, guide)]  # nobody joins the last one with another
     failed = [reader(gpr, state="error", cost=1.5), reader("sentence_restater", state="error", cost=None)]
     three = [finding(number, STANDS, "code_reader", severity="minor") for number in (1, 2, 3)]
     code_review = {"at": late, "kind": "code_review", "target": "pull_request", "readers": [reader("code_reader")]}
     tool.write(
-        run_line("A", *by_both, at=late, settled_by="owner", readers=[reader(dh, cost=1.0), reader(gpr, cost=0.5)]),
+        run_line("A", *by_both, at=late, settled_by="owner", readers=[reader(dh, cost=1.0), reader(gpr, cost=0.5), reader(guide)]),
         outcome_line("A", "owner", "taken", "taken", "taken", "taken", at=NOW - timedelta(hours=9)),
         outcome_line("A", "owner", "taken", "taken", "declined", "not_sent", at=NOW - timedelta(hours=8)),
         run_line("B", finding(1, judged=False), finding(2, judged=False), at=late, words=3000, readers=[reader(dh, cost=2.0), *failed]),
@@ -209,8 +209,9 @@ def test_each_number_of_the_table(tool):
 
     rows, result = tool.rows()
     new, old = "2026-12-28", "2026-12-21"
-    assert set(rows) == {(new, "fast", dh), (new, "fast", gpr), (new, "fast", "sentence_restater"), (new, "code_review", "code_reader"), (old, "fast", dh)}
-    assert [row["group"] for row in result["rows"]] == [new] * 4 + [old] and len(result["warnings"]) == 1
+    fast = {(new, "fast", name) for name in (dh, gpr, guide, "sentence_restater")}
+    assert set(rows) == fast | {(new, "code_review", "code_reader"), (old, "fast", dh)}
+    assert [row["group"] for row in result["rows"]] == [new] * 5 + [old] and len(result["warnings"]) == 1
     row = rows[new, "fast", dh]
     check_row(row, runs=2, findings_per_run=2.5, findings_per_1000_words=1.25, by_severity={"wrong_action": 2, "stuck": 2, "lost_time": 1}, alone_share=2 / 3)
     check_row(row, taken_share=0.5, settled_findings=2, mistaken_share=None, quote_gone_share=0.5, compared_findings=2, cost_per_run=1.5, cost_per_taken=1.0)
@@ -218,6 +219,7 @@ def test_each_number_of_the_table(tool):
     check_row(row, runs=1, findings_per_run=2.0, findings_per_1000_words=2.0, by_severity={"stuck": 1, "wrong_action": 1}, alone_share=0.5, taken_share=0.5)
     check_row(row, settled_findings=2, quote_gone_share=None, compared_findings=0, cost_per_run=1.0, cost_per_taken=0.5)
     check_row(rows[new, "fast", "sentence_restater"], runs=0)
+    check_row(rows[new, "fast", guide], runs=1, findings_per_run=1.0, alone_share=None)
     row = rows[new, "code_review", "code_reader"]
     check_row(row, runs=2, taken_share=4 / 6, mistaken_share=1 / 6, quote_gone_share=2 / 3, findings_per_1000_words=1.5, alone_share=None)
     check_row(rows[old, "fast", dh], runs=1, findings_per_run=0.0, findings_per_1000_words=0.0, **NOTHING_KNOWN)

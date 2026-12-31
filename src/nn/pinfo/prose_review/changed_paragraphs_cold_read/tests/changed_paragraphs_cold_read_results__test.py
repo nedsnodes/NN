@@ -170,6 +170,7 @@ def test_an_anchor_may_hold_the_mark_of_a_changed_paragraph(tool):
 def test_an_ordinary_run_and_its_dry_run(tool):
     new, old = join([f"{TWO[0]} It has a walrus_tusk.", *TWO[1:]]), join(["It was different.", *TWO[1:]])
     tool.answer = lambda brief, start: answered(finding("p00w1"))
+    tool.general_first = 1
     tool.name_answer = lambda brief, start: answered()
     planned = tool.run(new, old, "--dry_run", on_stdin=True)
     assert planned.code == 0 and planned["dry_run"] is True and planned.calls == planned.logs == []
@@ -178,8 +179,10 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     assert all(meaning in given for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(given) == [] and "glossary" not in ran.err.lower()
     assert ran.code == 1 and set(ran.result) == FIELDS and ran["title"] == "new" and ran.counts == (1, 1, 1)
     assert ran["new_names"] == ["walrus_tusk"] and len(ran.name_calls) == 1
-    assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
-    assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
+    assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True, "found_by": ["place_reader"]}]
+    assert set(planned.result) == PLAN_FIELDS | {"dry_run"}
+    assert all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state", "general_prompt_readers"})
+    assert planned["general_prompt_readers"]["started"] == ran["general_prompt_readers"]["started"] == 1
     [log] = ran.logs
     log["findings"] = [{field: value for field, value in found.items() if field != "id"} for found in log["findings"]]
     assert {field: log[field] for field in FIELDS} == ran.result and set(log) - {"review_run_id"} == FIELDS | {"time_utc", "place_texts"}

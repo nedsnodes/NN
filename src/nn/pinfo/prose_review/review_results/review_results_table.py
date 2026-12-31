@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.paragraph_findings_join import NAME_READER
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER
+
 COLUMNS = (
     "runs",
     "findings_per_run",
@@ -24,6 +27,7 @@ COLUMNS = (
     "cost_per_taken",
 )
 COLD_READS = ("fast", "full", "reader_choice", "changed_paragraphs")  # their owners can't record a mistaken finding
+READERS_NEVER_JOINED = (WRITING_GUIDE_READER, NAME_READER)  # no finding of theirs is ever compared with another reader's
 Json = dict[str, Any]
 
 
@@ -103,7 +107,7 @@ def _build_row(row: _Group, newest: Mapping[tuple[str, str], Json]) -> Json:
         "findings_per_run": _divide(len(found), len(answered)),
         "findings_per_1000_words": _divide(sum(len(own_findings(run)) for run in with_words) * 1000, sum(run["target"]["words"] for run in with_words)),
         "by_severity": dict(Counter(finding["severity"] for finding in found if finding.get("severity")).most_common()),
-        "alone_share": _divide(sum(finding["found_by"] == [row.reader] for finding in judged), len(judged)),
+        "alone_share": None if row.reader in READERS_NEVER_JOINED else _divide(sum(finding["found_by"] == [row.reader] for finding in judged), len(judged)),
         "taken_share": _divide(decisions["taken"], settled),
         "mistaken_share": None if row.kind in COLD_READS else _divide(decisions["mistaken"], settled),
         "quote_gone_share": _divide(quotes["quote_gone"], compared),

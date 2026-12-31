@@ -3,7 +3,7 @@
 Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run [--if_due] [--dry_run]
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_changed_paragraphs_cold_reads [--count_only]
-    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_findings_taken DOC_ID --taken N --real_faults N
+    uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read record_findings_taken DOC_ID --taken_numbers NUMBERS --real_fault_numbers NUMBERS
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read findings_taken_report [--days N]
 
 An owner should have a doc cold-read right after changing it. For fast reads, this job is the backstop. A doc is due for one if nn-gdocs
@@ -36,15 +36,16 @@ run_changed_paragraphs_cold_reads has a timer of its own, which starts it every 
 
 from __future__ import annotations
 
+import argparse
 import copy
 import json
 import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,10 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     describe_failed_command,
     find_doc_owner,
     list_docs,
+    log_nothing_sent,
+    log_outcome,
+    number_finding,
+    read_failed_output,
     save_findings,
     send_notices,
 )
@@ -82,7 +87,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.run_changed_paragraphs_cold_re
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_readers import FAST_READER, SECOND_FAST_READER
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import BAD_NAME, COMMENT_START, WRITING_GUIDE_READER, clean_anchor
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
 from nn.pinfo.prose_review.doc_use_counts__common import DocUseCountsError, read_doc_use_counts
 from nn.pinfo.prose_review.job_pace__common import JobPace, start_round
@@ -120,6 +125,33 @@ class DueDoc:
     text: str
     old_text: str  # as the last read of any kind left it, or for a full read the last full one; empty if that isn't known or if all text counts as changed
     words_changed: int
+
+
+@dataclass(frozen=True)
+class TakenCounts:
+    """How many findings the owner took, of a read from before they had numbers."""
+
+    taken: int
+    real_faults: int
+
+    @property
+    def counts(self) -> tuple[int, int]:
+        return self.taken, self.real_faults
+
+
+@dataclass(frozen=True)
+class TakenNumbers:
+    """Which findings the owner took, by their numbers."""
+
+    taken_numbers: list[int]
+    real_fault_numbers: list[int]
+
+    @property
+    def counts(self) -> tuple[int, int]:
+        return len(self.taken_numbers), len(self.real_fault_numbers)
+
+
+Taken = TakenCounts | TakenNumbers
 
 
 # --- Which docs are next ---
@@ -190,17 +222,30 @@ def _normalize(text: str) -> str:
     return re.sub(r"\W+", " ", text).strip()
 
 
-def split_comment(text: str) -> list[str]:
-    """run_cold_read joins the findings on overlapping quotes to one comment, in which each starts with a COMMENT_START."""
-    return re.split(rf"\n\n(?={COMMENT_START.pattern})", text)
+def split_comment(text: str, findings: Iterator[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Each finding of a comment, in which run_cold_read joins those on overlapping quotes, as the comment has it and as found_by_file has it.
+
+    findings: those of found_by_file that no comment before this one held.
+    """
+    parts = []
+    while text:
+        finding = next(findings, {"problem": None})
+        start = COMMENT_START.match(text)
+        part = f"{start[0] if start else ''}{finding['problem']}"
+        if not text.startswith(part):
+            raise ChangedDocsColdReadError("run_cold_read's found_by_file doesn't have the findings of its doc_change_list in the same order.")
+        parts.append((part, finding))
+        text = text[len(part) :].removeprefix("\n\n")
+    return parts
 
 
-def count_findings(changes: Sequence[dict[str, Any]]) -> int:
-    return sum(len(split_comment(change["text"])) for change in changes)
+def choose_findings(
+    changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], found_by: Sequence[dict[str, Any]], header: str, doc: DueDoc
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The findings to send: comments for a doc_change_list, then those whose quote has no single place in the doc, with why.
 
-
-def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], header: str, doc: DueDoc) -> list[dict[str, Any]]:
-    """The findings to send: comments for a doc_change_list, then those whose quote has no single place in the doc, with why."""
+    Also the findings themselves, in the order of their numbers. found_by: all findings of the read, as found_by_file has them.
+    """
     old_lines = {_normalize(line) for line in doc.old_text.split("\n")}
     whole_text, changed_spans = "", []
     for line in filter(None, map(_normalize, doc.text.split("\n"))):
@@ -216,28 +261,34 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
         starts = [match.start() for match in re.finditer(re.escape(place), whole_text)] if place else []
         return not starts or any(start < span_end and span_start < start + len(place) for start in starts for span_start, span_end in changed_spans)
 
-    def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
+    def is_only_in_header(quote: str) -> bool:
         place = _normalize(quote)
-        on_whole_page = from_writing_guide or finding.startswith("Bad name")  # old names must reach pinfo_manager's list too
-        if not on_whole_page and place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
-            return False
-        if _MISSES_LINK.search(finding) and "__" in quote + finding:
-            return False
-        return on_whole_page or is_on_changed_text(quote)
+        return bool(place) and place not in whole_text and place in _normalize(header)
 
-    def is_wanted_comment(quote: str, comment: str) -> bool:
-        start = COMMENT_START.match(comment)[0]
-        return is_wanted(quote, comment.removeprefix(start), WRITING_GUIDE_READER in start)
+    def is_wanted(finding: dict[str, Any]) -> bool:
+        quotes = [clean_anchor(one["anchor"]) for one in (finding, *finding["joined"])]
+        if WRITING_GUIDE_READER in finding["found_by"] or finding["problem"].startswith(BAD_NAME):  # old names must reach pinfo_manager's list too
+            is_new = True
+        else:
+            is_new = any(is_on_changed_text(quote) for quote in quotes if not is_only_in_header(quote))  # changes of the header don't make a doc due
+        return is_new and not (_MISSES_LINK.search(finding["problem"]) and "__" in quotes[0] + finding["problem"])
 
-    chosen = []
+    chosen, numbered = [], []
+
+    def number(text: str, finding: dict[str, Any]) -> str:
+        numbered.append(finding)
+        return number_finding(len(numbered), text)
+
+    findings = iter(found_by)
     for change in changes:
-        kept = [comment for comment in split_comment(change["text"]) if is_wanted_comment(change["find"], comment)]
+        kept = [number(comment, finding) for comment, finding in split_comment(change["text"], findings) if is_wanted(finding)]
         if kept:
             chosen.append({**change, "text": "\n\n".join(kept)})
-    for finding in unplaced:
-        if is_wanted(finding["anchor"] if isinstance(finding["anchor"], str) else "", finding["problem"], finding["from_writing_guide"]):
-            chosen.append({"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"], "not_placed_because": finding["reason"]})
-    return chosen
+    for shown, finding in zip(unplaced, findings, strict=True):
+        if is_wanted(finding):
+            text = number(shown["problem"], finding)
+            chosen.append({"op": "comment", "doc": doc.doc_id, "find": shown["anchor"], "text": text, "not_placed_because": shown["reason"]})
+    return chosen, numbered
 
 
 def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
@@ -250,7 +301,10 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         command += ["--doc_change_list_file", str(changes_file), *(["--full"] if doc.kind == "full" else [])]
         done = outside.run_reader_command(command, READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
-            readers = json.loads(done.stdout or "{}").get("readers", [])
+            output = read_failed_output(done)
+            readers, found_by_file = output.get("readers", []), output.get("found_by_file")
+            found_by = json.loads(Path(found_by_file).read_text(encoding="utf-8")) if found_by_file else []  # none if it failed before its readers ended
+            log_nothing_sent(outside, output.get("review_run_id"), [finding["id"] for finding in found_by])
             failed = {reader["reader"] for reader in readers if reader["output_state"] != "answered"}
             message = describe_failed_command("run_cold_read", done)
             if {FAST_READER, SECOND_FAST_READER} <= failed:
@@ -260,7 +314,12 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
             raise ChangedDocsColdReadError(message)
         output = json.loads(done.stdout)
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
-    findings = choose_findings(changes, output["unplaced"], output["header"] or "", doc)
+        found_by = json.loads(Path(output["found_by_file"]).read_text(encoding="utf-8"))
+    findings, numbered = choose_findings(changes, output["unplaced"], found_by, output["header"] or "", doc)
+    sent_ids = [finding["id"] for finding in numbered]
+    costs: dict[str, float] = {}
+    for reader in output["readers"]:
+        costs[reader["reader"]] = round(costs.get(reader["reader"], 0) + (reader.get("cost_usd") or 0), 4)
     now = outside.now()
     read = DocRead(
         doc_id=doc.doc_id,
@@ -268,12 +327,16 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         owner=owner,
         at=now.isoformat(),
         snapshot_read_at=outside.read_cold_read_snapshot(doc.doc_id)["read_at"],
-        found=count_findings(changes) + len(output["unplaced"]),
-        sent=count_findings(findings),
-        cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]), 4),
+        found=len(found_by),
+        sent=len(numbered),
+        cost_usd=round(sum(costs.values()) + output["repeats_judge_cost_usd"], 4),
         findings_file=save_findings(outside, findings, f"{now:%Y-%m-%dT%H%M}__{doc.name}__{doc.doc_id}.json"),
         readers=list(dict.fromkeys(reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered")),
         kind=doc.kind,
+        numbered_findings=[{"id": finding["id"], "found_by": finding["found_by"]} for finding in numbered],
+        left_out=[finding["id"] for finding in found_by if finding["id"] not in sent_ids],
+        review_run_id=output.get("review_run_id"),
+        cost_usd_by_reader=costs,
     )
     return read, output.get("warnings") or []
 
@@ -398,6 +461,8 @@ def run_reads(outside: Outside, dry_run: bool, if_due: bool) -> dict[str, Any]:
             records.due_since.pop(doc.doc_id, None)
 
         output["changed"] |= outside.change_records(add)
+        if not read.sent:
+            log_nothing_sent(outside, read.review_run_id, read.left_out)
         output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
         output["docs_read"].append({"doc": read.name, "read": read.kind, "found": read.found, "to_send": read.sent})
         output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
@@ -491,7 +556,27 @@ def move_texts_on(outside: Outside, read: DocRead) -> None:
     write_file_atomically(outside.cold_read_snapshot_file(read.doc_id), json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
 
 
-def record_findings_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) -> dict[str, Any]:
+def why_refused(read: DocRead, taken: Taken) -> str | None:
+    """Why what the owner gave can't be recorded for this read, or None."""
+    if not isinstance(taken, TakenNumbers):
+        if read.numbered_findings is not None:
+            return "the findings of this read have numbers, so give --taken_numbers and --real_fault_numbers, as in the notice. --taken and --real_faults are counts."
+        if not 0 <= taken.real_faults <= taken.taken:
+            return "--real_faults counts some of the findings in --taken, so it can't be larger, and neither can be negative."
+        return None
+    if read.numbered_findings is None:
+        return "the findings of this read have no numbers, so give their counts with --taken and --real_faults, as in the notice."
+    for option, numbers in (("--taken_numbers", taken.taken_numbers), ("--real_fault_numbers", taken.real_fault_numbers)):
+        if unknown := sorted(number for number in set(numbers) if not 1 <= number <= read.sent):
+            return f"{option} has {', '.join(map(str, unknown))}, but the findings in {read.findings_file} have the numbers 1 to {read.sent}."
+        if len(numbers) != len(set(numbers)):
+            return f"{option} has a number twice."
+    if not_taken := sorted(set(taken.real_fault_numbers) - set(taken.taken_numbers)):
+        return f"--real_fault_numbers has {', '.join(map(str, not_taken))}, but --taken_numbers doesn't. A real fault counts only if you took the finding."
+    return None
+
+
+def record_findings_taken(outside: Outside, doc_id: str, given: Taken) -> dict[str, Any]:
     read = next((read for read in reversed(outside.read_records().reads) if read.doc_id == doc_id and read.sent), None)
     if read is None:
         return {
@@ -499,13 +584,16 @@ def record_findings_taken(outside: Outside, doc_id: str, taken: int, real_faults
             "changed": False,
             "reasons": [f"this job sent no findings on a doc with the ID {doc_id}. Copy the command from the notice."],
         }
-    if not 0 <= real_faults <= taken:
-        reason = "--real_faults counts some of the findings in --taken, so it can't be larger, and neither can be negative. Nothing was saved."
-        return {"output_state": "refused", "changed": False, "reasons": [reason]}
+    if reason := why_refused(read, given):
+        return {"output_state": "refused", "changed": False, "reasons": [f"{reason} Nothing was saved."]}
+    taken, real_faults = given.counts
     # Without fixes, the text that was read still counts. A later call only corrects the numbers: the doc may have changed again since the fixes.
     if read.taken is None and taken:
         move_texts_on(outside, read)
-    changed = outside.change_read(read, taken=taken, real_faults=real_faults)
+    numbers = asdict(given) if isinstance(given, TakenNumbers) else {}
+    changed = outside.change_read(read, **{"taken": taken, "real_faults": real_faults, **numbers})
+    if isinstance(given, TakenNumbers):
+        log_outcome(outside, read, given.taken_numbers, given.real_fault_numbers)
     try:
         write_round_results(outside)
     except (OSError, ValueError) as error:
@@ -550,6 +638,26 @@ def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     }
 
 
+def read_numbers(text: str) -> list[int]:
+    if text == "none":
+        return []
+    if not re.fullmatch(r"[0-9]+(?:,[0-9]+)*", text):
+        raise argparse.ArgumentTypeError("give the findings' numbers, separated by commas without spaces, such as 3,7,12, or the word none")
+    return [int(number) for number in text.split(",")]
+
+
+def read_taken(args: argparse.Namespace, parser: ToolArgumentParser) -> Taken:
+    numbers, counts = (args.taken_numbers, args.real_fault_numbers), (args.taken, args.real_faults)
+    if None not in numbers and counts == (None, None):
+        return TakenNumbers(*numbers)
+    if None not in counts and numbers == (None, None):
+        return TakenCounts(*counts)
+    parser.error(
+        "record_findings_taken needs both --taken_numbers and --real_fault_numbers, and nothing else beside the DOC_ID. "
+        "Only for a read whose findings have no numbers, it needs both --taken and --real_faults instead."
+    )
+
+
 def build_parser() -> ToolArgumentParser:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
@@ -587,19 +695,25 @@ def build_parser() -> ToolArgumentParser:
     )
     record = commands.add_parser(
         "record_findings_taken",
-        help="record how many findings on a doc you took",
+        help="record which findings on a doc you took",
         description="Exit 0 if it is recorded, 1 if it is refused, because the job sent no findings on the doc or the numbers don't fit, 2 on an error. "
         "Run it after your fixes: the first time, the doc's text at that moment becomes the text that later changes are counted from. After a full read it also records that read in Drive.",
     )
     record.add_argument("doc_id", metavar="DOC_ID", help="the doc's ID, from the notice")
-    record.add_argument("--taken", type=int, required=True, metavar="N", help="how many of the findings you took, 0 or more")
     record.add_argument(
-        "--real_faults",
-        type=int,
-        required=True,
-        metavar="N",
-        help="how many of those were real faults: the text was wrong, contradicted itself or would have made a reader do the wrong thing",
+        "--taken_numbers",
+        type=read_numbers,
+        metavar="NUMBERS",
+        help="the numbers of the findings that you took, such as 3,7,12, or none. They stand in square brackets before the findings",
     )
+    record.add_argument(
+        "--real_fault_numbers",
+        type=read_numbers,
+        metavar="NUMBERS",
+        help="those of them that were real faults, or none: the text was wrong, contradicted itself or would have made a reader do the wrong thing",
+    )
+    record.add_argument("--taken", type=int, metavar="N", help="only for a read whose findings have no numbers: how many of them you took, 0 or more")
+    record.add_argument("--real_faults", type=int, metavar="N", help="only with --taken: how many of those were real faults")
     report = commands.add_parser(
         "findings_taken_report",
         help="count what the owners took",
@@ -650,13 +764,15 @@ def main(
     runner: Runner = subprocess.run,
     send: Callable[[str, str], str | None] = send_notice,
 ) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    taken = read_taken(args, parser) if args.command == "record_findings_taken" else None
     outside = Outside(home or Path.home(), now, runner, send)
     try:
         if args.command == "findings_taken_report":
             output = report_taken(outside, args.days)
-        elif args.command == "record_findings_taken":
-            output = record_findings_taken(outside, args.doc_id, args.taken, args.real_faults)
+        elif taken:
+            output = record_findings_taken(outside, args.doc_id, taken)
         elif args.command == "run_changed_paragraphs_cold_reads":
             output = run_changed_paragraphs_cold_reads_alone(outside, args.count_only)
         elif args.dry_run:

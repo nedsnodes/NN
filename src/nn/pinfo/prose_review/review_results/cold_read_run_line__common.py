@@ -38,7 +38,9 @@ def stands_in(quote: str, text_form: str) -> bool:
     return bool(form) and form in text_form
 
 
-def add_up_reader(name: str, setup: MiniAgentSetup, prompt_files: Sequence[Path], calls: Sequence[Mapping[str, Any]], *, answered: bool) -> ReviewReader:
+def add_up_reader(
+    name: str, setup: MiniAgentSetup, prompt_files: Sequence[Path], calls: Sequence[Mapping[str, Any]], *, answered: bool, is_dropped: bool = False
+) -> ReviewReader:
     """calls: the answer records of every call of this reader in the run, failed ones too."""
     costs = [call.get("cost_usd") for call in calls]
     return ReviewReader(
@@ -46,20 +48,20 @@ def add_up_reader(name: str, setup: MiniAgentSetup, prompt_files: Sequence[Path]
         model=setup.model,
         effort=setup.effort,
         prompt_version=hash_prompt_files(prompt_files),
-        output_state="answered" if answered else "error",
+        output_state="answered" if answered else "dropped" if is_dropped else "error",
         cost_usd=None if None in costs else sum(costs),  # a call that timed out has no known cost
         seconds=max((call["wall_s"] for call in calls if call.get("wall_s") is not None), default=None),
     )
 
 
-def build_finding(number: int, finding: Mapping[str, Any], reader: str, text_form: str, *, repeats_judged: bool) -> ReviewFinding:
+def build_finding(number: int, finding: Mapping[str, Any], found_by: list[str], text_form: str, *, repeats_judged: bool) -> ReviewFinding:
     anchor = finding.get("anchor")
     quote = SENTENCE_ID.sub("", anchor).strip() if isinstance(anchor, str) else ""
     harm = finding.get("harm")
     return ReviewFinding(
         id=f"f{number}",
         severity=harm if harm in HARM_LEVELS else None,
-        found_by=[reader],
+        found_by=found_by,
         quote=quote or None,
         quote_found=stands_in(quote, text_form),
         repeats_judged=repeats_judged,
