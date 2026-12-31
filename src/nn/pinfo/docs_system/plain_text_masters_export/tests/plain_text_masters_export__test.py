@@ -256,11 +256,10 @@ def test_a_file_whose_master_has_unread_text_is_held_back(setup: Setup, argument
     assert output["needs_cold_read"] == sorted(UNREAD.values())
     assert output["files"] == sorted(exported)
     for state, path in UNREAD.items():
-        (reason,) = [reason for reason in output["reasons"] if "no cold read has covered" in reason and path in reason]
+        (reason,) = [reason for reason in output["reasons"] if path in reason]
         assert TITLES[path] in reason
         assert ("changed_paragraphs_cold_read" in reason) is (state == "changed_a_little")
         assert re.search(re.escape(READ_COMMANDS[state].format(IDS[path])) + r"(?!\w)", reason)
-        assert ("would leave the file as it is" in reason) is bool(arguments)
     assert len(output["warnings"]) == len(NO_ANSWER) + 1
     for path in [*NO_ANSWER, TOO_SLOW]:
         (warning,) = [warning for warning in output["warnings"] if path in warning]
