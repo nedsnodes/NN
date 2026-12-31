@@ -1568,9 +1568,12 @@ def test_run_leaves_a_contract_in_the_queue_until_its_changed_paragraphs_are_rea
         world.add_doc(name, 120, full_read_text=OLD_LINE)
     world.save_snapshot("short__contract", FIRST_READ, f"{OLD_LINE}\n{lines('short__contract', 72)}", full_read_text=OLD_LINE)  # so 48 words are unread
     add_never_read(world, "never__contract")
-    world.save_uses({name: 9 - number for number, name in enumerate([*names, "never__contract"])})
+    world.add_doc("late__notes", 0)
+    world.save_uses({name: 9 - number for number, name in enumerate([*names, "never__contract", "late__notes"])})
     assert world.start()[0] == 0 and world.reads == []
-    assert left_out_because(world.start(21)) is None and world.reads == [("never__contract", "full")]
+    world.edit("late__notes", "late", 120)
+    assert world.start(4)[0] == 0 and world.reads == []  # so late__notes is ready 24 hours after the first start
+    assert left_out_because(world.start(17)) is None and world.reads == [("never__contract", "full")]
     code, plan = world.command("run", "--dry_run")
     assert code == 0 and [entry["doc"] for entry in plan["queue"]] == names and [entry["doc"] for entry in plan["to_read"]] == ["changed__notes"]
     assert left_out_because(world.start(1)) is None and world.reads == [("changed__notes", "fast")]
@@ -1586,8 +1589,9 @@ def test_run_leaves_a_contract_in_the_queue_until_its_changed_paragraphs_are_rea
 
     world.before_reading["short__contract"] = lambda: world.edit("short__contract", "meanwhile", 12)  # after run has chosen it
     code, output = world.start(1)
-    assert world.refused_reads == [("short__contract", "full")] and world.reads == world.notices == []
-    assert (code, output["output_state"], output["docs_read"], output["queue_length"]) == (0, "nothing_sent", [], 1) and not output.get("reasons")
+    assert world.refused_reads == [("short__contract", "full")] and world.reads == [("late__notes", "fast")] and world.notices == []
+    assert (code, output["output_state"], output["queue_length"]) == (0, "nothing_sent", 1) and not output.get("reasons")
+    assert [entry["doc"] for entry in output["docs_read"]] == ["late__notes"]
     assert world.run_changed_paragraphs_cold_reads(minutes_later=30)[0] == 0 and world.reads == [("short__contract", "changed_paragraphs")]
     assert left_out_because(world.start(0.5)) is None and world.reads == [("short__contract", "full")]  # a failed read would have to wait 4 hours
 
