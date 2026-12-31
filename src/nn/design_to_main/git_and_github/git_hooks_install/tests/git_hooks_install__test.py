@@ -46,6 +46,7 @@ class Machine:
     def __init__(self, home: Path, shared: str = "NN"):
         self.home, self.nn, self.origin = home, home / shared, home / "origin.git"
         self.hooks, self.worktree = self.nn / ".git/hooks", home / "NN-worktrees" / ME
+        self.messages = self.nn / Path(CHECK).parents[1] / MESSAGES  # those of the check that the hooks run
 
     def build(self) -> None:
         self.git(self.home, "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin))
@@ -55,6 +56,7 @@ class Machine:
         shutil.copy(FOLDER / "git_hook_check.py", self.nn / CHECK)
         for name in (MESSAGES_CODE, MESSAGES):
             shutil.copy(FOLDER.parent / name, (self.nn / CHECK).parents[1] / name)
+        shutil.copy(FOLDER.parents[4] / "project_settings.json", self.nn)  # NN has one too, and stays as it is
         (self.nn / "f").write_text("0\n")
         (self.nn / ".gitignore").write_text("__pycache__/\n")  # as in the real repo, because the hooks' Python writes one
         self.git(self.nn, "add", ".")
@@ -66,7 +68,7 @@ class Machine:
         environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
         done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, errors="replace", check=False)
         assert done.returncode == 0 or not check, done.stderr
-        if (self.nn / CHECK).parents[1].joinpath(MESSAGES).exists():
+        if self.messages.exists():
             assert_no_message_missing(done.stderr)
         return done
 
@@ -618,8 +620,8 @@ def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line
     machine.prepare_commit(machine.worktree)
     done = machine.push("-q", f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
     [line] = done.stderr.splitlines()
-    # The branch, that it wasn't checked, the two reasons why, and who may push to it.
-    assert all(part in line for part in (f"{OTHER}/x", "check", SESSION_NAME, "NN-worktrees", "own agent")), line
+    # The branch, that it wasn't checked, why, and who may push to it.
+    assert all(part in line for part in (f"{OTHER}/x", "check", "NN-worktrees", "own agent")), line
     assert machine.remote(f"{OTHER}/x") == machine.head(machine.worktree)
 
 
@@ -648,6 +650,131 @@ def test_one_refused_branch_stops_the_whole_push(machine):
     machine.prepare_commit(machine.worktree)
     assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", f"HEAD:refs/heads/{ME}/fine", check=False), "pre-push")
     assert not machine.remote(f"{OTHER}/x") and not machine.remote(f"{ME}/fine")
+
+
+# Projects other than NN. Their one hook runs the check of the home folder's NN.
+
+PROJECT_SETTINGS = {
+    "main_branch": "trunk",
+    "worktrees": "../project-worktrees",
+    "setup": [],
+    "checks": [],
+    "tests": [["", "true"]],
+    "required_test": "true",
+}
+
+
+class Project(Machine):
+    """A project beside NN, with its own main branch and worktrees folder. Its first commit is on GitHub, and no hook is installed."""
+
+    def __init__(self, home: Path):
+        super().__init__(home, shared="project")
+        self.origin, self.worktree, self.settings = home / "project.git", home / "project-worktrees" / ME, self.nn / "project_settings.json"
+        self.messages = home / "NN" / Path(CHECK).parents[1] / MESSAGES
+
+    def build(self) -> None:
+        self.git(self.home, "init", "-q", "--template=", "--bare", "-b", "trunk", str(self.origin))
+        self.git(self.home, "init", "-q", "--template=", "-b", "trunk", str(self.nn))
+        self.git(self.nn, "remote", "add", "origin", str(self.origin))
+        self.settings.write_text(json.dumps(PROJECT_SETTINGS))
+        (self.nn / "f").write_text("0\n")
+        self.git(self.nn, "add", ".")
+        self.git(self.nn, "commit", "-qm", "first")
+        self.git(self.nn, "push", "-q", "origin", "trunk")
+        self.add_worktree(f"project-worktrees/{ME}", f"{ME}/task", "trunk")
+
+
+@pytest.fixture
+def bare_project(bare_machine) -> Project:
+    project = Project(bare_machine.home)
+    project.build()
+    return project
+
+
+@pytest.fixture
+def project(bare_project) -> Project:
+    install_git_hooks(bare_project.nn, dry_run=False)
+    return bare_project
+
+
+def test_a_project_gets_only_the_pre_push_hook_and_only_that_one_of_another_program_blocks(bare_project, capsys):
+    hook = bare_project.hooks / "pre-push"
+    bare_project.hooks.mkdir()
+    (bare_project.hooks / "pre-commit").write_text(FOREIGN)
+    before = snapshot(bare_project.home)
+    code, result = install(capsys, "--repo", bare_project.worktree)
+    assert (code, result["output_state"], result["changed"], result["written"]) == (0, "installed", True, [str(hook)])
+    after = snapshot(bare_project.home)
+    assert {path for path in after if after[path] != before.get(path)} == {"project/.git/hooks/pre-push"} and before.keys() <= after.keys()
+    assert install(capsys, "--repo", bare_project.nn)[1]["changed"] is False
+    hook.write_text(FOREIGN)
+    assert install(capsys, "--repo", bare_project.nn)[0] == 1 and hook.read_text() == FOREIGN
+
+
+@pytest.mark.parametrize("place", ["own worktree", "main checkout"])
+def test_nobody_pushes_to_or_deletes_a_projects_main_branch(project, place):
+    cwd = project.worktree if place == "own worktree" else project.nn
+    project.prepare_commit(cwd)
+    before = project.remote("trunk")
+    for refs in (["HEAD:trunk"], ["--force", "HEAD:trunk"], ["--delete", "trunk"], [f"HEAD:refs/heads/{ME}/fine", "HEAD:trunk"]):
+        assert refused(project.push(*refs, cwd=cwd, check=False), "pre-push")
+        assert project.remote("trunk") == before and not project.remote(f"{ME}/fine")
+
+
+def test_the_refusal_of_a_push_to_a_projects_main_branch_pushes_the_commit_to_ones_own(project):
+    project.prepare_commit(project.worktree)
+    done = project.push("HEAD:trunk", check=False)
+    assert "pull request" in done.stderr
+    run_step(project, done, r"git push origin [\w:/]+", project.worktree, OWNER=ME, TASK="mine")
+    assert project.remote(f"{ME}/mine") == project.head(project.worktree)
+
+
+@pytest.mark.parametrize("agent", [OTHER, None])
+def test_in_a_project_the_worktrees_folder_and_never_the_session_tells_whose_branch_it_is(project, agent):
+    project.push(f"HEAD:refs/heads/{OTHER}/old", "--no-verify")
+    project.prepare_commit(project.worktree)
+    for branch in (f"{OTHER}/x", f"{OTHER}/old"):
+        before = project.remote(branch)
+        assert refused(project.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
+        assert project.remote(branch) == before
+    project.push(f"{ME}/task", agent=agent)
+    project.prepare_commit(project.worktree, "y")
+    project.git(project.worktree, "tag", "t")
+    project.push(f"{ME}/task", "HEAD:refs/heads/no-owner", "t", f":{OTHER}/old", agent=agent)
+    assert {project.remote(ref) for ref in (f"{ME}/task", "no-owner", "t")} == {project.head(project.worktree)} and not project.remote(f"{OTHER}/old")
+
+
+def test_a_push_from_a_projects_main_checkout_goes_through_with_one_line_that_the_owner_was_not_checked(project):
+    project.prepare_commit(project.worktree)
+    done = project.push("-q", f"{ME}/task:refs/heads/{OTHER}/x", cwd=project.nn)
+    [line] = done.stderr.splitlines()
+    assert f"{OTHER}/x" in line and "check" in line
+    assert project.remote(f"{OTHER}/x") == project.head(project.worktree)
+
+
+@pytest.mark.parametrize("fault", ["missing", "not JSON", "main_branch", "worktrees"])
+def test_a_project_whose_main_checkout_has_no_usable_settings_refuses_every_push(project, fault):
+    right = project.settings.read_text()
+    if fault == "missing":
+        project.settings.unlink()
+    else:
+        broken = {name: value for name, value in PROJECT_SETTINGS.items() if name != fault}
+        project.settings.write_text("{" if fault == "not JSON" else json.dumps(broken))
+    project.prepare_commit(project.worktree)
+    done = project.push(f"{ME}/task", check=False)
+    assert refused(done, "pre-push") and "project_settings.json" in done.stderr and not project.remote()
+    project.settings.write_text(right)
+    (project.worktree / "project_settings.json").write_text("{")  # the worktree's own file doesn't count
+    project.push(f"{ME}/task")
+    assert project.remote() == project.head(project.worktree)
+
+
+def test_a_secret_is_refused_in_a_project_too_and_without_nns_check_the_hook_does_nothing(project):
+    commit = commit_files(project, a=SECRET)
+    assert refused_for_a_secret(project.push(f"{ME}/task", check=False), commit[:7])
+    (project.home / "NN" / CHECK).unlink()
+    project.push("HEAD:trunk")
+    assert project.remote("trunk") == commit
 
 
 # Pushes that would publish a secret. Every key is made up, and built at run time so that no line here holds a whole one.
