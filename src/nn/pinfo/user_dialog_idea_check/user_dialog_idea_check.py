@@ -130,13 +130,17 @@ class IdeaCheck:
         return is_skipped
 
     def _is_last_try(self, agent: str, answer: ReaderAnswer) -> bool:
-        """Whether the fault seems to lie in the stretch. Its failures are the agent's lines since its cursor last moved."""
+        """Whether the fault seems to lie in the stretch. Its earlier failures of the same kind are the agent's lines since its cursor last moved."""
         lines = self.log.read()
         moved = max((number for number, line in enumerate(lines) if line.get("agent") == agent and line.get("taken_until")), default=-1)
-        failures = [number for number, line in enumerate(lines) if number > moved and line["kind"] == "read_failed" and line["agent"] == agent]
+        failures = [
+            number
+            for number, line in enumerate(lines)
+            if number > moved and line["kind"] == "read_failed" and line["agent"] == agent and line["claude_failed"] == answer.claude_failed
+        ]
         if answer.claude_failed:  # it can be claude's own trouble, unless another stretch was read meanwhile
             return bool(failures) and any(line["kind"] == "stretch" for line in lines[failures[0] :])
-        return any(not lines[number]["claude_failed"] for number in failures)
+        return bool(failures)
 
     def _send_due_reports(self) -> None:
         recipients = RecipientFinder(self.home, self.run, self.settings.agents, self.warnings)
