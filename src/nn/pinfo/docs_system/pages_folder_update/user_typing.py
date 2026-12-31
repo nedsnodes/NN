@@ -1,78 +1,53 @@
 """Tell a page's owner what the user typed in its Google Doc, once the user has been quiet for two minutes.
 
-pages_folder_update gives it each new version of a page, with whether the user made the last change. From the user's first version until they are
-quiet, it keeps the text as it would be without their typing: an agent's change goes into that text too, by a merge. So the difference
-at the end is the user's. An agent's change that Google put into one version with the user's can't be told apart, and the message says so.
+From the user's change on, the page is watched, and the text that its owner last knew is kept. The message has the whole difference from it.
+Google names only the last editor, so what an agent wrote in between can't be told apart for certain, and the message says so.
 """
 
 from __future__ import annotations
 
 import difflib
 import re
-import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
 
 QUIET_TIME = timedelta(minutes=2)
 MAX_SHOWN_CHARACTERS = 6000
 # The page has its own way: nobody acts on an answer until the user tells nn-leader that they are done.
 LEFT_OUT_TITLES = ("user_tasks__list",)
-# Git takes changes in neighbouring lines, such as two bullets, for a conflict. With the same line between all lines, it doesn't.
-_BETWEEN_LINES = "\n\x1e\n"
 _HEADING_RE = re.compile(r"#{1,6} ")
 
 
 @dataclass
-class UserTyping:
-    """What is known since the user's first change that the owner hasn't heard of."""
+class WatchedPage:
+    """A page in which the user typed: watched for a while after their last change, and kept until the owner has heard of it."""
 
-    text_without_it: str
-    started_at: str
-    last_at: str
-    may_hold_agents_words: bool = False
+    known_text: str  # what the owner last knew: the text before the user's first change or, later, the one that the last message was made from
+    known_at: float  # when the program read it, 0.0 if that isn't known
+    started_at: str  # the user's first change that the owner hasn't heard of
+    changed_at: str  # the user's last change
+    has_news: bool = True  # whether the user typed something that the owner hasn't heard of
+    may_hold_agents_words: bool = False  # whether an agent can have written since known_text
     not_before: str = ""  # after a message that failed
+
+    def note_users_change(self, now: str) -> None:
+        self.changed_at = now
+        if not self.has_news:
+            self.has_news, self.started_at = True, now
 
 
 @dataclass
-class AgentsVersion:
-    """A version that wasn't taken for the user's. If Google reports a change of theirs that it holds, it has words of the user too."""
+class VersionInDoubt:
+    """A version that wasn't taken for the user's, in a page that isn't watched. Google can still report a change of the user's that it holds."""
 
-    text_before: str  # without the user's typing that the owner hasn't heard of
-    file_before: str  # with it
-    previous_read_at: float  # when the page was read before it, 0.0 if that isn't known: an earlier change of the user's was in that version already
-    read_at: float  # a later change of the user's isn't in it
-
-
-def merge_change(ours: str, before: str, after: str) -> str | None:
-    """ours with the change that led from before to after, or None if both changed the same lines."""
-    with tempfile.TemporaryDirectory() as folder:
-        paths = [Path(folder) / name for name in ("ours", "before", "after")]
-        for path, text in zip(paths, (ours, before, after), strict=True):
-            path.write_text(text.replace("\n", _BETWEEN_LINES), encoding="utf-8")
-        done = subprocess.run(["git", "merge-file", "--stdout", *map(str, paths)], cwd=folder, capture_output=True, text=True, timeout=60, check=False)
-    return done.stdout.replace(_BETWEEN_LINES, "\n") if done.returncode == 0 else None
+    text_before: str
+    previous_read_at: float  # when the page was read before it, 0.0 if that isn't known
+    read_at: float
 
 
-def note_version(typing: UserTyping | None, before: str, after: str, *, is_users: bool, changed_at: str) -> UserTyping | None:
-    """The state after one more version of the page."""
-    if is_users:
-        if typing is None:
-            return UserTyping(before, changed_at, changed_at)
-        typing.last_at = changed_at
-    elif typing is not None:
-        merged = merge_change(typing.text_without_it, before, after)
-        if merged is None:
-            typing.may_hold_agents_words = True
-        else:
-            typing.text_without_it = merged
-    return typing
-
-
-def is_quiet(typing: UserTyping, now: datetime) -> bool:
-    return now - datetime.fromisoformat(typing.last_at) >= QUIET_TIME
+def is_quiet(watched: WatchedPage, now: datetime) -> bool:
+    return now - datetime.fromisoformat(watched.changed_at) >= QUIET_TIME
 
 
 def list_passages(before: str, after: str) -> list[str]:
@@ -88,7 +63,7 @@ def list_passages(before: str, after: str) -> list[str]:
     return passages
 
 
-def build_typing_message(title: str, doc_id: str, passages: list[str], typing: UserTyping, *, owner: str, recipient: str) -> str:
+def build_typing_message(title: str, doc_id: str, passages: list[str], watched: WatchedPage, *, owner: str, recipient: str) -> str:
     shown, length = [], 0
     for passage in passages:
         length += len(passage)
@@ -108,7 +83,7 @@ def build_typing_message(title: str, doc_id: str, passages: list[str], typing: U
                     "or else by a question to the user in a comment, and carry only those on."
                 )
             ]
-            if typing.may_hold_agents_words
+            if watched.may_hold_agents_words
             else []
         ),
         (
