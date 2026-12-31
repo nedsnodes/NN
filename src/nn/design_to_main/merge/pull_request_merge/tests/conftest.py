@@ -31,11 +31,12 @@ def combined_tests(monkeypatch, tmp_path):
 @pytest.fixture(scope="session")
 def origin_template(tmp_path_factory):
     """The repository that origin copies, because building it is slow. No test may change it."""
-    from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import git
+    from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import PYTEST, SETTINGS_FILE, git, settings
 
     folder = tmp_path_factory.mktemp("origin_template")
     git(folder, "init", "--quiet", "-b", "main")
     (folder / "shared.txt").write_text("base\n")
+    (folder / SETTINGS_FILE).write_text(settings([["", PYTEST]]))
     git(folder, "add", ".")
     git(folder, "commit", "--quiet", "-m", "base")
     git(folder, "switch", "--quiet", "-c", "topic")
