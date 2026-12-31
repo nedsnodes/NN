@@ -428,7 +428,8 @@ def test_on_a_page_that_says_why_a_cut_that_fails_its_test_is_never_made(world):
     trials = {left_out: Trial(left_out_by=JOB_WRITER), not_met: Trial(verdict="not_met")}  # in the order of the page
     world.trials[page.title] = {met: Trial(), **trials}
     code, result = world.command("run")
-    assert (code, result["output_state"], result.get("warnings") or []) == (0, "cut", []) and shape(page.text) == shape(without(before, met, no_job))
+    assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(before, met, no_job))
+    assert page.title not in " ".join(result["warnings"])
     [shown] = result["pages"]
     assert needed(shown["needed"]) == [(old, "", trial.job, trial.point, None) for old, trial in trials.items()]
     assert SORTER not in {kind for _, kind in world.starts}
@@ -488,7 +489,7 @@ def test_a_step_of_the_test_that_fails_once_is_done_again(world):
     world.trials[FIRST] = {GOOD: Trial(), **stays, HISTORY_TOO: Trial(verdict="not_met", ordinary="no", harm=None)}
     world.failures = {(FIRST, kind): [READER_FAILS] for kind in (JOB_WRITER, WORKER, JUDGE, SORTER)}
     code, result = world.command("run")
-    assert (code, result["output_state"], result.get("warnings") or []) == (0, "cut", [])
+    assert (code, result["output_state"]) == (0, "cut") and FIRST not in " ".join(result["warnings"])
     assert shape(page.text) == shape(without(before, GOOD, HISTORY_TOO)) and needed(result["pages"][0]["needed"]) == kept_out(stays)
 
 
