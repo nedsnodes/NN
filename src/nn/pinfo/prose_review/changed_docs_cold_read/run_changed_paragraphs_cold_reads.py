@@ -44,6 +44,9 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     describe_failed_command,
     find_doc_owner,
     list_docs,
+    log_nothing_sent,
+    number_finding,
+    read_failed_output,
     save_findings,
     send_notices,
 )
@@ -212,7 +215,10 @@ def build_changes(findings: Sequence[dict[str, Any]], doc: SlightlyChangedDoc, p
         placed.append(where)
         return None
 
-    changes = [{"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"]} for finding in findings]
+    changes = [
+        {"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": number_finding(number, finding["problem"])}
+        for number, finding in enumerate(findings, 1)
+    ]
     return [change | ({"not_placed_because": why} if (why := why_not_placed(finding)) else {}) for change, finding in zip(changes, findings, strict=True)]
 
 
@@ -229,6 +235,8 @@ def read_changed_paragraphs(outside: Outside, doc: SlightlyChangedDoc) -> tuple[
     command = [sys.executable, "-m", "nn.pinfo.prose_review.changed_paragraphs_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT, "--no_hurry"]
     done = outside.run_reader_command(command, READ_TIMEOUT_S)
     if done.returncode not in (0, 1):
+        failed = read_failed_output(done)
+        log_nothing_sent(outside, failed.get("review_run_id"), [finding["id"] for finding in failed.get("findings", [])])
         raise ChangedDocsColdReadError(describe_failed_command(READER, done))
     output = json.loads(done.stdout)
     if output["output_state"] in ("current", "exempt", "whole_read_due"):
@@ -246,6 +254,9 @@ def read_changed_paragraphs(outside: Outside, doc: SlightlyChangedDoc) -> tuple[
         findings_file=save_findings(outside, changes, f"{now:%Y-%m-%dT%H%M}_changed_paragraphs__{doc.name}__{doc.doc_id}.json"),
         readers=[READER],
         kind="changed_paragraphs",
+        numbered_findings=[{"id": finding["id"], "found_by": finding["found_by"]} for finding in output["findings"]],
+        review_run_id=output.get("review_run_id"),
+        cost_usd_by_reader=output["cost_usd_by_reader"],
     )
     return read, output.get("warnings") or []
 
@@ -322,6 +333,8 @@ def run_changed_paragraphs_cold_reads(outside: Outside) -> dict[str, Any]:
                 if read is None:
                     continue
                 output["changed"] |= outside.change_records(lambda records, read=read: records.reads.append(read))
+                if not read.sent:
+                    log_nothing_sent(outside, read.review_run_id, read.left_out)
                 output["warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
                 output["docs_read"].append({"doc": doc.name, "read": read.kind, "found": read.found, "to_send": read.sent})
                 output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)

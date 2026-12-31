@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import json
+import os
 import re
 import subprocess
 import threading
@@ -51,6 +52,13 @@ def finding_ids(count: int) -> list[str]:
     return [f"f{number}" for number in range(count, 0, -1)]
 
 
+def without_numbers(text: str) -> str:
+    """The text of a comment in the owner's file, in which each finding begins with its number."""
+    findings = [re.fullmatch(r"\[\d+\] (.+)", finding, re.DOTALL) for finding in text.split("\n\n")]
+    assert all(findings), text
+    return "\n\n".join(finding[1] for finding in findings if finding)
+
+
 def full_read_fields(snapshot: dict) -> dict:
     return {field: value for field, value in snapshot.items() if field.startswith("full_read_")}
 
@@ -89,7 +97,10 @@ class World:
         self.unparsed: set[str] = set()  # those of them that give an unparsed_answer; the others give an error
         self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.anchors: dict[str, str] = {}  # by its problem: the quote of a finding whose comment covers the quotes of others too
         self.joined: dict[str, list[dict]] = {}  # by the problem of a finding: those that were joined into it
+        self.without_run_line: set[str] = set()  # the docs whose reads can't write their line in the log of reviews
+        self.settled_by: dict[str, str | None] = {}  # by doc: NN_REVIEW_SETTLED_BY in the environment of its last read
         self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
         self.send_problem: str | None = None
         self.activity: dict[str, dict[str, str | None]] = {}  # activity() for every other doc
@@ -105,6 +116,7 @@ class World:
         self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
         self.snapshots.mkdir(parents=True)
+        self.review_log = home / ".local/state/NN_logs/pinfo/prose_review/review_results"
         self.uses_folder = home / ".local/state/NN_logs/operations/skill_mini_agent_doc_uses"
         self.uses_folder.mkdir(parents=True)
         self.save_uses({})
@@ -140,7 +152,10 @@ class World:
     def save_drive(self, name: str, time: str, text: str) -> None:
         self.drive[name] = {"time": time, "fingerprint": fingerprint(text)}
 
-    def runner(self, command: list[str], **_: object) -> subprocess.CompletedProcess:
+    def runner(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if "--doc" in command:
+            environment = kwargs.get("env") or os.environ
+            self.settled_by[command[command.index("--doc") + 1].removeprefix("ID-")] = environment.get("NN_REVIEW_SETTLED_BY")
         if any(word.startswith(CHANGED_PARAGRAPHS_READ) for word in command):
             code, output = self._changed_paragraphs_cold_read(command)
         else:
@@ -226,9 +241,11 @@ class World:
         }
         saved.pop("changed_paragraphs_cold_read_fixes_included", None)
         (self.snapshots / f"ID-{name}.json").write_text(json.dumps(saved))
-        findings = self.changed_paragraphs_findings.get(name, [])
+        given = self.changed_paragraphs_findings.get(name, [])
+        findings = [finding | {"id": found_id, "found_by": ["place_reader"]} for finding, found_id in zip(given, finding_ids(len(given)), strict=True)]
         output = {"title": name, "model": "some-model", "changed_paragraphs": 3, "places": 1, "readers": 1, "page_reader": True, "new_names": []}
-        output |= {"findings": findings, "cost_usd": 0.3, "wall_s": 9.5}
+        output |= {"findings": findings, "cost_usd": 0.3, "cost_usd_by_reader": {"place_reader": 0.2, "general_prompt_reader": 0.1}, "wall_s": 9.5}
+        output |= {"general_prompt_readers": {"started": 1, "answered": 1}, "repeats_judge_cost_usd": 0, "review_run_id": self.run_id(name)}
         return int(bool(findings)), {"output_state": "findings_listed" if findings else "clean", **output}
 
     def _cold_read(self, command: list[str]) -> tuple[int, dict]:
@@ -247,6 +264,8 @@ class World:
         output = {
             "unplaced": unplaced,
             "found_by_file": str(found_by_file),
+            "repeats_judge_cost_usd": 0,
+            "review_run_id": self.run_id(name),
             "header": "Parent: tools__AA · Status: #not_user_approved",
             "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in answered]
             + [{"reader": reader, "output_state": "unparsed_answer" if reader in self.unparsed else "error", "cost_usd": None} for reader in failed],
@@ -261,14 +280,25 @@ class World:
         """What stands in found_by.json (the contract, section 10): one object for each finding of the doc_change_list and of unplaced, in that order."""
         found = []
         for change in changes:
-            of_guide = COMMENT_START.match(change["text"])[1]
-            problems = COMMENT_START.sub("\0", change["text"]).removeprefix("\0").split("\n\n\0")
-            found += [(change["find"], problem, of_guide or "defect_hunt") for problem in problems]
+            for text in re.split(r"\n\n(?=Cold read)", change["text"]):
+                start = COMMENT_START.match(text)
+                problem = text[start.end() :]
+                found.append((self.anchors.get(problem, change["find"]), problem, start[1] or "defect_hunt"))
         found += [(one["anchor"], one["problem"], "writing_guide_checker" if one["from_writing_guide"] else "defect_hunt") for one in unplaced]
         return [
             {"id": found_id, "anchor": anchor, "problem": problem, "found_by": [reader], "joined": self.joined.get(problem, [])}
             for (anchor, problem, reader), found_id in zip(found, finding_ids(len(found)), strict=True)
         ]
+
+    def run_id(self, name: str) -> str | None:
+        return None if name in self.without_run_line else f"run-{name}"
+
+    def outcome_lines(self) -> list[dict]:
+        """Those in the log of reviews, without their times."""
+        file = self.review_log / "outcomes.jsonl"
+        lines = [json.loads(line) for line in file.read_text().splitlines()] if file.is_file() else []
+        assert all(datetime.fromisoformat(line.pop("at")).utcoffset() == timedelta(0) for line in lines)
+        return lines
 
     def _save_read(self, name: str, kind: str, readers: list[str]) -> None:
         """The snapshot that run_cold_read saves (the contract, section 1)."""
@@ -317,10 +347,10 @@ class World:
         return sorted(name for name, read in self.reads if read == kind)
 
     def sent_findings(self) -> dict[str, list[str]]:
-        """The text of each finding in the files of findings, by doc."""
+        """The text of each finding in the files of findings, by doc, without the numbers."""
         files = (self.home / ".local/state/changed_docs_cold_read/findings").iterdir()
         found = [finding for file in files for finding in json.loads(file.read_text())]
-        return {name: [finding["text"] for finding in found if finding["doc"].removeprefix("ID-") == name] for name in self.texts}
+        return {name: [without_numbers(finding["text"]) for finding in found if finding["doc"].removeprefix("ID-") == name] for name in self.texts}
 
 
 @pytest.fixture
@@ -369,19 +399,20 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 11}]
     assert sorted(world.reads) == [("a__notes", "fast"), ("b__notes", "fast")]
     [(owner, notice)] = world.notices
-    assert owner == "tools_manager" and "record_findings_taken ID-a__notes" in notice and "b__notes" not in notice
+    assert owner == "tools_manager" and "record_findings_taken ID-a__notes --taken_numbers" in notice and "--real_fault_numbers" in notice
+    assert "b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
-        'Cold read: Who does this?\n\nCold read: Bad name: "line".\n\nCold read: Why?',
-        'Cold read: Bad name: "old".',
-        'Cold read: Bad name: "not_user_approved".',
-        "Cold read (writing_guide_checker): Missing: the owner.",
-        "Cold read (writing_guide_checker): Wrong audience: this is for testers.",
-        "Cold read: Which row?",
-        "Where is it?",
-        "What is missing?",
-        "Missing: a heading.",
+        '[1] Cold read: Who does this?\n\n[2] Cold read: Bad name: "line".\n\n[3] Cold read: Why?',
+        '[4] Cold read: Bad name: "old".',
+        '[5] Cold read: Bad name: "not_user_approved".',
+        "[6] Cold read (writing_guide_checker): Missing: the owner.",
+        "[7] Cold read (writing_guide_checker): Wrong audience: this is for testers.",
+        "[8] Cold read: Which row?",
+        "[9] Where is it?",
+        "[10] What is missing?",
+        "[11] Missing: a heading.",
     ]
 
 
@@ -414,13 +445,13 @@ def test_after_record_findings_taken_the_fixes_do_not_make_the_doc_due_again(wor
     world.run_next_day()
     assert world.reads == []  # its owner hasn't recorded anything yet
 
-    assert world.command("record_findings_taken", "ID-a__notes", "--taken", "1", "--real_faults", "2")[0] == 1
-    assert world.command("record_findings_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert record_findings_taken(world, "a__notes", 1, real_faults=2) == 1
+    assert record_findings_taken(world, "a__notes", 2, real_faults=1) == 0
 
     text_after_fixes = world.texts["a__notes"]
     assert world.read_snapshot("a__notes")["text"] == text_after_fixes
     world.texts["a__notes"] += "\nlater" * 150
-    assert world.command("record_findings_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert record_findings_taken(world, "a__notes", 2, real_faults=1) == 0
     assert world.read_snapshot("a__notes")["text"] == text_after_fixes
     code, report = world.command("findings_taken_report")
     assert code == 0 and [report[key] for key in ("docs_read", "findings_of_recorded_reads", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
@@ -452,8 +483,7 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
     code, output = world.run_next_day()
     assert code == 1 and [sent["doc"] for sent in output["sent"]] == ["b__notes"]
     assert only_warned_about(output, "b__notes") and "no credits" in " ".join(output["warnings"])
-    world.command("record_findings_taken", "ID-a__notes", "--taken", "1", "--real_faults", "1")
-    world.command("record_findings_taken", "ID-b__notes", "--taken", "0", "--real_faults", "0")
+    assert record_findings_taken(world, "a__notes", 1, real_faults=1) == record_findings_taken(world, "b__notes", 0) == 0
     teams = world.command("findings_taken_report")[1]["by_readers"]
     assert {team: counts["taken"] for team, counts in teams.items()} == {"defect_hunt": 1, "sentence_restater": 0}
 
@@ -464,7 +494,7 @@ def test_record_findings_taken_leaves_a_newer_read_alone(world):
     world.command("run")
     world.run_next_day()
     world.save_snapshot("a__notes", (world.now + timedelta(hours=1)).isoformat(), "What the newer read saw.")
-    assert world.command("record_findings_taken", "ID-a__notes", "--taken", "1", "--real_faults", "0")[0] == 0
+    assert record_findings_taken(world, "a__notes", 1) == 0
     assert world.read_snapshot("a__notes")["text"] == "What the newer read saw."
 
 
@@ -677,7 +707,9 @@ def fully_read(world):
 
 
 def record_findings_taken(world: World, name: str, taken: int, real_faults: int = 0) -> int:
-    return world.command("record_findings_taken", f"ID-{name}", "--taken", str(taken), "--real_faults", str(real_faults))[0]
+    """The owner takes the first findings of the file, so many of them, and calls the first of these real faults."""
+    first, real = (",".join(str(number) for number in range(1, count + 1)) or "none" for count in (taken, real_faults))
+    return world.command("record_findings_taken", f"ID-{name}", "--taken_numbers", first, "--real_fault_numbers", real)[0]
 
 
 def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
@@ -686,12 +718,137 @@ def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
     return snapshot["text"], snapshot["full_read_text"], review["fingerprint"], datetime.fromisoformat(review["time"])
 
 
+THREE = [comment(f"New line a__notes {number}.", f"Problem {number}?") for number in (1, 2, 3)]
+
+
+def recorded_counts(world: World) -> tuple[int, int, int]:
+    report = world.command("findings_taken_report")[1]
+    return report["docs_recorded"], report["taken"], report["real_faults"]
+
+
+@pytest.mark.parametrize(
+    ("options", "code", "expected"),
+    [
+        (["--taken_numbers", "1,3", "--real_fault_numbers", "3"], 0, (1, 2, 1)),
+        (["--taken_numbers", "none", "--real_fault_numbers", "none"], 0, (1, 0, 0)),
+        (["--taken_numbers", "1,4", "--real_fault_numbers", "none"], 1, (0, 0, 0)),
+        (["--taken_numbers", "1,1", "--real_fault_numbers", "none"], 1, (0, 0, 0)),
+        (["--taken_numbers", "1", "--real_fault_numbers", "2"], 1, (0, 0, 0)),
+        (["--taken", "2", "--real_faults", "1"], 1, (0, 0, 0)),
+        (["--taken_numbers", "1, 3", "--real_fault_numbers", "3"], 2, (0, 0, 0)),
+        (["--taken_numbers", "1,3", "--real_fault_numbers", "3", "--taken", "2", "--real_faults", "1"], 2, (0, 0, 0)),
+    ],
+    ids=["two", "none", "not in the file", "one twice", "a real fault that isn't taken", "counts", "with a space", "options of both kinds"],
+)
+def test_the_owner_records_the_numbers_of_the_findings(world, options: list[str], code: int, expected: tuple[int, int, int]):
+    world.add_doc("a__notes", 120)
+    world.findings["a__notes"] = (THREE, [])
+    world.command("run")
+    assert world.run_next_day()[0] == 1
+    if code == 2:
+        with pytest.raises(SystemExit) as stopped:
+            world.command("record_findings_taken", "ID-a__notes", *options)
+        shown = world.capsys.readouterr()
+        assert stopped.value.code == 2 and shown.out == "" and "usage" in shown.err.lower()
+    else:
+        got, output = world.command("record_findings_taken", "ID-a__notes", *options)
+        assert (got, output["output_state"]) == (code, ["recorded", "refused"][code])
+    assert recorded_counts(world) == expected and len(world.outcome_lines()) == expected[0]
+
+
+def save_read_from_before_the_numbers(world: World) -> None:
+    """What the job had saved after a fast read of a__notes whose three findings it had sent, when it didn't number them yet."""
+    folder, at, round_id = world.home / ".local/state/changed_docs_cold_read", NOW.isoformat(), "2026-12-20T130000Z_6a3230"
+    file = folder / "findings/2026-12-20T1300__a__notes__ID-a__notes.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps([{"op": "comment", "doc": "a__notes", **change} for change in THREE]))
+    read = {"doc_id": "ID-a__notes", "name": "a__notes", "owner": "tools_manager", "at": at, "snapshot_read_at": at, "found": 3, "sent": 3, "cost_usd": 0.2}
+    read |= {"findings_file": str(file), "notice_sent": True, "taken": None, "real_faults": None, "readers": ["defect_hunt"], "kind": "fast"}
+    records = {"due_since": {}, "reads": [read | {"is_in_drive": False, "round_id": round_id}], "failed_full_reads": [], "both_defect_hunts_failed_at": None}
+    (folder / "records.json").write_text(json.dumps(records | {"failed_changed_paragraphs_cold_reads": [], "failing_docs": {}}))
+    pace = {"rounds": {round_id: {"ended_at": at, "was_early": False, "left_rest": False}}, "reported_at": {}}
+    (folder / "pace.json").write_text(json.dumps(pace))
+    (folder / "rounds.jsonl").write_text(json.dumps({"round": round_id, "at": at, "result": "open"}) + "\n")
+    world.add_doc("a__notes", 120)
+    world.save_snapshot("a__notes", at, world.texts["a__notes"])
+
+
+def test_a_read_whose_notice_went_out_before_the_numbers_is_recorded_with_counts(world):
+    save_read_from_before_the_numbers(world)
+    code, output = world.command("record_findings_taken", "ID-a__notes", "--taken_numbers", "1,3", "--real_fault_numbers", "3")
+    assert (code, output["output_state"]) == (1, "refused") and recorded_counts(world) == (0, 0, 0)
+    code, output = world.command("record_findings_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")
+    assert (code, output["output_state"]) == (0, "recorded") and recorded_counts(world) == (1, 2, 1) and world.outcome_lines() == []
+
+
 def test_a_finding_on_unchanged_text_is_sent_if_one_on_changed_text_was_joined_into_it(world):
     world.add_doc("a__notes", 120)
     world.findings["a__notes"] = ([comment(OLD_LINE, "Which one is right?", "Which line?")], [])
     world.joined["Which one is right?"] = [{"reader": "general_prompt_reader", "anchor": "New line a__notes 1.", "problem": "It says the opposite."}]
     world.command("run")
     assert world.run_next_day()[0] == 1 and world.sent_findings() == {"a__notes": ["Cold read: Which one is right?"]}
+
+
+def test_each_finding_in_one_comment_is_chosen_by_its_own_quote_and_reader(world):
+    """The comment covers unchanged and new text. The first finding quotes only unchanged text. So does the last one, but it is of writing_guide_checker."""
+    world.add_doc("a__notes", 120)
+    new_line = "New line a__notes 0."
+    of_guide = comment("", "A heading is missing.", start="Cold read (writing_guide_checker): ")["text"]
+    both = comment(f"{OLD_LINE}\n{new_line}", "Which old line?", "Which new line?")
+    world.findings["a__notes"] = ([both | {"text": f"{both['text']}\n\n{of_guide}"}], [])
+    world.anchors = {"Which old line?": OLD_LINE, "Which new line?": new_line, "A heading is missing.": OLD_LINE}
+    world.command("run")
+    assert world.run_next_day()[0] == 1
+    [file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
+    [sent] = json.loads(file.read_text())
+    assert sent["text"] == "[1] Cold read: Which new line?\n\n[2] Cold read (writing_guide_checker): A heading is missing."
+    assert world.command("record_findings_taken", "ID-a__notes", "--taken_numbers", "1", "--real_fault_numbers", "none")[0] == 0
+    [line] = world.outcome_lines()
+    assert line["results"] == {"f3": "not_sent", "f2": "taken", "f1": "declined"}
+
+
+def test_what_the_owner_records_goes_to_the_log_of_reviews_by_the_ids_of_the_run(world):
+    """The first finding of a__notes is left out, because its text hasn't changed, and so is the only one of c__notes. The IDs run against the numbers."""
+    world.add_doc("a__notes", 120)
+    world.add_doc("c__notes", 120)
+    world.findings["a__notes"] = ([comment(OLD_LINE, "Which line?"), *THREE[:2]], [{"from_writing_guide": False, "problem": "Where?", "reason": "none"}])
+    world.findings["a__notes"][1][0]["anchor"] = None
+    world.findings["c__notes"] = ([comment(OLD_LINE, "Which line?")], [])
+    world.command("run")
+    assert world.run_next_day()[0] == 1 and [name for name, _ in world.reads if name == "c__notes"] == ["c__notes"]
+    [left_out] = world.outcome_lines()
+    assert (left_out["run_id"], left_out["source"], left_out["results"]) == ("run-c__notes", "owner", {"f1": "not_sent"})
+
+    world.add_doc("b__notes", 48)
+    quotes = [f"New line b__notes {number}." for number in (1, 2, 3)]
+    world.changed_paragraphs_findings["b__notes"] = [changed_paragraphs_finding(quote, f"What is {quote}") for quote in quotes]
+    world.activity["b__notes"] = activity(120)
+    assert world.run_changed_paragraphs_cold_reads()[0] == 1
+    assert world.settled_by == dict.fromkeys(["a__notes", "b__notes", "c__notes"], "owner")
+
+    first_and_third, none = ("--taken_numbers", "1,3", "--real_fault_numbers", "3"), ("--taken_numbers", "none", "--real_fault_numbers", "none")
+    for name, options in (("a__notes", first_and_third), ("b__notes", first_and_third), ("a__notes", none)):
+        assert world.command("record_findings_taken", f"ID-{name}", *options)[0] == 0
+    of_owner = {"f3": "taken", "f2": "declined", "f1": "taken"}
+    assert world.outcome_lines()[1:] == [
+        {"run_id": "run-a__notes", "source": "owner", "results": of_owner | {"f4": "not_sent"}, "real_faults": ["f1"]},
+        {"run_id": "run-b__notes", "source": "owner", "results": of_owner, "real_faults": ["f1"]},
+        {"run_id": "run-a__notes", "source": "owner", "results": dict.fromkeys(of_owner, "declined") | {"f4": "not_sent"}, "real_faults": []},
+    ]
+
+
+@pytest.mark.parametrize("problem", ["the log can't be written", "the read has no run line"])
+def test_without_a_line_in_the_log_of_reviews_the_numbers_are_saved_all_the_same(world, problem: str):
+    world.add_doc("a__notes", 120)
+    world.findings["a__notes"] = (THREE, [])
+    if problem == "the read has no run line":
+        world.without_run_line = {"a__notes"}
+    else:
+        (world.review_log / "outcomes.jsonl").mkdir(parents=True)
+    world.command("run")
+    assert world.run_next_day()[0] == 1
+    code, output = world.command("record_findings_taken", "ID-a__notes", "--taken_numbers", "1,3", "--real_fault_numbers", "3")
+    assert (code, output["output_state"]) == (0, "recorded") and recorded_counts(world) == (1, 2, 1) and world.outcome_lines() == []
 
 
 def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_findings_taken(world):
@@ -723,7 +880,7 @@ def test_record_findings_taken_refuses_a_doc_on_which_the_job_sent_nothing(world
     world.save_drive("a__HLD", FIRST_READ, OLD_LINE)
     world.command("run")
     snapshot, drive = world.read_snapshot("a__HLD"), dict(world.drive)
-    code, output = world.command("record_findings_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "0")
+    code, output = world.command("record_findings_taken", "ID-a__HLD", "--taken_numbers", "1", "--real_fault_numbers", "none")
     assert (code, output["output_state"]) == (1, "refused") and world.read_snapshot("a__HLD") == snapshot and world.drive == drive
 
 
@@ -1345,7 +1502,7 @@ def test_every_finding_of_a_changed_paragraphs_cold_read_is_sent(world):
     )
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
-    found = {finding["text"]: finding for finding in json.loads(findings_file.read_text())}
+    found = {without_numbers(finding["text"]): finding for finding in json.loads(findings_file.read_text())}
     placed = {text: (finding["op"], finding["find"]) for text, finding in found.items() if not finding.get("not_placed_because")}
     assert placed == {"It contradicts the change.": ("comment", OLD_LINE), "b__notes has no link.": ("comment", "New line a__notes 3.")}
     assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?", "Why three?", "Why seven?", "Why first?", "Why nine?"}

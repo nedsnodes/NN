@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +20,9 @@ from nn.common.file_lock__common import hold_lock
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
+from nn.common.review_results_log__common import ReviewOutcome, log_review_outcome
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.prose_review.review_results.cold_read_run_line__common import SETTLED_BY_VARIABLE
 
 TOOL_NAME = "changed_docs_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -55,10 +57,17 @@ class DocRead:
     notice_sent: bool = False  # a read without findings to send needs no notice
     taken: int | None = None  # null until the owner records it
     real_faults: int | None = None
+    taken_numbers: list[int] | None = None  # which ones; None too if the findings have no numbers
+    real_fault_numbers: list[int] | None = None
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
     kind: str = "fast"  # one of READ_KINDS
     is_in_drive: bool = False  # whether a full read needs no record in Drive any more
     round_id: str | None = None  # of the run that made this read of the whole doc; None if that was before there were rounds
+    # The findings sent, in the order of their numbers, each with its id in the log of reviews and found_by. None if the read was before they had numbers.
+    numbered_findings: list[dict[str, Any]] | None = None
+    left_out: list[str] = field(default_factory=list)  # the ids of the findings that weren't sent
+    review_run_id: str | None = None  # of the read's line in the log of reviews; None if it has none
+    cost_usd_by_reader: dict[str, float] = field(default_factory=dict)
 
     @property
     def team(self) -> str:
@@ -160,7 +169,7 @@ class Outside:
 
     def run_reader_command(self, command: Sequence[str], timeout_s: float) -> subprocess.CompletedProcess:
         # Without the session of an agent that starts this job by hand: the fixes are the owner's, not that agent's.
-        env = {name: value for name, value in os.environ.items() if name != "CLAUDE_CODE_SESSION_ID"}
+        env = {name: value for name, value in os.environ.items() if name != "CLAUDE_CODE_SESSION_ID"} | {SETTLED_BY_VARIABLE: "owner"}
         return self.runner(command, capture_output=True, text=True, timeout=timeout_s, env=env)
 
     def nn_gdocs(self, *arguments: str) -> dict[str, Any]:
@@ -208,11 +217,41 @@ def find_doc_owner(doc: dict[str, Any]) -> str:
 
 def describe_failed_command(name: str, done: subprocess.CompletedProcess) -> str:
     """The reasons that the command gave in its JSON, or else the end of its stderr."""
-    try:
-        reasons = "; ".join(json.loads(done.stdout)["reasons"])
-    except (ValueError, LookupError, TypeError):
-        reasons = ""
+    reasons = "; ".join(read_failed_output(done).get("reasons") or [])
     return f"{name} exited {done.returncode}: {reasons or done.stderr.strip()[-300:]}"
+
+
+def number_finding(number: int, text: str) -> str:
+    """The text of a finding as the owner gets it. The owner records by these numbers which ones they took."""
+    return f"[{number}] {text}"
+
+
+def log_outcome(outside: Outside, read: DocRead, taken: Collection[int], real_faults: Collection[int]) -> None:
+    """Write in the log of reviews what became of the read's findings. taken and real_faults: their numbers."""
+    ids = {number: finding["id"] for number, finding in enumerate(read.numbered_findings or [], 1)}
+    decided = {id_: "taken" if number in taken else "declined" for number, id_ in ids.items()}
+    _write_outcome(outside, read.review_run_id, decided | dict.fromkeys(read.left_out, "not_sent"), [ids[number] for number in sorted(real_faults)])
+
+
+def log_nothing_sent(outside: Outside, review_run_id: str | None, findings: Collection[str]) -> None:
+    """The same for a read of which the owner gets nothing, such as one that failed. findings: their ids."""
+    _write_outcome(outside, review_run_id, dict.fromkeys(findings, "not_sent"), None)
+
+
+def _write_outcome(outside: Outside, review_run_id: str | None, results: dict[str, str], real_faults: list[str] | None) -> None:
+    if review_run_id is None:
+        return
+    at = outside.now().isoformat(timespec="seconds")
+    log_review_outcome(ReviewOutcome(run_id=review_run_id, at=at, source="owner", results=results, real_faults=real_faults), home=outside.home)
+
+
+def read_failed_output(done: subprocess.CompletedProcess) -> dict[str, Any]:
+    """What a reader command that failed printed, or an empty object if that is no JSON object."""
+    try:
+        output = json.loads(done.stdout)
+    except ValueError:
+        return {}
+    return output if isinstance(output, dict) else {}
 
 
 def save_findings(outside: Outside, changes: Sequence[dict[str, Any]], file_name: str) -> str | None:
@@ -227,9 +266,14 @@ def save_findings(outside: Outside, changes: Sequence[dict[str, Any]], file_name
 # --- Telling the owners ---
 
 
+def build_record_command(read: DocRead) -> str:
+    options = "--taken N --real_faults N" if read.numbered_findings is None else "--taken_numbers NUMBERS --real_fault_numbers NUMBERS"
+    return f"{COMMAND} record_findings_taken {read.doc_id} {options}"
+
+
 def build_notice(reads: Sequence[DocRead]) -> str:
     docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.kind} read, {read.sent} finding(s) in {read.findings_file}" for read in reads)
-    commands = "\n".join(f"- {read.name}: {COMMAND} record_findings_taken {read.doc_id} --taken N --real_faults N" for read in reads)
+    commands = "\n".join(f"- {read.name}: {build_record_command(read)}" for read in reads)
     return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
 
 

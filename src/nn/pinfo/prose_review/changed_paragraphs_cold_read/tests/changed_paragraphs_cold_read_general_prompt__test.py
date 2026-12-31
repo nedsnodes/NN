@@ -48,6 +48,8 @@ def test_the_findings_of_a_general_prompt_reader_in_a_read_by_hand(tool, of_plac
     ran = tool.run_changes(TWO, [1])
     assert (ran.code, ran["output_state"]) == (1, "findings_listed") and found_by(ran) == sorted(expected) and ran.judge_calls == []
     assert ran["readers"] == 1 and ran["general_prompt_readers"] == {"started": 1, "answered": 1}
+    if len(expected) == 2:  # nobody compared them, so neither counts as named by one reader alone
+        assert [found["repeats_judged"] for found in tool.run_line()["findings"]] == [False, False]
 
 
 @pytest.mark.parametrize(
@@ -119,6 +121,9 @@ def test_a_read_by_hand_ends_without_waiting_for_a_general_prompt_reader_and_lea
     result = json.loads(done.stdout)
     assert [(found["problem"], found["found_by"]) for found in result["findings"]] == [(OTHER, [PLACE])]
     assert result["general_prompt_readers"] == {"started": 1, "answered": 0} and took < 20
+    log = home / ".local/state/NN_logs/pinfo/prose_review/review_results/runs.jsonl"
+    [in_log] = json.loads(log.read_text(encoding="utf-8"))["findings"]
+    assert in_log["repeats_judged"] is False  # the one that was dropped could have named it too
     until = time.monotonic() + 3
     while is_running(started.read_text()) and time.monotonic() < until:
         time.sleep(0.05)
@@ -158,6 +163,24 @@ def test_with_no_hurry_it_waits_for_every_general_prompt_reader_and_the_judge_jo
     assert find_readers(brief) == of_first | {"the second way": f"{PLACE}_2", SAME[0]: f"{PLACE}_2", SAME[1]: f"{GENERAL}_2"}
     assert len(ran.place_texts) == 2
     assert all(sum(place in brief for brief in calls) == 1 for place in ran.place_texts for calls in (ran.calls, ran.general_calls))
+
+
+@pytest.mark.parametrize(
+    ("options", "of_place", "of_general", "stay"),
+    [
+        pytest.param([], SAME, "Nobody can tell which letters stand here.", SAME, id="by hand, and all are the same by the rule of section 1"),
+        pytest.param(["--no_hurry"], ["the first way", "the second way"], OTHER, ["the first way", "the second way", OTHER], id="the judge groups all"),
+    ],
+)
+def test_two_findings_of_one_reader_are_never_joined(tool, options, of_place, of_general, stay):
+    """By hand, the general_prompt_reader's finding is joined into one of the two. A group of the judge with two findings of one reader is ignored."""
+    tool.general_first = 1
+    tool.answer = lambda brief, start: answered(*(finding("p01w1 p01w2", problem) for problem in of_place))
+    tool.general_answer = lambda brief, start: answered(finding("p01w1 p01w2", of_general))
+    tool.judge_answer = lambda brief, start: judged([[*find_ids(brief).values()]])
+    ran = tool.run_changes(TWO, [1], *options)
+    assert ran.code == 1 and sorted(found["problem"] for found in ran["findings"]) == sorted(stay)
+    assert sum(GENERAL in found["found_by"] for found in ran["findings"]) == 1
 
 
 def test_a_finding_on_a_name_leaves_the_others_judged(tool):
