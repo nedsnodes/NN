@@ -703,6 +703,59 @@ def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
                 assert machine.check(11)["asked_to_park"] == [] and len(session.sent) == len(gets), case
 
 
+# --- a session whose ID isn't the one in its agent's session record
+
+OLD_RECORD = {"session_id": "11111111-2222-4333-8444-555555555555", "resumed_at": 1_795_000_000.0}
+CORRECTED = {  # NAME, and what else is different
+    "an idle session": ("trial_manager", None),
+    "a busy one": ("trial_manager", lambda each: each.change(status="busy")),
+    "one that asks something": ("trial_manager", lambda each: (each.change(status="waiting"), setattr(each, "menu", MENU))),
+    "one in which the user is writing": ("trial_manager", lambda each: setattr(each, "prompt", "Please")),
+    "one that started two minutes ago": ("trial_manager", lambda each: each.change(startedAt=each.trial.milliseconds(-121))),
+    "nn-leader": ("nn-leader", None),
+    "a coder that had parked": ("trial_coder", lambda each: each.write_session_record(**OLD_RECORD, parked=True)),
+    "one that waits to park": ("trial_manager", lambda each: each.trial.parks.add("trial_manager-quiet-park")),
+    "one that parks by itself": ("trial_coder", lambda each: each.trial.parks.add("trial_coder-automatic-park")),
+}
+LEFT_ALONE = {
+    "the same ID": lambda each: each.write_session_record(session_id=each.session_id, resumed_at=1_795_000_000.0),
+    "no record": lambda each: each.session_record.unlink(),
+    "a record that isn't JSON": lambda each: each.session_record.write_text("{"),
+    "a young session": lambda each: each.change(startedAt=each.trial.milliseconds(-119)),
+    "a headless session": lambda each: each.change(entrypoint="sdk-cli"),
+    "it closes": lambda each: each.trial.parks.add("trial_manager-park"),
+}
+
+
+def test_the_session_record_gets_the_id_of_the_live_session():
+    for case, (name, prepare) in CORRECTED.items():
+        with claude_terminals() as machine:
+            session = machine.add(name, in_config=name != "nn-leader")
+            session.write_session_record(**OLD_RECORD)
+            if prepare:
+                prepare(session)
+            planned = machine.check(dry_run=True)
+            assert planned["output_state"] == "would_act" and any(name in str(action) for action in planned["planned_actions"]), case
+            result = machine.check()
+            assert (result["session_ids_corrected"], result["output_state"]) == ([name], "acted"), case
+            assert json.loads(session.session_record.read_text()) == {"session_id": session.session_id, "resumed_at": None}, case
+            assert session.typed == [] and machine.check(1)["session_ids_corrected"] == [], case
+
+    for case, prepare in LEFT_ALONE.items():
+        with claude_terminals() as machine:
+            session = machine.add("trial_manager")
+            session.write_session_record(**OLD_RECORD)
+            prepare(session)
+            assert machine.check()["output_state"] == "nothing_to_do", case  # check sees that no record has changed
+
+    with claude_terminals() as machine:  # as on 2026-12-31: the user went on in a copy of the session, which then was busy for hours
+        session = machine.add("trial_manager", name="Nice title", status="busy", **DISCONNECTED)
+        session.write_session_record(**OLD_RECORD)
+        result = machine.check()
+        assert_got(session, "reconnect", "rename")
+        assert result["reconnected"] == result["renamed"] == result["session_ids_corrected"] == ["trial_manager"] and result["waiting"] == {}
+
+
 # --- failures, a dry run, two runs at once, and the command
 
 

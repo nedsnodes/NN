@@ -25,7 +25,19 @@ NEVER = float("inf")
 FIRST_ACCOUNT, SECOND_ACCOUNT, THIRD_ACCOUNT = (f"{digit * 8}-1111-4111-8111-111111111111" for digit in "abc")
 ORGANIZATION = "dddddddd-1111-4111-8111-111111111111"
 EXIT_CODES = {"acted": 0, "would_act": 0, "nothing_to_do": 0, "error": 2}
-FIELDS = {"output_state", "dry_run", "changed", "reconnected", "renamed", "asked_to_park", "continued", "waiting", "reasons", "warnings"}
+FIELDS = {
+    "output_state",
+    "dry_run",
+    "changed",
+    "reconnected",
+    "renamed",
+    "asked_to_park",
+    "continued",
+    "session_ids_corrected",
+    "waiting",
+    "reasons",
+    "warnings",
+}
 
 DEFAULT_COLOR, GREY = "\x1b[39m", "\x1b[38;5;240m"
 SIGN = "❯\N{NO-BREAK SPACE}"
@@ -126,6 +138,9 @@ class Terminal:
         }  # fmt: skip
         self.change(**fields)
         self.write(*(records or [answer()]))
+        self.session_record = trial.paths.agents_state_folder / name / "session_record.json"
+        if self.record["entrypoint"] != "sdk-cli":  # a headless session, which has no session record
+            self.write_session_record(session_id=self.session_id, resumed_at=None)
 
         self.prompt = ""  # the text that stands in the prompt
         self.placeholder = ""  # the grey text that Claude Code shows while the prompt is empty
@@ -152,6 +167,11 @@ class Terminal:
         """Changes the session's file. A field that is set to ... goes away."""
         self.record = {key: value for key, value in {**self.record, **fields}.items() if value is not ...}
         self.file.write_text(json.dumps(self.record))
+
+    def write_session_record(self, **fields) -> None:
+        """What named_agent_start writes in the agent's folder, and what other programs then go by."""
+        self.session_record.parent.mkdir(parents=True, exist_ok=True)
+        self.session_record.write_text(json.dumps(fields))
 
     def write(self, *records: dict) -> None:
         """Adds these records to the transcript."""
@@ -275,6 +295,7 @@ class ClaudeTerminals:
         self.paths = NamedAgentsReconnectAndContinuePaths(
             config=folder / "nn-agents.json", sessions_folder=folder / "sessions", claude_projects_folder=folder / "projects",
             worktrees_folder=folder / "worktrees", claude_json=folder / "claude.json", state_folder=folder / "state",
+            agents_state_folder=folder / "agents",
         )  # fmt: skip
         self.sign_in(FIRST_ACCOUNT)
         self.paths.sessions_folder.mkdir()
@@ -437,18 +458,27 @@ class ClaudeTerminals:
             assert minute * MINUTE >= self.clock
             self.sleep(minute * MINUTE - self.clock)
         self.claude_json = self.read_claude_json()  # as it is unless the user signs in during the run
+        session_records = self.session_records()
         typed_before = sum(len(terminal.typed) for terminal in self.terminals)
         result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
         assert self.violations == []
         assert self.claude_json == self.read_claude_json()
         assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
         typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
+        now = self.session_records()
+        corrected = {name for name in session_records.keys() | now.keys() if session_records.get(name) != now.get(name)}
+        assert corrected == set(result["session_ids_corrected"]) and not (dry_run and corrected), result
         if not dry_run:
-            assert result["changed"] is typed and (result["output_state"] in ("error", "acted" if typed else "nothing_to_do")), result
+            acted = typed or bool(corrected)
+            assert result["changed"] is acted and (result["output_state"] in ("error", "acted" if acted else "nothing_to_do")), result
         left_behind = [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt and terminal.menu is not QUESTION]
         assert left_behind == []  # but at the question, the program can't delete what it typed
         assert [terminal.name for terminal in self.terminals if terminal.enlarged_at is not None] == []  # each window has its size back
         return result
+
+    def session_records(self) -> dict[str, bytes]:
+        """The bytes of each agent's session record."""
+        return {file.parent.name: file.read_bytes() for file in self.paths.agents_state_folder.glob("*/session_record.json")}
 
     def claude_runs(self) -> int:
         return sum(Path(command[0]).name == "claude" for command in self.commands)
