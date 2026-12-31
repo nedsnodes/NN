@@ -47,11 +47,13 @@ Each NN term has one full definition, in its glossary entry or on another page t
 
 - Any agent may add, change, rename or remove an entry. If the glossary's header has `#suggest`, make a Suggested Edit, which the `user` accepts or rejects: only the header and `PAC` are then edited directly, and a change to what a term means is `PAC` only if the `user` approved it. Without that tag, edit the entry directly.
 - Name the term by [naming\_\_AA](../naming__AA.md), so it is unique for grep and clear to a fresh reader. Before you add it, run glossary\_term\_find with the name, and again with a few words that its definition would use: it searches the names and the meanings in all glossaries. If an entry already means what you need, use its term. If one comes close but doesn't cover your case, suggest a wider meaning for it, unless you really need two terms. If a reader could take one for the other, choose another name.
-- Then compare the new or changed entry with all others: uv run --project \~/NN python -m nn.pinfo.glossaries.glossary\_conflict\_check --term TERM. For each entry it lists, read both entries, and if the finding is right, drop the new entry if the other one already means the same, or else change its name or wording until the two can't be taken for each other. If it finds nothing, go on, but keep what your own search found: it misses about a third of the conflicts.
+- Write and test the definition as the section "What Makes a Definition Good" says, and put the entry in the glossary. Then compare the new or changed entry with all others: uv run --project \~/NN python -m nn.pinfo.glossaries.glossary\_conflict\_check --term TERM. For each entry it lists, read both entries, and if the finding is right, drop the new entry, or undo your change, if the other one already means the same, or else change its name or wording until the two can't be taken for each other. If it finds nothing, go on, but keep what your own search found: it misses about a third of the conflicts.
 - If the full definition or rule is under 250 words, it may sit in the glossary. A longer one goes on the page that [pinfo\_\_runbook](../docs/pinfo__runbook.md) gives for it. If it is kept on another page, whatever its length, the entry gives a correct summary of under 60 words and ends "See \<link\>".
 - List every way the term is written in its Term cell, separated by commas. If an entry tells agents not to use a word, it gives the word to use instead.
 - If you find two full definitions of one term that mean the same, keep the one in the place this page gives, or if neither is there, move the better one there. Replace any other with a link. If they differ in meaning, first check whether they describe two different things, which need two names ([naming\_\_AA](../naming__AA.md), section 2). If they describe one thing, suggest the one that `NN` follows in practice.
 - Agents add, change and remove rows directly in [tools\_\_list](../../tools/tools__list.md) and [skills\_\_list](../../tools/skills__list.md).
+- Once a week, pinfo\_manager tests each new or changed name: two fresh readers who don't have the glossary say what it means, and a third agent compares. A name that misleads gets a better one.
+- Add a #tag or a $state only if a program or an agent does something different because of it, and say in the entry what. One that only describes something goes out of date unnoticed.
 
 ## What Makes a Definition Good
 
@@ -64,7 +66,7 @@ A definition is good if an agent that reads it can tell what the term covers and
 - If readers could easily take the term for something else, say what it isn't, as in the `user_task` entry: "Not one of Claude Code's own tasks."
 - Every `one_of` and `ordered_one_of` gives its default or says "No default". Give a default only where forgetting to choose does no harm. For example, a doc without a `doc_readiness` tag counts as #not\_user\_approved, so nobody takes it for a doc that the user has approved. Where a forgotten choice would be a mistake that we want to notice, write "No default".
 
-Test each new definition, and each one whose meaning you change, before you suggest it:
+Test each new definition, and each one whose meaning you change, before you edit the glossary or suggest the change:
 
 1. Write two to five wordings that really differ, among them a shorter and a longer one. If somebody has criticized the definition, at least one must meet the criticism.
 2. Write five or six examples with their right answers, some of them near misses, in a JSON file.
@@ -75,7 +77,7 @@ Test each new definition, and each one whose meaning you change, before you sugg
 
 5\. When a reader gets an example wrong or calls it unclear, first check your own answer. Drop the example if yours was wrong, or if agents won't really meet such a case. Otherwise the wording fails if two or three readers got that example wrong. If only one did, test that wording once more: it fails if the reader from the same company gets the same example wrong again. A wording also fails if a reader explains it back wrongly, or names a second meaning that would lead an agent to do the wrong thing.
 
-6\. Suggest the wording that passes. If several do, take the shortest that says all you mean. If none does, write new ones that rule out the misreadings, and test again. If the third round fails too, the term probably stands for two things, or has a bad name: ask pinfo\_manager.
+6\. Use the wording that passes. If several do, take the shortest that says all you mean. If none does, write new ones that rule out the misreadings, and test again. If the third round fails too, the term probably stands for two things, or has a bad name: ask pinfo\_manager.
 
 ## Deferred
 

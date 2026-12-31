@@ -59,7 +59,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#revisit_after`: 2027-01-15. |
 | `NN_user, user` | The person whom `NN`'s agents work for. An agent that uses a tool, page or system isn't a user: call it an agent. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
-| `#not_user_approved` | Written, but the `user` hasn't approved it. Agents use it all the same. This is the default, so a doc's header leaves it out; it marks a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
+| `#not_user_approved` | Written, but the `user` hasn't approved it. Agents follow it all the same, but it gives no permission that needs the `user`'s yes, and a tool or check that it describes may not be built yet, so look before you rely on one. A doc with neither a `doc_readiness` tag nor `#raw_notes` in its header counts as `#not_user_approved`. The tag itself is written only on a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
 | `one_of` | Exactly one of these applies. Marks a group of terms and lists its members, with the default if there is one. In a member's own row, `one_of` GROUP names the group it belongs to. |
@@ -67,7 +67,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
 | `prose_reviewer` | Something that looks for one kind of problem in prose: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
-| `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. #not\_user\_approved is different: it marks a doc that the user hasn't approved. |
+| `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#not_user_approved` is different: agents follow such text, though the `user` hasn't approved it. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `reusable_prompt, __prompt` | A prompt kept in a file or in code and used many times. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
