@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,6 +13,8 @@ from typing import Any
 import pytest
 
 from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.docs_system.citation_check.citation_check import run_citation_check_cli
+from nn.pinfo.docs_system.citation_check.session_search import SessionFolders
 from nn.pinfo.tests.talk_records__common import PACIFIC, Record, agent, never_read, user
 from nn.pinfo.user_decision_ask.user_decision_ask import main
 
@@ -47,7 +50,7 @@ class World:
         path = self.home / ".local/state/nn-agents/mac-transcripts" / folder / f"{session(number)}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as transcript:
-            transcript.writelines(json.dumps(record) + "\n" for record in records)
+            transcript.writelines(json.dumps(record, separators=(",", ":")) + "\n" for record in records)  # as claude writes them
         return path
 
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -163,6 +166,24 @@ def test_the_note_warns_when_the_users_words_dont_prove_the_answer(world: World)
     assert proven == note(never_said, pasted, by_leader, by_user) == note(decision="none")
     unproven = [note(never_said), note(pasted), note(by_leader), note(by_leader, pasted, decision="no")]
     assert min(map(len, unproven)) > len(proven) > 0
+
+
+def test_the_command_in_the_note_finds_the_users_words(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    transcript = world.talk(agent("The red list stays?", 0), user("Yes, the red list stays.", 1))
+    _, result = world.ask(reply(quote("the red list stays", "2027-01-12 12:01")))
+    before, command, rest = result["note"].partition("uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check ")
+    arguments = shlex.split(rest[: rest.index("SESSION_ID") + len("SESSION_ID")])
+    assert before and command and "WORDS" in arguments
+    [given] = result["quotes"]
+    real = {"WORDS": given["words"], "SESSION_ID": given["session_id"]}
+    empty = world.home / "empty"
+    empty.mkdir()
+    (empty / "renames.txt").write_text("")
+    folders = SessionFolders(projects=empty, mac_transcripts=transcript.parents[1], links=empty, agent_renames=empty / "renames.txt")
+
+    exit_code = run_citation_check_cli([real.get(argument, argument) for argument in arguments], session_folders=folders, run=world.run)
+
+    assert (exit_code, [spot["line"] for spot in json.loads(capsys.readouterr().out)["spots"]]) == (0, [2])
 
 
 def test_a_decision_below_a_long_paste_is_searched(world: World) -> None:
