@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +17,9 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, Runner
 from nn.pinfo.prose_review.cold_read.cold_read_linked_docs_hook import CHANGED_PARAGRAPHS_COMMAND, reads_without_their_fixes
 from nn.pinfo.prose_review.nn_gdocs_check__common import DUE_STATES, run_nn_gdocs_or_check
 
-_WHOLE_READ_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.cold_read.run_cold_read --full --doc"
+_WHOLE_READ_COMMAND = (
+    "uv run --project ~/NN python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc_id} --account claude --full --doc_change_list_file CHANGES.json"
+)
 
 
 class ColdReadUnknownError(RuntimeError):
@@ -36,10 +37,8 @@ def _is_read_by_this_session(doc_id: str, cold_read_snapshots_folder: Path) -> b
     return any(reads_without_their_fixes(snapshot, session_id))
 
 
-def find_needed_cold_read(
-    doc_id: str, title: str, *, account: str, nn_gdocs: Path, cold_read_snapshots_folder: Path, output_folder: Path, run: Runner = subprocess.run
-) -> str | None:
-    """The command for the cold read that the master needs before it is exported, or None if it needs none."""
+def find_needed_cold_read(doc_id: str, *, account: str, nn_gdocs: Path, cold_read_snapshots_folder: Path, run: Runner = subprocess.run) -> str | None:
+    """What to run for the cold read that the master needs before it is exported, or None if it needs none."""
     try:
         answer = run_nn_gdocs_or_check(["check_cold_read", doc_id], account=account, nn_gdocs=nn_gdocs, run=run)
     except NnGdocsError as error:
@@ -48,12 +47,12 @@ def find_needed_cold_read(
     if state in ("current", "exempt"):
         return None
     if state not in DUE_STATES:
-        raise ColdReadUnknownError(f"nn-gdocs check_cold_read {doc_id} answered {state}: {'; '.join(answer.get('reasons') or []) or 'it gave no reason'}")
+        raise ColdReadUnknownError(f"it answered {state}: {'; '.join(answer.get('reasons') or []) or 'it gave no reason'}")
     if _is_read_by_this_session(doc_id, cold_read_snapshots_folder):
         return None
     if state == "changed_a_little":
         return f"{CHANGED_PARAGRAPHS_COMMAND} {doc_id}"
-    return f"{_WHOLE_READ_COMMAND} {doc_id} --doc_change_list_file {shlex.quote(str(output_folder / f'{title}__changes.json'))}"
+    return f"{_WHOLE_READ_COMMAND.format(doc_id=doc_id)} (CHANGES.json stands for a new file in a folder that Git ignores, such as temp/)"
 
 
 if __name__ == "__main__":

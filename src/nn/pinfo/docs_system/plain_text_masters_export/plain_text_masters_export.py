@@ -143,25 +143,24 @@ def export_plain_text_masters(
         expected = master_file_text(title, read)
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
-    changed_only_in_git = [
-        relative for relative, text in staged.items() if relative not in (master_is_right or []) and is_earlier_version(repo_root, relative, text)
-    ]
+    exported_before = [relative for relative, text in staged.items() if is_earlier_version(repo_root, relative, text)]
+    changed_only_in_git = [relative for relative in exported_before if relative not in (master_is_right or [])]
     titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
     needed_cold_reads: dict[str, str] = {}  # the command for the read, for each file that is held back
     warnings: list[str] = []
-    for relative in [] if check else [relative for relative in staged if relative not in changed_only_in_git]:
+    for relative in [] if check else [relative for relative in staged if relative not in exported_before]:
         try:
             command = find_needed_cold_read(
                 ids[titles[relative]],
-                titles[relative],
                 account=docs_account,
                 nn_gdocs=paths.nn_gdocs,
                 cold_read_snapshots_folder=paths.cold_read_snapshots,
-                output_folder=repo_root.resolve() / "temp",
                 run=run,
             )
         except ColdReadUnknownError as error:
-            warnings.append(f"{relative} isn't held back, although nobody can tell whether its master {titles[relative]} needs a cold read: {error}")
+            warnings.append(
+                f"{relative} isn't held back, although check_cold_read couldn't tell whether its master {titles[relative]} needs a cold read: {error}"
+            )
             continue
         if command:
             needed_cold_reads[relative] = command
@@ -190,8 +189,8 @@ def export_plain_text_masters(
     ]
     reasons += [
         f"{relative}: no cold read has covered all the text of its master {titles[relative]}, and agents would act on it at once, so {left}. "
-        "If you don't own the master, do nothing: its owner has it read and exports it. "
-        f"If you own it, run {command} and deal with the findings as the cold-read skill says. Then export again: {this_command}"
+        "If you neither own the master nor changed it, do nothing: the one who changed it has it read and exports it. "
+        f"Otherwise run {command}, and deal with the findings as the cold-read skill says. Then export again: {this_command}"
         + (f" --master_is_right {relative}" if relative in (master_is_right or []) else "")
         for relative, command in needed_cold_reads.items()
     ]
