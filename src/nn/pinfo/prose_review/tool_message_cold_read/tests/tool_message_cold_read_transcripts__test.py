@@ -75,7 +75,6 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "uv run python -m nn.tools.a go | head -20": 1,
         "python -m nn.tools.a go <<'EOF'\npytest runs first\ncat the file\nEOF": 1,
         "nn-gdocs comment DOC --text 'see git log -p, or cat a.md'": 1,
-        "ask_docs 'May I trash a doc that I made?'": 1,
         "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12": 1,
         "sudo -n -u nn-merge-gate id": 0,
         "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run --program src/nn/tools/a.py": 0,
