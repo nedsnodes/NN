@@ -30,9 +30,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     github_review,
     make_codex_environ,
+    once_agy_is_not_spared,
     once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
+    while_agy_is_spared,
     while_codex_is_spared,
     write_nn_files,
 )
@@ -436,6 +438,63 @@ def test_codex_reviews_plain_pages_that_agy_wrote_or_that_it_has_reviewed_before
     assert result["planned"] == wanted
     _, result, _ = run(*reviews, github=github, now=while_codex_is_spared, codex=NO)
     assert result["output_state"] == NO
+
+
+# While agy is spared, and codex too: files that the PR changes, and whether agy reviews in the first round all the same
+RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
+    "an ordinary program": (["src/nn/operations/x.py", "docs/a.md"], False),
+    "a workflow": ([".github/workflows/x.yml"], True),
+    "the code of reviews": (["src/nn/design_to_main/code_review/x.py"], True),
+    "the code of Git and GitHub, on the second page of GitHub's list": ([*(f"{i}.py" for i in range(30)), "src/nn/design_to_main/git_and_github/a/x.py"], True),
+    "the code of merges": (["src/nn/design_to_main/merge/x.json"], True),
+    "the code of identities": (["src/nn/identity_and_security/x.py"], True),
+    "a program moved out of a risky folder": ([("src/nn/design_to_main/merge/x.py", "src/nn/operations/x.py")], True),
+    "a program moved into a risky folder": ([("src/nn/operations/x.py", "src/nn/design_to_main/merge/x.py")], True),
+    "another folder of design_to_main": (["src/nn/design_to_main/other/x.py"], False),
+    "tests in a risky folder": (["src/nn/design_to_main/merge/a/tests/x__test.py"], False),
+    "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
+    "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
+}
+
+
+@pytest.mark.parametrize("case", RISKY_PROGRAMS)
+def test_while_agy_is_spared_it_reviews_only_risky_programs_in_the_first_round(run, case):
+    names, is_risky = RISKY_PROGRAMS[case]
+    for now, reviews in ((while_agy_is_spared, is_risky), (once_agy_is_not_spared, True)):
+        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        assert sorted(result["planned"]) == (["agy", "codex"] if reviews else ["codex"])
+
+
+# The reviews before the run, the PR, and who reviews at once while agy is spared
+AGY_IS_SPARED = {
+    "codex wrote it": ([], FakeGitHub(branch="codex/a-task"), ["agy", "claude"]),
+    "plain pages": ([], pr_that_changes("docs/a.md"), ["agy", "claude"]),
+    "codex has approved": ([posted("codex", YES)], FakeGitHub(), ["claude"]),
+    "a first request by codex, which the author has answered": ([was("codex", NO)], FakeGitHub(), ["codex"]),
+    "codex repeats its request on the same head": ([was("codex", NO), posted("codex", NO)], FakeGitHub(), ["agy"]),
+    "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), ["agy", "codex"]),
+}
+
+
+@pytest.mark.parametrize("case", AGY_IS_SPARED)
+def test_while_agy_is_spared_it_still_stands_in_for_codex_and_breaks_ties(run, case):
+    reviews, github, wanted = AGY_IS_SPARED[case]
+    _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_agy_is_spared)
+    assert sorted(result["planned"]) == wanted
+
+
+@pytest.mark.parametrize(("codex", "ran"), [(YES, ["claude", "codex"]), (FAILS, ["agy", "claude", "codex", "codex"])], ids=["codex approves", "codex fails"])
+def test_a_first_round_without_agy_approves_and_agy_runs_only_if_codex_fails_twice(run, not_awaited_log, codex, ran):
+    code, result, launcher = run(now=while_agy_is_spared, codex=codex, agy_works=LATE)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (0, YES, ran)
+    assert result["not_awaited"] == [] and not not_awaited_log.exists()
+
+
+def test_an_approval_by_agys_medium_model_counts(run):
+    by_medium = posted("agy", YES)
+    by_medium["body"] = by_medium["body"].replace("gemini-4-neon-high", "gemini-4-neon-medium")
+    code, result, launcher = run(posted("claude", YES), by_medium, github=FakeGitHub(branch="codex/a-task"))
+    assert (code, result["output_state"], launcher.ran) == (0, YES, [])
 
 
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:

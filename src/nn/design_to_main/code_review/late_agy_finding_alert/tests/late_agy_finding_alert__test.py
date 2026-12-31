@@ -24,6 +24,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     finding,
     make_codex_environ,
+    once_agy_is_not_spared,
     read_fake_codex_version,
     run_command,
     write_nn_files,
@@ -71,6 +72,7 @@ class Setting:
             return SimpleNamespace(poll=lambda: None, wait=lambda timeout=None: 0)
 
         fakes = {"build_gh": lambda: FakeGitHub(head=head, branch=branch), "run": approve, "start": start, "not_awaited_log": self.not_awaited_log}
+        fakes["now"] = once_agy_is_not_spared
         assert run_command(run_pull_request_needed_reviews_cli, [str(NUMBER)], self.capsys, **fakes)[1]["not_awaited"] == ["agy"]
 
     def review(self, given: dict | Raw, head: str = HEAD, family: str = "gemini") -> None:
