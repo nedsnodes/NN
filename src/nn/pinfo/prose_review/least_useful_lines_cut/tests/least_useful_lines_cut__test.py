@@ -397,6 +397,7 @@ LEFT_ALONE = {
     "archived_walrus__notes": {"folder": "archived"},
     "walrus_without_header": {"has_header": False},
     "old_walrus__runbook": {"tag": "#archived"},
+    **{title: {} for title in ("What is NedsNodes (NN)", "ned_lerner_biography")},  # written for the public
     "commented_walrus__runbook": {"comments": ["Feed the herd at noon"]},  # the words were changed after somebody commented on them
 }
 
@@ -501,6 +502,7 @@ def test_a_page_of_the_user_gets_only_suggestions(world, more, is_noted):
 
 
 SUGGESTED, BEHIND_IT = ("Mind the gap.", "Mind the wide gap."), "Swing the rope quite slowly."
+DELETED, ABOVE_IT, BELOW_IT = ("The whole herd likes music.\n", ""), "Play a song for them.", "Turn off the lamp then."
 PLAN = ("The plan is in /srv/herd/plan.txt as always.", "Fold it well.")
 
 
@@ -512,12 +514,17 @@ PLAN = ("The plan is in /srv/herd/plan.txt as always.", "Fold it well.")
         pytest.param(cut(AMOUNT, reason="history"), QUOTED, id="history, with an amount"),
         pytest.param(cut(*PLAN, new="Fold the plan in /srv/herd/plan.txt as always."), QUOTED, id="joined, with a path in its old and new words"),
         pytest.param(cut(BEHIND_IT), QUOTED, id="right behind an open suggestion of somebody else"),
+        pytest.param(cut(ABOVE_IT), QUOTED, id="right above a paragraph that an open suggestion deletes"),
+        pytest.param(cut(BELOW_IT), QUOTED, id="right below a paragraph that an open suggestion deletes"),
     ],
 )
 def test_which_cuts_are_refused_on_a_page_of_the_user(world, wanted, verdict):
     """Another page would get each of them. Beside a good cut, which always goes."""
-    page = world.add_page(FIRST, *SPECIAL, f"Hop over. {SUGGESTED[0]} {BEHIND_IT} Jump down.", **OF_USER)
+    page = world.add_page(
+        FIRST, *SPECIAL, f"Hop over. {SUGGESTED[0]} {BEHIND_IT} Jump down.", f"Sit down. {ABOVE_IT}\n{DELETED[0]}{BELOW_IT} Get up.", **OF_USER
+    )
     page.suggest(*SUGGESTED)
+    page.suggest(*DELETED)
     text, before = page.text, page.shown()
     world.cuts[FIRST], world.verdicts = [cut(GOOD), wanted], {GOOD: QUOTED, wanted["old"][0]: verdict}
     code, result = world.command("run")

@@ -13,6 +13,7 @@ from pathlib import Path
 from nn.pinfo.prose_review.least_useful_lines_cut.least_useful_lines_cut import main
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
+LEFT_OUT = Path(__file__).parents[1] / "least_useful_lines_cut_left_out.json"  # the real list
 NOW = datetime(2026, 12, 30, 20, tzinfo=UTC)
 STATES = {0: ["cut", "nothing_cut", "planned", "reported"], 1: ["refused"], 2: ["error"]}
 CUTTER, CHECKER = "least-useful-lines-cut", "least-useful-lines-check"  # the kinds of the two readers' setups
@@ -76,7 +77,8 @@ class Page:
         text = self.text
         for old, new in (self.suggested[one] for one in self.open):
             assert text.count(old) == 1, "no words that these tests suggest to cut stand twice"
-            marked = f"[-SUGGESTED_DEL:{old}]" + (f"[+SUGGESTED_INS:{new}]" if new else "")
+            line_break = "\n" if old.endswith("\n") else ""  # the real one puts it behind the mark
+            marked = f"[-SUGGESTED_DEL:{old.removesuffix(line_break)}]{line_break}" + (f"[+SUGGESTED_INS:{new}]" if new else "")
             text = text.replace(old, marked if marks else new)
         return text
 
@@ -121,7 +123,7 @@ class World:
         agents = ["red_manager", "blue_manager", "pinfo_manager", "agent_systems_manager"]
         (self.home / ".config/nn-agents").mkdir(parents=True)
         (self.home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {agent: {} for agent in agents}}))
-        self.left_out(["left_out_walrus__runbook"])
+        self.left_out([*json.loads(LEFT_OUT.read_text(encoding="utf-8")), "left_out_walrus__runbook"])
         self.pages: dict[str, Page] = {}
         self.cuts: dict[str, list[dict]] = {}
         self.verdicts: dict[str, dict | None] = {}
