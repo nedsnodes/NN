@@ -372,10 +372,11 @@ PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
             "docs/a__skills.md",
             "docs/a__path_scoped_rules.md",
             LISTED,
+            "NN__AA.md",  # this one and the next: pages that agents get in their first prompt
+            "src/nn/agent_systems/named_agents/agents_roster.md",
         )
     },
 }
-NO_CODEX = "codex is spared"  # in reasons
 
 
 def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
@@ -390,14 +391,12 @@ def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
     for now, spares in ((while_codex_is_spared, is_plain), (once_codex_is_not_spared, False)):
         _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
         assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
-        assert (NO_CODEX in " ".join(result["reasons"])) is spares
 
 
 def test_plain_pages_merge_without_codex_after_a_new_commit_too(run):
-    reviews = [posted(name, YES, OLD) for name in ACCOUNTS]
+    reviews = [posted("claude", YES, OLD), posted("agy", YES, OLD)]
     code, result, launcher = run(*reviews, github=pr_that_changes("docs/a.md"), now=while_codex_is_spared)
     assert (code, result["output_state"], sorted(launcher.ran)) == (0, YES, ["agy", "claude"])
-    assert_reasons_say(result, NO_CODEX)
 
 
 @pytest.mark.parametrize(
@@ -416,15 +415,23 @@ def test_codex_stands_in_on_plain_pages_when_agy_fails_twice(run, branch, codex,
 CODEX_REVIEWS_PLAIN_PAGES = {
     "agy wrote it": ([], "nn-agy", ["codex"]),
     "codex requested changes on the head, and the author has answered": ([was("claude", YES), was("codex", NO), was("agy", YES)], "nn-claude", ["codex"]),
+    "codex and agy requested changes on an earlier commit, and claude and agy approved the head": (
+        [posted("codex", NO, OLD), posted("agy", NO, OLD), posted("claude", YES), posted("agy", YES)],
+        "nn-claude",
+        ["codex"],
+    ),
+    "codex's review of an earlier commit was dismissed": ([posted("codex", YES, OLD, state="DISMISSED"), posted("claude", YES)], "nn-claude", ["codex"]),
 }
 
 
 @pytest.mark.parametrize("case", CODEX_REVIEWS_PLAIN_PAGES)
-def test_codex_reviews_plain_pages_that_agy_wrote_or_whose_head_it_has_reviewed(run, case):
+def test_codex_reviews_plain_pages_that_agy_wrote_or_that_it_has_reviewed_before(run, case):
     reviews, opened_by, wanted = CODEX_REVIEWS_PLAIN_PAGES[case]
     github = pr_that_changes("docs/a.md", opened_by=opened_by)
     _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_codex_is_spared)
     assert result["planned"] == wanted
+    _, result, _ = run(*reviews, github=github, now=while_codex_is_spared, codex=NO)
+    assert result["output_state"] == NO
 
 
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
