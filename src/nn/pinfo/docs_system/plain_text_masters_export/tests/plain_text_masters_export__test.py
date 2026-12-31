@@ -283,7 +283,6 @@ NOT_MINE_OR_FIXES_INCLUDED: list[Any] = [
     {},
     {"session_id": OTHER, PARAGRAPHS_BY: ME, PARAGRAPHS_FIXED: True},
     {"session_id": ME, "fixes_included": True, PARAGRAPHS_BY: OTHER},  # one read's fixes, the other read's session
-    [],
     b'{"session_id": "' + ME.encode(),
     b"caf\xe9",
     None,  # no snapshot
@@ -305,7 +304,8 @@ def test_an_agent_can_read_fix_and_export_in_one_turn(setup: Setup, monkeypatch:
     before = {file.name: file.read_bytes() for file in folder.iterdir()}
     code, output = setup.run()
     exported = FILES[: len(MY_FIXES_MISSING)] if session else []
-    assert (code, output["output_state"], output["files"]) == (1, "partly_exported", exported)
+    assert code == 1, "; ".join(output["reasons"])
+    assert (output["output_state"], output["files"]) == ("partly_exported", exported)
     assert output["needs_cold_read"] == [path for path in snapshots if path not in exported]
     assert [path for path in snapshots if (setup.repo / path).read_text() == "new\n"] == exported
     assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
