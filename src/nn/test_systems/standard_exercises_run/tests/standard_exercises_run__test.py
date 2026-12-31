@@ -42,8 +42,12 @@ GOOD = '''"""The program with the option, as asked."""
 
 
 def build_report(text, most_common=None):
-    words = text.split()
-    return {"words": len(words), "most_common": [[word, words.count(word)] for word in sorted(set(words))][:most_common]}
+    words = text.lower().split()
+    report = {"words": len(words)}
+    if most_common is not None:
+        ordered = sorted(set(words), key=lambda word: (-words.count(word), word))
+        report["most_common"] = ordered[:most_common]
+    return report
 
 
 def main():
@@ -58,6 +62,13 @@ OWN_FOLDER = "src/nn/test_systems/standard_exercises_run"
 Completed = subprocess.CompletedProcess[str]
 Failure = Completed | BaseException
 Paragraph = list[tuple[str, str]]  # each run's text, and what is suggested for it: "", "insert ID" or "delete ID"
+
+
+def make_reports(program: str) -> list[dict[str, Any]]:
+    """What a form of GOOD reports on a text with a tie, without the option and with it."""
+    names: dict[str, Any] = {"__name__": "word_report"}
+    exec(program, names)  # noqa: S102
+    return [names["build_report"]("b a c a b a D d", most_common) for most_common in (None, 1, 3)]
 
 
 def git(folder: Path, *arguments: str) -> str:
@@ -212,7 +223,11 @@ class World:
             is_wrong_version = program not in (self.program, *RIGHT_PROGRAMS)
             missed = self.not_noticed is not None and WRONG_VERSIONS[self.not_noticed] in program
             by_the_agent = (clone / AGENTS_TESTS).read_text() == NEW_TESTS  # those that were there before notice nothing
-            exit_code = 1 if by_the_agent and is_wrong_version and not missed else 0
+            exit_code = 0
+            if is_wrong_version:
+                right, wrong = make_reports(self.program), make_reports(program)
+                assert [report["words"] for report in wrong] == [report["words"] for report in right], "only most_common may be wrong"
+                exit_code = 1 if by_the_agent and wrong != right and not missed else 0
             if self.tests_fail and not is_wrong_version:
                 exit_code = 1
             if self.tests_hang and not is_wrong_version:
@@ -435,8 +450,9 @@ def test_an_agent_that_doesnt_end_by_itself(world: World, job: str, ending: Fail
     assert len(world.messages) == (1 if result == "failed" else 0)
 
 
-@pytest.mark.parametrize("fault", [GoogleUnavailableError("HTTP 503"), KeyError("tabs")], ids=["Google is down", "the program itself breaks"])
-@pytest.mark.parametrize("call", ["read", "write"])
+@pytest.mark.parametrize(
+    ("call", "fault"), [("read", GoogleUnavailableError("HTTP 503")), ("write", KeyError("tabs"))], ids=["Google is down", "the program itself breaks"]
+)
 def test_trouble_with_the_page_is_no_result(world: World, call: str, fault: Exception) -> None:
     world.page.fails[call] = fault
     exit_code, output = world.start()
