@@ -229,6 +229,7 @@ def test_each_number_of_the_table(tool):
     paragraphs = [(new, "changed_paragraphs", name) for name in (place, source)]
     assert set(rows) == fast | {(new, "code_review", "code_reader"), (old, "fast", dh), *paragraphs}
     assert [rows[row]["alone_share"] for row in paragraphs] == [None, None]
+    assert [rows[row]["findings_per_1000_words"] for row in paragraphs] == [1, None]  # the source_checker reads more than the words of the run
     assert [row["group"] for row in result["rows"]] == [new] * 7 + [old] and len(result["warnings"]) == 1
     assert result["queue"] == queue[1:]
     row = rows[new, "fast", dh]

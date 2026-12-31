@@ -420,7 +420,8 @@ def test_only_a_cut_that_passes_its_test_is_made(world):
 
 
 def test_on_a_page_that_says_why_a_cut_that_fails_its_test_is_never_made(world):
-    """The sorter isn't asked there. A later pass offers only the unit again for which there was no job."""
+    """The sorter isn't asked there. A later pass offers only the unit again for which there was no job. If the job writer then leaves it out again, its
+    list is empty, which is no failure."""
     page = world.add_page("red_walrus__HLD", *LINES)
     before = page.text
     met, no_job, not_met, left_out = GOOD, HISTORY, HISTORY_TOO, SAID_TWICE
@@ -434,9 +435,15 @@ def test_on_a_page_that_says_why_a_cut_that_fails_its_test_is_never_made(world):
     assert needed(shown["needed"]) == [(old, "", trial.job, trial.point, None) for old, trial in trials.items()]
     assert SORTER not in {kind for _, kind in world.starts}
 
+    before, world.now = page.text, world.now + timedelta(hours=2)
+    world.cuts[page.title] = [cut(not_met), cut(left_out)]
+    world.trials[page.title] = {left_out: Trial(left_out_by=JOB_WRITER)}
+    code, result = world.command("run", "--page", page.title)
+    assert (code, result["output_state"], page.text, len(world.lines(world.passes))) == (0, "nothing_cut", before, 2)
+    assert needed(result["pages"][0]["needed"], world.lines(world.passes)[1]["needed"]) == [(left_out, "", None, None, None)]
+
     world.add_share(page.title, 12, NEW_TEN)
     before = page.text
-    world.cuts[page.title] = [cut(not_met), cut(left_out)]
     world.trials[page.title] = {not_met: Trial(), left_out: Trial()}
     code, result = world.run_later()
     assert (code, result["output_state"]) == (0, "cut") and shape(page.text) == shape(without(before, left_out))
