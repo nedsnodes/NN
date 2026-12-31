@@ -42,6 +42,7 @@ TOOL_NAME = "google_docs_from_files_update"
 TOLD_OF_PROBLEMS = "docs_manager"
 EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 MAX_SHOWN_CHARACTERS = 6000
+FAILING_FOR = timedelta(hours=1)  # Google's quota comes back within minutes
 QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
 
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
@@ -74,6 +75,10 @@ class KnownPage:
     our_texts: list[str] = field(default_factory=list)  # digests of the doc's texts that this program wrote, the last one and any that a stop can have left
     unlike_file: str = ""  # digest of a text of the doc that still differed from the file right after a write; docs_manager looks at it
     told: str = ""  # digest of the last message, so that a problem is told once
+    failing_since: str = ""  # since when nn-gdocs has failed for the page, without a success in between
+
+    def remember_texts(self, *digests: str) -> None:
+        self.our_texts = list(dict.fromkeys([*self.our_texts, *digests]))
 
 
 class GoogleDocsFromFiles:
@@ -114,6 +119,7 @@ class GoogleDocsFromFiles:
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:  # only this user can read it, as a test plan needs
             draft_path, draft = self._save_draft(doc_id, Path(drafts) / "before")
             is_same = list_plain_lines(draft) == list_plain_lines(page)
+            is_replaced_text = build_digest(draft) == replaced_text
             if not is_same:
                 if build_digest(draft) not in [*known.our_texts, replaced_text]:
                     if build_digest(draft) == known.unlike_file:
@@ -122,12 +128,12 @@ class GoogleDocsFromFiles:
                     is_quiet = not doc_changed_at or self._now() - datetime.fromisoformat(doc_changed_at) >= QUIET_TIME
                     raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, draft, is_quiet=is_quiet)
                 self._write_doc(title, doc_id, draft_path, draft, page, known, keep)
-                self.has_replaced_typed_text |= build_digest(draft) == replaced_text
                 _, after = self._save_draft(doc_id, Path(drafts) / "after")
                 if list_plain_lines(after) != list_plain_lines(page):
                     # Somebody typed meanwhile, or nn-gdocs wrote a line otherwise than the file has it: only a look can tell, so nothing more is written.
                     known.our_texts, known.unlike_file = [build_digest(page)], build_digest(after)
                     raise self._describe_unlike(title, doc_id, known.unlike_file)
+        self.has_replaced_typed_text |= is_replaced_text
         known.commit, known.doc_changed_at, known.our_texts, known.unlike_file = commit, doc_changed_at, [build_digest(page)], ""
         return has_new_header or not is_same
 
@@ -166,7 +172,7 @@ class GoogleDocsFromFiles:
         return path, path.read_text(encoding="utf-8")
 
     def _write_doc(self, title: str, doc_id: str, draft_path: Path, draft: str, page: str, known: KnownPage, keep: Callable[[], None]) -> None:
-        known.our_texts = [*known.our_texts, build_digest(draft), build_digest(page)]
+        known.remember_texts(build_digest(draft), build_digest(page))
         keep()  # before each write, else after a stop the doc's new text would count as typed by somebody
         try:
             self._apply_draft(draft_path, draft, page)
@@ -193,7 +199,7 @@ class GoogleDocsFromFiles:
         lines: list[str] = draft.splitlines()
         for place, cells in rows:
             without_row = [*lines[:place], "", *lines[place + 1 :]]
-            known.our_texts.append(build_digest("\n".join(without_row)))
+            known.remember_texts(build_digest("\n".join(without_row)))
             keep()
             changes.write_text(json.dumps([{"op": "table_row_delete", "cells": cells}]), encoding="utf-8")
             try:
@@ -239,6 +245,19 @@ class GoogleDocsFromFiles:
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )
         return NotUpToDate(reason, recipient=recipient, message=message, can_be_told=is_quiet)
+
+
+def tell_once(problem: NotUpToDate, known: KnownPage, send_message: SendMessage) -> list[str]:
+    """Why nobody could be told, if so: then the next run tries again."""
+    told = build_digest(problem.message)  # not the text, which can be from a test plan
+    if not problem.can_be_told or known.told == told:
+        return []
+    try:
+        send_message(problem.recipient, f"{TOOL_NAME}: {problem.message}", False)
+    except RuntimeError as error:
+        return [f"{problem.recipient} couldn't be told: {error}"]
+    known.told = told
+    return []
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -311,18 +330,18 @@ def main(
                 try:
                     if docs.update(title, doc_id, known, drive_pages.get(doc_id) or {}, keep, args.replace_typed_text):
                         output["updated"].append(title)
-                    known.told = ""
+                    known.told = known.failing_since = ""
                 except NotUpToDate as problem:
-                    output["reasons"].append(str(problem))
-                    told = build_digest(problem.message)  # not the text, which can be from a test plan
-                    if problem.can_be_told and known.told != told:
-                        try:
-                            send_message(problem.recipient, f"{TOOL_NAME}: {problem.message}", False)
-                            known.told = told
-                        except RuntimeError as error:
-                            output["reasons"].append(f"{problem.recipient} couldn't be told: {error}")
-                except NnGdocsError as error:  # Google's quota, for example: the next run tries again
+                    known.failing_since = ""
+                    output["reasons"] += [str(problem), *tell_once(problem, known, send_message)]
+                except NnGdocsError as error:  # the next run tries again
                     output["reasons"].append(f"{title}: {error}")
+                    known.failing_since = known.failing_since or now().isoformat()
+                    if now() - datetime.fromisoformat(known.failing_since) >= FAILING_FOR:
+                        long_failure = NotUpToDate(
+                            f"nn-gdocs has failed for {title} since {known.failing_since}, so its Google Doc {doc_id} can be out of date. The timer goes on trying"
+                        )
+                        output["reasons"] += tell_once(long_failure, known, send_message)
                 keep()
             if args.replace_typed_text and not docs.has_replaced_typed_text:
                 output["reasons"].append(f"no Google Doc of these pages has the typed text {args.replace_typed_text} now, so nothing was written over")

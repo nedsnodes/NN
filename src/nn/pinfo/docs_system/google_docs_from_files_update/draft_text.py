@@ -12,7 +12,10 @@ import sys
 
 _OWNER_RE = re.compile(r"Owner: \S+\s*")
 _MAIL_LINK_RE = re.compile(r"\[([^\]]+)\]\(mailto:[^)\s]*\)")
-_DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https://docs\.google\.com/document/[^)\s]*\)")
+# A link to a Google Doc is [[TITLE]], WORDS ([[TITLE]]) or [WORDS](ADDRESS), and file and draft don't always have the same one of these.
+_LINK_AFTER_WORDS_RE = re.compile(r" \(\[\[[^\[\]]+\]\]\)")
+_DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https://docs\.google\.com/document/[^)\s]*\)|\[\[([^\[\]]+)\]\]")
+_INDENTED_ITEM_RE = re.compile(r"^\s+(?:[-*]|\w+[.)]) ")  # a draft shows it without its mark, like a line of ordinary text
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
 
 
@@ -28,9 +31,9 @@ def _list_lines(text: str) -> list[tuple[int, str]]:
 
 
 def _make_plain(line: str) -> str:
-    unmarked = re.sub(r"[*`]", "", line)
-    # A draft has [[TITLE]] for a link to any Google Doc whose title is the link's words, and the file only for a page.
-    return _DOC_LINK_RE.sub(r"[[\1]]", _MAIL_LINK_RE.sub(r"\1", unmarked)).replace("\\|", "|").strip()
+    unmarked = re.sub(r"[*`]", "", _INDENTED_ITEM_RE.sub("", line))
+    words = _DOC_LINK_RE.sub(lambda link: link[1] or link[2], _LINK_AFTER_WORDS_RE.sub("", _MAIL_LINK_RE.sub(r"\1", unmarked)))
+    return words.replace("\\|", "|").strip()
 
 
 def build_digest(text: str) -> str:
@@ -50,7 +53,7 @@ def bring_changes_into_draft(draft: str, page: str) -> str:
         for place, _ in new[j1:j2]:
             if place and not new_raw[place - 1].strip():
                 result.append("")
-            result.append(_BOLD_RE.sub(lambda part: part["code"] or part["bold"], new_raw[place]))  # nn-gdocs can't make bold
+            result.append(_BOLD_RE.sub(lambda part: part["code"] or part["bold"], _INDENTED_ITEM_RE.sub("", new_raw[place])))  # nn-gdocs can't make bold
         result.append("")
     return "\n".join(result).rstrip("\n") + "\n"
 
