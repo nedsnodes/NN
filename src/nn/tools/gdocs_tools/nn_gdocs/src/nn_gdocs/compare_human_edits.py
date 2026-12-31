@@ -13,14 +13,11 @@ from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot
 
 @dataclass
 class PendingAnswer:
-    key: str
     item_title: str | None
     index: int
     text: str
-    started_at: float
     last_changed_at: float
-    updated: bool = False
-    previous_answer: str | None = None
+    previous_answer: str | None = None  # the one emitted before, if any
     coalesced_with_agent_edit: bool = False
 
 
@@ -53,31 +50,20 @@ def _reconcile_title_renames(
 ) -> None:
     """Transfer answer state when an item's title changes while its body stays identical."""
     curr_keys = {a.key for a in curr_answers}
-    gone_keys = [k for k in prev_body_shas if k not in curr_keys and prev_body_shas[k]]
+    gone = {key: sha for key, sha in prev_body_shas.items() if sha and key not in curr_keys}
     new_entries = [a for a in curr_answers if a.key not in prev_body_shas and a.body_sha]
-    if not gone_keys or not new_entries:
-        return
-
-    gone_sha_counts = Counter(prev_body_shas[k] for k in gone_keys)
+    gone_sha_counts = Counter(gone.values())
     new_sha_counts = Counter(a.body_sha for a in new_entries)
-    gone_by_sha = {prev_body_shas[k]: k for k in gone_keys if gone_sha_counts[prev_body_shas[k]] == 1}
+    gone_by_sha = {sha: key for key, sha in gone.items() if gone_sha_counts[sha] == 1}
 
+    answer_states: tuple[dict[str, Any], ...] = (emitted_answers, pending_answers, recent_human_answer_activity)
     for entry in new_entries:
-        if new_sha_counts[entry.body_sha] != 1:
-            continue
         old_key = gone_by_sha.get(entry.body_sha)
-        if old_key is None or old_key == entry.key:
+        if old_key is None or new_sha_counts[entry.body_sha] != 1:
             continue
-        if old_key in emitted_answers and entry.key not in emitted_answers:
-            emitted_answers[entry.key] = emitted_answers.pop(old_key)
-        if old_key in pending_answers and entry.key not in pending_answers:
-            p = pending_answers.pop(old_key)
-            p.key = entry.key
-            p.item_title = entry.item_title
-            p.index = entry.index
-            pending_answers[entry.key] = p
-        if old_key in recent_human_answer_activity and entry.key not in recent_human_answer_activity:
-            recent_human_answer_activity[entry.key] = recent_human_answer_activity.pop(old_key)
+        for state in answer_states:
+            if old_key in state and entry.key not in state:
+                state[entry.key] = state.pop(old_key)
 
 
 def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None, bool]:
@@ -86,7 +72,19 @@ def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None,
     if not q:
         return None, True
     titles = [title for title, block in snapshot.item_blocks if q in block]
-    return titles[0] if len(titles) == 1 else None, not titles and q not in snapshot.full_accepted_text
+    title = titles[0] if len(titles) == 1 else None
+    return title, not titles and q not in snapshot.full_accepted_text
+
+
+def _list_surplus_lines(lines: list[str], others: list[str]) -> list[str]:
+    """The lines that ``others`` lacks. Of a line that both have, the first ones count as those that ``lines`` has more of."""
+    surplus = Counter(lines) - Counter(others)
+    found: list[str] = []
+    for line in lines:
+        if surplus[line] > 0:
+            found.append(line)
+            surplus[line] -= 1
+    return found
 
 
 def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str], overwritten_lines: list[str]) -> list[str]:
@@ -94,24 +92,12 @@ def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str], overwri
 
     The agent's own lines among them come last, so that the limit cuts off no line of a person for them.
     """
-    prev_counts = Counter(prev_lines)
-    curr_counts = Counter(curr_lines)
-    changed: list[str] = []
-    seen_added: Counter[str] = Counter()
-    for ln in curr_lines:
-        extra = curr_counts[ln] - prev_counts[ln]
-        if extra > 0 and seen_added[ln] < extra:
-            changed.append(f"+ {ln}")
-            seen_added[ln] += 1
-    seen_removed: Counter[str] = Counter()
-    for ln in prev_lines:
-        missing = prev_counts[ln] - curr_counts[ln]
-        if missing > 0 and seen_removed[ln] < missing:
-            changed.append(f"- {ln}")
-            seen_removed[ln] += 1
-    by_agents = [ln for ln in dict.fromkeys(overwritten_lines) if ln.startswith("+ ") and ln[2:] in curr_counts and f"- {ln[2:]}" not in changed]
+    changed = [f"+ {ln}" for ln in _list_surplus_lines(curr_lines, prev_lines)]
+    changed += [f"- {ln}" for ln in _list_surplus_lines(prev_lines, curr_lines)]
+    overwritten = list(dict.fromkeys(overwritten_lines))
+    by_agents = [ln for ln in overwritten if ln.startswith("+ ") and ln[2:] in curr_lines and f"- {ln[2:]}" not in changed]
     changed = [ln for ln in changed if ln not in by_agents]
-    changed += [ln for ln in dict.fromkeys(overwritten_lines) if ln.startswith("- ") and ln not in changed and f"+ {ln[2:]}" not in changed]
+    changed += [ln for ln in overwritten if ln.startswith("- ") and ln not in changed and f"+ {ln[2:]}" not in changed]
     return [*changed, *by_agents][:20]
 
 
