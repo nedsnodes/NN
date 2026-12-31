@@ -290,6 +290,7 @@ def test_the_shared_repository_stays_as_it_is(world: World) -> None:
         (SENTENCE, f"{PAGE}.md"),
         ("in TOOL.py, “--dry-run” reads demo__list.", PAGE),
         ("**The first item** stays.\n\n- Alpha opens the door.", PAGE),
+        ("7. The numbered item stays.", PAGE),
     ],
 )
 def test_a_find_whose_sentence_is_on_the_page_is_sent(world: World, sentence: str, page: str) -> None:
@@ -624,6 +625,15 @@ def test_nothing_is_done_while_the_folder_of_pages_is_empty(world: World) -> Non
     assert "THE PROBLEM" in world.told("other_manager") and world.searched() == [7, 8, 9]
 
 
+@pytest.mark.parametrize("record", ['{"pages": {', '{"pages": []}'])
+def test_nothing_is_done_while_the_record_of_the_pages_is_unusable(world: World, record: str) -> None:
+    leave_a_due_find_and_a_new_pull_request(world)
+    world.write_page_record(record)
+    before = world.log_path.read_text(), list(world.messages), list(world.searches)
+    assert state(world.start(2 * HOUR)) == (2, "error")
+    assert (world.log_path.read_text(), world.messages, world.searches) == before
+
+
 LAST_SENTENCE = "Omega leaves the house."
 CORRECTIONS = {
     "reworded": (SENTENCE, "reads [[demo__list]]", "writes [[demo__list]]", True),
@@ -643,6 +653,7 @@ CORRECTIONS = {
     "white space": (SENTENCE, "In tool.py, ", "In  tool.py,  ", False),
     "no brackets": (SENTENCE, "[[demo__list]]", "demo\\_\\_list", False),
     "a blank line": (LAST_SENTENCE, "- The third", "\n- The third", False),
+    "another number for the list item": ("7. The numbered item stays.", "7. The", "8. The", False),
     "numbers for bullets": (LAST_SENTENCE, "- The third", "3. The third", False),
 }
 
@@ -690,6 +701,26 @@ def test_a_page_that_is_gone_or_was_reordered(world: World) -> None:
     world.start(2 * HOUR)
     assert world.outcomes() == ["corrected_before_owner"]
     assert SENTENCE in world.told("other_manager") and OTHER_SENTENCE not in world.told("other_manager")
+
+
+def test_a_page_with_a_new_title_is_the_same_page(world: World) -> None:
+    new_title = "renamed__notes"
+    world.write_page_ids({"id-1": PAGE, "id-2": OTHER_PAGE})
+    world.open(7, find())
+    world.merge(7, at=0)
+    world.start(0)
+    world.page_path(PAGE).unlink()
+    world.write_page_ids({"id-1": new_title, "id-2": OTHER_PAGE})
+    world.owners = {new_title: "third_manager"}
+    world.start(2 * HOUR)  # the file with the new title is still to be written
+    assert world.outcomes() == [] and len(world.messages) == 1
+    world.write_page(new_title, PAGE_TEXT)
+    world.start(2 * HOUR + 2)
+    assert world.outcomes() == [] and len(world.messages) == 2
+    assert missing(world.told("third_manager"), new_title, SENTENCE) == []
+    world.write_page(new_title, PAGE_TEXT.replace(SENTENCE, "The tool reads nothing."))
+    world.start(2 * HOUR + 4)
+    assert world.outcomes() == ["corrected_after_owner"]
 
 
 def test_corrected_after_the_owner_was_told(world: World) -> None:

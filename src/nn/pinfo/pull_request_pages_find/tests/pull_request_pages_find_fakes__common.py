@@ -31,6 +31,7 @@ PAGE_TEXT = """# Notes
 - The first item stays.
 - Alpha opens the door. Beta closes the door! In tool.py, `--dry-run` reads [[demo__list]]. Delta paints the wall. Omega leaves the house.
 - The third item stays.
+7. The numbered item stays.
 - The fourth item stays.
 """
 SENTENCE = "In tool.py, `--dry-run` reads [[demo__list]]."
@@ -174,6 +175,15 @@ class World:
         self.page_path(title).parent.mkdir(exist_ok=True)
         self.page_path(title).write_text(text)
 
+    def write_page_ids(self, titles: dict[str, str | None]) -> None:
+        """The record of the program that writes the pages: the title of each Google Doc's file, by the doc's ID."""
+        self.write_page_record(json.dumps({"pages": {doc_id: {"written_title": title} for doc_id, title in titles.items()}}))
+
+    def write_page_record(self, text: str) -> None:
+        path = self.home / ".local/state/nn-agents/pages_folder_update/state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
     def set_config(self, **settings: Any) -> None:
         self.write_config(CONFIG | {f"pull_request_pages_find_{name}": value for name, value in settings.items()})
 
@@ -301,6 +311,7 @@ class World:
             failed = number in self.gh_fails
         else:
             assert command[1:3] == ["pr", "list"] and command[command.index("--base") + 1] == "main", command
+            assert command[command.index("--search") + 1] == "sort:updated-desc", command
             state = command[command.index("--state") + 1]
             there = [each.for_gh() for each in self.pull_requests.values() if each.created <= self.now]
             newest_first = sorted((each for each in there if each["state"] == state.upper()), key=lambda each: -each["number"])
