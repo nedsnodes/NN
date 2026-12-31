@@ -632,7 +632,7 @@ def test_a_new_answer_first_seen_with_its_new_question_is_reported_though_it_rea
     assert new in ([(ASKED, "Yes")], [(ASKED, "Yes")] * 2)  # the old one may come again
 
 
-# What nn-gdocs wrote at commit 755ca3b12 after it had reported the answer of ONE. Done was there at the first start.
+# The state file of an older version of nn-gdocs, which had reported the answer of ONE. Done was there at the first start.
 OLD_STATE_FILE = r"""
 {
     "answer_body_shas": {
