@@ -31,6 +31,8 @@ If NAME's last session ended without named_agent_park (a crash or a kill), it re
 It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
 new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park_helper.py),
 unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
+But a session that belongs to another Claude account than the one signed in now would stop at Claude Code's question about that, so a new one
+starts in its place, as with --previous_transcript (named_agent_session_account.py).
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's talk with the user, from a file that this tool writes if there was any
@@ -40,8 +42,8 @@ names another one by its transcript, and implies --fresh. If start_docs_agents i
 pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
 
 --resume_without_prompt is for a program that ended an idle session on purpose, such as a restart of ned-box. It resumes that session
-without a first prompt, so no turn starts and the agent waits for a message. It never starts a new session: if NAME parked, or there is no
-session to resume, it changes nothing and says so.
+without a first prompt, so no turn starts and the agent waits for a message. It never starts a new session: if NAME parked, the session
+belongs to another Claude account, or there is none to resume, it changes nothing and says so.
 
 --first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
 previous dialog, the last messages with other agents and the start docs beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
@@ -92,6 +94,7 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     read_automatic_park_quiet_wait_s,
     start_named_agent_park_helper,
 )
+from nn.agent_systems.named_agents.named_agent_session_account import belongs_to_another_account
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     add_session_list_line,
     find_last_session_transcript,
@@ -102,6 +105,7 @@ from nn.agent_systems.named_agents.named_agent_session_record import (
     NothingToResumeError,
     SessionPlan,
     find_newest_session_transcript,
+    find_session_transcript,
     plan_resume_without_prompt,
     plan_session,
     write_session_record,
@@ -172,6 +176,7 @@ def start_named_agent(
     If NAME's last session crashed, resume it and leave the worktree alone, unless fresh. previous_transcript is the
     transcript of the session that the new one follows, if it isn't the last one in NAME's session list; with it, the session is always new.
     With resume_without_prompt, resume the last session with no first prompt, or raise NothingToResumeError before anything is written.
+    A session of another Claude account isn't resumed, because it would stop at Claude Code's question about that: a new one follows it.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
@@ -181,6 +186,17 @@ def start_named_agent(
         session = plan_resume_without_prompt(paths.session_record(name), paths.claude_projects_folder)
     else:
         session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh or previous_transcript is not None)
+    account_warnings = []
+    transcript = find_session_transcript(session.session_id, paths.claude_projects_folder) if session.is_resume else None
+    if transcript and belongs_to_another_account(transcript, paths.claude_json):
+        reason = (
+            f"session {session.session_id} belongs to another Claude account than the one signed in now, and would stop at Claude Code's question about that"
+        )
+        if resume_without_prompt:
+            raise NothingToResumeError(reason)
+        account_warnings = [f"{name}'s last session wasn't resumed: {reason}. A new one takes its place, and is told to read the old one's note and dialog"]
+        previous_transcript = transcript
+        session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=True)
     role, git_author_written = set_named_agent_git_author(name, account, paths, run, python, dry_run=dry_run)
     try:
         presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
@@ -212,7 +228,7 @@ def start_named_agent(
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
     _, trial_warnings = read_trial_percentages(paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning, *trial_warnings])
+    result.warnings += filter(None, [*account_warnings, start_docs_warning, *claude_settings_warnings, advisor_trial_warning, *trial_warnings])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -454,7 +470,7 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
     )
     if args.dry_run:
         actions = [f"write {paths.first_prompt(name)}"]
-        if previous and would_write_previous_dialog(previous, paths.session_handoff_note(name, previous.stem)):
+        if previous and would_write_previous_dialog(name, previous, paths):
             actions.append(f"write {paths.previous_dialog(name)}")
         if previous and would_write_last_agent_messages(name, previous, paths):
             actions.append(f"write {paths.last_agent_messages(name)}")

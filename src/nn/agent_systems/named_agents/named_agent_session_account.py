@@ -3,7 +3,7 @@
 Such a session stops at its next prompt with the question "This session belongs to another account", which only the user may answer. The rule is
 in agent_systems__contract, section 2, "New session or resumed".
 
-It is a helper of named_agents_reconnect_and_continue, not a command.
+It is a helper of named_agent_start and named_agents_reconnect_and_continue, not a command.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.json_file__common import read_JSON_file
 
 OWNER_LINE_TYPE = "session-owner"
@@ -54,7 +55,14 @@ def belongs_to_another_account(transcript: Path, claude_json: Path) -> bool:
         owner = read_session_owner(transcript)
         settings = read_claude_json(claude_json)
         account = find_signed_in_account(settings)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError) as error:
+        log_unusual_event(
+            "47706e75981772f51e55afb1c080ee0d",
+            "file_unusable",
+            "Whose Claude account a session belongs to can't be read",
+            error,
+            texts={"transcript": transcript.name},
+        )
         return False
     if not owner:
         return False

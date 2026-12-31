@@ -27,7 +27,16 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
-from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
+from nn.agent_systems.tests.claude_terminals__common import (
+    FIRST_ACCOUNT,
+    ORGANIZATION,
+    RECONNECT_RECORD,
+    SECOND_ACCOUNT,
+    THIRD_ACCOUNT,
+    api_error,
+    session_owner,
+    type_line_to_go_on,
+)
 from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.common.trial_share__common import find_trial_number
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
@@ -2778,6 +2787,64 @@ def test_resume_without_prompt_opens_the_session_again_and_starts_no_turn(box, s
     assert len(causes) == 3 and not (causes[0] & causes[1] or causes[0] & causes[2] or causes[1] & causes[2]), reasons
 
 
+# --- a session that belongs to another Claude account
+
+
+OLD, NEW, THIRD = ((account, ORGANIZATION) for account in (FIRST_ACCOUNT, SECOND_ACCOUNT, THIRD_ACCOUNT))
+OLD_IN_ANOTHER_ORGANIZATION = (FIRST_ACCOUNT, "eeeeeeee-1111-4111-8111-111111111111")
+
+
+def move(old, new):
+    """The key with which Claude Code notes that the user approved this change of account."""
+    return f"login:{old[0]}:{old[1]}>login:{new[0]}:{new[1]}"
+
+
+OWNERS = {  # the owners in the transcript, who is signed in, which changes the user approved, and whether the session is resumed
+    "another account": ([OLD], NEW, {}, False),
+    "another organization": ([OLD], OLD_IN_ANOTHER_ORGANIZATION, {}, False),
+    "a change that is not approved": ([OLD], NEW, {move(OLD, NEW): False}, False),
+    "another change is approved": ([OLD], NEW, {move(OLD, THIRD): True}, False),
+    "only the change back is approved": ([OLD], NEW, {move(NEW, OLD): True}, False),
+    "another account since the last line": ([NEW, OLD], NEW, {}, False),
+    "the same account": ([OLD], OLD, {}, True),
+    "an approved change": ([OLD], NEW, {move(OLD, NEW): True}, True),
+    "the same account since the last line": ([OLD, NEW], NEW, {}, True),
+    "no owner": ([], NEW, {}, True),
+    "nobody signed in": ([OLD], None, {}, True),
+}
+
+
+@pytest.mark.parametrize(("owners", "signed_in", "approved", "is_resumed"), OWNERS.values(), ids=OWNERS)
+@pytest.mark.parametrize("agent_name", ["trial", CODER], ids=["after a crash", "a coder's parked session"])
+def test_a_session_of_another_account_is_not_resumed(box, start, read_command, owners, signed_in, approved, is_resumed):
+    has_crashed = box.name != CODER
+    box.write_record(OLD_ID, **({} if has_crashed else {"parked": True}))
+    write_noted_transcript(box, OLD_ID, after=[*(session_owner(*owner) for owner in owners), {"type": "system", "subtype": "turn_duration"}])
+    account = {"oauthAccount": {"accountUuid": signed_in[0], "organizationUuid": signed_in[1]}} if signed_in else {}
+    box.claude_json.write_text(json.dumps({**account, "approvedAccountMoves": approved}))
+    newest = box.move_main()
+
+    if has_crashed and not is_resumed:
+        before = box.files_and_contents()
+        for options in ([], ["--dry-run"]):
+            code, output, _ = start("--resume_without_prompt", *options)
+            assert (code, output["output_state"], output["changed"]) == (1, "nothing_to_resume", False) and output["reasons"]
+            assert box.files_and_contents() == before and box.started() == []
+    elif has_crashed:
+        code, output, _ = start("--resume_without_prompt")
+        assert (code, output["resumed"], output["session_id"]) == (0, True, OLD_ID)
+        box.tmux.clear()
+
+    code, output, _ = start()
+    assert (code, output["output_state"], output["resumed"], output["session_id"] == OLD_ID) == (0, "started", is_resumed, is_resumed)
+    command = read_command(output["tmux_command"])
+    assert (f"--resume={OLD_ID}" if is_resumed else f"--session-id={output['session_id']}") in command
+    assert json.loads(box.claude_json.read_text())["approvedAccountMoves"] == approved
+    if not is_resumed:
+        assert output["warnings"] and helpers(box) == [] and box.git("rev-parse", "HEAD") == newest
+        assert_holds_the_last_session(box, command[-1])
+
+
 # --- --first_prompt_only, for a session that is already open
 
 
@@ -3815,6 +3882,68 @@ def test_the_prompt_names_the_file_with_the_last_messages_only_if_it_was_made(op
         else:
             assert f"@{file}" not in text.splitlines() and not file.is_file()
             assert case != "no note" or LAST_MESSAGES not in text
+
+
+# --- a note that is older than the last time its session was opened again
+
+
+def opens(minute, *, resumed, session_id=OLD_ID):
+    """A start line of the session list."""
+    at = (NOON + minute * MINUTE).isoformat()
+    return {"event": "start", "at": at, "session_id": session_id, "resumed": resumed, "previous_session_id": None}
+
+
+def parks_at(minute):
+    return {"event": "end", "at": (NOON + minute * MINUTE).isoformat(), "session_id": OLD_ID, "reason": "parked"}
+
+
+# The session is opened at minute 0 and talks with the user, and works from minute 21 to 29.
+REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True), parks_at(30)]
+REOPENED_TWICE = [opens(0, resumed=False), parks_at(3), opens(5, resumed=True), parks_at(11), opens(20, resumed=True), parks_at(30)]
+NEVER_REOPENED = [opens(20, resumed=False), parks_at(30)]
+ANOTHER_WAS_REOPENED = [opens(0, resumed=False), parks_at(11), opens(20, resumed=True, session_id=NEW_ID)]
+NOTES = {  # when the note was written, the session list, the option, and whether the note is outdated
+    "opened again later, --fresh": (10, REOPENED, "--fresh", True),
+    "opened again later, --previous_transcript": (10, REOPENED, "--previous_transcript", True),
+    "opened again later, --first_prompt_only": (10, REOPENED, FIRST_PROMPT_ONLY, True),
+    "written between two openings": (10, REOPENED_TWICE, "--fresh", True),
+    "changed after the last opening": (25, REOPENED, "--fresh", False),
+    "another session was opened again": (10, ANOTHER_WAS_REOPENED, "--previous_transcript", False),
+    "never opened again": (10, NEVER_REOPENED, "--fresh", False),
+    "no session list": (10, None, "--previous_transcript", False),
+}
+
+
+@A_CODER
+@pytest.mark.parametrize(("written_at", "session_list", "option", "is_outdated"), NOTES.values(), ids=NOTES)
+def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_dialog_holds_what_came_later(
+    opened, start, read_prompt, written_at, session_list, option, is_outdated
+):
+    """The test's name leaves out the word that the prompt must hold: the temporary folder has that name, and its path is in the prompt."""
+    records = [
+        *of_time(NOON + 1 * MINUTE, types("THE USER ASKED"), writes("THE ANSWER")),
+        *of_time(NOON + 21 * MINUTE, hears("A LATER MESSAGE", "other_manager"), works("LATER WORK")),
+        *of_time(NOON + 29 * MINUTE, writes("THE LATER END")),
+    ]
+    opened.transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+    note, moment = opened.write_note(OLD_ID, NOTE), (NOON + written_at * MINUTE).timestamp()
+    os.utime(note, (moment, moment))
+    opened.write_record(OLD_ID, parked=True)
+    if session_list:
+        opened.session_list_file.write_text("".join(json.dumps(line) + "\n" for line in session_list))
+
+    code, output, _ = start(option, *([str(opened.transcript)] if option == "--previous_transcript" else []))
+    assert code == 0
+    text = opened.first_prompt.read_text() if option == FIRST_PROMPT_ONLY else read_prompt(output["tmux_command"])
+    dialog, last_messages = opened.dialog.read_text(), opened.record.parent / LAST_MESSAGES
+    assert NOTE in text and "THE LATER END" not in text and str(opened.dialog) in text
+    assert bool(re.search(r"\boutdated\b", text)) is is_outdated
+    assert all(said in dialog for said in ("THE USER ASKED", "THE ANSWER"))
+    if is_outdated:
+        assert all(said in dialog for said in ("A LATER MESSAGE", "LATER WORK", "THE LATER END"))
+        assert not last_messages.exists() and str(last_messages) not in text
+    else:
+        assert "LATER WORK" not in dialog and "A LATER MESSAGE" in last_messages.read_text()
 
 
 # --- the trials whose share of the sessions is in the config

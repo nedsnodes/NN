@@ -298,9 +298,8 @@ def read_messages_that_could_wait(name: str, transcript: Path, state_folder: Pat
     ]
 
 
-def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list[str]:
-    """The IDs of the sessions before the previous one, newest first; none if the list can't be read."""
-    starts: dict[str, datetime] = {}  # a reopened session has several start lines, of which the first counts
+def read_session_starts(session_list: Path) -> list[tuple[str, datetime, bool]]:
+    """(the session's ID, when it was opened, whether it was resumed) for each start line, oldest first; none if the list can't be read."""
     try:
         lines = session_list.read_text(encoding="utf-8", errors="replace").split("\n")
     except FileNotFoundError:
@@ -308,10 +307,18 @@ def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list
     except OSError as error:
         log_unusual_event("aec72a2b35574b73a514ddf891ae2dff", "file_unusable", "A session list can't be read", error, session_list=session_list)
         return []
-    for record in map(read_record, lines):
-        at = read_time(record.get("at"))
-        if record.get("event") == "start" and record.get("session_id") and at:
-            starts.setdefault(str(record["session_id"]), at)
+    return [
+        (str(record["session_id"]), at, record.get("resumed") is True)
+        for record in map(read_record, lines)
+        if record.get("event") == "start" and record.get("session_id") and (at := read_time(record.get("at")))
+    ]
+
+
+def list_earlier_sessions(session_list: Path, previous: SessionMessages) -> list[str]:
+    """The IDs of the sessions before the previous one, newest first; none if the list can't be read."""
+    starts: dict[str, datetime] = {}  # a reopened session has several start lines, of which the first counts
+    for session_id, at, _ in read_session_starts(session_list):
+        starts.setdefault(session_id, at)
     session_ids, previous_id = list(starts), previous.transcript.stem
     if previous_id in starts:
         earlier = session_ids[: session_ids.index(previous_id)]
