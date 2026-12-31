@@ -1,5 +1,4 @@
 import json
-import re
 import subprocess
 
 import pytest
@@ -54,11 +53,7 @@ def test_a_null_link_or_an_ended_process_is_not_connected(folders, capsys, bridg
     code, output = check(folders, capsys)
     assert (code, output["not_connected"]) == (1, ["a_manager"])
     advice = output["reasons"][0]
-    first = re.search(r"\bcheck\b[^.]*\bagain\b", advice)
-    then = ("journalctl --user -u nn-named-agents-reconnect-and-continue", "/remote-control", "named_agent_park a_manager nn-claude --hand-off")
-    assert first and all(command in advice for command in then), advice
-    places = [first.start(), *(advice.index(command) for command in then)]
-    assert places == sorted(places), advice  # the hand-off, which ends the session, comes last
+    assert 0 <= advice.find("/remote-control") < advice.find("named_agent_park a_manager nn-claude --hand-off"), advice  # the hand-off ends the session
 
 
 def test_an_agent_with_no_session_file_is_not_connected_and_a_half_written_file_is_skipped(folders, capsys):

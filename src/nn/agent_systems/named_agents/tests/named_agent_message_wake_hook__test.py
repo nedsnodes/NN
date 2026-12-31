@@ -38,7 +38,7 @@ class Sender:
     def __init__(self, box) -> None:
         self.box = box
         self.requests = box.folder / "requests"
-        self.paths = WakePaths(config=box.config, requests=self.requests, sessions=box.sessions_folder)
+        self.paths = WakePaths(config=box.config, requests=self.requests, sessions=box.sessions_folder, worktrees=box.start_paths.worktrees_folder)
 
     def run_daemon(self, pid=None) -> None:
         self.requests.mkdir(parents=True)
@@ -235,6 +235,48 @@ def test_a_session_that_has_the_name_now_comes_before_one_that_had_it(sender):
     assert sender.wake().session["messagingSocketPath"] == path
 
 
+def test_which_running_session_counts_as_the_agents(sender):
+    """The fake daemon starts nothing, so a send to an agent without a session is refused."""
+    box, worktrees = sender.box, sender.paths.worktrees
+    box.write_config(agents={name: {"github_account": "test-account"} for name in (NAME, "tri_al", "trial_coder")})
+    sender.run_daemon()
+
+    def wake_beside(name, agent=NAME, *, folder="/elsewhere", accepts=True, beside_a_crashed_one=False, **fields):
+        """Whether the hook finds this session at once, or else asks for a start of the agent and refuses after 180 seconds."""
+        if beside_a_crashed_one:
+            box.start_session(agent, cwd=str(worktrees / agent), entrypoint="cli", startedAt=1_795_000_000_000)
+            box.listeners[agent].close()
+        path = box.start_session(name, **{"cwd": str(worktrees / folder), "entrypoint": "cli", "startedAt": 1_795_000_100_000, **fields})
+        if not accepts:
+            box.listeners[name].close()
+        box.tmux.clear()
+        began, asked = box.now, []
+        box.at(began + 10, lambda: asked.extend(request["name"] for request in sender.asked().values()))
+        woken = sender.wake(agent)
+        for each in list(box.listeners):
+            box.end_session(each)
+        if woken.session:
+            assert woken.session["messagingSocketPath"] == path and box.now == began and sender.leftovers() == []
+            box.events.clear()
+        else:
+            assert woken.refusal and box.now - began >= 180 and asked == [agent]
+        return bool(woken.session)
+
+    in_tmux, headless = {"tmux": "trial:@1.%1"}, {"entrypoint": "sdk-cli"}
+    assert wake_beside(NAME, **in_tmux)
+    assert wake_beside("Trial", **in_tmux)
+    assert wake_beside("Nice title", folder=NAME)
+    assert wake_beside("Nice title", folder=f"{NAME}/src/nn")
+    assert wake_beside("Nice title", folder=NAME, beside_a_crashed_one=True)
+    assert wake_beside("Nice title", formerNames=[{"name": NAME, "until": 1}], **in_tmux)
+    assert wake_beside("tri-al", "tri_al") and wake_beside("tri al", "tri_al")
+
+    assert not wake_beside("trial-3f", folder=NAME, **headless, **in_tmux)
+    assert not wake_beside("Nice title", folder="trial_coder")
+    assert not wake_beside("Nice title", folder="trial-old")
+    assert not wake_beside("Nice title", folder=NAME, accepts=False)
+
+
 def test_the_daemons_refusal_ends_the_wait_with_its_reason(sender):
     sender.run_daemon()
 
@@ -324,7 +366,8 @@ def start_real_session(sender, monkeypatch):
         monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
         sender.box.start_session(**fields)
         sessions.mkdir(parents=True)
-        (sessions / f"{NAME}.json").write_text((sender.box.sessions_folder / f"{NAME}.json").read_text())
+        for file in sender.box.sessions_folder.glob("*.json"):
+            (sessions / file.name).write_text(file.read_text())
 
     return start
 
@@ -333,6 +376,14 @@ def test_wake_says_that_an_agent_can_receive(command, start_real_session):
     start_real_session()
     code, out = command("--wake", NAME)
     assert (code, json.loads(out)["output_state"]) == (0, "can_receive") and "reasons" in json.loads(out)
+
+
+def test_wake_finds_a_renamed_session_by_its_folder_without_being_told_where(sender, start_real_session, capsys):
+    start_real_session(name="Nice title", cwd=str(Path.home() / "NN-worktrees" / NAME), entrypoint="cli")
+    config = Path.home() / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(sender.box.config.read_text())
+    assert (main(["--wake", NAME]), json.loads(capsys.readouterr().out)["output_state"]) == (0, "can_receive")
 
 
 def test_wake_over_remote_control_gives_the_agents_id_there(command, start_real_session):
