@@ -1676,6 +1676,32 @@ def test_only_words_that_the_user_typed_and_left_there_count(pages: Pages, case:
     assert review_requests(pages) == []
 
 
+@pytest.mark.parametrize("case", ["a paragraph is split", "a list gets a new first item"])
+def test_a_new_layout_of_old_words_does_not_count(pages: Pages, case: str) -> None:
+    long_page(pages)
+    items = [f"item{number}" for number in range(150)]
+    before = "".join(f"{number}. {item}\n" for number, item in enumerate(items, 1))
+    after = "".join(f"{number}. {item}\n" for number, item in enumerate(["first", *items], 1))
+    if case == "a paragraph is split":
+        before, after = "".join(f"{item}\n" for item in items), "".join(f"{item}\n\n" for item in items)
+    pages.put("A", text=f"# A page\n\n{before}\nThe end.\n")
+    pages.follow({30: change(pages, before, after), 300: change(pages, "The end.", "An end.")}, until=1500)
+    assert "An end." in pages.messages[-1][1] and review_requests(pages) == []
+
+
+def test_typing_that_the_user_takes_back_starts_the_quiet_minutes_before_a_request_again(pages: Pages) -> None:
+    long_page(pages)
+    asked: list[int] = []
+    events = {
+        30: retype(pages, 0, 150),
+        500: change(pages, "old300.", "last."),
+        530: change(pages, "last.", "old300."),
+        1000: lambda: asked.append(len(review_requests(pages))),
+    }
+    pages.follow(events, until=1500)
+    assert asked == [0] and len(review_requests(pages)) == 1
+
+
 def test_a_passage_in_a_message_has_its_real_heading_and_keeps_its_blank_lines(pages: Pages) -> None:
     text = "# A page\n\n## Make\n\n```\n# No heading\nls\nrun old\n```\n\n## Options\n\nBox:\n\n- yes\n"
     pages.put("A", "a__AA", text, owner="a_manager")
