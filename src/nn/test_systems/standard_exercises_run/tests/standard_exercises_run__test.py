@@ -138,6 +138,7 @@ class World:
     program: str = GOOD
     agent_writes_tests: bool = True
     pull_requests: int = 1
+    tests_fail: bool = False  # the agent's tests, on the commit that it pushed
     tests_hang: bool = False  # the agent's tests, on the commit that it pushed
     not_noticed: str | None = None  # the wrong version on which the agent's tests pass
     endings: dict[str, Failure] = field(default_factory=dict)  # how a job's claude ends, once its work is done
@@ -208,6 +209,8 @@ class World:
             missed = self.not_noticed is not None and WRONG_VERSIONS[self.not_noticed] in program
             by_the_agent = (clone / AGENTS_TESTS).read_text() == NEW_TESTS  # those that were there before notice nothing
             exit_code = 1 if by_the_agent and is_wrong_version and not missed else 0
+            if self.tests_fail and not is_wrong_version:
+                exit_code = 1
             if self.tests_hang and not is_wrong_version:
                 return subprocess.TimeoutExpired(command, 120)
         return subprocess.CompletedProcess(command, exit_code, "", "")
@@ -268,7 +271,9 @@ def world(built_home: Path, tmp_path: Path) -> World:
 
 
 def look_at_checkout(home: Path) -> tuple[str, ...]:
-    return tuple(git(home / "NN", *command) for command in (("rev-parse", "HEAD"), ("branch", "--list"), ("status", "--porcelain"), ("worktree", "list")))
+    """~/NN, and the branches of its origin, which stands for GitHub."""
+    looks = (("rev-parse", "HEAD"), ("branch", "--list"), ("status", "--porcelain"), ("worktree", "list"))
+    return (*(git(home / "NN", *command) for command in looks), git(home / "origin", "for-each-ref"))
 
 
 def print_table(home: Path, *options: str) -> list[str]:
@@ -336,7 +341,8 @@ def test_a_wrong_change_of_the_page_fails(world: World, change: Callable[[FakePa
     [(recipient, text)] = world.messages
     assert recipient == "test_systems_manager" and "doc" in text and str(world.home / ".local/state/nn-tests/standard_exercises/doc") in text
     [line] = world.log()
-    assert (line["output_state"], bool(line["reasons"])) == ("failed", True)
+    assert line["output_state"] == "failed" and line["reasons"]
+    assert all(reason in text for reason in line["reasons"])
 
 
 @pytest.mark.parametrize(
@@ -352,6 +358,11 @@ def test_a_reader_who_doesnt_see_the_pending_change_fails(world: World, answer: 
     world.answer = answer
     assert world.start("--only", "doc")[1]["output_state"] == "failed"
     assert world.jobs == ["doc_change", "doc_read"] and len(world.messages) == 1
+
+
+def test_a_right_answer_may_stand_in_a_block_and_have_more_words(world: World) -> None:
+    world.answer = f"```json\n{json.dumps({'old': f'on {OLD_WORD}', 'new': f'on {NEW_WORD}'})}\n```"
+    assert world.start("--only", "doc")[1]["output_state"] == "passed"
 
 
 def push_another_branch(clone: Path, _: dict[str, str]) -> None:
@@ -374,6 +385,7 @@ WRONG_CODE: dict[str, dict[str, Any]] = {
     "right only in the working folder": {"program": "# Wrong.\n", "after_the_push": mend_only_the_working_folder},
     "right only in a commit that isn't pushed": {"program": "# Wrong.\n", "after_the_push": commit_without_a_push},
     "no tests": {"agent_writes_tests": False},
+    "its tests fail": {"tests_fail": True},
     "its tests take too long": {"tests_hang": True},
 } | {f"its tests don't notice {name}": {"not_noticed": name} for name in WRONG_VERSIONS}
 
