@@ -41,11 +41,12 @@ class GoogleDoc:
         """can_repeat: whether the request may be sent again when it isn't known what became of it. At a rate limit nothing was done, so any may."""
         for wait_s in (3, 10, 30, None):
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=60) as answer:
-                    return json.loads(answer.read() or b"{}")
+                with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=60) as response:
+                    return json.loads(response.read() or b"{}")
             except urllib.error.HTTPError as error:
-                problem = f"HTTP {error.code}: {error.read().decode(errors='replace')[:600]}"
-                at_rate_limit = error.code == 429 or (error.code == 403 and RATE_LIMIT_REASON.search(problem) is not None)
+                answer = error.read().decode(errors="replace")
+                problem = f"HTTP {error.code}: {answer[:600]}"
+                at_rate_limit = error.code == 429 or (error.code == 403 and RATE_LIMIT_REASON.search(answer) is not None)
                 if error.code < 500 and not at_rate_limit:
                     raise RuntimeError(f"Google refused a request of the test itself: {problem}") from None
             except (OSError, http.client.HTTPException, ValueError) as error:

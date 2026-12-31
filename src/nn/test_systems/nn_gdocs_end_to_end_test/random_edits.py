@@ -526,6 +526,7 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
 
     def work(doc_id: str, account: str) -> None:
         google = GoogleDoc(doc_id, account)
+        google.delete_comments()  # those of the run before
         while time.monotonic() - began <= limit_s and not report.unavailable:
             try:
                 number = waiting.get_nowait()
@@ -541,7 +542,6 @@ def run_random_edits(nn_gdocs: Sequence[str], lanes: Sequence[tuple[str, str]], 
                     report.unavailable = str(error)
                     return
             report.episodes += 1
-            google.delete_comments()
 
     with ThreadPoolExecutor(len(lanes)) as pool:
         for lane in [pool.submit(work, *lane) for lane in lanes]:
