@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -183,6 +184,22 @@ REASONS_TO_STAY = {
 def test_a_thread_that_is_not_the_accounts_or_not_settled_is_refused(google, delete, doc, change, thread_id) -> None:
     change(_thread(doc, thread_id))
     _assert_refused(google, delete, doc, thread_id)
+
+
+def test_an_accepted_suggestion_stays_while_the_comment_that_it_answers_is_open(google, run_command, delete, doc, tmp_path) -> None:
+    """comment_thread_sweep closes that comment by the time of the acceptance, which goes with the thread."""
+    doc.add_thread("comment", "comment.answered", USER)
+    note = {"op": "note_answer", "comment_id": "comment.answered", "last_message_time": "2026-01-01T00:00:00Z", "suggestion_ids": [ACCEPTED]}
+    (tmp_path / "changes.json").write_text(json.dumps([note]))
+    assert run_command("doc_change_list_apply", google.doc_id, "--changes", str(tmp_path / "changes.json")).state == "applied"
+    google.writes_received = 0
+    _assert_refused(google, delete, doc, ACCEPTED)
+    _thread(doc, "comment.answered")["status"] = "RESOLVED"
+    google.properties_failure, google.drive_failures = 503, {(google.doc_id, "file"): 503}
+    _assert_refused(google, delete, doc, ACCEPTED)
+    assert RUN_AGAIN.search(delete(ACCEPTED).out["threads"][0]["reason"])
+    google.properties_failure, google.drive_failures = None, {}
+    assert delete(ACCEPTED).state == "deleted" and ACCEPTED not in _left(doc)
 
 
 def test_one_refusal_does_not_stop_the_others(delete, doc) -> None:

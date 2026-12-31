@@ -670,6 +670,15 @@ class FakeDoc:
         self._thread("comment", thread_id)["replies"].append(reply)
         self.revision += 1
 
+    def someone_settles(self, suggestion_id: str, status: str, *accepted_at: str) -> None:
+        """Another person accepts or rejects a suggestion, whose thread stays, as in real Google, with a reply for each time in ``accepted_at``."""
+        thread = self._thread("suggestion", suggestion_id)
+        self._settle(suggestion_id, accept=status == "ACCEPTED")
+        author = {"displayName": "Someone", "me": False}
+        replies = [{"author": author, "content": "", "createTime": time, "postId": self.new_id("post"), "suggestionAction": "ACCEPT"} for time in accepted_at]
+        self.suggestions.append(thread | {"status": status, "replies": [*thread["replies"], *replies]})
+        self.revision += 1
+
     def new_id(self, kind: str) -> str:
         self.new_ids += 1
         return f"{kind}.new{self.new_ids}"
