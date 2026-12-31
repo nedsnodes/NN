@@ -659,6 +659,27 @@ def test_an_owner_hears_only_of_a_page_that_wasnt_corrected(world: World, senten
     assert (world.outcomes(), world.told("other_manager") == "") == ((["corrected_before_owner"], True) if corrected else ([], False))
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "corrected"),
+    [
+        (f"closes the door! {SENTENCE}", "closes the door! It reads nothing.", True),
+        (f"Again. {SENTENCE}", "Again. It reads nothing.", True),
+        ("Delta paints", "It also sings. Delta paints", False),
+    ],
+    ids=["the first is reworded", "the second is reworded", "a sentence put in after the first"],
+)
+def test_a_sentence_that_stands_on_its_page_twice(world: World, old: str, new: str, corrected: bool) -> None:
+    text = f"{PAGE_TEXT}- Again. {SENTENCE}\n"
+    assert text.count(old) == 1
+    world.write_page(PAGE, text)
+    world.open(7, find())
+    world.merge(7, at=0)
+    world.start(0)
+    world.write_page(PAGE, text.replace(old, new))
+    world.start(2 * HOUR)
+    assert (world.outcomes(), world.told("other_manager") == "") == ((["corrected_before_owner"], True) if corrected else ([], False))
+
+
 def test_a_page_that_is_gone_or_was_reordered(world: World) -> None:
     world.open(7, find(), find(OTHER_PAGE, OTHER_SENTENCE))
     world.merge(7, at=0)
