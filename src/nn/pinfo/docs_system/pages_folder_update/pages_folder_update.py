@@ -323,6 +323,8 @@ class PagesFolderUpdate:
             or not state.full_look_at
             or self._has_new_doc()
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
+            # Before the owner is told, because the page can have another owner, title or sharing by now.
+            or any(is_quiet(typing, self._now()) and state.full_look_at < typing.last_at for typing in state.user_typing.values())
         )
         by_user: dict[tuple[str, str], bool] = {}  # by doc ID and modified time
         for change in changes["changes"]:
@@ -445,13 +447,13 @@ class PagesFolderUpdate:
         with ThreadPoolExecutor(EXPORTS_AT_ONCE) as threads:
             for doc_id, exported in zip(due, threads.map(self._export, due), strict=True):
                 page = state.pages[doc_id]
-                previous_read_at, self._read_at[doc_id] = self._read_at.get(doc_id), self._now()
                 if isinstance(exported, str):
                     done.reasons.append(f"{page.title}: {exported}")
                     done.new_failures = True
                     state.export_errors[doc_id] = exported
                     state.not_before[doc_id] = format_time(self._now() + RETRY_AFTER)  # an export can take minutes when Google's quota runs out
                     continue
+                previous_read_at, self._read_at[doc_id] = self._read_at.get(doc_id), self._now()
                 kind = find_closed_kind(page.title)
                 text = build_page_text(exported["markdown"], page.title, page.owner, titles, kind.readers if kind else "")
                 path = self.path_of(page.title)
@@ -528,7 +530,8 @@ class PagesFolderUpdate:
             is_out_of_date = page and (
                 page.changed_at != page.written_version or page.needs_rewrite or doc_id in self._state.not_before or not self.path_of(page.title).is_file()
             )
-            if page and (is_out_of_date or not is_quiet(typing, now) or typing.not_before > format_time(now)):
+            has_old_owner = self._state.full_look_at < typing.last_at  # the next question to Google looks at the whole folder
+            if page and (is_out_of_date or has_old_owner or not is_quiet(typing, now) or typing.not_before > format_time(now)):
                 continue
             text = remove_copy_notice(self.path_of(page.title).read_text(encoding="utf-8")) if page else ""
             passages = list_passages(typing.text_without_it, text) if page else []
