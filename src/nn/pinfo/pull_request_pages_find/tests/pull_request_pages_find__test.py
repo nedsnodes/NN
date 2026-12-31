@@ -36,10 +36,11 @@ DAY = 24 * HOUR
 NEXT_08_00 = 20 * HOUR  # minute 0 is noon
 CODE = "src/nn/demo/tool.py"
 TIME_OUT = subprocess.TimeoutExpired("claude", 900)
+USAGE_LIMIT = "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)"  # a real message of headless claude
 CLAUDE_FAILURES: dict[str, Any] = {
     "not there": FileNotFoundError("claude"),
     "exits 1": subprocess.CompletedProcess(["claude"], 1, "", "broken"),
-    "at its limit": subprocess.CompletedProcess(["claude"], 1, claude_output("You have reached your limit.", is_error=True, total_cost_usd=0), ""),
+    "at its limit": subprocess.CompletedProcess(["claude"], 1, claude_output(USAGE_LIMIT, is_error=True, total_cost_usd=0), ""),
 }
 
 
@@ -251,11 +252,25 @@ def test_the_limit_counts_from_midnight_pacific_time(world: World) -> None:
 
 def test_the_limit_is_looked_at_before_each_search(world: World) -> None:
     world.set_config(max_usd_a_day=3)
-    for number in range(1, 8):
+    for number in range(1, 4):
         world.open(number, at=number - 20)
-    world.start(0)
-    assert world.searched() == [1, 2, 3, 4, 5, 6]
-    assert [line["number"] for line in world.log("left_out")] == [7]
+    world.start(0)  # costs 1.5 dollars
+    for number in range(4, 11):
+        world.open(number, at=number - 10)
+    world.start(2)
+    assert world.searched() == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [line["number"] for line in world.log("left_out")] == [10]
+
+
+def test_a_search_that_breaks_off_each_time_stops_at_the_limit(world: World) -> None:
+    world.set_config(max_usd_a_day=3)
+    world.open(7)
+    world.answers[7] = [ProgramStopped() for _ in range(9)]
+    for at in (0, 2, 4, 6, 8):
+        with contextlib.suppress(ProgramStopped):
+            world.start(at)
+    assert world.searched() == [7, 7, 7]
+    assert [(line["number"], line["reason"]) for line in world.log("left_out")] == [(7, "over_daily_limit")]
 
 
 def test_the_shared_repository_stays_as_it_is(world: World) -> None:
@@ -406,6 +421,19 @@ def test_a_pull_request_that_makes_claude_fail_is_given_up_once_another_was_sear
     tried = len(world.searches)
     assert state(world.start(6)) == (0, "nothing_to_check")
     assert len(world.searches) == tried
+
+
+def test_claudes_usage_limit_gives_up_no_pull_request(world: World) -> None:
+    world.open(7, find())
+    world.answers[7] = [CLAUDE_FAILURES["at its limit"]] * 3 + world.answers[7]
+    world.start(0)
+    world.open(8, at=1)
+    for at in (2, 4):
+        assert state(world.start(at)) == (2, "error")
+    assert world.searched() == [7, 7, 7, 8]
+    assert [line["skipped"] for line in world.log("search_failed")] == [False] * 3
+    assert state(world.start(6)) == (0, "checked")
+    assert PAGE in world.told("demo_manager")
 
 
 def test_a_failure_of_claude_itself_isnt_the_finders_first_try(world: World) -> None:
