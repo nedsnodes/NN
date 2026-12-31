@@ -650,7 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?} (with expect, refused unless the cell reads OLD). '
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
-            "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt, __instructions or __messages. For a paragraph that is there already, use paragraph_kind_set. "
+            "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt, __instructions or __messages. Exception there: where T names a heading by its # marks, the line in its place is a heading, of the level that its own # give. For a paragraph that is there already, use paragraph_kind_set. "
             "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
