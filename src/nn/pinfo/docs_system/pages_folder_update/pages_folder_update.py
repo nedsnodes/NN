@@ -316,10 +316,12 @@ class PagesFolderUpdate:
                 version.is_agents |= version.previous_read_at < changed_at
         elif hiding := next((one for one in in_doubt if one.previous_read_at < changed_at <= one.read_at + CLOCKS_DIFFER_S), None):
             # Else no version hid the change: it comes with the next export, or it was only a comment, which moves Google's time too.
-            self._note_users_change(doc_id, hiding).may_hold_agents_words = True
+            later = next((one for one in in_doubt if one.read_at > hiding.read_at), None)
+            text = later.text_before if later else remove_copy_notice(self.path_of(page.written_title or page.title).read_text(encoding="utf-8"))
+            self._note_users_change(doc_id, hiding, text).may_hold_agents_words = True
 
-    def _note_users_change(self, doc_id: str, changed: VersionInDoubt) -> WatchedPage:
-        """changed has the user's change. An earlier version that Google hasn't named an agent for can have one too."""
+    def _note_users_change(self, doc_id: str, changed: VersionInDoubt, text: str) -> WatchedPage:
+        """changed has the user's change, and text is what the page had then. An earlier version that Google hasn't named an agent for can have one too."""
         now = format_time(self._now())  # not Google's time, which can be 3 minutes ago while the user is still typing
         in_doubt = self._state.versions_in_doubt[doc_id]
         first = next(version for version in in_doubt if version is changed or not version.is_agents)
@@ -327,6 +329,7 @@ class PagesFolderUpdate:
             doc_id, WatchedPage(first.text_before, first.previous_read_at, now, now, may_hold_agents_words=first is not changed)
         )
         watched.note_users_change(now)
+        watched.words += count_changed_words(changed.text_before, text)  # and not what agents wrote before and after it
         self._state.versions_in_doubt[doc_id] = [version for version in in_doubt if version.read_at > changed.read_at]  # can hide a later change
         return watched
 
@@ -356,7 +359,7 @@ class PagesFolderUpdate:
             or self._now() - datetime.fromisoformat(state.full_look_at) >= TIME_BETWEEN_FULL_LOOKS
             # Before the owner is told, because the page can have another owner, title or sharing by now.
             or any(page.has_news and is_quiet(page, self._now()) and state.full_look_at < page.changed_at for page in state.watched_pages.values())
-            or any(self._is_finished(doc_id) and not self._has_looked_since_finish(doc_id) for doc_id in state.user_rewrites)
+            or any(self._is_review_due(doc_id) and not self._has_looked_since_due(doc_id) for doc_id in state.user_rewrites)
         )
         by_user: dict[tuple[str, str], bool] = {}  # by doc ID and modified time
         for change in changes["changes"]:
@@ -514,7 +517,7 @@ class PagesFolderUpdate:
                         )
                     # While Google was asked, the list can have changed, and page_change the file. No lock, because the other thread asks Google.
                     self._home_pages = read_pages_with_file_as_home(self._home_list)
-                    if path in self._list_home_paths():
+                    if doc_id in self._home_pages.values() or path in self._list_home_paths():
                         continue
                     write_file_atomically(path, text, 0o444)
                     written_paths.add(path)
@@ -556,7 +559,7 @@ class PagesFolderUpdate:
         version = VersionInDoubt(before, previous_read_at, self._read_at[doc_id].timestamp(), is_agents=is_agents_report)
         state.versions_in_doubt.setdefault(doc_id, []).append(version)
         if is_users:
-            self._note_users_change(doc_id, version).may_hold_agents_words |= is_marked
+            self._note_users_change(doc_id, version, remove_copy_notice(text)).may_hold_agents_words |= is_marked
         elif doc_id in state.watched_pages:
             state.watched_pages[doc_id].may_hold_agents_words = True
 
@@ -601,7 +604,7 @@ class PagesFolderUpdate:
                 }
                 append_json_line(self._log_path.with_name("user_typing_told.jsonl"), {**told, "told": recipient, "passages": len(passages)})
                 rewrite = self._state.user_rewrites.setdefault(doc_id, UserRewrite())
-                rewrite.changes.append([watched.changed_at, count_changed_words(watched.known_text, text)])
+                rewrite.changes.append([watched.changed_at, watched.words])
             if page:
                 known_at = self._read_at.get(doc_id, now).timestamp()
                 self._state.watched_pages[doc_id] = WatchedPage(text, known_at, watched.started_at, watched.changed_at, has_news=False)
@@ -610,17 +613,15 @@ class PagesFolderUpdate:
             self._state.versions_in_doubt.pop(doc_id, None)  # the message had them
             self.save()  # after each message, because the next can take long, and a stop would send this one again
 
-    def _is_finished(self, doc_id: str) -> bool:
+    def _is_review_due(self, doc_id: str) -> bool:
         """Whether the user changed much in the page, and then nothing for 10 minutes."""
-        rewrite, watched = self._state.user_rewrites[doc_id], self._state.watched_pages.get(doc_id)
-        finish = rewrite.find_finish()
-        waits = (watched is not None and watched.has_news) or rewrite.not_before > format_time(self._now())
-        return finish is not None and self._now() >= finish and not waits
+        due, watched = self._state.user_rewrites[doc_id].find_due_time(), self._state.watched_pages.get(doc_id)
+        return due is not None and self._now() >= due and not (watched and watched.has_news)
 
-    def _has_looked_since_finish(self, doc_id: str) -> bool:
+    def _has_looked_since_due(self, doc_id: str) -> bool:
         """Whether a look at the whole folder would have shown a review that the owner has made meanwhile, and a new owner."""
-        finish = self._state.user_rewrites[doc_id].find_finish()
-        return finish is not None and bool(self._state.full_look_at) and datetime.fromisoformat(self._state.full_look_at) >= finish
+        due = self._state.user_rewrites[doc_id].find_due_time()
+        return due is not None and bool(self._state.full_look_at) and datetime.fromisoformat(self._state.full_look_at) >= due
 
     def _tell_finished_rewrites(self) -> None:
         """Ask the owner of each page that the user has rewritten for a review, unless it has made one since."""
@@ -633,7 +634,7 @@ class PagesFolderUpdate:
             if not page or self._is_left_out(page) or not rewrite.changes:
                 del self._state.user_rewrites[doc_id]
                 continue
-            if not self._is_finished(doc_id) or not self._has_looked_since_finish(doc_id):
+            if not self._is_review_due(doc_id) or not self._has_looked_since_due(doc_id):
                 continue
             owner = normalize_agent_name(page.owner or "")
             recipient, words = self._find_recipient(owner), rewrite.count_words()

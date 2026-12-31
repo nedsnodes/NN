@@ -40,6 +40,7 @@ class WatchedPage:
     has_news: bool = True  # whether the user typed something that the owner hasn't heard of
     may_hold_agents_words: bool = False  # whether an agent can have written since known_text
     not_before: str = ""  # after a message that failed
+    words: int = 0  # how many the user changed that the owner hasn't heard of, for the review of a rewritten page
 
     def note_users_change(self, now: str) -> None:
         self.changed_at = now
@@ -71,9 +72,12 @@ class UserRewrite:
     def count_words(self) -> int:
         return sum(words for _, words in self.changes)
 
-    def find_finish(self) -> datetime | None:
-        """When the text counts as finished, if the user types nothing more; None if they changed too little."""
-        return datetime.fromisoformat(max(at for at, _ in self.changes)) + FINISHED_AFTER if self.count_words() > REWRITE_WORDS else None
+    def find_due_time(self) -> datetime | None:
+        """When the owner is asked for a review, if the user types nothing more; None if they changed too little."""
+        if self.count_words() <= REWRITE_WORDS:
+            return None
+        finish = datetime.fromisoformat(max(at for at, _ in self.changes)) + FINISHED_AFTER
+        return max(finish, datetime.fromisoformat(self.not_before)) if self.not_before else finish
 
 
 def is_quiet(watched: WatchedPage, now: datetime) -> bool:
@@ -127,9 +131,14 @@ def count_changed_words(before: str, after: str) -> int:
     count = 0
     old, new = before.splitlines(), after.splitlines()
     for _, i1, i2, j1, j2 in _list_changes(old, new):
-        old_words, new_words = " ".join(old[i1:i2]).split(), " ".join(new[j1:j2]).split()
+        old_words, new_words = _list_words(old[i1:i2]), _list_words(new[j1:j2])
         count += sum(max(b - a, d - c) for _, a, b, c, d in _list_changes(old_words, new_words))
     return count
+
+
+def _list_words(lines: list[str]) -> list[str]:
+    """Without the bars and dashes of tables and lists."""
+    return [word for word in " ".join(lines).split() if any(character.isalnum() for character in word)]
 
 
 def _list_changes(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
