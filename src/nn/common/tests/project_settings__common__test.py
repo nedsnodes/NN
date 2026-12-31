@@ -1,4 +1,4 @@
-"""The reader of project_settings.json (design_to_main__contract, section 2.1)."""
+"""The readers of project_settings.json (design_to_main__contract, section 2.1, and for reviews code_review__contract, section 2)."""
 
 import json
 
@@ -10,6 +10,7 @@ from nn.common.project_settings__common import (
     environment_without_nn_python,
     has_required_test,
     parse_project_settings,
+    parse_review_settings,
 )
 
 GOOD = {
@@ -66,6 +67,30 @@ def test_a_setting_of_another_shape_is_refused_and_named(name, value):
 def test_a_missing_setting_is_refused_and_named(name):
     with pytest.raises(ProjectSettingsError) as error:
         parse_project_settings(json.dumps({key: value for key, value in GOOD.items() if key != name}))
+    assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value)
+
+
+REVIEWS = {"review_rules": ["docs/rules.md"], "review_brief_parts": "docs/words.md", "trials": True}
+
+
+def test_the_settings_for_reviews_are_read_and_only_the_rules_are_required():
+    read = parse_review_settings(json.dumps(GOOD | REVIEWS | {"a_later_setting": 5}))
+    assert (list(read.review_rules), read.review_brief_parts, read.trials) == (["docs/rules.md"], "docs/words.md", True)
+    read = parse_review_settings('{"review_rules": []}')
+    assert (list(read.review_rules), read.trials) == ([], False) and not read.review_brief_parts
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        *(("review_rules", value) for value in (None, "docs/rules.md", [5])),
+        ("review_brief_parts", 5),
+        ("trials", "false"),
+    ],
+)
+def test_a_setting_for_reviews_of_another_shape_is_refused_and_named(name, value):
+    with pytest.raises(ProjectSettingsError) as error:
+        parse_review_settings(json.dumps(REVIEWS | {name: value}))
     assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value)
 
 

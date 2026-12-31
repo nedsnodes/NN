@@ -5,7 +5,7 @@ Usage: uv run python -m nn.design_to_main.git_and_github.git_hooks_install [--re
 Run it once on each machine, after ~/NN has git_hook_check.py on main. It writes pre-commit, pre-merge-commit and
 pre-push in the repo's shared .git/hooks. Each is a short script that runs the main checkout's git_hook_check.py, so
 a git pull there updates the check and the hooks never need reinstalling. While that file is missing they do nothing.
-A repo without that file but with a project_settings.json is another project's. It gets only pre-push, which runs ~/NN's git_hook_check.py.
+A repo without that file is another project's, and needs a project_settings.json at the top of its main checkout. It gets only pre-push, which runs ~/NN's git_hook_check.py.
 Push the project's first project_settings.json to its main branch before you install the hook, because the hook refuses pushes to that branch.
 It never replaces a hook it didn't write. To uninstall, delete the three files.
 """
@@ -61,7 +61,10 @@ def install_git_hooks(repo: Path, *, dry_run: bool) -> dict:
         return {**result, "output_state": "blocked", "reasons": [reason]}
     common_dir = Path(common.stdout.strip())
     main_checkout, folder = common_dir.parent, common_dir / "hooks"
-    in_project = (main_checkout / PROJECT_SETTINGS_FILE_NAME).is_file() and not (main_checkout / CHECK_PATH_IN_REPO).is_file()
+    in_project = not (main_checkout / CHECK_PATH_IN_REPO).is_file()
+    if in_project and not (main_checkout / PROJECT_SETTINGS_FILE_NAME).is_file():
+        reason = fill_message("no_project_settings_to_install_for", checkout=main_checkout)
+        return {**result, "output_state": "blocked", "reasons": [reason]}
     texts = {folder / hook: hook_text(hook, in_project=in_project) for hook in (PROJECT_HOOK_NAMES if in_project else HOOK_NAMES)}
     current = {path: path.read_text(encoding="utf-8", errors="replace") if path.exists() else None for path in texts}
     foreign = [str(path) for path, text in current.items() if text is not None and HOOK_MARKER not in text]
