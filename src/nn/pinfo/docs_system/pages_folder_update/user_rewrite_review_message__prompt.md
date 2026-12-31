@@ -2,7 +2,7 @@
 The user has changed many words of the page that the start of this message links since its last full review, and has been quiet for 10 minutes. So take its text as finished, and review it now, without being asked. If you have already made a full review of the text as it stands now, do only step 6, and not even that if you have already told nn-leader the result.
 
 1. Make a new folder with a copy of the page and of up to five pages that it links and that its readers need most. Then start these at the same time, in the background:
-   - a full cold read of the page, with the cold-read skill, unless the page's header says that it gets none;
+   - a cold read of the page, with the cold-read skill: a full one if step 2 of ~/NN-pages/prose_review__AA.md allows one for this kind of page, otherwise a fast one, and none where that step says none;
    - one fresh reader on Opus and one on gpt-6.3-astra, both with that folder and the brief below. ~/NN-pages/models__AA.md, section 3, has the commands. If one of the two fails, start it once more, and if it fails again, go on without it.
 2. When all have ended, choose the problems that would do the most harm to a reader, at most 15, and count a problem that several readers found once. Check each against the page, and against the code or page that it is about. Something that looks unfinished is a problem like any other. Leave out matters of taste, what you can't confirm, and what the user has rejected before, as far as you know.
 3. Read the page again, with its comments and pending suggestions. If the user is changing it again, wait until its text has stayed the same for 3 minutes, and read it once more. Drop each problem that is solved by now or that a suggestion or comment there already covers.
