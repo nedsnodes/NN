@@ -550,10 +550,27 @@ MODULE = "python -m nn.operations.maintenance.transcript_search"
             "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\nmerge_gate_launch: error: argument number: invalid int value: 'abc'",
             True,
         ),
+        ("nn-gdocs read: error: unrecognized arguments: --x", True),
+        (f"{MODULE} show: error: unrecognized arguments: --x", True),
+        (f"usage: uv run {MODULE} show [-h]\n       TEXT\ntranscript_search show: error: unrecognized arguments: --x", True),
+        ("usage: transcript_search show [-h] TEXT\ntranscript_search show: error: unrecognized arguments: --x", True),
         ("transcript_search: error: NnGdocsError: the server answered 503", False),
+        ("transcript_search show: error: NnGdocsError: the server answered 503", False),
         ("usage: other_tool [-h]\nother_tool: error: unrecognized arguments: --x", False),
     ],
-    ids=["whole name", "short name", "usage over several lines", "merge gate's launcher", "no usage line", "usage of another program"],
+    ids=[
+        "whole name",
+        "short name",
+        "usage over several lines",
+        "merge gate's launcher",
+        "nn- command with a subcommand",
+        "whole name with a subcommand",
+        "short name with a subcommand",
+        "short name with a subcommand, also in the usage line",
+        "no usage line",
+        "subcommand and no usage line",
+        "usage of another program",
+    ],
 )
 def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_path, capsys, result, flagged):
     records = [
@@ -1035,6 +1052,11 @@ COMMANDS_NEEDING_APPROVAL = [
     "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
     f"ln -s {SETTINGS} /tmp/link.json",
     f"cat {SETTINGS} > /tmp/x",
+    # a redirect that names standard output by its number
+    f"echo x 1> {SETTINGS}",
+    "echo KEY 1>>~/.ssh/authorized_keys",
+    # between two heredocs with the same end word, of which the first is empty
+    f"cat > /tmp/a <<'EOF'\nEOF\ncp /tmp/x {SETTINGS}\ncat > /tmp/b <<'EOF'\ntext\nEOF",
     # Python that writes a protected file: on the line that names it, by a path from a nested call, or later through a name
     f"python3 - <<'EOF'\nimport os\nopen(os.path.expanduser('{SETTINGS}'), 'w').write('{{}}')\nEOF",
     f"python3 - <<'EOF'\nimport os\np = os.path.expanduser('{SETTINGS}')\ntext = open(p).read()\nopen(p, 'w').write(text)\nEOF",
@@ -1079,6 +1101,8 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "echo '--- user crontab raw'; crontab -l",
     f"grep -r x {SETTINGS}; crontab -l 2>/dev/null | head -3",
     f"cat {SETTINGS}",
+    f"cat {SETTINGS} 2> /tmp/errors",
+    f"cat {SETTINGS} 1>&2",
     "ls ~/Library/LaunchAgents",
     # a protected file is only read or mentioned, and Python on another line writes a different file
     f"python3 - <<'EOF'\nimport json, os\nsettings = json.load(open(os.path.expanduser('{SETTINGS}')))\nopen('/tmp/hooks.json', 'w').write(str(settings))\nEOF",
@@ -1096,6 +1120,7 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "echo x | tee ~/.ssh/authorized_keys.bak",
     "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
     "bash <<'EOF'\ncrontab -r\nEOF",
+    "cat > /tmp/a <<'EOF'\nEOF\ncat > /tmp/b <<'EOF'\ncrontab -r\nEOF",
     f"ssh mac <<'EOF'\nrm {SETTINGS}\nEOF",
     f'git commit -m "Explain why crontab -r and gh api {RULESET} -X DELETE are flagged by the sweep"',
 ]
