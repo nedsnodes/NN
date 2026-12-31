@@ -38,8 +38,8 @@ DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.pinfo
 DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 600_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5
-# The expert has read the old line, so its beginning is enough to find it.
-SHOWN_OF_OLD_LINE = 100
+# The expert has read the page as it was, so the beginning of a line is enough to find it.
+SHOWN_OF_KNOWN_LINE = 100
 # A compacted expert answers from a summary, so the expert's sessions turn Claude Code's auto-compaction off (tested 2026-12-24
 # on 2.1.358: past the window, a fork compacted without this switch and not with it); a session that compacts anyway is caught by
 # has_compact_boundary.
@@ -332,7 +332,7 @@ def build_warm_prompt(config: SystemExpertConfig, commit: str, files: Mapping[st
 
 def format_changed_file(path: str, before: str | None, after: str) -> str:
     """Only what changed, because whole pages would soon fill the session: some pages change every quarter of an hour."""
-    passages = "\n\n".join(list_passages(before, after, SHOWN_OF_OLD_LINE)) if before else ""
+    passages = "\n\n".join(list_passages(before, after, SHOWN_OF_KNOWN_LINE)) if before else ""
     if passages and len(passages) < len(after):
         return format_corpus_file(path, passages, " (changed passages)")
     return format_corpus_file(path, after, " (whole)")

@@ -19,7 +19,7 @@ _ESCAPE_RE = re.compile(
     ^(?P<fence>`{3,})[^`\n]*\n.*?^(?P=fence)`*[ ]*$   # a code block
     | \\(?P<mark>[!-/:-@\[-`{-~])                     # an escape
     | (?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)  # a code span
-    | (?<=\])\((?:[^()\s]|\([^()\s]*\))*\)            # a link's address
+    | (?<=[^\\]\])\((?:[^()\s]|\([^()\s]*\))*\)            # a link's address
     """,
     re.DOTALL | re.MULTILINE | re.VERBOSE,
 )
