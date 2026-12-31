@@ -1213,6 +1213,19 @@ def test_after_two_failed_reads_in_a_row_one_is_tried_every_4_hours_until_one_wo
     assert len({*reads}) == 2
 
 
+def test_a_doc_that_goes_on_failing_does_not_keep_the_others_from_their_reads(world):
+    """It is the first in the queue. The second fails once, so there is a pause of 4 hours, and after it a doc is tried that hasn't failed."""
+    names = add_four_docs_of_which_some_fail(world, 1, 2)
+    for name, hours_later in ((names[0], 0), (names[1], 1)):
+        assert world.start(hours_later)[0] == 2 and world.reads == [(name, "fast")]
+    del world.failing[names[1], "fast"]
+    reads = []
+    for hours_later in (4, 1, 1, 1):
+        world.start(hours_later)
+        reads += world.reads
+    assert reads == [(names[number], "fast") for number in (2, 0, 1, 3)]
+
+
 def test_after_a_full_read_without_any_defect_hunt_only_fast_reads_are_made_for_20_hours(world):
     """Codex is then probably out of credits. The doc whose read failed gets its fast read without a wait of 4 hours."""
     names = ["f1__HLD", "f2__HLD", "b__HLD"]
