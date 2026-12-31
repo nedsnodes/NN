@@ -1627,6 +1627,25 @@ def test_a_page_whose_home_is_a_file_that_nobody_has_is_reported_in_each_round(p
     assert all(any("gone__AA" in reason and "is missing" in reason for reason in output["reasons"]) for output in outputs)
 
 
+def test_another_doc_with_the_title_of_a_page_whose_home_is_a_file_gets_no_file(pages: Pages) -> None:
+    move_home_to_file(pages)
+    text, commit = pages.read("a__AA.md"), git(pages.folder, "rev-parse", "HEAD")
+
+    def replace_the_doc() -> None:
+        pages.trash("A")
+        pages.put("NEW", "a__AA", "Words of the new doc.\n")
+
+    _, outputs = pages.run(replace_the_doc, lambda: pages.put("NEW", text="More words.\n"))
+    pages.state.unlink()
+    code, after_a_new_start = pages.run(once=True)
+    assert code == 1 and len(outputs) == 2
+    for output in outputs + after_a_new_start:
+        assert any("NEW" in reason for reason in output["reasons"]) and not {"a__AA"} & {*output["written"], *output["removed"]} and not output["restored"]
+    assert pages.read("a__AA.md") == text and pages.files() == {"a__AA.md", "b__AA.md"}
+    assert pages.versions("a__AA.md")[0] == text and commit in git(pages.folder, "log", "--format=%H", "-1", "--", "a__AA.md")
+    assert pages.messages == [] and undone(pages) == {}
+
+
 @pytest.mark.parametrize("freed_in_time", [True, False])
 def test_the_program_waits_for_the_lock_and_otherwise_the_next_round_does_the_work(pages: Pages, freed_in_time: bool) -> None:
     move_home_to_file(pages)

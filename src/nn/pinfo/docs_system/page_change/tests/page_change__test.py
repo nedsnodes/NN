@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -410,3 +411,10 @@ def test_a_deleted_file_is_put_back_before_the_change(home: Home) -> None:
     code, output = home.change([GOOD])
     assert code == 0 and output["warnings"] and [recipient for recipient, _ in home.messages] == ["docs_manager"]
     assert home.page.read_text() == TEXT.replace("Middle.", "Center.") == git(home.folder, "show", "HEAD:a__contract.md")
+
+
+@pytest.mark.parametrize("options", [[], ["--dry_run"]], ids=["real run", "dry run"])
+def test_in_a_folder_that_is_no_git_repository_nothing_is_made(home: Home, options: list[str]) -> None:
+    shutil.rmtree(home.folder / ".git")
+    assert home.change([GOOD], "a__contract", *options)[0] == 2
+    assert not (home.folder / ".git").exists() and home.page.read_text() == TEXT
