@@ -84,7 +84,8 @@ def read_review_start(log_path: Path, repo: str, number: int, head_sha: str) -> 
     lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
     for line in lines:
         if (line["repo"], line["number"], line["head_sha"]) == (repo, number, head_sha) and line.get("verdict"):
-            return datetime.fromisoformat(line["time"]) - timedelta(seconds=line["wall_s"])
+            second_review_s = (line.get("text_beside_code") or {}).get("wall_s") or 0  # it started at the same time
+            return datetime.fromisoformat(line["time"]) - timedelta(seconds=max(line["wall_s"], second_review_s))
     raise PullRequestMiniAgentReviewError(f"{log_path} has no review of {head_sha[:7]} of PR {number} in {repo}; name a commit that nn-review1 reviewed")
 
 

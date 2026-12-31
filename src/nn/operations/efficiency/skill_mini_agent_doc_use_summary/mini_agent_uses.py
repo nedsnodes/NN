@@ -104,6 +104,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
             if family == "claude":  # the first log has these with their price
                 continue
             at = str(review.get("time") or review.get("at"))
+            parts = [usage or review, review.get("text_beside_code") or {}]  # Claude's second review, of agent texts, is in the first one's entry
             yield Use(
                 kind="mini_agent",
                 name=f"code-review by {family or 'claude'}",
@@ -115,8 +116,8 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 led_by=f"program {review['tool']}" if review.get("tool") else "",
                 model=_name_review_models(review),
                 effort=str(review.get("effort") or ""),
-                tokens=sum(value for key, value in (usage or review).items() if key in _USAGE_FIELDS and isinstance(value, int)),
-                price=price_review(review) if family else review.get("cost_usd") or 0.0,
+                tokens=sum(value for part in parts for key, value in part.items() if key in _USAGE_FIELDS and isinstance(value, int)),
+                price=price_review(review) if family else sum(part.get("cost_usd") or 0.0 for part in parts),
                 seconds=review.get("wall_s"),
                 state=str(review.get("verdict") or review.get("output_state") or _name_failed_review(review)),
             )
