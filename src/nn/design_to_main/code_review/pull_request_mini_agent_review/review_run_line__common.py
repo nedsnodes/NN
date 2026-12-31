@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from nn import log_unusual_event
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MINI_AGENT_START_PROMPT_FILE  # the head of the second pass's rules
 from nn.common.review_results_log__common import ReviewFinding, ReviewReader, ReviewRun, ReviewTarget, hash_prompt_files, log_review_run, new_run_id
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import SETUP_FILE, ReviewFocus
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
@@ -55,7 +56,15 @@ def list_prompt_files(focus: ReviewFocus, *, find_opening: Path, check_opening: 
     brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH
     rules = [folder / focus.rules_prompt] if focus.rules_prompt else []
     check_openings = [check_opening] if check_opening else []
-    return [find_opening, brief, folder / focus.find_prompt], [*check_openings, SETUP_FILE, brief, *rules, folder / focus.check_prompt, check_role]
+    return [find_opening, brief, folder / focus.find_prompt], [
+        *check_openings,
+        MINI_AGENT_START_PROMPT_FILE,
+        SETUP_FILE,
+        brief,
+        *rules,
+        folder / focus.check_prompt,
+        check_role,
+    ]
 
 
 def log_code_review_run(
