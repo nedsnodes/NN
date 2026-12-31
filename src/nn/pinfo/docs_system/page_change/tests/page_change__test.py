@@ -403,3 +403,10 @@ def test_a_change_by_hand_is_kept_apart_and_docs_manager_hears_of_it(home: Home,
     assert output["warnings"]
     assert [recipient for recipient, _ in home.messages] == ["docs_manager"] * delivered
     assert all("a__contract" in text and "b__contract" not in text for _, text in home.messages)
+
+
+def test_a_deleted_file_is_put_back_before_the_change(home: Home) -> None:
+    home.page.unlink()
+    code, output = home.change([GOOD])
+    assert code == 0 and output["warnings"] and [recipient for recipient, _ in home.messages] == ["docs_manager"]
+    assert home.page.read_text() == TEXT.replace("Middle.", "Center.") == git(home.folder, "show", "HEAD:a__contract.md")
