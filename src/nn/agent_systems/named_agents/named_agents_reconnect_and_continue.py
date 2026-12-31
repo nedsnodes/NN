@@ -6,11 +6,15 @@ Usage:
 It runs every minute, on ned-box by the timer nn-named-agents-reconnect-and-continue and on the Mac by launchd. After the user signs a
 machine in to another Claude account, each running session there stays off Remote Control until somebody types /remote-control in it. When
 the usage limit is reached, the running turns end, and the agents do nothing until something is typed. This program types both, into the
-tmux sessions of the named agents, and only into an empty prompt of a session that isn't working. The promises are in
-agent_systems__contract, section 18, and the design in named_agent_lifecycle__HLD, section 5.
+tmux sessions of the named agents, and only into an empty prompt. It types into a session that is working only what Claude Code carries out
+without disturbing the turn: /remote-control and /rename. The promises are in agent_systems__contract, section 18, and the design in
+named_agent_lifecycle__HLD, section 5.
 
 It also types /rename NAME where a session has another name, because the user can change it in the Claude app, and agents send messages to
 the name. Right after a reconnect, the app can show an agent under a wrong title until its next new session, so an idle agent is asked to park.
+
+When a session has got a new ID, as when the user had it copied to another account, the program writes that ID to the agent's session record,
+because the hooks of named agents ignore a session that the record doesn't name.
 
 After such a change of account, Claude Code stops each session from before it at its next prompt with the question "This session belongs to
 another account". Only the user may answer that, and Enter would choose "Exit Claude Code". So this program types nothing there, and tells
@@ -35,10 +39,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER, find_live_session, is_same_name
-from nn.agent_systems.named_agents.named_agent_park_request import may_park_early
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_record
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER, PROGRAM_ENTRYPOINT, find_live_session, is_same_name
+from nn.agent_systems.named_agents.named_agent_park_helper_start import PARK_SESSION_SUFFIX
+from nn.agent_systems.named_agents.named_agent_park_request import may_park_early, may_tmux_session_exist
 from nn.agent_systems.named_agents.named_agent_session_account import belongs_to_another_account, find_signed_in_account, read_claude_json
-from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, find_usage_limit_line
+from nn.agent_systems.named_agents.named_agent_session_record import (
+    find_session_transcript,
+    find_usage_limit_line,
+    read_recorded_session_id,
+    replace_session_record,
+)
+from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.send_named_agent_alert import build_alert_command
 from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
@@ -54,6 +66,7 @@ PARK_PROMPT_FILE = Path(__file__).with_name("named_agents_reconnect_and_continue
 
 STATUS_IDLE = "idle"
 STATUSES_WITHOUT_A_TURN = (STATUS_IDLE, "shell")  # shell: only a background command runs
+STATUSES_FOR_A_COMMAND = (*STATUSES_WITHOUT_A_TURN, "busy")  # Claude Code carries out /remote-control and /rename at once, and the turn goes on
 STATUS_AT_A_QUESTION = "waiting"
 STILL_CONNECTING = timedelta(minutes=2)
 WAIT_AFTER_FAILED_RECONNECT = timedelta(minutes=10)
@@ -108,6 +121,7 @@ class TmuxError(Exception):
 
 @dataclass(frozen=True)
 class NamedAgentsReconnectAndContinuePaths:
+    agents_state_folder: Path  # with NAME/session_record.json; no default, so that no test writes into the real one
     config: Path = field(default_factory=nn_agents_config_path)
     sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
@@ -134,6 +148,7 @@ class AgentSession:
     pane: str
     status: str
     is_connected: bool
+    is_headless: bool  # claude -p, which the agent itself may have started
     started_at: datetime
 
 
@@ -206,6 +221,7 @@ def read_session(name: str, paths: NamedAgentsReconnectAndContinuePaths) -> Agen
         pane=place["pane"],
         status=str(record.get("status")),
         is_connected=bool(record.get("bridgeSessionId")),
+        is_headless=record.get("entrypoint") == PROGRAM_ENTRYPOINT,
         started_at=datetime.fromtimestamp((record.get("startedAt") or 0) / 1000, UTC),
     )
 
@@ -295,6 +311,27 @@ class ReconnectAndContinueRun:
         state = self.find_state(session)
         state.failed_reconnects, state.reconnect_failed_at = 0, None
 
+    def correct_session_record(self, session: AgentSession) -> None:
+        """Name the session in the agent's session record if that names another one. Claude Code gives a session a new ID when the user has it
+        copied to another account, and after /clear."""
+        if session.is_headless or self.now - session.started_at < STILL_CONNECTING:  # named_agent_start may not have written the record yet
+            return
+        record = find_session_record(self.paths.agents_state_folder, session.name)
+        if read_recorded_session_id(record) in (None, session.session_id):
+            return
+        if may_tmux_session_exist(f"{session.name}{PARK_SESSION_SUFFIX}", self.run):  # it deletes the record, and a hand-off writes a new one
+            return
+        if self.output["dry_run"]:
+            self.output["planned_actions"].append(f"name session {session.session_id} in the session record of {session.name}")
+            return
+        try:
+            replace_session_record(record, {"session_id": session.session_id, "resumed_at": None})
+        except OSError as error:
+            self.output["reasons"].append(f"{session.name}: its session record {record} can't be written: {type(error).__name__}: {error}")
+            return
+        self.output["session_ids_corrected"].append(session.name)
+        self.output["changed"] = True
+
     def needs_reconnect(self, session: AgentSession) -> bool:
         state = self.find_state(session)
         if session.is_connected:
@@ -379,11 +416,11 @@ class ReconnectAndContinueRun:
         self.run_tmux("send-keys", "-t", session.pane, *keys)
         return True
 
-    def may_type(self, session: AgentSession) -> bool:
-        """Whether the session has an empty prompt and isn't working; if not, name it in waiting."""
+    def may_type(self, session: AgentSession, statuses: Sequence[str]) -> bool:
+        """Whether the session has one of these statuses and an empty prompt; if not, name it in waiting."""
 
         def find_obstacle(session: AgentSession) -> str:
-            if session.status not in STATUSES_WITHOUT_A_TURN:
+            if session.status not in statuses:
                 return f"its status is {session.status}"
             if self.run_tmux("display-message", "-p", "-t", session.pane, "#{pane_in_mode}").strip() != "0":
                 return "its tmux pane is in a mode, such as scrolling back"
@@ -412,30 +449,34 @@ class ReconnectAndContinueRun:
         for session in self.enlarged:
             self.use_pane(session, lambda session: self.run_tmux("set-option", "-w", "-u", "-t", session.pane, "window-size"))
 
-    def find_quiet(self, sessions: list[AgentSession]) -> list[AgentSession]:
-        """Those whose prompt is empty now, after the wait that a second look needs."""
-        quiet = [session for session in sessions if self.may_type_now(session)]
+    def find_quiet(self, sessions: list[AgentSession], statuses: Sequence[str] = STATUSES_WITHOUT_A_TURN) -> list[AgentSession]:
+        """Those that have one of these statuses and an empty prompt now, after the wait that a second look needs."""
+        quiet = [session for session in sessions if self.may_type_now(session, statuses)]
         hidden = [session for session in sessions if self.output["waiting"].get(session.name) == PROMPT_HIDDEN and self.use_pane(session, self.enlarge_window)]
         if hidden:
             self.sleep(REDRAW_WAIT_S)
             for session in hidden:
                 del self.output["waiting"][session.name]
-            quiet += [session for session in hidden if self.may_type_now(session)]
+            quiet += [session for session in hidden if self.may_type_now(session, statuses)]
         if quiet:
             self.sleep(PROMPT_MUST_STAY_EMPTY_S)
         return quiet
 
-    def may_type_now(self, session: AgentSession, *, only_if: Callable[[AgentSession], bool] | None = None) -> bool:
+    def may_type_now(self, session: AgentSession, statuses: Sequence[str], *, only_if: Callable[[AgentSession], bool] | None = None) -> bool:
         """Whether the session may be typed into, by its file and its screen as they are now, which a reconnect or a message may have changed.
 
         only_if: whether the session, as its file describes it now, still needs the line."""
         current = read_session(session.name, self.paths)
         if not current or (current.session_id, current.pane) != (session.session_id, session.pane) or (only_if and not only_if(current)):
             return False
-        return self.may_type(current)
+        return self.may_type(current, statuses)
 
     def type_lines(
-        self, lines: dict[AgentSession, str], *, only_if: Callable[[AgentSession], bool] | None = None
+        self,
+        lines: dict[AgentSession, str],
+        statuses: Sequence[str] = STATUSES_WITHOUT_A_TURN,
+        *,
+        only_if: Callable[[AgentSession], bool] | None = None,
     ) -> tuple[list[AgentSession], list[AgentSession]]:
         """Type a line into each session, after a second look at it. Return the sessions that took their line, and those that didn't."""
 
@@ -462,7 +503,7 @@ class ReconnectAndContinueRun:
 
         def still_holds_line(session: AgentSession) -> bool:
             current = read_session(session.name, self.paths)
-            return holds_line(session) and bool(current and current.status in STATUSES_WITHOUT_A_TURN)
+            return holds_line(session) and bool(current and current.status in statuses)
 
         def press_if_held(session: AgentSession, *keys: str) -> bool:
             if not self.use_pane(session, still_holds_line):
@@ -472,7 +513,7 @@ class ReconnectAndContinueRun:
 
         typed = []
         for session in lines:
-            if self.may_type_now(session, only_if=only_if) and self.use_pane(session, type_line):
+            if self.may_type_now(session, statuses, only_if=only_if) and self.use_pane(session, type_line):
                 typed.append(session)
         if not typed:
             return [], []
@@ -508,9 +549,10 @@ class ReconnectAndContinueRun:
 
     def reconnect(self, sessions: list[AgentSession]) -> list[AgentSession]:
         """Return the sessions that are connected again."""
-        quiet = self.find_quiet(sessions)
+        quiet = self.find_quiet(sessions, STATUSES_FOR_A_COMMAND)
         # Not /remote-control NAME, which also sends NAME to the model as a prompt.
-        entered, failed = self.type_lines({session: "/remote-control" for session in quiet}, only_if=lambda current: not current.is_connected)
+        lines = dict.fromkeys(quiet, "/remote-control")
+        entered, failed = self.type_lines(lines, STATUSES_FOR_A_COMMAND, only_if=lambda current: not current.is_connected)
         typed = [session for session in entered if session.name not in self.at_question]
         missing = self.wait_until(lambda current: current.is_connected, typed)
         connected = [session for session in typed if session not in missing]
@@ -536,8 +578,9 @@ class ReconnectAndContinueRun:
         def may_be_renamed(current: AgentSession) -> bool:
             return current.is_connected and self.needs_rename(current)
 
-        quiet = self.find_quiet(self.filter_now(sessions, may_be_renamed))
-        entered, failed = self.type_lines({session: f"/rename {session.name}" for session in quiet}, only_if=may_be_renamed)
+        quiet = self.find_quiet(self.filter_now(sessions, may_be_renamed), STATUSES_FOR_A_COMMAND)
+        lines = {session: f"/rename {session.name}" for session in quiet}
+        entered, failed = self.type_lines(lines, STATUSES_FOR_A_COMMAND, only_if=may_be_renamed)
         typed = [session for session in entered if session.name not in self.at_question]
         missing = self.wait_until(lambda current: current.session_name == current.name, typed)
         self.output["renamed"] += [session.name for session in typed if session not in missing]
@@ -668,12 +711,15 @@ class ReconnectAndContinueRun:
         return f"exit {done.returncode}: {' '.join((done.stderr or done.stdout or '').split())[-ALERT_FAILURE_CHARACTERS:]}"
 
     def plan(self, disconnected: list[AgentSession], misnamed: list[AgentSession], stopped: list[AgentSession]) -> None:
-        quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *misnamed, *stopped]))) if self.may_type_now(session)]
+        def find_ready(sessions: list[AgentSession], statuses: Sequence[str]) -> list[AgentSession]:
+            return [session for session in self.find_quiet(sessions, statuses) if self.may_type_now(session, statuses)]
+
+        quiet = find_ready(list(dict.fromkeys([*disconnected, *misnamed])), STATUSES_FOR_A_COMMAND)
         self.output["planned_actions"] += [f"connect {session.name} to Remote Control again" for session in quiet if session in disconnected]
         self.output["planned_actions"] += [f"rename {session.session_name} to {session.name}" for session in quiet if session in misnamed]
         to_ask = self.filter_now([session for session in quiet if session in disconnected], self.may_ask_to_park)
         self.output["planned_actions"] += [f"ask {session.name} to park, once it is connected" for session in to_ask]
-        to_tell = [session for session in quiet if session in stopped]
+        to_tell = find_ready(stopped, STATUSES_WITHOUT_A_TURN)
         if not self.was_limit_just_checked(to_tell):
             self.output["planned_actions"] += [f"tell {session.name} to go on, if the usage limit is over" for session in to_tell]
         self.output["changed"] = bool(self.output["planned_actions"])
@@ -683,6 +729,8 @@ class ReconnectAndContinueRun:
         sessions = self.list_sessions(agents)
         self.forget_ended_sessions(sessions)
         self.note_account()
+        for session in sessions:
+            self.correct_session_record(session)
         at_question = self.find_sessions_at_question(sessions)
         others = [session for session in sessions if session not in at_question]
         disconnected = [session for session in others if self.needs_reconnect(session)]
@@ -712,7 +760,7 @@ def run_named_agents_reconnect_and_continue(
 ) -> dict[str, Any]:
     """Do what is due in each named agent's session, or with dry_run only find it. Return the output, with the exit code."""
     output: dict[str, Any] = {"output_state": "nothing_to_do", "dry_run": dry_run, "changed": False}
-    output |= {"reconnected": [], "renamed": [], "asked_to_park": [], "continued": [], "waiting": {}}
+    output |= {"session_ids_corrected": [], "reconnected": [], "renamed": [], "asked_to_park": [], "continued": [], "waiting": {}}
     output |= {"reasons": [], "warnings": []} | ({"planned_actions": []} if dry_run else {})
 
     def act() -> None:
@@ -747,7 +795,8 @@ def main(
         prog=f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}",
         description="Type /remote-control into each named agent's tmux session on this machine that lost Remote Control, and tell each agent that the usage limit "
         "stopped to go on, once the limit is over. It also types /rename into a session that has lost its agent's name, and asks an idle agent that it "
-        "has just connected to park. It types only into an empty prompt of a session that isn't working. "
+        "has just connected to park. It types only into an empty prompt, and into a session that is working only /remote-control and /rename. "
+        "If a session has got a new ID, it corrects the agent's session record. "
         "If a session asks which Claude account to use, it types nothing there and tells a manager and nn-leader, once for each change of account. "
         "Exit 0 if all went well, also if there was nothing to do or a session has to wait (see waiting); "
         "2 if something failed, such as three tries in a row to connect one session: see reasons.",
@@ -759,7 +808,7 @@ def main(
     )
     options = parser.parse_args(arguments)
     output = run_named_agents_reconnect_and_continue(
-        paths or NamedAgentsReconnectAndContinuePaths(), datetime.now(UTC), dry_run=options.dry_run, run=run, sleep=sleep
+        paths or NamedAgentsReconnectAndContinuePaths(NamedAgentStartPaths().state_folder), datetime.now(UTC), dry_run=options.dry_run, run=run, sleep=sleep
     )
     del output["exit_code"]  # print_tool_output takes it from the same table
     return print_tool_output(TOOL_NAME, output, EXIT_CODES, one_line=True)
