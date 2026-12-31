@@ -69,7 +69,9 @@ def page_list_warnings() -> list[str]:
     try:
         read_pages_by_doc()
     except PageListError as exc:
-        return [f"{exc}. Until then, nn-gdocs changes the text of no doc."]
+        return [
+            f"{exc}. This command took no doc for one that is written from a file; those whose job is to change a doc's text are an error until the list is mended."
+        ]
     return []
 
 
