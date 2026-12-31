@@ -62,15 +62,18 @@ class IdeaCheck:
     def plan(self) -> dict[str, Any]:
         """The output of a dry run."""
         ready = self.find_ready(writes=False)
+        new_agents = self._list_new_agents()
+        due = list_due_reports(self.log.read(), self.log.now())
         self.is_over_limit = bool(ready) and self._has_reached_limit()
-        has_more_to_do = bool(self._list_new_agents() or list_due_reports(self.log.read(), self.log.now()))
-        self.changed = bool(ready) and not self.is_over_limit or has_more_to_do
+        self.changed = bool(ready) and not self.is_over_limit or bool(new_agents or due)
         output = self.build_output()
-        if output["output_state"] == "nothing_to_check" and ready:
+        if output["output_state"] == "nothing_to_check" and (ready or due):
             output["output_state"] = "checked"
         return {name: output[name] for name in ("output_state", "changed", "reasons")} | {
             "dry_run": True,
             "ready": {agent: len(stretches) for agent, stretches in ready.items()},
+            "due_reports": [{"kind": report["kind"], "page": report["page"]} for report in due],
+            "new_agents": new_agents,
         }
 
     def _has_reached_limit(self) -> bool:
@@ -214,7 +217,11 @@ def build_parser() -> argparse.ArgumentParser:
         "Reads the user's talks with named agents soon after they pause, and sends the owners of NN's pages the ideas that no page holds "
         "and the places where a page is wrong. A timer starts it every 5 minutes.",
     )
-    parser.add_argument("--dry_run", action="store_true", help="name the agents with a stretch that can be read now; start, send and write nothing")
+    parser.add_argument(
+        "--dry_run",
+        action="store_true",
+        help="list the agents with a stretch that can be read now, the reports that are due and the new agents; start, send and write nothing",
+    )
     return parser
 
 
