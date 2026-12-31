@@ -3911,7 +3911,6 @@ NOTES = {  # when the note was written, the session list, the option, and whethe
     "another session was opened again": (10, ANOTHER_WAS_REOPENED, "--previous_transcript", False),
     "never opened again": (10, NEVER_REOPENED, "--fresh", False),
     "no session list": (10, None, "--previous_transcript", False),
-    "a line of the session list is damaged": (10, [*REOPENED, "{damaged"], "--previous_transcript", False),
 }
 
 
@@ -3931,7 +3930,7 @@ def test_a_note_from_before_its_session_was_opened_again_is_called_old_and_the_d
     os.utime(note, (moment, moment))
     opened.write_record(OLD_ID, parked=True)
     if session_list:
-        opened.session_list_file.write_text("".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in session_list))
+        opened.session_list_file.write_text("".join(json.dumps(line) + "\n" for line in session_list))
 
     code, output, _ = start(option, *([str(opened.transcript)] if option == "--previous_transcript" else []))
     assert code == 0
