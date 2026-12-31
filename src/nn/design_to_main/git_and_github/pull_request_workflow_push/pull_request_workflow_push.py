@@ -42,6 +42,7 @@ from nn.design_to_main.git_and_github.git_and_github_messages__common import fil
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, read_pull_request_blockers, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
+from nn.tools.unusual_events.unusual_events__common import log_unusual_event
 
 PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME = "pull_request_workflow_push"
 PULL_REQUEST_WORKFLOW_PUSH_COMMAND = "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push"
@@ -188,6 +189,9 @@ def push_commit(commit: str, head: str, branch: str, remote_url: str, workdir: P
     except GitError:
         found = None
     if found == [commit]:
+        log_unusual_event(
+            "2464ad4fbaad4ed3ae212eed9f866067", "outside_service_failed", "Git reported a failed push that had worked", error, branch=branch, commit=commit[:12]
+        )
         return True, ""
     if found is None or isinstance(error, GitTimeoutError):
         return None, fill_message("push_may_have_landed", error=error, branch=branch, remote_url=remote_url, commit=commit)
