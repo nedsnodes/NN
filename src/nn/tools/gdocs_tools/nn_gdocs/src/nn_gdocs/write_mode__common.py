@@ -52,7 +52,7 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     )
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
-        "If a suggestion of yours answers a comment, don't reply there. In every other thread you act on, reply, starting with Done, Question, Deferred or Answered. Never resolve the user's threads. "
+        "If a suggestion of yours answers a comment, don't reply there: put answers_comment on that change, or send note_answer afterwards (same --help). In every other thread you act on, reply, starting with Done, Question, Deferred or Answered. Never resolve the user's threads. "
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
         f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
     )

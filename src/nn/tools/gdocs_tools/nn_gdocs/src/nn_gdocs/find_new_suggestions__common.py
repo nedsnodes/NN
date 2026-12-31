@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Self
 
@@ -18,6 +18,21 @@ def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *,
     doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     text, *_ = _build_char_index_map_with_links(doc_tab.get("body", {}).get("content", []), skip_suggested_insertions=skip_insertions)
     return text
+
+
+def all_suggestion_ids(node: Any) -> set[str]:
+    """The IDs of all pending suggestions in this part of a doc, those of a link or a format included."""
+    if isinstance(node, list):
+        return {sid for item in node for sid in all_suggestion_ids(item)}
+    if not isinstance(node, dict):
+        return set()
+
+    def ids(key: str, value: Any) -> Collection[str]:
+        if not key.startswith("suggested"):
+            return all_suggestion_ids(value)
+        return [value] if isinstance(value, str) else value or ()  # Google gives one ID, a list of them, or an object with a key for each
+
+    return {sid for key, value in node.items() for sid in ids(key, value)}
 
 
 def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
