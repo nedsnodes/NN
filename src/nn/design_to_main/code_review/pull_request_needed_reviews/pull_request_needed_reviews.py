@@ -27,7 +27,7 @@ Until codex's weekly limit starts anew (CODEX_SPARED_UNTIL), codex doesn't revie
 in codex's place, as if codex had written the PR, and codex only if agy fails twice. The exceptions are pages that agents get in their first
 prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
-Until agy's weekly limit starts anew (AGY_TRIAL_START in agy_use__common), agy isn't among those who review in the first round, unless codex doesn't
+Until agy's weekly limit starts anew (AGY_SPARED_UNTIL in agy_sparing__common), agy isn't among those who review in the first round, unless codex doesn't
 review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
@@ -67,7 +67,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
-from nn.design_to_main.code_review.agy_use__common import AGY_TRIAL_START, changes_risky_program, is_agy_spared
+from nn.design_to_main.code_review.agy_sparing__common import AGY_SPARED_UNTIL, changes_risky_program, is_agy_spared
 from nn.design_to_main.code_review.codex_sparing__common import CODEX_SPARED_UNTIL, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
@@ -643,7 +643,7 @@ def run_needed_reviews(
         )
     if state.is_agy_left_out and state.round == 1 and "agy" in state.seconds and "agy" not in state.needed and "agy" not in state.on_head:
         result.reasons.append(
-            f"agy doesn't review this PR's first commit: it is spared until {AGY_TRIAL_START:%Y-%m-%d %H:%M} UTC. It reviews only if codex can't, or to break a tie"
+            f"agy doesn't review this PR's first commit: it is spared until {AGY_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. It reviews only if codex can't, or to break a tie"
         )
     if mergeable is False:
         result.output_state = "incomplete"

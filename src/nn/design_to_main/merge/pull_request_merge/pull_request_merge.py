@@ -58,7 +58,6 @@ from types import FrameType
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
-from nn.design_to_main.code_review.agy_use__common import AGY_MODELS
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_TOOLS,
@@ -302,10 +301,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             other_family_approvers.remove(codex.github_login)
             unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again, on a new commit if it already reviewed this one against {base}"
     if agy.github_login in other_family_approvers:
-        pinned = [SecondFamilyReviewMarker(head, base, "approve", model) for model in AGY_MODELS]
-        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) not in pinned:
+        pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
+        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned += f"; nn-agy's approval has no marker for this head, base and one of its models ({', '.join(AGY_MODELS)}), so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if not other_family_approvers:
         blockers.append(
             f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "

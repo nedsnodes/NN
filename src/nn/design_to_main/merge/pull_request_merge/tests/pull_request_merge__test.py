@@ -558,7 +558,6 @@ def assert_names_the_missing_second_approval(reasons):
         ([review("nn-agy", "APPROVED"), review("nn-agy", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
         ([review("nn-agy", "APPROVED")], "blocked"),  # no marker: not posted by pull_request_agy_review
         ([review("nn-agy", "APPROVED", body=agy_marker())], "merged"),
-        ([review("nn-agy", "APPROVED", body=agy_marker(model="gemini-4-neon-medium"))], "merged"),
         ([review("nn-agy", "APPROVED", body=agy_marker(sha="b" * 40))], "blocked"),
         ([review("nn-agy", "APPROVED", body=agy_marker(base="release"))], "blocked"),
         ([review("nn-agy", "APPROVED", body=agy_marker(verdict="request_changes"))], "blocked"),

@@ -1,7 +1,7 @@
 """Run codex or agy on a pull request's head commit in a jail, and return what it found.
 
 pull_request_second_family_review calls review_pull_request with one of the two and posts the answer. This module posts nothing. codex (codex exec, effort: choose_codex_effort) runs the models in REVIEWERS: Sol suspects and Astra decides. agy runs Gemini
-Neon High (gemini-4-neon-high), and in a trial Medium for half of the pull requests (agy_use__common). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
+Neon High (gemini-4-neon-high). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
 setup's context pack), and both review in two passes. The first gets no context pack, and a prompt that asks for
 every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and
 trivial ones. Each run appends one JSON line per reviewer to ~/.local/state/nn-agents/code-review/pull_request_review.jsonl, and
@@ -43,7 +43,6 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.design_to_main.code_review.agy_use__common import AGY_HIGH_MODEL
 from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, is_codex_at_medium_effort
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES, build_code_fence
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES
@@ -139,7 +138,7 @@ class Reviewer:
 REVIEWERS = (
     # A trial from 2026-12-29 to 2027-01-05: at list prices Sol costs a quarter of Astra. To end it, take out find_model here.
     Reviewer("gpt", "gpt-6.3-astra", find_model="gpt-6.2-sol"),
-    Reviewer("gemini", AGY_HIGH_MODEL),
+    Reviewer("gemini", "gemini-4-neon-high"),
 )
 
 
