@@ -98,6 +98,34 @@ def test_the_reader_learns_what_was_found_in_the_last_48_hours(world: World) -> 
     assert "Later in the first." in last and "Yes, later." in last and "The first talk." not in last
 
 
+def test_the_code_side_learns_nothing_found_on_the_test_side(world: World) -> None:
+    for name in ("demo_test_manager", "demo_test_coder_2", "test_systems_manager"):
+        world.talk(user("a", 0), agent_name=name)
+    world.talk(user("a", 0))
+    secret = ["demo_test_coder_2", "demo_test_manager", "test_systems_manager", "plan"]
+    from_the_code_side = {
+        "ideas": [idea("a", idea="IDEA plan", page="demo__test_plan"), idea("a", idea="IDEA open")],
+        "contradictions": [contradiction("a", talk="SETTLED plan", page="demo__test_plan.md"), contradiction("a", talk="SETTLED open")],
+    }
+    from_the_test_side = [
+        reader_answer(ideas=[idea("a", idea=f"IDEA {name}")], contradictions=[contradiction("a", talk=f"SETTLED {name}", who_is_wrong="agent")])
+        for name in secret[:3]
+    ]
+    world.start(10, answers=[reader_answer(**from_the_code_side), *from_the_test_side])
+    assert len(world.log("stretch")) == 4
+
+    readers = ("nn-leader", "other_manager", "demo_test_manager", "test_systems_manager")
+    for name in readers:
+        world.talk(user("b", HOUR), agent_name=name)
+    world.start(HOUR + 10)
+    briefs = world.briefs[4:]
+    assert len(briefs) == 4
+    for name, brief in zip(("nn-leader", "demo_test_manager", "other_manager", "test_systems_manager"), briefs, strict=True):
+        assert "IDEA open" in brief and "SETTLED open" in brief
+        seen = [f"{kind} {found}" for found in secret for kind in ("IDEA", "SETTLED") if f"{kind} {found}" in brief]
+        assert len(seen) == (0 if name in ("nn-leader", "other_manager") else 8), (name, seen)
+
+
 TALKS = {
     "10 minutes after the last message": [
         ([user("a", 0), agent("b", 1)], 10 - SECOND, []),
@@ -124,6 +152,11 @@ TALKS = {
         ([agent("a", 0), agent("b", HOUR)], 2 * HOUR, []),
         ([agent("c", 3 * HOUR)], 5 * HOUR, []),
         ([user("d", 5 * HOUR + 5)], 5 * HOUR + 15, [(3 * HOUR, 5 * HOUR + 5)]),
+    ],
+    "the user's only message is never read by the agent": [
+        ([agent("a", 0)], 1, []),
+        ([], 2, []),
+        ([never_read("b", 5)], 15, [(0, 5)]),
     ],
     "sent at 5 while the agent worked, and recorded at 13, after a text of the agent's": [
         ([user("a", 0), agent("b", 12), user("c", 13, sentAtMs=int(minute(5).timestamp() * 1000)), agent("d", 14)], 15 - SECOND, []),
@@ -224,6 +257,13 @@ def test_a_reader_that_fails_gets_one_more_try(world: World, failure: Any, fails
     assert len(world.briefs) == 3
 
 
+def test_an_answer_without_output_state_in_a_code_block_is_found(world: World) -> None:
+    world.talk(user("a", 0))
+    block = json.dumps({"contradictions": [contradiction("a")]})
+    assert state(world.start(10, answers=[f"I read {{both}} pages.\n\n```json\n{block}\n```"])) == (0, "checked")
+    assert "SETTLED a" in world.told("demo_manager")
+
+
 CLAUDE_FAILURES = {
     "not there": FileNotFoundError("claude"),
     "exits 1": subprocess.CompletedProcess(["claude"], 1, "", "broken"),
@@ -252,9 +292,14 @@ def test_a_stretch_that_makes_claude_fail_is_skipped_once_another_was_read(world
     world.start(12, answers=[broken])
     assert world.stretches("other_manager") == [(0, 0)]
     assert [line["skipped"] for line in world.log("read_failed")] == [False] * 3
-    assert state(world.start(13, answers=[broken])) == (2, "error")
-    assert state(world.start(14)) == (0, "nothing_to_check")
-    assert world.stretches() == [] and len(world.briefs) == 5
+    world.talk(user("c", 0), agent_name="nn-leader")
+    world.talk(user("d", 20))
+    world.talk(user("e", 0), agent_name="pinfo_manager")
+    assert state(world.start(30, answers=[broken] * 4)) == (2, "error")
+    assert [(line["agent"], line["skipped"]) for line in world.log("read_failed")[3:]] == [("nn-leader", False), ("demo_manager", True)]
+    assert state(world.start(31, answers=[])) == (0, "checked")
+    assert world.stretches() == [(20, 20)] and world.stretches("nn-leader") == world.stretches("pinfo_manager") == [(0, 0)]
+    assert state(world.start(32)) == (0, "nothing_to_check")
 
 
 def test_a_failure_of_claude_itself_isnt_the_readers_first_try(world: World) -> None:
@@ -429,14 +474,18 @@ def test_only_what_was_said_is_quoted(world: World) -> None:
     world.talk(user("An older remark.", -20))
     world.start(-10)
     world.talk(
-        user('Put "the red list" in the\n**first** drawer, and keep the key.', 0), agent(f"The lamp is in the cellar. {long}", 1), user("And then go home.", 2)
+        user('Put "the red list" in the\n**first** drawer, and keep the key for 5 days.', 0),
+        agent(f"The lamp is in the cellar for .5 days. {long}", 1),
+        user("And then go home.", 2),
     )
     quotes = {
         "put “the red list” in the  first drawer": "user",
         "Put ... first drawer [...] the key": "user",
         "The lamp is in the cellar": "agent",
         long.strip(): "agent",
+        ".5 days": "agent",
         "the red list … go home": None,
+        "keep the key ... the red list": None,
         "the blue list": None,
         "An older remark": None,
     }
@@ -453,10 +502,10 @@ def test_only_what_was_said_is_quoted(world: World) -> None:
     world.start(NEXT_08_00)
 
     told = "".join(text for _, text in world.messages)
-    assert [name for name in items if f"IDEA {name}." in told] == [name for name in items if f"SETTLED {name}." in told] == ["S0", "S1", "S2", "S3"]
+    assert [name for name in items if f"IDEA {name}." in told] == [name for name in items if f"SETTLED {name}." in told] == ["S0", "S1", "S2", "S3", "S4"]
     line = world.log("stretch")[-1]
-    assert line["unusable"] == 6
-    assert [report["quote_speaker"] for report in line["reports"]] == ["user", "user", "agent", "agent"] * 2
+    assert line["unusable"] == 8
+    assert [report["quote_speaker"] for report in line["reports"]] == ["user", "user", "agent", "agent", "agent"] * 2
     assert long[:200].strip() in told and long[:206].strip() not in told
 
 
