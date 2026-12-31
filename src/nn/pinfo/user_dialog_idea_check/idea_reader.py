@@ -64,9 +64,10 @@ def ask_idea_reader(agent: str, stretch: Stretch, found: Sequence[str], home: Pa
     if record["output_state"] == "error":
         claude_failed = record["state"] != "timed_out"
         return ReaderAnswer(0 if claude_failed and cost is None else cost, seconds, problem="; ".join(record["reasons"]), claude_failed=claude_failed)
-    answer = parse_answer(record["result"])
+    given = record.get("answer") or _read_object(record["result"])  # mini_agent_start finds only one with an output_state
+    answer = parse_answer(given)
     if answer is None:
-        return ReaderAnswer(cost, seconds, problem=_describe_unusable_answer(record["result"]))
+        return ReaderAnswer(cost, seconds, problem=_describe_unusable_answer(given))
     items = {
         name: [_complete_item(item, speaker) for item in answer[name] if _is_usable(name, item) and (speaker := find_speaker(item["user_quote"], stretch))]
         for name in FIELDS
@@ -82,16 +83,14 @@ def _read_object(text: str) -> Any:
         return None
 
 
-def _describe_unusable_answer(text: str) -> str:
-    answer = _read_object(text)
+def _describe_unusable_answer(answer: Any) -> str:
     if isinstance(answer, dict) and answer.get("problem"):
         return f"it couldn't do its work: {hide_secrets(str(answer['problem']))}"
     return "its answer isn't the JSON object that was asked for"
 
 
-def parse_answer(text: str) -> dict[str, list[Any]] | None:
+def parse_answer(answer: Any) -> dict[str, list[Any]] | None:
     """The three lists of the reader's answer, or None if it isn't usable."""
-    answer = _read_object(text)
     if not isinstance(answer, dict) or answer.get("output_state", "read") != "read" or not any(name in answer for name in FIELDS):
         return None  # such as one that says that it couldn't read the pages
     lists = {name: answer.get(name, []) for name in FIELDS}
