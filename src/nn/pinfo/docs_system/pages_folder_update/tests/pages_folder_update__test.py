@@ -1646,6 +1646,47 @@ def test_another_doc_with_the_title_of_a_page_whose_home_is_a_file_gets_no_file(
     assert pages.messages == [] and undone(pages) == {}
 
 
+def test_a_page_that_gets_its_home_in_its_file_while_google_is_asked_keeps_what_page_change_wrote(pages: Pages) -> None:
+    pages.put("A", "a__AA", "Old a.\n")
+    pages.put("B", "b__AA", "Old b.\n")
+    codes: list[int] = []
+
+    def move_home() -> None:
+        pages.home_files.write_text(json.dumps({"a__AA": "A"}))
+        codes.append(change_page(pages, "An agent's words."))
+        pages.capsys.readouterr()
+
+    def change_in_google() -> None:
+        pages.put("A", text="New words in Google.\n")
+        pages.during_export = move_home
+
+    pages.run(change_in_google, nothing)
+    text = pages.read("a__AA.md")
+    assert codes == [0] and "Old a.\n" in text and "An agent's words.\n" in text and "New words" not in text
+    assert text == git(pages.folder, "show", "HEAD:a__AA.md") and pages.files() == {"a__AA.md", "b__AA.md"}
+    assert pages.messages == [] and undone(pages) == {}
+
+
+@pytest.mark.parametrize("was_in_list", [True, False])
+def test_the_old_doc_of_a_page_whose_list_entry_gets_another_doc_is_never_written(pages: Pages, was_in_list: bool) -> None:
+    move_home_to_file(pages)
+    if not was_in_list:
+        pages.home_files.write_text("{}")
+        pages.run(once=True)
+    text = pages.read("a__AA.md")
+    seen: set[str] = set()
+
+    def give_the_page_another_doc() -> None:
+        pages.put("A", text="Late words in the old doc.\n")
+        pages.home_files.write_text(json.dumps({"a__AA": "NEW"}))  # NEW isn't among the pages yet
+        pages.around_git = lambda: seen.add(pages.read("a__AA.md"))
+
+    pages.fake_git = True
+    pages.run(give_the_page_another_doc, lambda: pages.put("B", text="New b.\n"), nothing)
+    assert seen == {text} == {pages.read("a__AA.md")} and text == git(pages.folder, "show", "HEAD:a__AA.md")
+    assert "New b." in pages.read("b__AA.md") and pages.messages == [] and undone(pages) == {}
+
+
 @pytest.mark.parametrize("freed_in_time", [True, False])
 def test_the_program_waits_for_the_lock_and_otherwise_the_next_round_does_the_work(pages: Pages, freed_in_time: bool) -> None:
     move_home_to_file(pages)
