@@ -374,13 +374,20 @@ def choose_quiet_wait_s(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths
     if quiet_wait_s >= NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
         return quiet_wait_s
     try:
-        messages = [turn for turn in read_session_dialog(find_running_session_transcript(name, paths)).turns if not turn.speaker.startswith("AGENT")]
+        user_wrote = did_user_write_lately(find_running_session_transcript(name, paths), now_ts)
     except (OSError, ValueError, KeyError, TypeError) as error:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: can't tell whether the user wrote to {name}: {type(error).__name__}: {error}")
         return quiet_wait_s
-    earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
-    user_wrote = any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
     return NAMED_AGENT_PARK_USER_QUIET_WAIT_S if user_wrote else quiet_wait_s
+
+
+def did_user_write_lately(transcript: Path, now_ts: float) -> bool:
+    """Whether the user wrote the last message that the agent got, or any in the NAMED_AGENT_PARK_USER_QUIET_WAIT_S before now_ts.
+
+    Raises OSError or ValueError if the transcript can't be read."""
+    messages = [turn for turn in read_session_dialog(transcript).turns if not turn.speaker.startswith("AGENT")]
+    earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
+    return any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
 
 
 def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths, transcripts: dict[str, Path]) -> bool:
