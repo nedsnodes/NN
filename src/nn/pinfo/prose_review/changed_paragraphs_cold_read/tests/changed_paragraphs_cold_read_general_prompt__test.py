@@ -42,12 +42,25 @@ def found_by(ran):
     ],
 )
 def test_the_findings_of_a_general_prompt_reader_in_a_read_by_hand(tool, of_place, of_general, expected):
-    tool.general_first = True
+    tool.general_first = 1
     tool.answer = lambda brief, start: answered(*(finding("p01w1 p01w2", problem) for problem in of_place))
     tool.general_answer = lambda brief, start: answered(*(finding("p01w1 p01w2", problem) for problem in of_general))
     ran = tool.run_changes(TWO, [1])
     assert (ran.code, ran["output_state"]) == (1, "findings_listed") and found_by(ran) == sorted(expected) and ran.judge_calls == []
     assert ran["readers"] == 1 and ran["general_prompt_readers"] == {"started": 1, "answered": 1}
+
+
+def test_a_repeat_in_another_message_is_no_repeat(tool):
+    """An agent gets only one of the messages, so each needs its own fix. The same sentence stands in both, and both readers name it in each."""
+    sentence = "The heron sleeps on one leg."
+    messages = ["## Zebra one", paragraph(1), sentence, "## Zebra two", paragraph(2), sentence]
+    tool.general_first = 2
+    tool.answer = lambda brief, start: answered(finding(sentence, SAME[0]))
+    tool.general_answer = lambda brief, start: answered(finding(sentence, SAME[1]))
+    ran = tool.run(join(messages), None, "--title", "sea__messages")
+    assert ran.code == 1 and ran["readers"] == 2
+    found = [(one["section"], one["problem"], sorted(one["found_by"])) for one in ran["findings"]]
+    assert found == [(section, SAME[0], [GENERAL, PLACE]) for section in ("Zebra one", "Zebra two")]
 
 
 CLAUDE = """#!{python} -S
@@ -105,7 +118,8 @@ def test_a_read_by_hand_ends_without_waiting_for_a_general_prompt_reader_and_lea
 
 
 def test_with_no_hurry_it_waits_for_every_general_prompt_reader_and_the_judge_joins_repeats(tool):
-    """The judge joins the findings of both place_readers with one of a general_prompt_reader, and leaves two that are the same by the rule of section 1."""
+    """The judge joins the findings of both place_readers with one of a general_prompt_reader, and leaves two that are the same by the rule of section 1.
+    It gets neither the finding on a name nor the one whose quote isn't in the text."""
     text = [*TWO[:6], f"{TWO[6]} It has a walrus_tusk.", TWO[7]]
     places_read = threading.Barrier(3, timeout=10)  # both place_readers, and the general_prompt_reader of the first place
 
@@ -116,7 +130,7 @@ def test_with_no_hurry_it_waits_for_every_general_prompt_reader_and_the_judge_jo
 
     def general_answer(brief, start):
         if SECOND in brief:
-            return answered(finding("p06w9", SAME[1]))
+            return answered(finding("p06w9", SAME[1]), finding("p99w1", "It stands nowhere."))
         places_read.wait()
         time.sleep(0.3)
         return answered(finding("p01w7 p01w8", "the third way"))
@@ -127,10 +141,10 @@ def test_with_no_hurry_it_waits_for_every_general_prompt_reader_and_the_judge_jo
     ran = tool.run_changes(text, [1, 6], "--no_hurry")
     assert ran.code == 1 and ran["general_prompt_readers"] == {"started": 2, "answered": 2}
     [of_name] = [found for found in ran["findings"] if "nothing of its size" in found["problem"]]
-    others = [(SAME[0], [PLACE]), (SAME[1], [GENERAL]), ("the third way", [GENERAL, PLACE])]
+    others = [(SAME[0], [PLACE]), (SAME[1], [GENERAL]), ("the third way", [GENERAL, PLACE]), ("It stands nowhere.", [GENERAL])]
     assert found_by(ran) == sorted([*others, (of_name["problem"], ["name_reader"])])
     [brief] = ran.judge_calls
-    assert "nothing of its size" not in brief
+    assert "nothing of its size" not in brief and "It stands nowhere." not in brief
     assert len(ran.place_texts) == 2
     assert all(sum(place in brief for brief in calls) == 1 for place in ran.place_texts for calls in (ran.calls, ran.general_calls))
 

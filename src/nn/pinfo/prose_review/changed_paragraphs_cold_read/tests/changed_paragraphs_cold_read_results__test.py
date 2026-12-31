@@ -170,6 +170,7 @@ def test_an_anchor_may_hold_the_mark_of_a_changed_paragraph(tool):
 def test_an_ordinary_run_and_its_dry_run(tool):
     new, old = join([f"{TWO[0]} It has a walrus_tusk.", *TWO[1:]]), join(["It was different.", *TWO[1:]])
     tool.answer = lambda brief, start: answered(finding("p00w1"))
+    tool.general_first = 1
     tool.name_answer = lambda brief, start: answered()
     planned = tool.run(new, old, "--dry_run", on_stdin=True)
     assert planned.code == 0 and planned["dry_run"] is True and planned.calls == planned.logs == []

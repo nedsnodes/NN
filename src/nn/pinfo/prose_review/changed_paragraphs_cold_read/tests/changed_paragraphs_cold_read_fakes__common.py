@@ -157,7 +157,7 @@ class Tool:
         self.conflict_answer: Callable[[str, int], dict] = lambda brief, start: compared()
         self.conflict_check_fails = False  # both times, so that there is a warning
         self.general_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
-        self.general_first = False  # whether the place_reader ends only after a general_prompt_reader, because otherwise that one may be dropped
+        self.general_first = 0  # how many general_prompt_readers end before any place_reader does, because otherwise they may be dropped
         self.judge_answer: Callable[[str, int], dict] = lambda brief, start: join_problems(brief, [])
         self.judge_fails = False  # both times, so that there is a warning
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
@@ -182,9 +182,10 @@ class Tool:
         self.conflict_timeouts: list[float] = []  # timeout_s of the setup at each start
         self.general_calls: list[str] = []
         self.judge_calls: list[str] = []
-        self.general_ended = threading.Event()
+        self.general_ended = 0
         self.running = self.most_running = 0  # without the general_prompt_readers, which have places of their own
         self.lock = threading.Lock()
+        self.a_general_ended = threading.Condition()
 
     def runner(self, cmd, **kwargs):
         self.runner_calls.append(cmd)
@@ -230,14 +231,17 @@ class Tool:
             self.most_running = max(self.most_running, self.running)
         try:
             if self.general_first and setup.kind not in by_kind:
-                assert self.general_ended.wait(10), "no general_prompt_reader ran"
+                with self.a_general_ended:
+                    assert self.a_general_ended.wait_for(lambda: self.general_ended >= self.general_first, 10), "too few general_prompt_readers ran"
                 time.sleep(0.1)  # until the command has its answer too
             return answer(brief, start)
         finally:
             with self.lock:
                 self.running -= not is_general
             if is_general:
-                self.general_ended.set()
+                with self.a_general_ended:
+                    self.general_ended += 1
+                    self.a_general_ended.notify_all()
 
     def log_files(self):
         return set(self.log_folder.iterdir()) if self.log_folder.is_dir() else set()
@@ -255,7 +259,7 @@ class Tool:
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
         self.general_calls, self.judge_calls = [], []
-        self.general_ended.clear()
+        self.general_ended = 0
         self.page_calls, self.page_contexts, self.conflict_calls, self.conflict_contexts, self.conflict_timeouts = [], [], [], [], []
         before = self.log_files()
         outside = {"home": self.home, "runner": self.runner, "job_runner": self.job_runner} | ({"repo": self.repo} if self.repo else {})
