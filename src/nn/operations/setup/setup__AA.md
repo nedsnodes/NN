@@ -62,3 +62,9 @@ The Mac, checked 2026-12-27:
 - Disk: 1 TB, built in.
 - Operating system: macOS 26. sw\_vers shows the exact version.
 - Programs: claude and agy run from \~/.local/bin, and codex from /opt/homebrew/bin. The same three --version commands show their versions.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [machine\_setup\_\_runbook](./docs/machine_setup__runbook.md): how to set up, rebuild or update a machine

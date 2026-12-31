@@ -14,7 +14,7 @@ This page is for every agent with a change to merge: what the pull request (PR) 
 
 Work in your own worktree on your own branch and open a PR. Push fixes as new commits; never rewrite a pushed one.
 
-Start all the reviews that the PR needs with one command, nn-merge-gate run\_reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is git\_doc\_needed, it started no review: see section 3.
+Start all the reviews that the PR needs with one command, nn-merge-gate run\_reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is pages\_line\_needed, it started no review: put the line "Pages:" in the description (section 3), and run it again.
 
 The PR needs two approvals of its head commit (its latest commit), so each new commit needs new reviews:
 
@@ -38,32 +38,15 @@ The first nn-merge-gate is the Unix `user` on ned-box that holds the Apps' keys.
 
 If it refuses, its output says why, and the merge skill says what to do.
 
-Don't hold a finished PR for the `user`: none waits for the `user` ([merge\_\_HLD](../merge/docs/merge__HLD.md) §2.1).
+Don't hold a finished PR for the `user`: none waits for the `user`.
 
-## 3. If your change alters how NN uses Git or GitHub
+## 3. Say which pages your change makes wrong
 
-Before the PR merges, correct each of these docs that the change makes wrong, and name them in the PR's description:
+Every PR's description needs one line that names the pages that its change makes wrong or incomplete: "Pages: TITLE, TITLE", or "Pages: none, because REASON". The git-and-github skill, step 3, says how to find them, and the merge skill, under "Merge", when to correct them.
 
-- [git\_and\_github\_rules](./git_and_github_rules.md)
-- this page
-- [merge\_\_HLD](../merge/docs/merge__HLD.md)
-- git\_and\_github\_\_contract (Drive only)
-- [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md)
-- [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
-- [github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md)
-- [identity\_and\_security\_manager\_\_runbook](../../identity_and_security/docs/identity_and_security_manager__runbook.md)
-- the merge skill
-- the git-and-github skill
-
-For the Google Docs, editing the live doc is enough: its export to Git can follow later. The two skills are the exceptions: agents read them from Git, so a change to them reaches agents only through a PR. To change one of them, edit its master, the Google Doc merge\_skill\_\_instructions (Drive only) or git\_and\_github\_skill\_\_instructions (Drive only), not SKILL.md; it is exported to Git through a reviewed PR.
-
-If the PR's changed files suggest that it changes how `NN` uses Git or GitHub, run\_reviews starts no first review until one of these is true:
-
-- The description names the doc that you updated: [git\_and\_github\_rules](./git_and_github_rules.md), [merge\_\_HLD](../merge/docs/merge__HLD.md), [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md), [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), [github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md) or [identity\_and\_security\_manager\_\_runbook](../../identity_and_security/docs/identity_and_security_manager__runbook.md).
-- The PR itself updates the merge skill or the git-and-github skill.
-- The change makes none of those six docs wrong, and the description has the line "No Git & GitHub doc changes: WHY", with the reason in place of WHY.
-
-Even with that line, the reviewers block the PR if it makes a passage in one of the six docs wrong, even if only in some cases.
+- Without the line, task\_to\_pull\_request refuses to open the PR, unless you give it --draft. run\_reviews starts no review of a PR that nobody has reviewed yet, and ends with output\_state pages\_line\_needed. Put the line in the PR's description, and run run\_reviews again.
+- If your change alters how `NN` uses Git or GitHub, check the Git & GitHub docs, which [git\_and\_github\_rules](./git_and_github_rules.md) lists, above all. The reviewers block a PR that makes a passage in one of them wrong, even if only in some cases, and doesn't name that doc.
+- If your change makes the merge skill or the git-and-github skill wrong or incomplete, name the skill in the line too, but correct it in the same PR, before the reviews, because agents read the skills from Git. Change its master, the Google Doc merge\_skill\_\_instructions (Drive only) or git\_and\_github\_skill\_\_instructions (Drive only), not SKILL.md, and export it.
 
 ## 4. If your change touches the agents' hooks
 
@@ -74,7 +57,7 @@ Even with that line, the reviewers block the PR if it makes a passage in one of 
 
 Rulesets, Apps, App permissions, keys, secrets and token scopes are changed outside PRs, and only the `user` changes them. Ask through nn-leader.
 
-The agent that asked for the change, or that the `user` told about it, updates the docs in section 3 along with it.
+The agent that asked for the change, or that the `user` told about it, corrects the pages that it makes wrong along with it, above all the Git & GitHub docs that [git\_and\_github\_rules](./git_and_github_rules.md) lists.
 
 ## 6. Who owns what
 
@@ -82,3 +65,10 @@ The agent that asked for the change, or that the `user` told about it, updates t
 - design\_to\_main\_manager: the `merge gate`, the merge tool, [merge\_\_HLD](../merge/docs/merge__HLD.md) and the merge skill.
 - Code Review ([code\_review\_\_AA](../code_review/code_review__AA.md)): whether a change is good.
 - Security ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)): who holds which GitHub account, App and key.
+
+## Child Pages
+
+Open only the page that your job needs.
+
+- [git\_and\_github\_rules](./git_and_github_rules.md): the day-to-day rules for branches, worktrees, pull requests and merges
+- [git\_and\_github\_manager\_\_runbook](./docs/git_and_github_manager__runbook.md): for git\_and\_github\_manager: the checks to run when a hook changes
