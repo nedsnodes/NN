@@ -471,6 +471,23 @@ def test_a_message_says_who_said_it_and_what_is_private(tmp_path: Path) -> None:
     assert all("SETTLED red" in text and "SETTLED blue" in text for text in texts) and len(set(texts)) == 4
 
 
+def test_each_report_to_test_systems_manager_has_a_warning(tmp_path: Path) -> None:
+    """What one side of the tests may not see must be taken out before the report is passed on."""
+    extra = []
+    for count in (1, 2):
+        lengths = {}
+        for owner in ("other_manager", "demo_test_manager"):
+            folder = tmp_path / f"{owner}{count}"
+            folder.mkdir()
+            world = World(folder, owners={PAGE: owner})
+            world.talk(user("red blue", 0))
+            world.start(11, answers=[reader_answer(contradictions=[contradiction(quote) for quote in ("red", "blue")[:count]])])
+            [(recipient, text)] = world.messages
+            lengths[recipient] = len(text.replace(recipient, ""))
+        extra.append(lengths["test_systems_manager"] - lengths["other_manager"])
+    assert 0 < extra[0] and extra[1] == 2 * extra[0]
+
+
 def test_an_unusable_item_is_dropped_alone(world: World) -> None:
     world.talk(user("a", 0))
     no_sentence = idea("a", idea="BAD 1")
@@ -499,7 +516,9 @@ def test_a_secret_goes_nowhere(world: World) -> None:
         contradictions=[contradiction("The key is", talk=f"KEY {found}", page_quote=found, **fields)],
         agent_mistakes=[{"user_quote": "The key is", "what": found}],
     )
-    outputs = [world.start(10, answers=[answer]), world.start(NEXT_08_00)]
+    unusable = json.dumps({"output_state": "error", "problem": f"PAGES CLOSED {found}"})
+    outputs = [world.start(10, answers=[unusable]), world.start(15, answers=[answer]), world.start(NEXT_08_00)]
+    assert "PAGES CLOSED" in "".join(outputs[0][1]["warnings"]) and "PAGES CLOSED" in world.log("read_failed")[0]["problem"]
     assert len(world.messages) == 2 and all("KEY" in text for _, text in world.messages)
     everything = "".join([*world.briefs, *(text for _, text in world.messages), json.dumps(outputs), world.log_path.read_text()])
     assert typed not in everything and found not in everything
