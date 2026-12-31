@@ -623,7 +623,7 @@ def run_needed_reviews(
     without_codex = is_codex_spared(now()) and changes_only_plain_pages(read_changed_files(gh, repo, number)[1])
     state, known = build_review_state(pr, reviews, without_codex=without_codex), len(reviews)
     result.round = state.round
-    if without_codex and "agy" in state.seconds:
+    if without_codex and "codex" not in state.seconds and find_author(pr) != "codex":
         result.reasons.append(
             f"codex doesn't review this PR: it changes only pages of docs, and codex is spared until {CODEX_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC. agy reviews it in its place, and codex only if agy can't"
         )
