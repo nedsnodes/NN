@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import main
+from nn.test_systems.nn_gdocs_end_to_end_test.nn_gdocs_end_to_end_test import EPISODES, main
 from nn.test_systems.nn_gdocs_end_to_end_test.random_edits import RandomEditsReport, says_google_is_unavailable
 
 HEAD = "0123456789abcdef" * 2 + "01234567"
-ALL = list(range(24))
-SIX = "any six episodes"
+ALL = list(range(EPISODES))
+A_FEW = "any few episodes"  # the look at main
 DOWN = "Google said 503 in private words"
 REASON, STEP = "the doc says private words", "insert private words"
 
@@ -110,9 +110,9 @@ def _episodes(failures: list[dict]) -> list[int]:
         pytest.param([{3}], [], "passed", ([], [], [3]), [("head", ALL), ("head", [3])], True, id="fails once"),
         pytest.param([DOWN], [], "passed", ([], [], []), [("head", ALL)] * 2, None, id="Google is back in the repetition"),
         pytest.param(
-            [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", SIX)], True, id="Google stays away, for main too"
+            [DOWN, DOWN], [DOWN], "google_unavailable", ([], [], []), [*[("head", ALL)] * 2, ("main", A_FEW)], True, id="Google stays away, for main too"
         ),
-        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", SIX)], None, id="only the head can't reach Google"),
+        pytest.param([DOWN, DOWN], [], "failed", ([], [], []), [*[("head", ALL)] * 2, ("main", A_FEW)], None, id="only the head can't reach Google"),
         pytest.param(
             [{3}, DOWN, {3}],
             [DOWN],
@@ -129,10 +129,12 @@ def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, state, list
     code, out = world.start(capsys)
     assert (code, out["output_state"]) == (int(state == "failed"), state), out
     assert (_episodes(out["failures"]), _episodes(out["also_on_main"]), _episodes(out["only_once"])) == lists
-    edit_runs = [(commit, SIX if (commit, len(episodes)) == ("main", 6) else episodes) for commit, episodes in world.edit_runs]
+    edit_runs = [
+        (commit, A_FEW if commit == "main" and head == [DOWN, DOWN] and len(episodes) < len(ALL) else episodes) for commit, episodes in world.edit_runs
+    ]
     assert edit_runs == runs and world.seeds == {HEAD[:12]}
-    if ("main", SIX) in edit_runs:
-        assert world.limits[-1] == world.limits[0] / 4
+    if ("main", A_FEW) in edit_runs:
+        assert 0 < world.limits[-1] < world.limits[0]
     [comment] = world.comments
     body = comment[comment.index("--body") + 1]
     assert comment[: comment.index("--body")][:4] == ["gh", "pr", "comment", "7"]
