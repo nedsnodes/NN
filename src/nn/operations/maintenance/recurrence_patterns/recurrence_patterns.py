@@ -282,14 +282,15 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
 
 def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool, job_runner: JobRunner) -> tuple[str, dict[str, int]]:
     """Search the time from since to now, add the hits to the counts, and return the entry for the digest and each sign's hits."""
-    signs = [sign for sign in read_signs_and_cuts(paths) if not sign.search_end or sign.search_end > since]
-    # An empty window is fine: a fix of the last hours has nothing to search yet.
+    signs = read_signs_and_cuts(paths)
+    # An empty window is fine: a fix of the last hours has nothing to search yet, and a cut nothing any more after its search_end.
     windows = {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, min(now, s.search_end or now))) for s in signs}
     hits, unjudged = search_signs(paths, windows, job_runner)
     counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
     for sign in signs:
         count = counts.setdefault(sign.id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
-        count["days"] += (now - since) / timedelta(days=1)
+        start, end = windows[sign.id][1]
+        count["days"] += max(end - start, timedelta(0)) / timedelta(days=1)
         count["hits"] += hits[sign.id].count
     entry = build_signs_entry(hits, counts, since, unjudged)
     for sign in signs:
