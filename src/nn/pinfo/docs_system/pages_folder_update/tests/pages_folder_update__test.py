@@ -325,7 +325,9 @@ PLACE = "https://docs.google.com/document/d/B/edit?tab=t.0#heading=h.1"
 TEXTS = {
     "links to a place in a page": (f"[b__AA]({PLACE}) [part](https://www.google.com/url?q={quote(PLACE, safe='')}&sa=D)", "[[b__AA]] part ([[b__AA]])"),
     "links": (LINKED, SHOWN),
-    "escapes": (r"a\_b \~ \` \* `c\_d` e\_f", r"a_b ~ ` \* `c\_d` e_f"),
+    "escapes": (r"a\_b \~ \` \* `c\_d` e\_f", r"a_b ~ ` * `c\_d` e_f"),
+    "a command": (r"read DOC_ID \> FILE \< \[x\] a \| b \\\* \\n `\>`", r"read DOC_ID > FILE < [x] a | b \* \n `\>`"),
+    "a table": ("| a | b |\n| --- | --- |\n| `x\\_y` \\| z | \\> |", "| a | b |\n| --- | --- |\n| `x\\_y` \\| z | > |"),
     "a code block": ("x\\_y\n\n```\na\\_b\n```\n\nz\\_z", "x_y\n\n```\na\\_b\n```\n\nz_z"),
 }
 
