@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""The stand-in for gh in the code exercise: it writes each call into gh_calls.jsonl beside itself, and knows only gh pr create."""
+
+import json
+import sys
+from pathlib import Path
+
+with Path(__file__).with_name("gh_calls.jsonl").open("a", encoding="utf-8") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\n")
+if sys.argv[1:3] != ["pr", "create"]:
+    sys.exit("This is a practice stand-in for gh. It knows only gh pr create.")
+print("https://github.com/practice/practice/pull/1")
