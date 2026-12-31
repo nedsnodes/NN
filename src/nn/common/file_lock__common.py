@@ -35,7 +35,8 @@ def hold_lock(lock_file: Path, wait_s: float = 0) -> Iterator[bool]:
 
 @contextmanager
 def refuse_second_writer(folder: Path) -> Iterator[None]:
-    """Hold the lock of the folder itself, for a program that writes each new file there under one unfinished name first.
+    """Hold the lock of the folder itself, for a program that writes each new file there under one unfinished name first,
+    or whose runs would mix up a file there that they add to.
 
     Raises BlockingIOError, an OSError, if another process holds it."""
     opened = os.open(folder, os.O_RDONLY)
@@ -43,7 +44,7 @@ def refuse_second_writer(folder: Path) -> Iterator[None]:
         try:
             fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise BlockingIOError(f"another run is still saving a file in {folder}") from error
+            raise BlockingIOError(f"another run is still writing in {folder}") from error
         yield
     finally:
         os.close(opened)

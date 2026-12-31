@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.file_lock__common import refuse_second_writer
 from nn.tools.meta_tools.rename_or_move_everywhere import docs_rename, machine_rename
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import KINDS, NameMatcher
@@ -58,6 +59,10 @@ UNDO = "undo"
 HOW_TO_DECIDE = (
     'For each, add to decisions in the names file {"find": the text with enough words around it, "new": the new text, or null to leave it, "why", "path"}, '
     "or put the whole file or doc under keep. Then run plan again"
+)
+HOW_TO_FINISH = (
+    "Places whose group is exported, machine_exported or AGENTS.md get the new name with their next export. Change the others with the apply actions, "
+    "or give those that must stay a decision with new null, or put their file or doc under keep. Then run check again"
 )
 
 
@@ -146,7 +151,8 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         still = [place for place in plan.places if not (place.decided or "").startswith("keep")]
         names = len(plan.moves) + len(plan.machine_moves)
         state = "names_left" if still or names else "not_all_searched" if plan.unread else "nothing_left"
-        reasons = [f"{len(still)} places and {names} file names still hold an old name"] if state == "names_left" else []
+        where = f"they are under places, moves and machine_moves in {args.plan_file}. {HOW_TO_FINISH}"
+        reasons = [f"{len(still)} places and {names} file names still hold an old name; {where}"] if state == "names_left" else []
         reasons += [f"An old name may still be in {what}" for what in plan.unread] if state == "not_all_searched" else []
     return {
         "output_state": state,
@@ -308,6 +314,14 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         return _apply_repo(args, job)
     if args.action == UNDO and not args.journal.exists():
         raise FileNotFoundError(f"there is no journal {args.journal}, so there is nothing to undo from it")
+    if args.dry_run:
+        return _run_with_journal(args, job)
+    args.journal.parent.mkdir(parents=True, exist_ok=True)
+    with refuse_second_writer(args.journal.parent):  # two runs would give two steps the same number, and undo would miss one
+        return _run_with_journal(args, job)
+
+
+def _run_with_journal(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     journal = Journal(args.journal)
     machine = machine_rename.Machine(_home(args), journal, is_real=args.home is None)
     if args.action == UNDO:
