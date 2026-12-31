@@ -45,6 +45,7 @@ def build_list_paragraph_requests(
     headings: Mapping[int, int] | None = None,
     numbers: NumberMarks = NO_NUMBER_MARKS,
     makes_numbered_lists: bool = True,
+    ends_pending_kind: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -61,6 +62,7 @@ def build_list_paragraph_requests(
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
       list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` ends the list instead, and so does ``ends_list``,
       which also leaves a list item as it is when whole lines are inserted right above it. (An append into an empty last item fills that item.)
+      With ``ends_pending_kind``, the last line doesn't take on the kind that a pending suggestion gives the paragraph.
       With ``continues_list``, lines below a list item that is also a heading are items of its list too, without the heading.
 
     ``parse_new_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
@@ -74,7 +76,17 @@ def build_list_paragraph_requests(
         last_line_ends_paragraph = False  # whole lines above an empty list item, which stays as it is
     old_line = last if place.at_start and not last_line_ends_paragraph else 0  # the line in place of the old paragraph's words, or in front of them
     goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
-    if not (list_lines or headings or numbers.lines or numbers.is_rest or clear_inherited_bullets or ends_list or place.in_heading or goes_above):
+    if not (
+        list_lines
+        or headings
+        or numbers.lines
+        or numbers.is_rest
+        or clear_inherited_bullets
+        or ends_list
+        or ends_pending_kind
+        or place.in_heading
+        or goes_above
+    ):
         return []
     keeps_last_line = goes_above or not last_line_ends_paragraph
     is_above_words = bool(last and place.at_start and not last_line_ends_paragraph)  # so the first line is a paragraph of its own
@@ -102,7 +114,7 @@ def build_list_paragraph_requests(
         # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
         has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or not place.bulleted)
         bullets = _bullet_requests(rng, starts_list=starts_list) if has_new_bullet else []
-        is_restyled = (n in headings or place.in_heading) and (n < last or style != place.named_style)
+        is_restyled = ends_pending_kind or (n in headings or place.in_heading) and (n < last or style != place.named_style)
         indents = {} if leaves_list else place.indents if bullets else None
         reqs += _paragraph_requests(
             rng, named_style=style if is_restyled else None, leaves_list=leaves_list, indents=indents, is_item=bulleted, bullets=bullets
@@ -148,6 +160,7 @@ def _build_text_requests(
     tab_id: str | None,
     code_styles: Sequence[dict[str, Any]] = (),
     continues_list: bool = False,
+    ends_pending_kind: bool = False,
     **line_options: bool,
 ) -> list[dict[str, Any]]:
     """Insert text at ``base_index``, which is ``place``, and style it: with ``text_styles`` and as ``build_list_paragraph_requests`` says.
@@ -157,7 +170,7 @@ def _build_text_requests(
     styles come first, or a link loses its blue if that one is accepted first. ``code_styles`` keep the font and color of code, which a named style
     would take away. They come before the links, because a color would also take a link's blue.
 
-    When the text breaks a heading in two, the heading's old line break ends up behind the last new line, which is another kind. As a
+    When the text breaks a heading in two, or with ``ends_pending_kind`` a paragraph that a suggestion may make one, the heading's old line break ends up behind the last new line, which is another kind. As a
     suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
 
     - Below the whole heading, the new lines go in above the next paragraph instead (``place.below``). Every character is at the same index
@@ -180,6 +193,7 @@ def _build_text_requests(
         place=place,
         tab_id=tab_id,
         continues_list=continues_list,
+        ends_pending_kind=ends_pending_kind,
         **line_options,
     )
     named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if _sets_named_style(r)}
@@ -191,7 +205,7 @@ def _build_text_requests(
         return _keep_look_of_paragraph(requests, start, tab_id) if is_restyled else requests
 
     last_line = base_index + utf16_len(plain_text[: plain_text.rfind("\n") + 1])
-    if write_mode == "EDIT" or not place.in_heading or last_line == base_index or last_line not in named:
+    if write_mode == "EDIT" or not (place.in_heading or ends_pending_kind) or last_line == base_index or last_line not in named:
         first = [r for at, r in named.items() if write_mode == "EDIT" or at < last_line]
         others = [r for r in styles if r not in first]
         if write_mode == "SUGGEST" and last_line in named:

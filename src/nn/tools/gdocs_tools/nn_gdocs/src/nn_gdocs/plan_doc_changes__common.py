@@ -18,7 +18,7 @@ from nn_gdocs.doc_change_parts__common import _insert_requests, _Located, _overl
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, may_edit_header_directly
 from nn_gdocs.doc_header_lines__common import ChangeMode, heading_hides_suggest_tag, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
-from nn_gdocs.doc_paragraph_marks__common import shown_list_marks
+from nn_gdocs.doc_paragraph_marks__common import shown_marks
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at, text_around
 from nn_gdocs.doc_text_index import (
     CHIP_IN_FIND,
@@ -134,7 +134,7 @@ def plan_doc_changes(
     doc_tab, resolved_tab = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
     full_text, char_starts, *_ = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
-    list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
+    marks = shown_marks(body, doc_tab.get("lists") or {})
     pending = _suggestion_spans(doc_tab)
     pending_kinds = [(start, end) for start, end, _ in _style_suggestions(doc_tab)]
     plan = ChangesPlan(write_mode, mode_reason, raw.get("revisionId"), full_text, results=[])
@@ -230,8 +230,8 @@ def plan_doc_changes(
                 if not isinstance(find, str) or not find:
                     plan.results.append(_refuse(i, op, "invalid", "find must be a non-empty string"))
                     continue
-                # The same positions find_text_range counts, a read's "- item" matching a real list item included.
-                hits = find_needle_positions(full_text, char_starts, find, list_marks)
+                # The same positions find_text_range counts, a read's "- item" or "## words" matching a real list item or heading included.
+                hits = find_needle_positions(full_text, char_starts, find, marks)
                 occurrence = change.get("occurrence")
                 if occurrence is not None and (not isinstance(occurrence, int) or isinstance(occurrence, bool) or occurrence < 1):
                     plan.results.append(_refuse(i, op, "invalid", f"occurrence must be a whole number from 1 up, not {occurrence!r}"))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import itertools
 import json
+import re
 import sys
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -25,9 +26,9 @@ from nn_gdocs.build_text_requests__common import (
 )
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, utf16_len
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
-from nn_gdocs.doc_paragraph_marks__common import fence_after
+from nn_gdocs.doc_paragraph_marks__common import HEADING_LEVEL_MARKS, fence_after
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
-from nn_gdocs.doc_text_index import is_item_with_mark, part_of_target, short_links_as_words, split_at_line_breaks
+from nn_gdocs.doc_text_index import is_found_by_mark, part_of_target, short_links_as_words, split_at_line_breaks
 from nn_gdocs.doc_text_styles__common import code_look_at, has_code_font, has_words_in_code_font, styles_not_to_take
 from nn_gdocs.numbered_lines import (
     ListItem,
@@ -150,7 +151,7 @@ class Replacement:
     target: TextRange
     find: str
     typed_text: str
-    text: str  # typed_text with its short links written out; both, and find, have the marks of numbered_lines.py for their numbers
+    text: str  # typed_text with its short links written out; both, and find, have the marks of numbered_lines.py for their numbers, and HEADING_LEVEL_MARKS
     is_same: bool  # the doc would stay as it is
     preserve_link: bool
     names: DocNameLinker | None
@@ -239,7 +240,7 @@ class Replacement:
     @functools.cached_property
     def _replaced_lines(self) -> Collection[int] | None:
         """With as many new lines as paragraphs, and more than one: the numbers of those that aren't the same as before."""
-        lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
+        lines = _normalize_docs_text(self.text, keeps_line_marks=True).split("\n")
         return self._lines_that_change(self._words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(self._words) else None
 
     def _stays_in_fence(self, n: int, lines: list[str]) -> bool:
@@ -335,7 +336,7 @@ class Replacement:
                 tab_id=self.tab_id,
                 tab_id_only=self.tab_id_only,
             )
-        old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
+        old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text, keeps_line_marks=True).split("\n")
         if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
             place = replace(new_last or self.last, fence=self.first.fence)
@@ -350,7 +351,7 @@ class Replacement:
         words, fences = self._words_and_fences(new_lines, write_mode)
         if len(old_lines) == len(new_lines):
             requests: list[dict[str, Any]] = []
-            found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text, keeps_number_marks=True).split("\n")
+            found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text, keeps_line_marks=True).split("\n")
             for n, place in reversed(self._lines_that_change(words, new_lines, fences).items()):
                 only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
                 requests += self._replace_in_paragraph(
@@ -452,7 +453,7 @@ class Replacement:
     @property
     def _lines_below_first(self) -> int:
         """How many of the lines between the first and the last are numbered ones that go in below the first paragraph, to join its list."""
-        return count_lines_joining_above(_normalize_docs_text(self.text, keeps_number_marks=True).split("\n")[1:-1])
+        return count_lines_joining_above(_normalize_docs_text(self.text, keeps_line_marks=True).split("\n")[1:-1])
 
     def _requests_at_item_below(self, new_lines: list[str], write_mode: WriteMode) -> list[dict[str, Any]]:
         below = self.settled.below
@@ -493,7 +494,7 @@ class Replacement:
 
     def text_in_doc(self, write_mode: WriteMode) -> str:
         """The new text as the doc holds it after the requests. A line that isn't touched keeps the old words, also a short link typed as text."""
-        lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
+        lines = _normalize_docs_text(self.text, keeps_line_marks=True).split("\n")
         if self.is_same:
             return self.target.text
         if len(lines) == 1 or len(lines) != self.target.text.count("\n") + 1:
@@ -516,7 +517,7 @@ class Replacement:
     def _lines_that_change(self, words: list[TextRange], lines: list[str], fences: list[str | None]) -> dict[int, ParagraphPlace]:
         """With as many new lines as paragraphs: the number and the place of each line that isn't the same as before."""
         changed: dict[int, ParagraphPlace] = {}
-        found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text, keeps_number_marks=True).split("\n")
+        found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text, keeps_line_marks=True).split("\n")
         for n, line in enumerate(lines):
             place = replace(self._place_at(words[n].end_index), fence=fences[n])
             preserve_link = self.preserve_link or not words[n].link_spans
@@ -655,6 +656,32 @@ def _part_that_changes(find: str, text: str, in_doc: str) -> _ChangedPart | None
     return _ChangedPart(start, length, "".join(f"{line}\n" for line in old), "".join(f"{line}\n" for line in new))
 
 
+_HEADING_MARKS_RE = re.compile(r"^(#{1,6})(?:\s+|$)")
+
+
+def _settle_heading_marks(find: str, text: str, in_doc: str) -> tuple[str, str]:
+    """Both texts without the # marks of the headings that ``find`` found by them, so that these marks never go in as typed.
+
+    ``in_doc`` is the doc's text for ``find``. A new line with another number of # than its heading gets one of HEADING_LEVEL_MARKS instead.
+    With another number of lines, that holds for the first line, and the same whole lines at the start and the end of both texts stay the same.
+    """
+    old, new = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (find, text))
+    marks = {n: found[1] for n, line in enumerate(old) if (found := _HEADING_MARKS_RE.match(line)) and is_found_by_mark(line, in_doc.split("\n")[n])}
+    if not marks:
+        return find, text
+    if len(old) == len(new):
+        taken = {n: n for n in marks}
+    else:
+        above = _same_lines(old, new)
+        below = _same_lines(old[above:][::-1], new[above:][::-1])
+        taken = {0: 0, **{n: n for n in range(above)}, **{len(old) - n: len(new) - n for n in range(1, below + 1)}}
+    for n, mark in marks.items():
+        old[n] = _HEADING_MARKS_RE.sub("", old[n])
+        if n in taken and (found := _HEADING_MARKS_RE.match(new[taken[n]])):
+            new[taken[n]] = ("" if found[1] == mark else HEADING_LEVEL_MARKS[len(found[1]) - 1]) + new[taken[n]][found.end() :]
+    return "\n".join(old), "\n".join(new)
+
+
 def plan_replacement(
     raw: dict[str, Any],
     target: TextRange,
@@ -676,8 +703,10 @@ def plan_replacement(
     """
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
-    if is_item_with_mark(find, target.text):
+    if is_found_by_mark(find, target.text):
         first = replace(first, at_start=True)  # also behind words of the item that are pending deletion
+    if not is_inner:
+        find, text = _settle_heading_marks(find, text.translate(dict.fromkeys(map(ord, HEADING_LEVEL_MARKS))), target.text)
     found, find = find, settle_replacement(raw, target, find, find, tab_id=tab_id, tab_id_only=tab_id_only).text
     options = {"tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
     if not found and names:

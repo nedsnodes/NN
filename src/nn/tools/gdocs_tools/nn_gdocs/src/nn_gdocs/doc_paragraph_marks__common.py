@@ -61,6 +61,16 @@ def split_list_markers(text: str, *, headings: Collection[int] = (), fence: str 
     return "\n".join(lines), frozenset(list_lines)
 
 
+# Each stands in front of a line of new text that gets this heading level, whatever its place says of # marks. Google drops these characters from new text.
+HEADING_LEVEL_MARKS = "\ue9e1\ue9e2\ue9e3\ue9e4\ue9e5\ue9e6"
+
+
+def split_heading_level_marks(text: str) -> tuple[str, dict[int, int]]:
+    """The text without its HEADING_LEVEL_MARKS, and the level of each line that had one."""
+    levels = {n: HEADING_LEVEL_MARKS.index(line[0]) + 1 for n, line in enumerate(text.split("\n")) if line and line[0] in HEADING_LEVEL_MARKS}
+    return (text.translate(dict.fromkeys(map(ord, HEADING_LEVEL_MARKS))), levels) if levels else (text, levels)
+
+
 def has_plain_numbers(bullet: dict[str, Any], lists_map: Mapping[str, Any]) -> bool:
     """Whether the top level of a list item's list has plain numbers, such as 3, whatever mark follows them."""
     levels = ((lists_map.get(str(bullet.get("listId") or "")) or {}).get("listProperties") or {}).get("nestingLevels") or [{}]
@@ -102,7 +112,7 @@ def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -
     for el in content:
         paragraph = el.get("paragraph") or {}
         start, bullet = el.get("startIndex"), paragraph.get("bullet")
-        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
+        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in SHOWN_HEADING_MARKS
         if start is None:
             continue
         marks[start] = ""
@@ -115,10 +125,16 @@ def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -
     return marks
 
 
+def shown_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
+    """The same as ``shown_list_marks``, with the ``# `` marks of the headings too."""
+    styles = {el.get("startIndex"): ((el.get("paragraph") or {}).get("paragraphStyle") or {}).get("namedStyleType") for el in content}
+    return {start: SHOWN_HEADING_MARKS.get(styles[start], mark) for start, mark in shown_list_marks(content, lists_map).items()}
+
+
 _ORDERED_GLYPH_TYPES = frozenset({"DECIMAL", "ZERO_DECIMAL", "UPPER_ALPHA", "ALPHA", "UPPER_ROMAN", "ROMAN"})
-# Paragraph styles read renders with a "#" prefix (see _render_structural_content).
-_HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level in range(1, 7))})
-_READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
+# What read shows in front of a paragraph, by its named style.
+SHOWN_HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{level}": "#" * level + " " for level in range(1, 7)}}
+_HEADING_STYLES = frozenset({*SHOWN_HEADING_MARKS, "SUBTITLE"})
 
 
 def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:

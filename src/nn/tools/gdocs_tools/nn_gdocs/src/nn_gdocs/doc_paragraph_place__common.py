@@ -33,6 +33,8 @@ class ParagraphPlace:
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
     pending_named_style: str = ""  # the same once its pending suggestions are accepted
+    has_pending_kind: bool = False  # a pending suggestion changes its style or its bullet
+    is_only_suggested: bool = False  # all its words are pending insertions
     indents: dict[str, Any] = field(default_factory=dict, hash=False)  # the paragraph's own indentStart and indentFirstLine, if it has any
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
@@ -84,6 +86,7 @@ def paragraph_at(
             is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
             if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
                 below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
+            runs = [run for pe in el["paragraph"].get("elements") or [] if (run := pe.get("textRun") or {}).get("content", "").strip()]
             style_changes = (el["paragraph"].get("suggestedParagraphStyleChanges") or {}).values()
             suggested = [(change.get("paragraphStyle") or {}).get("namedStyleType") for change in style_changes]
             return ParagraphPlace(
@@ -98,6 +101,8 @@ def paragraph_at(
                 paragraph_start=start,
                 paragraph_end=end,
                 named_style=named_style,
+                has_pending_kind=bool(style_changes or el["paragraph"].get("suggestedBulletChanges")),
+                is_only_suggested=bool(runs) and all(run.get("suggestedInsertionIds") for run in runs),
                 pending_named_style=next((new for new in suggested if new and new != named_style), named_style),
                 indents={name: style[name] for name in ("indentStart", "indentFirstLine") if name in style},
                 in_table=in_table,

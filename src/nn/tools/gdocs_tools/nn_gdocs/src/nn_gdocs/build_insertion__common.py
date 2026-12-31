@@ -184,7 +184,10 @@ def build_append_requests(
     if not plain_text:
         raise ValueError("Appended text must not be empty after normalizing control characters.")
 
-    needs_paragraphs = bool(list_lines or headings or numbers.lines or numbers.is_rest or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
+    ends_pending_kind = write_mode == "SUGGEST" and place.has_pending_kind and "\n" in plain_text
+    needs_paragraphs = bool(
+        ends_pending_kind or list_lines or headings or numbers.lines or numbers.is_rest or ((ends_in_list_item or place.in_heading) and "\n" in plain_text)
+    )
     in_headings = heading_lines_after_write(plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=True)
     names = find_names(plain_text, inline_links, in_headings)
     if at_item_above or inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
@@ -211,6 +214,7 @@ def build_append_requests(
             numbers=numbers,
             last_line_ends_paragraph=True,
             clear_inherited_bullets=ends_in_list_item,
+            ends_pending_kind=ends_pending_kind,
             tab_id=tab_id,
         )
         return {"requests": [*requests, *at_item_above], "writeControl": write_control}
@@ -264,7 +268,7 @@ def build_replace_all_requests(
     """
     if body_start < 1:
         raise ValueError(f"body_start must be >= 1, got {body_start}")
-    normalized = _normalize_docs_text(text, keeps_number_marks=True).rstrip("\n")
+    normalized = _normalize_docs_text(text, keeps_line_marks=True).rstrip("\n")
     if not normalized.strip():
         raise ValueError("Replacement text must not be empty.")
     normalized, headings = split_heading_marks(normalized)

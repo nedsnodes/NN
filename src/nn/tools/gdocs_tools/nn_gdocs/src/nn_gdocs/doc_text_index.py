@@ -17,7 +17,7 @@ from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, TextRange, _iter_container_elements, _segment_end_of, select_tab, utf16_len
 from nn_gdocs.doc_chips__common import _CHIP_MARK, chip_mark, chips_as_text
-from nn_gdocs.doc_paragraph_marks__common import fence_after, shown_list_marks
+from nn_gdocs.doc_paragraph_marks__common import fence_after, shown_marks
 from nn_gdocs.nn_gdocs_errors import AmbiguousTextError, TargetNotFoundError
 
 SNIPPET_CONTEXT_CHARS = 60
@@ -115,7 +115,7 @@ def needs_chip(doc_tab: dict[str, Any], needle: str, **skipped: bool) -> bool:
         return False
     body = chips_as_text(doc_tab.get("body", {}).get("content", []), as_marks=True)
     text, starts, *_ = _build_char_index_map_with_links(body, **skipped)
-    return bool(find_needle_positions(text, starts, needle, shown_list_marks(body, doc_tab.get("lists") or {})))
+    return bool(find_needle_positions(text, starts, needle, shown_marks(body, doc_tab.get("lists") or {})))
 
 
 def build_char_index_map(
@@ -191,7 +191,7 @@ def find_text_range(
         skip_suggested_insertions=skip_suggested_insertions,
     )
 
-    hits = find_needle_positions(full_text, starts, needle, shown_list_marks(body_content, doc_tab.get("lists") or {}))
+    hits = find_needle_positions(full_text, starts, needle, shown_marks(body_content, doc_tab.get("lists") or {}))
     tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
     if occurrence is None and len(hits) > 1:
         shown = "; ".join(repr(text_snippet(full_text, pos, length)) for pos, length in hits[:3])
@@ -204,8 +204,8 @@ def find_text_range(
         if needs_chip(doc_tab, needle, skip_suggested_deletions=skip_suggested_deletions, skip_suggested_insertions=skip_suggested_insertions):
             raise ValueError(f"Text {needle!r}: {CHIP_IN_FIND}")
         raise TargetNotFoundError(
-            f"Text {needle!r} not found in document{tab_note}. Read the doc and give its words in the same letter case, without the marks that read "
-            "adds, such as # before a heading or the brackets of a pending suggestion. Text that is suggested for deletion is never found, and a direct edit or edit-link doesn't find text that is only suggested. To comment there, quote text beside it; to change it, the suggestion must be settled first."
+            f"Text {needle!r} not found in document{tab_note}. Read the doc and give its words in the same letter case, without the brackets "
+            "that read puts around a pending suggestion. In front of a heading, give as many # as read shows, or none. Text that is suggested for deletion is never found, and a direct edit or edit-link doesn't find text that is only suggested. To comment there, quote text beside it; to change it, the suggestion must be settled first."
         )
     if occurrence > len(hits):
         times = "once" if len(hits) == 1 else f"{len(hits)} times"
@@ -307,7 +307,7 @@ def part_of_target(doc: dict[str, Any], target: TextRange, offset: int, length: 
     return TextRange(index, index, tab_id=target.tab_id, ends_in_link=True)
 
 
-_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab
+_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|(?:\d+\.|#{1,6}) (?=.*\S))")  # an item's own words can start with a space or a tab
 
 
 def text_snippet(text: str, pos: int, length: int) -> str:
@@ -336,9 +336,9 @@ def find_needle_positions(full_text: str, starts: list[int], needle: str, marks:
 def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
-    ``read`` shows a real list item as ``- item`` or ``3. item`` although the doc text holds only ``item``. So each line of a needle that
-    starts with such a mark matches two ways: a line that has the mark as text (an old typed list), or, with the mark dropped, the start of a
-    real item with that mark (so ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when there is no such match does a mark
+    ``read`` shows a real list item as ``- item`` or ``3. item``, and a heading as ``## words``, although the doc text holds only ``item`` or
+    ``words``. So each line of a needle that starts with such a mark matches two ways: a line that has the mark as text (an old typed list), or,
+    with the mark dropped, the start of a real item or heading with that mark (so ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when there is no such match does a mark
     in the middle of a line count, so prose such as ``well - foo`` never shadows a list item while ``- b`` in ``a - b`` is still found.
     """
     lines, marked = needle.split("\n"), {}
@@ -371,8 +371,8 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
     return hits or every_literal
 
 
-def is_item_with_mark(find: str, found: str) -> bool:
-    """Whether ``find`` starts with the mark that read shows in front of a list item, and ``found``, the doc's text for it, with that item's words."""
+def is_found_by_mark(find: str, found: str) -> bool:
+    """Whether ``find`` starts with the mark that read shows in front of a list item or a heading, and ``found``, the doc's text for it, with its words."""
     line, words = find.split("\n")[0], found.split("\n")[0]
     mark = _SHOWN_MARK_RE.match(line)
     return bool(mark) and words in (line[mark.end() :], short_links_as_words(line)[mark.end() :])
