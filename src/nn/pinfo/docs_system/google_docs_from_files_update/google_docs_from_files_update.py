@@ -55,6 +55,12 @@ TOLD_OF_PROBLEMS = "docs_manager"
 EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 MAX_SHOWN_CHARACTERS = 6000
 FAILING_FOR = timedelta(hours=1)  # Google's quota comes back within minutes
+WHAT_TO_DO_WITH_A_NEW_PAGE = (
+    "So the page can't move to its file. Take it out of pages_with_file_as_home.json, because nobody can change it until then. If you can put this right in the doc, "
+    "do that, and put the page back into the list"
+)
+# Out of the list, the other doc's text would be written over the file.
+WHAT_TO_DO_WITH_ANOTHER_DOC = "But this page's home has been its file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file, and put its ID there"
 QUIET_TIME = timedelta(minutes=10)  # so long without a change in the doc, and whoever typed there has finished
 
 _TITLE_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
@@ -140,9 +146,11 @@ class GoogleDocsFromFiles:
         moved_text = ""
         if not known.commit:
             old_commit = self._read_last_commit(folder, name)
-            moved_text = self._read_text_to_move(
-                title, doc_id, self._read_page(folder, name, old_commit), has_moved_before=is_home_file(self._read_committed(folder, name))
-            )
+            try:
+                moved_text = self._read_text_to_move(title, doc_id, self._read_page(folder, name, old_commit))
+            except NotUpToDate as problem:
+                has_moved_before = is_home_file(self._read_committed(folder, name))
+                raise NotUpToDate(f"{problem}. {WHAT_TO_DO_WITH_ANOTHER_DOC if has_moved_before else WHAT_TO_DO_WITH_A_NEW_PAGE}") from problem
         has_new_header, commit, page = self._write_header(path, folder, name, title, drive_page.get("owner") or "")
         if moved_text:
             known.our_texts = [build_digest(moved_text)]
@@ -199,22 +207,14 @@ class GoogleDocsFromFiles:
     def _read_committed(self, folder: Path, name: str) -> str:
         return self._run_git(["show", f"HEAD:{name}"], folder)
 
-    def _read_text_to_move(self, title: str, doc_id: str, page: str, *, has_moved_before: bool) -> str:
+    def _read_text_to_move(self, title: str, doc_id: str, page: str) -> str:
         """The doc's text, which must be the file's."""
-        what_to_do = "Take the page out of pages_with_file_as_home.json, because nobody can change it until then, {}, and put it back"
-        if has_moved_before:  # out of the list, the doc's older text would be written over the file
-            what_to_do = "Its home has been the file since it moved, so the file is right: keep the page in the list, make a new Google Doc from the file, and put its ID there"
         with tempfile.TemporaryDirectory(prefix=TOOL_NAME) as drafts:
             doc = self._read_doc(title, doc_id, Path(drafts))
         if doc.open_suggestions:  # the file has them as if accepted, and the doc's text as if rejected
-            raise NotUpToDate(
-                f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions, so the program can't start on it. {what_to_do.format('settle them')}"
-            )
+            raise NotUpToDate(f"the Google Doc {doc_id} has {doc.open_suggestions} open suggestions, which the file has as if they were accepted")
         if not is_same_text(doc.text, page):
-            raise NotUpToDate(
-                f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside. "
-                + what_to_do.format("make the two the same in the doc")
-            )
+            raise NotUpToDate(f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside")
         try:
             check_that_lines_match(doc.draft, doc.text)
         except LinesDiffer as error:
@@ -247,9 +247,7 @@ class GoogleDocsFromFiles:
     def _read_text(self, title: str, doc_id: str) -> str:
         exported = self._run_gdocs(["export", doc_id, "--pending-suggestions", "exclude"])
         if exported.get("skipped_tabs"):
-            raise NotUpToDate(
-                f"the Google Doc {doc_id} of {title} has more than one tab, so the home of this page can't be its file: this program writes only the first"
-            )
+            raise NotUpToDate(f"the Google Doc {doc_id} of {title} has more than one tab, and this program writes only the first")
         return remove_copy_notice(build_page_text(exported["markdown"], title, None, self._titles))
 
     def _read_version(self, doc_id: str) -> str:
@@ -460,8 +458,8 @@ def main(
                 keep()
             if args.replace_typed_text and not docs.has_replaced_typed_text:
                 output["reasons"].append(
-                    f"the typed text {args.replace_typed_text} wasn't written over. If a reason above says that something failed, run the same command again in a few minutes. "
-                    "Otherwise no Google Doc of these pages has that text any more"
+                    f"it isn't certain that the typed text {args.replace_typed_text} was written over. If a reason above says that something failed, run the same command again in a few "
+                    "minutes: nothing is written twice. Otherwise no Google Doc of these pages has that text any more"
                 )
         if output["reasons"]:
             output["output_state"] = "incomplete"
