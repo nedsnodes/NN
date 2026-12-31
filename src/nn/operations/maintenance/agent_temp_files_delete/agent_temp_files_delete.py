@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -105,6 +106,15 @@ def find_last_change(folder: Path) -> datetime:
     return datetime.fromtimestamp(newest, UTC)
 
 
+def open_closed_folders(folder: Path) -> None:
+    """Let this program read and empty every folder in it. Tests leave folders without the permissions for that. Links aren't followed."""
+    for parent, folders, _ in os.walk(folder):
+        for path in (os.path.join(parent, name) for name in folders):
+            mode = stat.S_IMODE(os.lstat(path).st_mode)
+            if not os.path.islink(path) and mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(path, mode | stat.S_IRWXU)
+
+
 def read_closed(path: Path) -> dict[str, datetime]:
     if not path.exists():
         return {}
@@ -165,6 +175,8 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             if session_runs(name, run):
                 running.append(name)
                 continue
+            if not dry_run:
+                open_closed_folders(folder)
             last_change = find_last_change(folder)
         except (OSError, subprocess.TimeoutExpired) as error:
             reasons.append(f"couldn't check {name} ({type(error).__name__}: {error}); its folder was left alone")
