@@ -1,1 +1,8 @@
-{}
+{
+  "code_review__contract": "1zDzYACVEmxo8GRnmaJeP1y_hRTWRrlcWe5ijYleSHwY",
+  "code_review__test_plan": "19dkgly8e3qDmU-hRCH951WCffLI56mtIl4SIQtAS6OQ",
+  "design_to_main__contract": "1TNYHtRi-JOMEgtkKN4ZhthnEnLCUalUXlUHuRzMnRjQ",
+  "design_to_main__test_plan": "1I3HRl7C05VkTmZYZiiBaKiy30XejWQIgGq5SWv5wIm8",
+  "git_and_github__contract": "1s33K4UNhhrIJ9Din6dxN2sg7bisHgP_IHIOLOnRn6ps",
+  "git_and_github__test_plan": "12ln51wmTlO74hCDw-nZnUPSOrQ5-_9gzNWS5aZDhKWY"
+}
