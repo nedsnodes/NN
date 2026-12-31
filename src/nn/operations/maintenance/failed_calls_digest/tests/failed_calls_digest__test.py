@@ -58,6 +58,13 @@ IN_WINDOW = "2026-12-09T12:00:00.000Z"
         ("until gh pr checks 5; do sleep 30; done", "gh pr"),
         ("if false; then true; elif ! gh pr checks 5; then sleep 30; fi", "gh pr"),
         ("if ! gh pr checks 5; then sleep 30; fi", "gh pr"),
+        ("PYTHONPATH=$(pwd) pytest -q", "pytest"),
+        ("HOME=$(mktemp -d) git push", "git push"),
+        ("while true; do s=$(gh pr view 5); case $s in MERGED|CLOSED) break;; esac; sleep 30; done", "gh pr"),
+        ("git push &\nwait", "git push"),
+        ("git push; unset TOKEN", "git push"),
+        ("git push; shift", "git push"),
+        ('state="$(gh pr view 5)"; echo "$state"', "gh pr"),
     ],
 )
 def test_name_command_names_the_program_that_ran(command, expected):
