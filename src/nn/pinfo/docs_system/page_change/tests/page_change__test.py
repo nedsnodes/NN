@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -513,11 +514,28 @@ def test_the_program_sees_nothing_of_the_agents_session(tmp_path: Path, monkeypa
     assert seen == {name: os.environ[name] for name in passed_on if name in os.environ}
 
 
+def test_a_full_disk_during_the_update_is_only_a_warning_because_the_change_is_made(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = program(tmp_path, 'print(\'{"updated": [], "not_up_to_date": [], "reasons": []}\')')
+
+    def update_docs(title: str) -> str:
+        # Making any temporary file fails from here on, as with a full /tmp.
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+        return page_change.update_google_docs(title, command=command, wait_s=30)
+
+    code, output = home.change([GOOD], update_docs=update_docs)
+    assert (code, output["output_state"], output["changed"]) == (0, "changed", True) and output["warnings"]
+    assert output["commit"] and git(home.folder, "rev-parse", "HEAD").startswith(output["commit"])
+    assert home.page.read_text() == TEXT.replace("Middle.", "Center.") == git(home.folder, "show", "HEAD:a__contract.md")
+
+
 SLOW_PROGRAM = """
 import sys, time
 from pathlib import Path
 here = Path(__file__).parent
+deadline = time.monotonic() + 60  # so that it ends too if the test was killed
 while not (here / "go_on").exists():
+    if time.monotonic() > deadline:
+        sys.exit("the test never let this program go on")
     time.sleep(0.02)
 print('{"updated": ["a__contract"], "not_up_to_date": [], "reasons": []}', flush=True)
 print("done", file=sys.stderr, flush=True)
