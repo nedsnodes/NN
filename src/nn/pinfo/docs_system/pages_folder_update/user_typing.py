@@ -149,9 +149,7 @@ def build_review_message(title: str, doc_id: str, words: int, *, owner: str, rec
     return "\n\n".join(
         [
             (
-                f"The user has finished rewriting [{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}): they have changed about "
-                f"{words} words since its last full review, and nothing for 10 minutes. Please review the page now."
-            ),
+                f"[{title}](https://docs.google.com/document/d/{doc_id}/edit) (Owner: {owner or 'none'}): the user has changed about {words} words since its last full review.",
             *_ask_to_pass_on(owner, recipient),
             read_prompt_file(REVIEW_FILE),
         ]
