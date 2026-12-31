@@ -517,12 +517,27 @@ def test_a_damaged_record_is_named_and_a_rebuild_mends_it(expert: World) -> None
 def test_a_session_from_another_repository_with_another_reading_list_is_rebuilt(expert: World, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     """As at the change from the exports to the pages: the commit that the session has read is unknown in the pages."""
     other_instructions(expert)
-    shutil.rmtree(expert.pages)
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")  # else the same files can give the same commit
-    expert.build_pages()
+    begin_pages_again(expert, monkeypatch)
     commit = expert.commit({"rules.md": "# All new\n"})
     code, output = expert.ask("q") if command == "ask" else expert.refresh()
     assert (code, output["refresh_action" if command == "ask" else "action"], output["corpus_commit"]) == (0, "rebuild", commit)
+
+
+def begin_pages_again(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    shutil.rmtree(world.pages)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")  # else the same files can give the same commit
+    world.build_pages()
+
+
+def rewrite_history(world: World, monkeypatch: pytest.MonkeyPatch, old_commit: str) -> None:
+    """As after a secret was taken out of the pages' history. The newest pages stay the same."""
+    read = world.git("rev-parse", "HEAD")
+    if old_commit == "missing":
+        begin_pages_again(world, monkeypatch)
+    else:
+        world.git("commit", "-q", "--amend", "-m", "without the secret")
+        assert world.git("cat-file", "-t", read) == "commit"
+    assert world.git("rev-parse", "HEAD") != read
 
 
 @pytest.mark.parametrize("old_commit", ["missing", "outside the history"])
@@ -530,21 +545,52 @@ def test_a_session_from_another_repository_with_another_reading_list_is_rebuilt(
 def test_a_session_whose_commit_left_the_history_is_rebuilt_once(
     expert: World, monkeypatch: pytest.MonkeyPatch, arguments: tuple[str, ...] | None, old_commit: str
 ) -> None:
-    """As after a secret was taken out of the pages' history. The newest pages are the same. Without arguments, it is a refresh."""
-    read = expert.git("rev-parse", "HEAD")
-    if old_commit == "missing":
-        shutil.rmtree(expert.pages)
-        monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")  # else the same files can give the same commit
-        expert.build_pages()
-    else:
-        expert.git("commit", "-q", "--amend", "-m", "without the secret")
-        assert expert.git("cat-file", "-t", read) == "commit"
+    """Without arguments, it is a refresh."""
+    rewrite_history(expert, monkeypatch, old_commit)
     code, output = expert.refresh() if arguments is None else expert.ask(*arguments)
-    assert (code, output["corpus_commit"]) == (0, expert.git("rev-parse", "HEAD")) and output["corpus_commit"] != read
+    assert (code, output["corpus_commit"]) == (0, expert.git("rev-parse", "HEAD"))
     assert output["action" if arguments is None else "refresh_action"] == "rebuild"
     assert arguments is not None or "no longer in the history" in output["why"]
     assert "--resume" not in expert.commands[0]
     assert expert.refresh()[1]["output_state"] == "current"
+
+
+@pytest.mark.parametrize("old_commit", ["missing", "outside the history"])
+def test_keep_warm_lets_a_session_expire_whose_commit_left_the_history(expert: World, monkeypatch: pytest.MonkeyPatch, old_commit: str) -> None:
+    assert expert.ask("q")[0] == 0
+    expert.clock += 45 * 60
+    assert expert.refresh("--keep_warm", "--dry-run")[1]["action"] == "keep_warm"  # so only the history can stop it below
+    rewrite_history(expert, monkeypatch, old_commit)
+    calls = len(expert.commands)
+    for arguments in ((), ("--dry-run",)):
+        code, output = expert.refresh("--keep_warm", *arguments)
+        assert (code, output["output_state"], output["action"], len(expert.commands)) == (0, "current", "none", calls)
+
+
+@pytest.mark.parametrize("has_session", [False, True])
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_pages_without_a_file_for_the_expert_are_an_error_and_change_nothing(world: World, command: str, has_session: bool) -> None:
+    """As while the folder is filled for the first time, or again after it was begun anew."""
+    if has_session:
+        world.refresh()
+    before, calls = world.everything_in_home(), len(world.commands)
+    shutil.rmtree(world.pages / ".git")
+    for page in world.pages.iterdir():
+        page.unlink()
+    subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(world.pages)], check=True)
+    world.git("config", "user.email", "test@example.com")
+    world.git("config", "user.name", "test")
+    world.git("commit", "-q", "--allow-empty", "-m", "begin")
+    for left_out in ({}, {"tools__contract.md": "x\n"}):
+        if left_out:
+            world.commit(left_out)
+        code, output = world.ask("q") if command == "ask" else world.refresh()
+        assert code == 2 and "holds no pages yet" in " ".join(output["reasons"])
+        assert len(world.commands) == calls
+        after = world.everything_in_home()
+        assert {path: text for path, text in after.items() if not path.endswith("asks.jsonl")} == before
+    world.commit(FILES)
+    assert world.refresh()[1]["action"] == "rebuild"
 
 
 # ask (section 6)
