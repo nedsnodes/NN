@@ -415,7 +415,7 @@ def test_moments_after_a_line_that_was_cut_off_are_saved(session: Session) -> No
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
     assert session.errors.exists()
     cut_off = moments.read_bytes()
-    assert cut_off.startswith(whole) and len(cut_off) <= len(whole) + 50
+    assert cut_off.startswith(whole) and len(whole) < len(cut_off) <= len(whole) + 50, "no line was cut off"
 
     session.call()
     session.call()
