@@ -85,6 +85,7 @@ PLAIN_NEW = [*PLAIN[:4], "The change is here.", *PLAIN[5:10], "Three feet", *PLA
 SUGGESTED = BASE[1].replace("p01w3", "[+SUGGESTED_INS:p01w3]")  # so the code block stands further down than in the text without the marker
 AS_READ = join(["# Zebra one", SUGGESTED, CODE.strip(), *PLAIN_NEW[3:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
+NO_GENERAL = {"general_answer": FAILS, "general_first": True}
 
 
 @pytest.mark.parametrize(
@@ -114,6 +115,8 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
             id="below a heading, a suggestion and a code block, and in a table",
         ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
+        pytest.param(FIRST, {}, NO_GENERAL, [], 0, FIRST[2:3], 1, True, id="the general_prompt_reader fails"),
+        pytest.param(FIRST, {}, NO_GENERAL | {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="the general_prompt_reader fails, and a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),
         pytest.param(BASE[1:], {}, {}, [], 0, [], 1, True, id="only deleted"),
         pytest.param(BASE[1:], {}, {"page_answer": FINDS}, [], 1, [], 1, True, id="only deleted, and a finding"),

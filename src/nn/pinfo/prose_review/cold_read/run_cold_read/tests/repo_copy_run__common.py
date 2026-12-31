@@ -34,7 +34,7 @@ def says_not_to_run_again(text):
 class CopyRun:
     code: int
     result: dict
-    calls: list  # One for each start of claude: reader, context and input.
+    calls: list  # One for each start of claude for a reader: reader, context and input. The judge of repeats is none, and finds none.
     nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs, or "glossary" for the read of NN_glossary.
 
     @property
@@ -81,12 +81,15 @@ def main():
         check = {"output_state": "never", "doc_id": read["document_id"], "revision_id": read["revision_id"], "text": read["text"]}
         return nn_gdocs_result(cmd, check if "check_cold_read" in cmd else read)
 
-    def claude(cmd, **kwargs):
+    def claude(cmd, *, kind, **kwargs):
+        if kind == "finding-repeats":
+            return subprocess.CompletedProcess(cmd, 0, claude_output(json.dumps({"output_state": "answered", "groups": []}), total_cost_usd=0.1), "")
         context = ""
         if "--system-prompt-file" in cmd:
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         given = kwargs["input"]
-        reader = "sentence_restater" if "[s1]" in given else "writing_guide_checker" if GUIDE_MARK in context + given else "defect_hunt"
+        by_brief = "sentence_restater" if "[s1]" in given else "writing_guide_checker" if GUIDE_MARK in context + given else "defect_hunt"
+        reader = "general_prompt_reader" if kind == "general-prompt-reader" else by_brief
         with lock:
             is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
@@ -100,10 +103,13 @@ def main():
         reply = json.dumps({"output_state": "answered", "findings": findings})
         return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
 
+    def job_runner(setup, *args, **kwargs):
+        return run_mini_agent_job(setup, *args, runner=functools.partial(claude, kind=setup.kind), **kwargs)
+
     code = run_cold_read_cli(
         case["argv"],
         runner=nn_gdocs,
-        job_runner=functools.partial(run_mini_agent_job, runner=claude),
+        job_runner=job_runner,
         nn_gdocs_bin=Path("/fake/nn-gdocs"),
         pack_dir=home / "packs",
         cold_read_snapshots_dir=home / "snapshots",
