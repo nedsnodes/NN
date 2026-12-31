@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -165,8 +166,14 @@ class Pages:
             if self.killed_by_git_call:
                 raise Killed
             raise subprocess.CalledProcessError(128, ["git", *arguments], output="", stderr="fatal: no space left")
+        dates = {"GIT_AUTHOR_DATE": self.now.isoformat(), "GIT_COMMITTER_DATE": self.now.isoformat()}  # as if Git had the program's clock
         return subprocess.run(
-            ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=os.environ | dates,
         ).stdout
 
     def send(self, recipient: str, text: str, can_wait: bool) -> None:
@@ -825,6 +832,13 @@ def change(pages: Pages, old: str, new: str, by: str | None = USER, *, marked: b
     return step
 
 
+def shown_versions(message: str) -> str:
+    """What the owner sees who runs the message's Git command, with the marks of a word diff taken out."""
+    (command,) = [line[line.index("git -C") :].strip().strip("`") for line in message.splitlines() if "git -C" in line]
+    shown = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True).stdout
+    return re.sub(r"\[-.*?-\]|\{\+|\+\}", "", shown)
+
+
 OWNERS = [
     ("a_manager", None, "a_manager"),
     ("gone_manager", None, "pinfo_manager"),
@@ -951,9 +965,15 @@ def test_words_that_come_with_a_new_title_are_told_without_the_files_first_line(
 @pytest.mark.parametrize("owner, told", [("a_manager", []), (None, []), ("a_test_manager", ["a_test_manager"])])
 def test_what_the_user_typed_in_a_test_plan_is_told_only_to_an_agent_that_may_read_it(pages: Pages, owner: str | None, told: list[str]) -> None:
     page(pages, "a__test_plan", owner)
-    pages.follow({30: change(pages, "short words", "plain words")}, until=400)
+    pages.fake_git = True
+    pages.follow({}, until=60)
+    pages.later(hours=2)  # after this start, the program doesn't know when it read the page
+    pages.follow({30: change(pages, "short words", "plain words"), 60: change(pages, "a hammer", "a saw", AGENT, marked=True)}, until=400)
     assert [recipient for recipient, _ in pages.messages] == told
     assert "plain words" in (pages.closed / "test_plans/a__test_plan.md").read_text()
+    for _, message in pages.messages:
+        versions = shown_versions(message)
+        assert 0 < versions.index("Write plain words.") < versions.index("Use a saw.")
 
 
 def test_words_that_the_user_goes_on_typing_are_the_users_before_google_reports_them(pages: Pages) -> None:
@@ -1210,6 +1230,7 @@ def test_the_users_words_just_after_an_agents_are_told_once_though_google_report
 @pytest.mark.parametrize("types_on", [False, True], ids=["Google reports it later", "the user types on"])
 def test_the_users_words_in_an_agents_version_are_told_without_those_that_the_owner_knows(pages: Pages, types_on: bool) -> None:
     page(pages)
+    pages.fake_git = True
 
     def both() -> None:
         assert len(pages.messages) == 1
@@ -1229,6 +1250,9 @@ def test_the_users_words_in_an_agents_version_are_told_without_those_that_the_ow
     assert "plain words" in first and "every rule" in second and "a saw" in second and "can be an agent's" in second
     assert ("Ask Bob" in second) == types_on
     assert "plain words" not in second and "short words" not in second
+    versions = shown_versions(second)
+    assert "Test every rule." in versions and "Use a saw." in versions
+    assert not types_on or versions.index("Use a saw.") < versions.index("Ask Bob.")
 
 
 def test_a_new_title_of_a_linked_page_is_in_the_waiting_message_with_the_warning(pages: Pages) -> None:
@@ -1297,6 +1321,7 @@ def test_a_long_message_says_how_many_passages_it_leaves_out(pages: Pages) -> No
     shown = [number for number in range(10, 30) if f"New passage {number}." in message]
     assert shown[0] == 10 and len(message) < 9000
     assert str(20 - len(shown)) in message.replace("New passage", "").replace("Part", "")
+    assert "New passage 29." in shown_versions(message)
 
 
 @pytest.mark.parametrize("config", [None, "{}", '{"human_permission_ids": []}', "{not JSON"])
