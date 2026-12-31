@@ -651,8 +651,8 @@ def build_parser() -> argparse.ArgumentParser:
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
             "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt, __instructions or __messages. Exception there: where T names a heading by its # marks, the line in its place is a heading, of the level that its own # give. For a paragraph that is there already, use paragraph_kind_set. "
-            "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
-            "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
+            "Each change made as a suggestion returns its suggestion_ids. If a suggestion of yours answers a comment, don't reply there: in a person's thread, a reply "
+            "that starts with Suggested or holds a suggestion's ID is refused, and one that starts with Deferred must link where the work is tracked."
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID, URL or exact title for every change that has no "doc" field of its own.')
@@ -684,7 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument(
         "--dry-run",
         action="store_true",
-        help="Read and plan every change, report what would happen, write nothing. Rarely needed: a real run writes only the changes it can place, so fix and resend the refused ones; dry-run when the changes must land all together.",
+        help="Read and plan every change, report what would happen, write nothing. Rarely needed: a real run writes only the changes it can place, so do with each refused one what its reason says; dry-run when the changes must land all together.",
     )
 
     # edit-link
@@ -780,8 +780,8 @@ def build_parser() -> argparse.ArgumentParser:
         "reply",
         help="Reply to (or resolve/reopen) an existing comment or suggestion thread.",
         description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if the doc or thread is not found or the reply is refused, 2 on error. "
-        "In a person's thread, a reply that starts with Suggested must name each suggestion's ID, such as suggest.abc123, and one that starts with "
-        "Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
+        "In a person's thread, a reply that starts with Suggested or holds a suggestion's ID, such as suggest.abc123, is refused, because the user sees the suggestion in the text: "
+        "if yours answers the thread, don't reply. A reply that starts with Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
     )
     ry.add_argument("doc", help=DOC_HELP)
     thread_group = ry.add_mutually_exclusive_group(required=True)

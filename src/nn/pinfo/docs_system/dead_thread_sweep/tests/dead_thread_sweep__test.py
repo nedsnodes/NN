@@ -281,6 +281,11 @@ def test_apply_deletes_the_dead_thread_among_all_that_must_be_kept(world: World)
 NAMES_IT = "Done, see suggest.x for the words."
 
 
+def noted(state: str, *suggestion_ids: str) -> dict[str, Any]:
+    """The user's open thread, for which nn-gdocs has noted these suggestions as the answer."""
+    return comment("OTHER", status="OPEN", head=post(HUMAN, "Fix it.", 100), answered_by={"suggestion_ids": list(suggestion_ids), "state": state})
+
+
 @pytest.mark.parametrize(
     "other, kept",
     [
@@ -292,10 +297,14 @@ NAMES_IT = "Done, see suggest.x for the words."
         (suggestion("suggest.other", status="OPEN", head=post(CLAUDE, NAMES_IT, 100)), True),
         (comment("OTHER", post(CLAUDE, NAMES_IT), head=post(HUMAN, "Fix it.", 100)), False),
         (suggestion("suggest.other", post(CLAUDE, NAMES_IT), ACCEPT, head=post(HUMAN, None, 100)), False),
+        (noted("accepted", "suggest.x"), True),
+        (noted("pending", "suggest.other", "suggest.x"), True),
+        (noted("void", "suggest.x"), True),
+        (noted("accepted", "suggest.other"), False),
     ],
 )
 @pytest.mark.parametrize("status", ["ACCEPTED", "REJECTED"])
-def test_a_suggestion_is_kept_while_an_open_thread_names_it(world: World, other: dict[str, Any], kept: bool, status: str) -> None:
+def test_a_suggestion_is_kept_while_an_open_thread_names_it_or_has_it_noted_as_its_answer(world: World, other: dict[str, Any], kept: bool, status: str) -> None:
     world.add("DOC", suggestion("suggest.x", ACCEPT if status == "ACCEPTED" else REJECT, status=status), other)
     _, output = world.run()
     assert ("suggest.x" in ids(output["kept"]), "suggest.x" in ids(output["dead"])) == (kept, not kept)

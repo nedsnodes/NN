@@ -33,7 +33,7 @@ from nn_gdocs.build_thread_requests__common import (
     build_insert_comment_requests,
     build_reject_suggestion_requests,
     build_reply_comment_requests,
-    what_reply_lacks,
+    reply_refusal_reason,
 )
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
@@ -1971,7 +1971,7 @@ class GoogleDocsClient:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
         Refuses (``ThreadSettleRefusedError``) to resolve a thread the user started, or one whose starter can't be told.
-        Refuses (``ReplyRefusedError``) a reply in a person's thread that lacks what ``what_reply_lacks`` asks for.
+        Refuses (``ReplyRefusedError``) a reply in a person's thread if ``reply_refusal_reason`` gives a reason.
         """
         action: Literal["RESOLVE", "REOPEN"] | None = None
         if resolve and reopen:
@@ -1991,9 +1991,9 @@ class GoogleDocsClient:
             if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
                 raise ThreadSettleRefusedError(*refusal.values())
         warnings: list[str] = []
-        lacks = what_reply_lacks(text)
-        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
-            raise ReplyRefusedError(lacks)
+        refusal_reason = reply_refusal_reason(text)
+        if refusal_reason and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
+            raise ReplyRefusedError(refusal_reason)
         result = self.batch_update(doc_id_or_url, payload)
         return dataclasses.replace(result, warnings=[*result.warnings, *warnings]) if warnings else result
 

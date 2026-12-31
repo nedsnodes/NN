@@ -10,6 +10,7 @@ import tarfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -29,6 +30,18 @@ SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.js
 RULES_PATH = "src/nn/rules.md"
 RULES = "Rule of this test: every name says what it holds.\n"
 GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+
+
+# codex is spared before this minute, and not from it on
+CODEX_LIMIT_RESET = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
+
+
+def once_codex_is_not_spared() -> datetime:
+    return CODEX_LIMIT_RESET
+
+
+def while_codex_is_spared() -> datetime:
+    return CODEX_LIMIT_RESET - timedelta(seconds=1)
 
 
 # Running a command
@@ -171,6 +184,7 @@ class FakeGitHub:
     tree: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 1\n", "docs/a.md": "A.\n"})
     links: dict[str, str] = field(default_factory=dict)
     reviews: list[dict] = field(default_factory=list)
+    changes_since: dict[str, tuple[str, list[tuple[int, int]], bytes]] = field(default_factory=dict)  # by earlier commit: status, lines per file, diff
     page_size: int = 30
     refuse: str | None = None  # a word: every call that has it in an argument fails
     post_problem: str | None = None  # "refused", or "saved" when GitHub saves the review and then fails
@@ -188,6 +202,13 @@ class FakeGitHub:
             return self.save_review(path, args)
         if re.fullmatch(rf"repos/[^/]+/[^/]+/tarball/{self.head}", path):
             return tarball(self.tree, self.links)
+        compared = re.fullmatch(rf"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\.\.\.{self.head}", path)
+        if compared and (compared[1] in self.changes_since or compared[1] == self.head):
+            status, files, diff = self.changes_since.get(compared[1], ("identical", [], b""))
+            if any("application/vnd.github.diff" in arg for arg in args):
+                return diff
+            changed = [{"filename": f"{i}.py", "additions": added, "deletions": removed} for i, (added, removed) in enumerate(files)]
+            return json.dumps({"status": status, "files": changed}).encode()
         rest = re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}(/reviews|/files)?", path)
         if not rest:
             raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
@@ -210,7 +231,7 @@ class FakeGitHub:
         self.posts.append(post)
         if self.post_problem != "refused":
             state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[post["event"]]
-            review = github_review(self.login, self.user_type, state, post["body"], "2026-12-20T10:00:00Z")
+            review = github_review(self.login, self.user_type, state, post["body"], f"2026-12-20T10:{len(self.posts):02}:00Z")
             self.reviews.append(review | {"html_url": REVIEW_URL})
         if self.post_problem:
             raise PullRequestReviewError("gh failed: HTTP 502")

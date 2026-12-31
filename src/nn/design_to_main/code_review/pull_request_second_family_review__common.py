@@ -23,9 +23,11 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import print_tool_output
+from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, build_short_repeat_line, find_short_repeat, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
@@ -165,7 +167,30 @@ def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: lis
     )
 
 
-def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str, description: str | None, *, models: str) -> str:
+def find_codex_short_repeat(reviews: list[dict], gh: GhRunner, repo: str, head_sha: str, base_ref: str) -> ShortRepeat | None:
+    """The short repeat review that is enough for this head, by codex's reviews so far, dismissed ones included. It gets agy's latest review
+    too if that requests changes, because codex's approval settles such a request."""
+    earlier: dict[str, list[tuple[SecondFamilyReviewMarker, str]]] = {"codex": [], "agy": []}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        for name, found in earlier.items():
+            tool = SECOND_FAMILY_REVIEW_TOOLS[name]
+            marker = parse_second_family_review_marker(tool.name, review.get("body"))
+            if marker and marker.base_ref == base_ref and (review.get("user") or {}).get("login") == tool.github_login:
+                found.append((marker, review["body"]))
+    agy_request = next((body for marker, body in earlier["agy"][-1:] if marker.verdict == "request_changes"), None)
+    return find_short_repeat(gh, repo, head_sha, [(marker.head_sha, body) for marker, body in earlier["codex"]], agy_request)
+
+
+def build_second_family_review_body(
+    tool: SecondFamilyReviewTool,
+    answer: dict,
+    head_sha: str,
+    base_ref: str,
+    description: str | None,
+    *,
+    models: str,
+    short_repeat_since: str | None = None,
+) -> str:
     """The GitHub review body, from the answer's checked fields only, with every email address removed. The reviewer's
     text is quoted in fenced blocks and file names in code spans, so it can't forge the marker line or format the page."""
 
@@ -188,6 +213,9 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
         f"_Read-only review by {tool.agent} ({models}) on {head_sha[:7]}, posted by {tool.name} through the merge gate. "
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
     )
+    if short_repeat_since:
+        lines.append(f"_A short repeat review: it checked only the changes since {short_repeat_since[:7]} and {tool.agent}'s earlier findings._")
+        lines.append(build_short_repeat_line(short_repeat_since))
     lines.append(build_description_line(description))
     lines.append(build_second_family_review_marker(tool, SecondFamilyReviewMarker(head_sha, base_ref, answer["output_state"], tool.reviewer.model)))
     return "\n".join(lines)
@@ -203,6 +231,7 @@ def review_pull_request_with_second_family(
     review: Review = review_pull_request,
     nn_dir: Path = SECOND_FAMILY_REVIEW_NN_DIR,
     timeout_s: float = SECOND_FAMILY_REVIEW_TIMEOUT_S,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> SecondFamilyReviewResult:
     result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
@@ -221,7 +250,9 @@ def review_pull_request_with_second_family(
         )
         return result
 
-    observed = review(repo, number, reviewers=(tool.reviewer,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh)
+    short_repeat = find_codex_short_repeat(reviews, gh, repo, head, base) if tool.agent == "codex" and is_codex_spared(now()) else None
+    more = {"short_repeat": short_repeat} if short_repeat else {}
+    observed = review(repo, number, reviewers=(tool.reviewer,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh, **more)
     if observed.output_state == "too_large":
         result.output_state = "too_large"
         result.reasons += observed.reasons
@@ -241,19 +272,21 @@ def review_pull_request_with_second_family(
         raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
     result.summary, result.findings = answer["summary"], answer["findings"]
     ran = [outcome.find_model] if outcome.candidates is None else [outcome.find_model, outcome.model]  # no suspicion, no second pass
-    body = build_second_family_review_body(tool, answer, head, base, pr.get("body"), models=", then ".join(dict.fromkeys(ran)))
+    body = build_second_family_review_body(
+        tool, answer, head, base, pr.get("body"), models=", then ".join(dict.fromkeys(ran)), short_repeat_since=outcome.short_repeat_since
+    )
 
-    now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    pr_now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     # A request for changes is still worth its author's time after a new commit or the merge. An approval isn't.
-    is_late_request = answer["output_state"] == "request_changes" and now["base"]["ref"] == base and (now.get("state") == "open" or now.get("merged"))
-    if now.get("state") != "open" and not is_late_request:
+    is_late_request = answer["output_state"] == "request_changes" and pr_now["base"]["ref"] == base and (pr_now.get("state") == "open" or pr_now.get("merged"))
+    if pr_now.get("state") != "open" and not is_late_request:
         result.output_state = "not_open"
-        result.reasons.append(f"PR {number} became {now.get('state')} during the review, so nothing was posted")
+        result.reasons.append(f"PR {number} became {pr_now.get('state')} during the review, so nothing was posted")
         return result
-    if (now["head"]["sha"], now["base"]["ref"]) != (head, base) and not is_late_request:
+    if (pr_now["head"]["sha"], pr_now["base"]["ref"]) != (head, base) and not is_late_request:
         result.output_state = "head_moved"
         result.reasons.append(
-            f"the PR moved from {head[:7]} on {base} to {now['head']['sha'][:7]} on {now['base']['ref']} during the review; nothing was posted, so run this again"
+            f"the PR moved from {head[:7]} on {base} to {pr_now['head']['sha'][:7]} on {pr_now['base']['ref']} during the review; nothing was posted, so run this again"
         )
         return result
     if dry_run:
@@ -276,14 +309,18 @@ def review_pull_request_with_second_family(
 
 
 def run_second_family_review_cli(
-    tool: SecondFamilyReviewTool, args: argparse.Namespace, build_gh: Callable[[], GhRunner], review: Review = review_pull_request
+    tool: SecondFamilyReviewTool,
+    args: argparse.Namespace,
+    build_gh: Callable[[], GhRunner],
+    review: Review = review_pull_request,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     """Review args.number in args.repo and print the result as JSON. build_gh returns a gh that acts as the tool's login, or raises."""
     result = SecondFamilyReviewResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
         if args.number <= 0:
             raise SecondFamilyReviewError(f"PR number {args.number} is not a positive number")
-        result = review_pull_request_with_second_family(tool, args.repo, args.number, build_gh(), dry_run=args.dry_run, review=review)
+        result = review_pull_request_with_second_family(tool, args.repo, args.number, build_gh(), dry_run=args.dry_run, review=review, now=now)
     except SecondFamilyReviewError as exc:
         result.reasons.append(str(exc))
         result.changed = None if "may have saved it" in str(exc) else False

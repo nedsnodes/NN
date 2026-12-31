@@ -12,6 +12,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -28,6 +29,7 @@ START = datetime(2026, 12, 30, 12, tzinfo=UTC)
 Step = Callable[[], object]
 USER, AGENT = "11", "22"  # permission IDs
 ADVICE = " ".join((Path(__file__).parents[1] / "user_typing_message__prompt.md").read_text(encoding="utf-8").split())
+REVIEW_ADVICE = " ".join((Path(__file__).parents[1] / "user_rewrite_review_message__prompt.md").read_text(encoding="utf-8").split())
 
 
 def link(doc_id: str, words: str) -> str:
@@ -137,7 +139,13 @@ class Pages:
 
     def list_entry(self, doc_id: str) -> dict[str, Any]:
         doc = self.docs[doc_id]
-        values = {"owner": doc["owner"], "owner_is_chosen": False, "last_full_review": None, "user_approval": None, "notified_agent_times": {}}
+        values = {
+            "owner": doc["owner"],
+            "owner_is_chosen": False,
+            "last_full_review": doc.get("reviewed") and {"time": doc["reviewed"]},
+            "user_approval": None,
+            "notified_agent_times": {},
+        }
         entry = {
             "id": doc_id,
             "name": doc["title"],
@@ -1511,6 +1519,266 @@ def test_a_message_to_an_owner_that_does_not_arrive_is_sent_after_an_hour_with_t
     assert "a_manager" in pages.errors.err and "not delivered" in pages.errors.err and "plain words" not in pages.errors.err
     ((_, message),) = pages.messages
     assert "Write plain words." in message and "Test every rule." in message
+
+
+def long_page(pages: Pages, title: str = "a__AA", owner: str | None = "a_manager") -> None:
+    words = " ".join(f"old{number}." for number in range(400))
+    pages.put("A", title, f"# A page\n\n## Rules\n\n{words}\n", owner=owner)
+    pages.mark("A")
+
+
+def retype(pages: Pages, first: int, count: int, by: str = USER, *, marked: bool = False, named: bool = True) -> Step:
+    """Someone replaces this many words of the long page, and Google reports it at once, unless named is False."""
+
+    def step() -> None:
+        text = pages.docs["A"]["text"]
+        for number in range(first, first + count):
+            assert f"old{number}." in text
+            text = text.replace(f"old{number}.", f"new{number}.")
+        pages.put("A", text=text, by=by, named=named)
+        if marked:
+            pages.mark("A")
+
+    return step
+
+
+def review_page(pages: Pages) -> None:
+    """The page's owner has reviewed it, which Drive notes without a change of the page."""
+    pages.put("A", named=False, reviewed=pages.now.strftime("%Y-%m-%dT%H:%MZ"))
+
+
+def review_requests(pages: Pages) -> list[tuple[str, str]]:
+    return [(recipient, message) for recipient, message in pages.messages if " ".join(message.split()).endswith(REVIEW_ADVICE)]
+
+
+@pytest.mark.parametrize("in_drive, told", [("a_manager", "a_manager"), ("gone_manager", "pinfo_manager"), (None, "pinfo_manager")])
+def test_the_owner_is_asked_once_for_a_review_when_the_user_has_retyped_more_than_100_words(pages: Pages, in_drive: str | None, told: str) -> None:
+    long_page(pages, owner=in_drive)
+    asked: list[int] = []
+
+    def look() -> None:
+        asked.append(len(review_requests(pages)))
+
+    def retype_and_add_a_table_without_words() -> None:
+        retype(pages, 60, 40)()
+        pages.put("A", text=pages.docs["A"]["text"] + "\n| | |\n| --- | --- |\n" + "| | |\n" * 30, by=USER)
+
+    def replace_5_words_by_11() -> None:
+        old = " ".join(f"old{number}." for number in range(191, 196))
+        change(pages, old, " ".join(f"more{number}." for number in range(11)))()
+
+    events = {
+        30: retype(pages, 0, 60),
+        300: retype_and_add_a_table_without_words,
+        1200: look,  # exactly 100 words
+        1230: retype(pages, 100, 1),
+        1800: look,  # 101 words, but not yet 10 quiet minutes
+        1900: look,
+        2000: retype(pages, 101, 90),
+        2900: look,  # the count began again
+        3000: replace_5_words_by_11,
+    }
+    pages.follow(events, until=3700)
+    assert asked == [0, 0, 1, 1]
+    requests = review_requests(pages)
+    assert [recipient for recipient, _ in requests] == [told] * 2 and len(pages.messages) == 7 and not any(pages.can_wait)
+    for _, message in requests:
+        assert "[a__AA](https://docs.google.com/document/d/A" in message and f"Owner: {in_drive or 'none'}" in message
+        assert re.search(r"\b101\b", message)
+
+
+def test_words_from_before_a_full_review_do_not_count_and_an_owner_named_before_the_request_gets_it(pages: Pages) -> None:
+    long_page(pages)
+    asked: list[int] = []
+    review_page(pages)
+    events = {
+        90: retype(pages, 0, 150),
+        500: lambda: review_page(pages),
+        1000: lambda: asked.append(len(review_requests(pages))),
+        1100: retype(pages, 150, 90),
+        2000: lambda: asked.append(len(review_requests(pages))),
+        2100: retype(pages, 240, 20),
+        2600: lambda: pages.put("A", named=False, owner="a_test_manager"),
+    }
+    pages.follow(events, until=3000)
+    assert asked == [0, 0]
+    ((recipient, message),) = review_requests(pages)
+    assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b110\b", message)
+
+
+@pytest.mark.parametrize("start, asked", [(START, 1), (START.replace(hour=23, minute=55), 0)], ids=["on the day of the review", "on the day before"])
+def test_words_typed_on_the_day_of_a_full_review_count_when_drive_has_only_the_day(pages: Pages, start: datetime, asked: int) -> None:
+    pages.now = start
+    long_page(pages)
+    events = {
+        30: retype(pages, 0, 150),
+        500: lambda: pages.put("A", named=False, reviewed=pages.now.strftime("%Y-%m-%d")),
+        1500: change(pages, "old300.", "last."),
+    }
+    code, _ = pages.follow(events, until=1900)
+    assert code == 0 and "last." in pages.read("a__AA.md")  # the program goes on
+    assert [bool(re.search(r"\b150\b", message)) for _, message in review_requests(pages)] == [True] * asked
+
+
+@pytest.mark.parametrize("failing, reported", [("A", True), ("probe-doc", False)], ids=["its export fails", "its author is not known"])
+def test_a_request_for_a_review_waits_for_a_newer_version_and_goes_to_its_owner_with_its_words(pages: Pages, failing: str, reported: bool) -> None:
+    long_page(pages)
+    asked: list[int] = []
+
+    def type_on_while_it_fails() -> None:
+        pages.failing = {failing}
+        pages.put("A", named=False, owner="a_test_manager")
+        retype(pages, 150, 20, named=reported)()
+
+    def recover() -> None:
+        asked.append(len(review_requests(pages)))
+        pages.failing = set()
+
+    # Without the newer version, the request would go out after 630 seconds.
+    pages.follow({30: retype(pages, 0, 150), 600: type_on_while_it_fails, 1500: recover}, until=2600)
+    assert asked == [0]
+    ((recipient, message),) = review_requests(pages)
+    # 170 words of the user's. By a known limit, the new name in the page's Owner line may count as one more.
+    assert recipient == "a_test_manager" and "Owner: a_test_manager" in message and re.search(r"\b17[01]\b", message)
+
+
+@pytest.mark.parametrize("failing, reviewed", [("first message", False), ("request", False), ("request", True)])
+def test_a_request_for_a_review_that_does_not_arrive_is_sent_after_an_hour_also_after_a_restart(pages: Pages, failing: str, reviewed: bool) -> None:
+    long_page(pages)
+    pages.undelivered = 1 if failing == "first message" else 0
+    pages.follow({30: retype(pages, 0, 60), 60: retype(pages, 60, 50)}, until=400)
+    assert len(pages.messages) == (failing == "request")
+    pages.undelivered = 1 if failing == "request" else 0
+    pages.follow({}, until=900)
+    assert pages.undelivered == 0 and review_requests(pages) == []  # and none before the first message has arrived
+    pages.follow({1000: lambda: review_page(pages)} if reviewed else {}, until=4500)
+    assert "new0." in pages.messages[0][1] and len(pages.messages) == 2 - reviewed
+    assert [recipient for recipient, _ in review_requests(pages)] == ["a_manager"] * (not reviewed)
+
+
+@pytest.mark.parametrize("case", ["test plan", "test plan with a new owner", "opened to anyone"])
+def test_nobody_is_asked_to_review_a_page_that_they_may_not_be_told_about(pages: Pages, case: str) -> None:
+    is_told_first = case != "test plan"  # the first message goes out, and then its reader may no longer be told
+    long_page(pages, "a__AA" if case == "opened to anyone" else "a__test_plan", "a_test_manager" if case == "test plan with a new owner" else "a_manager")
+    events = {30: retype(pages, 0, 150)}
+    if is_told_first:
+        change_of_the_doc = {"open": True} if case == "opened to anyone" else {"owner": "a_manager"}
+        events[400] = lambda: pages.put("A", named=False, **change_of_the_doc)
+    pages.follow(events, until=1200)
+    assert len(pages.messages) == is_told_first and review_requests(pages) == []
+
+
+@pytest.mark.parametrize("case", ["an agent's words", "words that the user takes back"])
+def test_only_words_that_the_user_typed_and_left_there_count(pages: Pages, case: str) -> None:
+    long_page(pages)
+    text = pages.docs["A"]["text"]
+    events: dict[int, Step] = {30: retype(pages, 0, 30), 300: retype(pages, 30, 200, AGENT, marked=True), 600: retype(pages, 230, 30)}
+    if case != "an agent's words":
+        events = {30: retype(pages, 0, 150), 90: lambda: pages.put("A", text=text, by=USER), 600: retype(pages, 230, 30)}
+    pages.follow(events, until=1600)
+    assert len(pages.messages) == (2 if case == "an agent's words" else 1) and "new230." in pages.messages[-1][1]
+    assert review_requests(pages) == []
+
+
+@pytest.mark.parametrize("case", ["a paragraph is split", "a list gets a new first item"])
+def test_a_new_layout_of_old_words_does_not_count(pages: Pages, case: str) -> None:
+    long_page(pages)
+    items = [f"item{number}" for number in range(150)]
+    before = "".join(f"{number}. {item}\n" for number, item in enumerate(items, 1))
+    after = "".join(f"{number}. {item}\n" for number, item in enumerate(["first", *items], 1))
+    if case == "a paragraph is split":
+        before, after = "".join(f"{item}\n" for item in items), "".join(f"{item}\n\n" for item in items)
+    pages.put("A", text=f"# A page\n\n{before}\nThe end.\n")
+    pages.follow({30: change(pages, before, after), 300: change(pages, "The end.", "An end.")}, until=1500)
+    assert "An end." in pages.messages[-1][1] and review_requests(pages) == []
+
+
+OLD_ENGLISH = """The manager of a part of the project writes down what the part has to do, and the others work from the page that
+the manager has written. When the page is wrong, they tell the manager, who changes it or gives a reason why it should stay as it is. Nobody
+else changes the page, because the tests are written from it, and a change that the tester has not seen would make the tests wrong. If the
+manager is away, the work waits, or somebody asks the user."""
+NEW_ENGLISH = """Before you start on the code, read the page from the top to the end, and note what is not clear to you. Ask about it in one
+message, not in five, because the reader of the message has other work to do. While you wait for the answer, go on with a part that the
+question does not touch. When the answer has come, look at the page again: it may have changed in the meantime, and the code should follow
+the page and not the message."""
+
+
+@pytest.mark.parametrize("case, most", [("a split and a new word below it", 1), ("a new paragraph in ordinary English", 83)])
+def test_words_that_only_look_changed_in_one_version_do_not_count(pages: Pages, case: str, most: int) -> None:
+    long_page(pages)
+    if most == 1:
+        first_half, second_half = (" ".join(f"word{number}" for number in numbers) for numbers in (range(65), range(65, 130)))
+        before, after = f"{first_half} {second_half}\n\nUse a hammer.", f"{first_half}\n\n{second_half}\n\nUse a saw."
+    else:
+        before, after = " ".join(OLD_ENGLISH.split()[:83]), " ".join(NEW_ENGLISH.split()[:76])
+        assert (len(before.split()), len(after.split())) == (83, 76)
+    pages.put("A", text=f"{pages.docs['A']['text']}\n{before}\n")
+    asked: list[int] = []
+    events = {
+        30: change(pages, before, after),
+        300: retype(pages, 0, 100 - most),
+        1200: lambda: asked.append(len(review_requests(pages))),  # at most 100 words
+        1230: retype(pages, 200, 1 if most == 1 else 100),
+    }
+    pages.follow(events, until=2200)
+    assert asked == [0]
+    ((_, message),) = review_requests(pages)
+    assert most != 1 or re.search(r"\b101\b", message)
+
+
+@pytest.mark.parametrize("agent_writes, asked_at_first, words", [(False, 0, 101), (True, 1, 120)], ids=["only the user", "an agent in between"])
+def test_half_typed_words_count_only_if_an_agent_wrote_in_between(pages: Pages, agent_writes: bool, asked_at_first: int, words: int) -> None:
+    long_page(pages)
+    pages.put("A", text=pages.docs["A"]["text"] + "\nThe user's line.\n\nAsk Ann.\n")
+    typed = [f"{number}word" for number in range(60)]
+    asked: list[int] = []
+    # In each step the last half word becomes a whole one, and half of the next word comes: 1 + 59 * 2 + 1 words, counted step by step.
+    lines = [
+        "The user's line.",
+        *(" ".join(["The user's line.", *typed[:number], typed[number][:-2]]) for number in range(60)),
+        " ".join(["The user's line.", *typed]),
+    ]
+    events: dict[int, Step] = {40 * number: change(pages, f"{old}\n", f"{new}\n") for number, (old, new) in enumerate(pairwise(lines), 1)}
+    if agent_writes:
+        events[1220] = change(pages, "Ask Ann.", "Ask Bob.", AGENT, marked=True)
+    events[3500] = lambda: asked.append(len(review_requests(pages)))
+    events[3600] = retype(pages, 0, 41)
+    pages.follow(events, until=4600)
+    assert asked == [asked_at_first]
+    ((_, message),) = review_requests(pages)
+    assert re.search(rf"\b{words}\b", message)
+
+
+def test_a_request_for_a_review_waits_for_a_new_look_after_a_late_first_message(pages: Pages) -> None:
+    long_page(pages)
+    pages.undelivered = 1
+    sent_before_the_review: list[tuple[str, str]] = []
+
+    def make_another() -> None:
+        pages.put("B", "b__AA", "B.\n", named=False)
+        pages.mark("B")  # the mark of an unknown doc makes the program look at the whole folder
+
+    def review() -> None:
+        sent_before_the_review.extend(pages.messages)
+        review_page(pages)
+
+    pages.follow({30: retype(pages, 0, 150), 3500: make_another, 3600: review}, until=5000)
+    assert pages.undelivered == 0 and sent_before_the_review == [] and "b__AA.md" in pages.files()
+    ((_, message),) = pages.messages
+    assert "new0." in message and review_requests(pages) == []
+
+
+def test_typing_that_the_user_takes_back_starts_the_quiet_minutes_before_a_request_again(pages: Pages) -> None:
+    long_page(pages)
+    asked: list[int] = []
+    events = {
+        30: retype(pages, 0, 150),
+        500: change(pages, "old300.", "last."),
+        530: change(pages, "last.", "old300."),
+        1000: lambda: asked.append(len(review_requests(pages))),
+    }
+    pages.follow(events, until=1500)
+    assert asked == [0] and len(review_requests(pages)) == 1
 
 
 def test_a_passage_in_a_message_has_its_real_heading_and_keeps_its_blank_lines(pages: Pages) -> None:

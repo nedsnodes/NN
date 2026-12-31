@@ -21,6 +21,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     NUMBER,
     OTHER_SHA,
     REPO,
+    SETUP_PATH,
     FakeGitHub,
     FakeReviewers,
     answer,
@@ -28,8 +29,10 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     github_review,
     make_codex_environ,
+    once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
+    while_codex_is_spared,
     write_nn_files,
 )
 
@@ -212,12 +215,21 @@ def not_awaited_log(tmp_path) -> Path:
 def run(capsys, not_awaited_log):
     """Runs the command, and returns its exit code, its result and the fake launcher."""
 
-    def run_it(*reviews: dict, argv: tuple[str, ...] = (), during=None, agy_works=AT_ONCE, github: FakeGitHub | None = None, sleep=lambda _: None, **does):
+    def run_it(
+        *reviews: dict,
+        argv: tuple[str, ...] = (),
+        during=None,
+        agy_works=AT_ONCE,
+        github: FakeGitHub | None = None,
+        sleep=lambda _: None,
+        now=once_codex_is_not_spared,
+        **does,
+    ):
         github = github or FakeGitHub()
         github.reviews = []
         add_reviews(github, *reviews)
         launcher = FakeLauncher(github, during, agy_works, **does)
-        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep}
+        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep, "now": now}
         code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
         github.assert_only_read()
         return code, result, launcher
@@ -334,6 +346,92 @@ def test_codex_and_agy_never_review_their_own_pr(run, pr, author, other):
     assert planned() == at_once
     assert planned(posted("claude", YES, OLD), posted(other, YES, OLD)) == at_once
     assert planned(posted(other, NO, OLD), posted("claude", YES), posted(other, NO)) == []
+
+
+# While codex is spared: files that the PR changes, old name first if there are two, and whether agy reviews them in codex's place
+LISTED = next(name for name in json.loads((Path(__file__).resolve().parents[6] / SETUP_PATH).read_text())["files"] if name.endswith("_rules.md"))
+EXPORT_LIST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
+    "a page": (["docs/a.md"], True),
+    "two pages and the export list": (["docs/a.md", EXPORT_LIST, "README.md"], True),
+    "the export list alone": ([EXPORT_LIST], False),
+    "a renamed page": ([("docs/a.md", "docs/b.md")], True),
+    "an export list in another folder": (["docs/a.md", "src/nn/docs_export_manifest.json"], False),
+    "code on the second page of GitHub's list": ([*(f"docs/{i}.md" for i in range(30)), "x.py"], False),
+    "code renamed to a page": ([("x.py", "docs/x.md")], False),
+    "a prompt renamed to a page": ([("docs/a__prompt.md", "docs/a.md")], False),
+    **{
+        name: (["docs/a.md", name], False)
+        for name in (
+            "skills/some-skill/SKILL.md",
+            "AGENTS.md",
+            "docs/CLAUDE.md",
+            "docs/a__prompt.md",
+            "docs/a__messages.md",
+            "docs/a__instructions.md",
+            "docs/a__skills.md",
+            "docs/a__path_scoped_rules.md",
+            LISTED,
+            "NN__AA.md",  # this one and the next: pages that agents get in their first prompt
+            "src/nn/agent_systems/named_agents/agents_roster.md",
+        )
+    },
+}
+
+
+def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
+    pairs = [(name, name) if isinstance(name, str) else name for name in names]
+    files = [{"filename": new, "additions": 1, "deletions": 1} | ({} if old == new else {"previous_filename": old, "status": "renamed"}) for old, new in pairs]
+    return FakeGitHub(files=files, **more)
+
+
+@pytest.mark.parametrize("case", PLAIN_PAGES)
+def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
+    names, is_plain = PLAIN_PAGES[case]
+    for now, spares in ((while_codex_is_spared, is_plain), (once_codex_is_not_spared, False)):
+        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
+
+
+def test_plain_pages_merge_without_codex_after_a_new_commit_too(run):
+    reviews = [posted("claude", YES, OLD), posted("agy", YES, OLD)]
+    code, result, launcher = run(*reviews, github=pr_that_changes("docs/a.md"), now=while_codex_is_spared)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (0, YES, ["agy", "claude"])
+
+
+@pytest.mark.parametrize(
+    ("branch", "codex", "state", "codex_runs"),
+    [("some_agent/a-task", YES, YES, 1), ("some_agent/a-task", NO, NO, 1), ("codex/a-task", YES, "incomplete", 0)],
+    ids=["codex approves", "codex requests changes", "codex wrote it"],
+)
+def test_codex_stands_in_on_plain_pages_when_agy_fails_twice(run, branch, codex, state, codex_runs):
+    github = pr_that_changes("docs/a.md", branch=branch)
+    _, result, launcher = run(github=github, now=while_codex_is_spared, agy=FAILS, codex=codex)
+    assert (result["output_state"], [unable["reviewer"] for unable in result["couldnt_review"]]) == (state, ["agy"])
+    assert (launcher.ran.count("agy"), launcher.ran.count("codex"), launcher.ran.count("claude")) == (2, codex_runs, 1)
+
+
+# The reviews before the run, who opened the PR, and who reviews at once
+CODEX_REVIEWS_PLAIN_PAGES = {
+    "agy wrote it": ([], "nn-agy", ["codex"]),
+    "codex requested changes on the head, and the author has answered": ([was("claude", YES), was("codex", NO), was("agy", YES)], "nn-claude", ["codex"]),
+    "codex and agy requested changes on an earlier commit, and claude and agy approved the head": (
+        [posted("codex", NO, OLD), posted("agy", NO, OLD), posted("claude", YES), posted("agy", YES)],
+        "nn-claude",
+        ["codex"],
+    ),
+    "codex's review of an earlier commit was dismissed": ([posted("codex", YES, OLD, state="DISMISSED"), posted("claude", YES)], "nn-claude", ["codex"]),
+}
+
+
+@pytest.mark.parametrize("case", CODEX_REVIEWS_PLAIN_PAGES)
+def test_codex_reviews_plain_pages_that_agy_wrote_or_that_it_has_reviewed_before(run, case):
+    reviews, opened_by, wanted = CODEX_REVIEWS_PLAIN_PAGES[case]
+    github = pr_that_changes("docs/a.md", opened_by=opened_by)
+    _, result, _ = run(*reviews, github=github, argv=("--dry-run",), now=while_codex_is_spared)
+    assert result["planned"] == wanted
+    _, result, _ = run(*reviews, github=github, now=while_codex_is_spared, codex=NO)
+    assert result["output_state"] == NO
 
 
 def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
@@ -1424,13 +1522,15 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     reviewers = FakeReviewers(gemini=answer(NO, finding("important")))
 
     def review(repo, number, **asked):
-        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl"}
+        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl", "now": once_codex_is_not_spared}
         return review_pull_request(repo, number, read_codex_version=read_fake_codex_version, **asked | fakes)
 
     for reviewer in ("codex", "agy"):
         github = FakeGitHub(login=ACCOUNTS[reviewer][0], head=world.head)
         argv = [str(NUMBER), "--reviewer", reviewer, "--token-file", str(token_file)]
-        code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github)
+        code, result = run_command(
+            run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github, now=once_codex_is_not_spared
+        )
         does[reviewer] = (code, result, *github.reviews)
 
     code, result, _ = run(github=FakeGitHub(head=world.head), claude=does["claude"], codex=does["codex"])

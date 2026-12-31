@@ -49,9 +49,9 @@ def _thread(doc, thread_id):
 @pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
 def test_a_reply_goes_to_its_thread_and_closes_nothing(google, run_command, doc, thread) -> None:
     option = "--comment-id" if thread.startswith("comment") else "--suggestion-id"
-    result = run_command("reply", google.doc_id, option, thread, "--text", "Done")
+    result = run_command("reply", google.doc_id, option, thread, "--text", "Done, as you suggest.")
     assert (result.state, result.out["write_mode"]) == ("ok", "COMMENT"), result
-    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done"] and _thread(doc, thread)["status"] == "OPEN"
+    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done, as you suggest."] and _thread(doc, thread)["status"] == "OPEN"
 
 
 def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command, doc) -> None:
@@ -61,32 +61,40 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
     assert "A comment or suggestion that the command names isn't there" in result.reasons, result
 
 
+ABOUT_A_SUGGESTION = ["Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence.", "Done: see suggest.abc123."]
+NO_REPLY_ABOUT_A_SUGGESTION = ["no reply", "without the suggestion's ID"]
+
+
 @pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
 @pytest.mark.parametrize(
-    ("lacking", "complete", "advice"),
+    ("refused", "corrected", "advice"),
     [
-        ("Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence.", ["suggestion_ids", "nn-gdocs read DOC", "start with Done"]),
-        ("Deferred: next week.", "Deferred: next week, [[agent_tasks__list]].", ["agent_tasks__list", "GitHub issue", "create it first"]),
-        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12.", ["GitHub issue"]),
+        *((refused, "Done: a shorter sentence.", NO_REPLY_ABOUT_A_SUGGESTION) for refused in ABOUT_A_SUGGESTION),
+        (
+            "Deferred: next week.",
+            "Deferred: next week, [[agent_tasks__list]].",
+            ["send the reply again", "agent_tasks__list", "GitHub issue", "create it first"],
+        ),
+        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12.", ["send the reply again", "GitHub issue"]),
     ],
 )
-def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(
-    google, run_command, run_mcp_tool, doc, thread, lacking, complete, advice
+def test_a_reply_to_the_user_is_not_about_a_suggestion_and_says_where_deferred_work_is_tracked(
+    google, run_command, run_mcp_tool, doc, thread, refused, corrected, advice
 ) -> None:
     kind = "comment" if thread.startswith("comment") else "suggestion"
-    result = run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", lacking)
-    assert (result.state, result.exit_code) == ("refused", 1) and all(a in result.reasons for a in ["send the reply again", *advice]), result
-    out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, text=lacking, **{f"{kind}_id": thread})
-    assert out.get("output_state") == "refused" and "send the reply again" in str(out), out
-    changes = [{"op": "reply", f"{kind}_id": thread, "text": lacking}, {"op": "reply", f"{kind}_id": thread, "text": "Done"}]
+    result = run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", refused)
+    assert (result.state, result.exit_code) == ("refused", 1) and all(a in result.reasons for a in advice), result
+    out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, text=refused, **{f"{kind}_id": thread})
+    assert out.get("output_state") == "refused" and advice[0] in str(out), out
+    changes = [{"op": "reply", f"{kind}_id": thread, "text": refused}, {"op": "reply", f"{kind}_id": thread, "text": "Done"}]
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     assert [c["status"] for c in out["changes"]] == ["refused", "applied"], out
-    assert run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", complete).state == "ok"
-    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done", complete]
+    assert run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", corrected).state == "ok"
+    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done", corrected]
 
 
 @pytest.mark.parametrize("is_caller", [True, False], ids=["the caller's thread", "another agent's thread"])
-@pytest.mark.parametrize("text", ["Suggested: shorter.", "Deferred: next week."])
+@pytest.mark.parametrize("text", ["Suggested: shorter.", "Suggested: suggest.abc123, shorter.", "Deferred: next week."])
 def test_a_reply_in_an_agents_thread_may_say_what_it_likes(google, run_command, run_mcp_tool, doc, text, is_caller) -> None:
     _thread(doc, "comment.agent")["headPost"]["author"]["me"] = is_caller
     result = run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", text)
@@ -105,17 +113,6 @@ def test_a_reply_is_posted_when_who_started_the_thread_can_not_be_told(google, r
     change = {"op": "reply", "comment_id": "comment.user", "text": "Suggested: shorter."}
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert out["output_state"] == "applied" and "wasn't checked" in str(out["warnings"]), out
-
-
-def test_a_reply_refused_beside_its_suggestion_can_be_sent_again_with_the_id_from_the_result(google, run_mcp_tool) -> None:
-    doc = google.add(google.text(SUGGEST_HEADER + "One two three.\n"))
-    doc.add_thread("comment", "comment.user", USER)
-    reply = {"op": "reply", "comment_id": "comment.user", "text": "Suggested: a figure."}
-    changes = [{"op": "replace", "find": "two", "text": "2"}, reply]
-    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
-    assert [c["status"] for c in out["changes"]] == ["applied", "refused"], out
-    again = {**reply, "text": f"Suggested: {out['changes'][0]['suggestion_ids'][0]}, a figure."}
-    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[again])["output_state"] == "applied"
 
 
 def test_a_doc_change_list_gives_the_id_of_each_suggestion_it_makes(google, run_mcp_tool) -> None:
