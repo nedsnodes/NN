@@ -21,6 +21,7 @@
   "named_agent_session_handoff_note_reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_reopened__prompt.md",
   "named_agent_session_handoff_note_previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_previous_dialog__prompt.md",
   "named_agents_reconnect_and_continue_go_on__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_go_on__prompt.md",
+  "named_agents_reconnect_and_continue_park__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_park__prompt.md",
   "send_named_agent_message_sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_sender__prompt.md",
   "send_named_agent_message_recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient__prompt.md",
   "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
