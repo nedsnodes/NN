@@ -1,0 +1,9 @@
+[Unit]
+Description=Once a day, run the standard exercises
+
+[Timer]
+OnCalendar=*-*-* 05:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
