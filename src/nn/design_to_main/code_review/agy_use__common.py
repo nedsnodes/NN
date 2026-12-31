@@ -15,12 +15,14 @@ AGY_TRIAL_END = datetime(2027, 1, 18, 21, 40, tzinfo=UTC)
 AGY_HIGH_MODEL = "gemini-4-neon-high"
 AGY_MEDIUM_MODEL = "gemini-4-neon-medium"
 AGY_MODELS = (AGY_HIGH_MODEL, AGY_MEDIUM_MODEL)
-RISKY_FOLDERS = (
-    ".github/workflows/",
+RISKY_PATHS = (  # what a path starts with
+    ".github/",
+    "src/nn/agent_systems/named_agents/named_agent_git",  # the agents' GitHub sign-in
     "src/nn/design_to_main/code_review/",
     "src/nn/design_to_main/git_and_github/",
     "src/nn/design_to_main/merge/",
     "src/nn/identity_and_security/",
+    "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/agent_oauth_tokens.py",
 )
 
 
@@ -29,8 +31,8 @@ def is_agy_spared(now: datetime) -> bool:
 
 
 def changes_risky_program(changed: list[str]) -> bool:
-    """Whether a pull request with these changed paths changes a program, or a prompt of one, in RISKY_FOLDERS. Tests and other .md files don't count."""
-    return any(path.startswith(RISKY_FOLDERS) and "/tests/" not in path and (path.endswith("__prompt.md") or not path.endswith(".md")) for path in changed)
+    """Whether a pull request with these changed paths changes a program, or a prompt of one, in RISKY_PATHS. Tests and other .md files don't count."""
+    return any(path.startswith(RISKY_PATHS) and "/tests/" not in path and (path.endswith("__prompt.md") or not path.endswith(".md")) for path in changed)
 
 
 def choose_agy_model(number: int, now: datetime) -> str:
