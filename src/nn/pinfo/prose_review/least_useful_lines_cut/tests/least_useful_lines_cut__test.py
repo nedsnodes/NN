@@ -94,8 +94,9 @@ def test_an_ordinary_run_and_its_dry_run(world):
     assert [[title for title in world.pages if title in messages[owner]] for owner in ("red_manager", "blue_manager")] == [[red, puffin], [blue]]
     for text in messages.values():
         assert "cut_lines.jsonl" in text and re.search(r"(?i)\bwrit", text)
-    asks = [all(re.search(rf"(?i)\b{word}", messages[owner]) for word in ("suggest", "accept", "reject")) for owner in ("red_manager", "blue_manager")]
-    assert asks == [True, False]
+    assert all(re.search(rf"(?i)\b{word}", messages["red_manager"]) for word in ("accept", "reject"))
+    lines = [line for text in messages.values() for line in text.splitlines()]
+    assert {title for title in pages for line in lines if title in line and "suggest" in line} == {puffin}
 
 
 def test_a_message_that_could_not_be_sent_arrives_once_in_a_later_run(world):
