@@ -113,7 +113,8 @@ def is_same_finding(finding: dict, other: dict) -> bool:
     if short != long and (len(short) < SHORTEST_PART_QUOTE or short not in long):
         return False
     words, other_words = (set(LONG_WORD.findall(f["problem"].lower())) for f in (finding, other))
-    return 5 * len(words & other_words) >= 2 * min(len(words), len(other_words))
+    shared = len(words & other_words)
+    return shared > 0 and 5 * shared >= 2 * min(len(words), len(other_words))
 
 
 def place_findings(answers: Sequence[ReaderFindings], target: ColdReadTarget) -> list[ListedFinding]:

@@ -43,6 +43,10 @@ class Repeats:
     why_failed: str  # empty if the judge gave a usable answer
 
 
+def read_judge_prompt() -> str:
+    return PROMPT_FILE.read_text(encoding="utf-8").rstrip()
+
+
 def judge_repeats(
     findings: Sequence[NamedFinding],
     is_same: Callable[[NamedFinding, NamedFinding], bool],
@@ -54,8 +58,8 @@ def judge_repeats(
     """is_same decides if the judge fails twice. one_for_each_reader: ignore a group with two findings of one reader, because one of them would be lost."""
     setup = read_mini_agent_setup(SETUP_FILE)
     pack = build_mini_agent_context_pack(setup, REPO_ROOT)
-    shown = [f'f{number}, {finding.reader}, on "{finding.anchor}": {" ".join(finding.problem.split())}' for number, finding in enumerate(findings, 1)]
-    brief = "\n\n".join([PROMPT_FILE.read_text(encoding="utf-8").rstrip(), *shown]) + "\n"
+    shown = [f'f{number}, {finding.reader}, on "{_in_one_line(finding.anchor)}": {_in_one_line(finding.problem)}' for number, finding in enumerate(findings, 1)]
+    brief = "\n\n".join([read_judge_prompt(), *shown]) + "\n"
     cost_usd, why = 0.0, ""
     for _ in range(TRIES):
         record = run_job_in_empty_folder(job_runner, setup, pack, brief, pack_dir=pack_dir, folder_prefix="nn_finding_repeats_")
@@ -65,6 +69,11 @@ def judge_repeats(
             return Repeats([group for group in groups if _can_join(group, findings, one_for_each_reader)], cost_usd, "")
         why = "; ".join(record.get("reasons") or []) or "its answer has no list of groups of the findings' IDs"
     return Repeats(group_by_rule(findings, is_same, one_for_each_reader), cost_usd, why)
+
+
+def _in_one_line(text: str) -> str:
+    """Other spaces stay, because a finding can be about them."""
+    return " ".join(text.splitlines())
 
 
 def _read_groups(record: dict[str, Any], count: int) -> list[list[int]] | None:
