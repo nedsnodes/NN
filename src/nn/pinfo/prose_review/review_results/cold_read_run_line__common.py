@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup
-from nn.common.program_run_log__common import log_unusual_event
 from nn.common.review_results_log__common import ReviewFinding, ReviewReader, ReviewRun, ReviewTarget, hash_prompt_files, log_review_run, new_run_id
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import HARM_LEVELS, SENTENCE_ID
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import INLINE_LINK

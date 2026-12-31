@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.json_file__common import append_json_line
-from nn.common.program_run_log__common import log_unusual_event
 
 LOG_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/review_results")  # in the home folder
 RUNS_FILE, OUTCOMES_FILE = "runs.jsonl", "outcomes.jsonl"
