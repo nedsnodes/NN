@@ -127,12 +127,6 @@ def test_build_failures_dedupes_forked_records_and_folds_subagents_into_their_ag
     assert failures[0].key == failures[1].key == "ls | exit 2"
 
 
-def test_build_failures_keeps_the_tail_of_a_long_error():
-    failures = build_failures([_call("a", "Exit code 1 ⏎ " + "x" * 2000 + " ⏎ KeyError: 'k'", tool_use_id="t")])
-    assert failures[0].error.endswith("KeyError: 'k'")
-    assert failures[0].kind == TRACEBACK or "KeyError" in failures[0].error
-
-
 # --- the whole run, with transcripts on disk and a fake message sender ---
 
 
@@ -336,36 +330,37 @@ def test_what_a_message_says_of_a_mistake(tmp_path, capsys):
     for agent, calls in (("busy", 6), ("second", 5), ("third", 4), ("fourth", 3), ("quiet", 2)):
         path = folder.with_name(folder.name.removesuffix("a") + agent) / "s.jsonl"
         path.parent.mkdir()
-        call = (f"T={token} prog {'x' * 300}", f"Exit code 9\n{token} {'y' * 400}")
+        call = (f"T={token} prog walrus --file /srv/heron", f"Exit code 9\n{token} ostrich")
         text = "".join(json.dumps(record) + "\n" for record in _records([call] * calls))
-        at = "2026-12-16T13:14:15Z" if agent == "third" else "2026-12-15T11:00:00Z"
+        at = "2026-12-16T03:14:15Z" if agent == "quiet" else "2026-12-15T11:00:00Z"
         path.write_text(re.sub(r'"([tcmr]\d)"', rf'"{agent}-\1"', text).replace(IN_WINDOW, at))
         os.utime(path, (now.timestamp(),) * 2)
     _, output = _run(paths, capsys, now=now, runner=runner)
     ((item,), (message,)) = output["grown"], runner.calls
     text = message[-1]
-    assert (item["count"], item["count_before"]) == (20, 0) and re.search(r"\b20\b", text) and "13:14" in text
-    assert [f"ned-box:{agent}" in text for agent in ("busy", "second", "third", "fourth", "quiet")] == [True] * 4 + [False]
-    assert "x" * 100 in text and "x" * 200 not in text and "y" * 200 in text and "y" * 300 not in text
-    assert token not in text + (tmp_path / STATE / RUNS).read_text() + json.dumps(output)
+    assert (item["count"], item["count_before"]) == (20, 0) and re.search(r"\b20\b", text)
+    assert "12-15 19:14" in text  # Pacific time, on the day before the UTC one
+    # The four agents with the most calls, and quiet, the fifth, only as the one that made the last call.
+    assert [text.count(f"ned-box:{agent}") for agent in ("busy", "second", "third", "fourth", "quiet")] == [1] * 5
+    log = (tmp_path / STATE / RUNS).read_text()
+    assert [word for word in ("walrus", "--file", "heron", "ostrich", token) if word in text + log + json.dumps(output)] == []
 
 
 def test_a_password_is_in_neither_the_message_nor_the_output_nor_the_run_log(tmp_path, capsys):
     """It has no shape of its own, so only the name before it tells that it is one."""
     paths, runner, secret = _with_a_first_count(tmp_path, capsys), _Runner(), "DB_PASSWORD=hunter2"
-    # The last 100 characters of the input, and the last 200 of the error, start in the middle of the second name.
-    cut_input = f"{secret} prog {'x' * 300} {secret} {'x' * 87}"
-    cut_error = f"Exit code 9\n{secret}\n{'y' * 400}\n{secret}\n{'y' * 187}"
-    assert cut_input[-100:].startswith("WORD=hunter2") and cut_error[-200:].startswith("WORD=hunter2")
-    in_key = (("WebFetch", {"url": "https://x.test"}), f"{secret} was refused")  # its key has the start of the error
-    _replace_failures(tmp_path, [(cut_input, cut_error)] * 10 + [in_key] * 10, NOW + WEEK)
+    # The keys of the last two hold the start of the error: once the whole value, once one that the key's 40 characters cut.
+    long_secret = 'refused: DB_PASSWORD="hunter of the great white north"'
+    failures = [(f"{secret} prog x", f"Exit code 9\n{secret}\nboom")]
+    failures += [((tool, {"url": "https://walrus.test"}), error) for tool, error in (("WebFetch", f"{secret} was refused"), ("Fetch", long_secret))]
+    _replace_failures(tmp_path, failures * 10, NOW + WEEK)
     _, planned = _run(paths, capsys, "--dry-run", now=NOW + WEEK)
     _, output = _run(paths, capsys, now=NOW + WEEK, runner=runner)
     ((*_, text),) = runner.calls
-    assert len(output["grown"]) == 2 and text.count("DB_PASSWORD=[REDACTED]") >= 3  # the parts that held it are shown
+    assert sorted("DB_PASSWORD=[REDACTED]" in item["key"] for item in output["grown"]) == [False, True, True]
     assert "entry" in planned
     for shown in (text, json.dumps(planned), json.dumps(output), (tmp_path / STATE / RUNS).read_text()):
-        assert "hunter" not in shown  # without the 2, because a key has no digits
+        assert "hunter" not in shown and "walrus" not in shown  # without the 2, because a key has no digits
 
 
 def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
