@@ -7,6 +7,7 @@ import io
 import itertools
 import json
 import math
+import re
 import subprocess
 import tarfile
 from dataclasses import dataclass, field
@@ -240,24 +241,28 @@ def test_the_author_gets_only_the_findings_whose_proof_fails_and_no_test_code(wo
 
 def test_the_findings_of_both_testers_go_out_in_one_message(world):
     world.pulls = [pull(FOR_BOTH)]
-    world.codex.handed_in = [finding("fault", "finding_1__test.py"), finding("wrong", "finding_2__test.py")]
+    world.codex.handed_in = [finding("wrong", "finding_1__test.py"), finding("fault", "finding_2__test.py")]
     world.codex.proofs["wrong"] = (PASSED, PASSED)
-    world.claude.handed_in = [finding("bad", "finding_1__test.py"), finding("slip", "finding_2__test.py")]  # The same names of files.
+    world.claude.handed_in = [finding("slip", "finding_1__test.py"), finding("bad", "finding_2__test.py")]  # The same names of files.
     world.claude.proofs["bad"] = (PASSED, PASSED)
     out = world.start()
     assert (out["output_state"], out["shown"], out["sent_to"], out["cost_usd"]) == ("tested", 2, "zoo_coder", pytest.approx(0.02))
     assert sorted(world.tested) == [(FOR_BOTH, "claude"), (FOR_BOTH, "codex")]
 
     ((_, text),) = world.messages
-    assert -1 < text.find("fault-title") < text.find("slip-title") and "wrong-" not in text and "bad-" not in text
+    assert "wrong-" not in text and "bad-" not in text
     folder = world.home / f".local/state/nn-agents/plain_tester/{FOR_BOTH}"
-    assert all(str(folder / tester / "handin") in text for tester in ("codex", "claude"))
-    assert "finding_1__test.py" in text and "finding_2__test.py" in text
-    without_folders = text.replace(str(world.home), "").replace("/codex/", "").replace("/claude/", "").lower()
-    assert "codex" in without_folders and "claude" in without_folders, "each finding names its tester"
+    shown = re.findall(r"^(\d+)\. (.*?)(?=^\d+\. |^$|\Z)", text, re.MULTILINE | re.DOTALL)
+    assert [number for number, _ in shown] == ["1", "2"]
+    own = [("fault", "codex", "finding_2__test.py"), ("slip", "claude", "finding_1__test.py")]
+    for (number, part), (name, tester, file) in zip(shown, own, strict=True):
+        proof = str(folder / tester / "handin" / file)
+        assert all(value in part for value in finding(name, file).values()) and proof in part, number
+        assert part.count(str(folder)) == 1, "no other finding's proof"
+        assert [one for one in ("codex", "claude") if one in part.replace(proof, "").lower()] == [tester], number
     lines = {line["tester"]: line for line in world.lines()}
     assert len(world.lines()) == 2 and lines.keys() == {"codex", "claude"}
-    assert {name: [one["number"] for one in line["findings"]] for name, line in lines.items()} == {"codex": [1, None], "claude": [None, 2]}
+    assert {name: [one["number"] for one in line["findings"]] for name, line in lines.items()} == {"codex": [None, 1], "claude": [2, None]}
     assert {(line["sent_to"], line["output_state"], line["cost_usd"], line["claimed"]) for line in lines.values()} == {("zoo_coder", "tested", 0.01, 2)}
     assert world.states(1) == ["nothing_due"]
 
