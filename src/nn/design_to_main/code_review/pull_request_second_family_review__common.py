@@ -168,14 +168,17 @@ def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: lis
 
 
 def find_codex_short_repeat(reviews: list[dict], gh: GhRunner, repo: str, head_sha: str, base_ref: str) -> ShortRepeat | None:
-    """The short repeat review that is enough for this head, by codex's reviews so far, dismissed ones included."""
-    tool = SECOND_FAMILY_REVIEW_TOOLS["codex"]
-    earlier = []
+    """The short repeat review that is enough for this head, by codex's reviews so far, dismissed ones included. It gets agy's latest review
+    too if that requests changes, because codex's approval settles such a request."""
+    earlier: dict[str, list[tuple[SecondFamilyReviewMarker, str]]] = {"codex": [], "agy": []}
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        marker = parse_second_family_review_marker(tool.name, review.get("body"))
-        if marker and marker.base_ref == base_ref and (review.get("user") or {}).get("login") == tool.github_login:
-            earlier.append((marker.head_sha, review["body"]))
-    return find_short_repeat(gh, repo, head_sha, earlier)
+        for name, found in earlier.items():
+            tool = SECOND_FAMILY_REVIEW_TOOLS[name]
+            marker = parse_second_family_review_marker(tool.name, review.get("body"))
+            if marker and marker.base_ref == base_ref and (review.get("user") or {}).get("login") == tool.github_login:
+                found.append((marker, review["body"]))
+    agy_request = next((body for marker, body in earlier["agy"][-1:] if marker.verdict == "request_changes"), None)
+    return find_short_repeat(gh, repo, head_sha, [(marker.head_sha, body) for marker, body in earlier["codex"]], agy_request)
 
 
 def build_second_family_review_body(

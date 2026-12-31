@@ -1,7 +1,7 @@
 """How codex's reviews are kept cheap until its weekly limit starts anew, which the user decided on 2026-12-30: lower effort, short repeat reviews, and none of plain pages.
 
 At CODEX_SPARED_UNTIL all of it ends by itself. A short repeat review: once codex has reviewed a whole pull request, and at most
-SHORT_REPEAT_MAX_LINES lines have changed since, its deciding model looks in one pass only at those changes and at codex's own earlier findings.
+SHORT_REPEAT_MAX_LINES lines have changed since, its deciding model looks in one pass only at those changes, at codex's own earlier findings and at those of agy's latest review if that requests changes.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ class ShortRepeat:
 
     since: str  # the commit of codex's last review of the whole pull request
     changes: str  # the diff from there to the head, empty if it is the same commit
-    earlier_reviews: str  # that review and codex's later ones, as posted
+    earlier_reviews: str  # that review, codex's later ones and an open request by agy, as posted
 
 
 def is_codex_spared(now: datetime) -> bool:
@@ -42,10 +42,11 @@ def is_short_repeat_body(body: str) -> bool:
     return any(SHORT_REPEAT_LINE.fullmatch(line.strip()) for line in body.splitlines())
 
 
-def find_short_repeat(gh: GhRunner, repo: str, head: str, earlier: list[tuple[str, str]]) -> ShortRepeat | None:
+def find_short_repeat(gh: GhRunner, repo: str, head: str, earlier: list[tuple[str, str]], agy_request: str | None = None) -> ShortRepeat | None:
     """The short repeat review that is enough for head, or None if codex has to review the whole pull request.
 
-    earlier: the commit and the posted text of each of codex's reviews against the present base branch, oldest first."""
+    earlier: the commit and the posted text of each of codex's reviews against the present base branch, oldest first.
+    agy_request: the posted text of agy's latest review, if it requests changes."""
     whole = [index for index, (_, body) in enumerate(earlier) if not is_short_repeat_body(body)]
     if not whole:
         return None
@@ -57,7 +58,7 @@ def find_short_repeat(gh: GhRunner, repo: str, head: str, earlier: list[tuple[st
         if compared["status"] != "ahead" or sum(file["additions"] + file["deletions"] for file in compared["files"]) > SHORT_REPEAT_MAX_LINES:
             return None
         changes = gh(["api", path, "-H", "Accept: application/vnd.github.diff"]).decode("utf-8", "replace")
-    return ShortRepeat(since, changes, "\n\n".join(body for _, body in earlier[whole[-1] :]))
+    return ShortRepeat(since, changes, "\n\n".join([*(body for _, body in earlier[whole[-1] :]), *([agy_request] if agy_request else [])]))
 
 
 if __name__ == "__main__":
