@@ -19,7 +19,13 @@ REPO = "nedsnodes/NN"
 LIST_FIELDS = "number,title,body,headRefName,headRefOid,isDraft,isCrossRepository,createdAt,mergedAt,mergeCommit"
 LIMITS = {"open": 300, "merged": 100}  # more than ever are open, and more than are merged in an hour
 REFS = "refs/nn_pull_request_pages"
-LEFT_OUT = (":(exclude,glob)**/tests/**", ":(exclude,glob)**/*__test.py", ":(exclude,glob)**/uv.lock", ":(exclude,glob)**/docs_export_manifest.json")
+LEFT_OUT = (
+    ":(exclude,glob)**/tests/**",
+    ":(exclude,glob)**/*__test.py",
+    ":(exclude,glob)**/conftest.py",
+    ":(exclude,glob)**/uv.lock",
+    ":(exclude,glob)**/docs_export_manifest.json",
+)
 TIMEOUT_S = 120
 REOPENED_BY = timedelta(hours=1)  # an author closes and reopens a pull request to start CI again
 # git_and_github__contract, on task_to_pull_request open, defines the line.
@@ -121,7 +127,8 @@ class Repository:
     def fetch(self, source: str, name: str) -> str:
         ref = f"{REFS}/{name}"
         self._refs.append(ref)
-        self._git("fetch", "--quiet", "--no-tags", "origin", f"+{source}:{ref}")
+        # Nothing that other fetches in ~/NN use: neither origin's refs nor FETCH_HEAD, from which a git pull there merges.
+        self._git("fetch", "--quiet", "--no-tags", "--refmap=", "--no-write-fetch-head", "--no-auto-maintenance", "origin", f"+{source}:{ref}")
         return ref
 
     def drop_refs(self) -> None:
@@ -171,7 +178,7 @@ def open_repository(folder: Path, run: Runner) -> Iterator[Repository]:
 
 
 def _is_shown(path: Path) -> bool:
-    return "tests" not in path.parts and not path.name.endswith("__test.py")
+    return "tests" not in path.parts and path.name != "conftest.py" and not path.name.endswith("__test.py")
 
 
 if __name__ == "__main__":
