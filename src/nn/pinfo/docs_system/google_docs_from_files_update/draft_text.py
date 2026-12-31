@@ -66,8 +66,13 @@ def _make_plain(line: str, *, is_code: bool) -> str:
         line = _NUMBER_RE.sub("1. ", _INDENTED_ITEM_RE.sub("", line))
         if line.startswith("|"):
             is_separator = _SEPARATOR_RE.fullmatch(line)
-            line = f"| {' | '.join('---' if is_separator else cell for cell in read_cells(line))} |"
+            line = f"| {' | '.join('---' if is_separator else cell for cell in read_cells(line))} |".replace("<br>", " ")
     return " ".join(re.sub(r"[*`]", "", line).split())
+
+
+def check_that_lines_match(draft: str, doc_text: str) -> None:
+    """Raises LinesDiffer, as for a doc with a picture or a soft line break: then nothing can be written into the doc."""
+    _list_draft_lines(draft, doc_text)
 
 
 def _list_draft_lines(draft: str, doc_text: str) -> list[tuple[int, str]]:
@@ -100,6 +105,8 @@ def bring_changes_into_draft(draft: str, doc_text: str, page: str) -> str:
             line = new_raw[place]
             if not is_code[place]:
                 line = _BOLD_RE.sub(lambda part: part["code"] or part["bold"], _INDENTED_ITEM_RE.sub("", line))  # nn-gdocs can make neither
+                if line.startswith("|"):
+                    line = line.replace("<br>", " ")  # as a draft shows the end of a paragraph in a cell; written as it stands, it would be text
             result.append(line)
         if j2 < len(new):
             keep_empty_line_above(new[j2][0])

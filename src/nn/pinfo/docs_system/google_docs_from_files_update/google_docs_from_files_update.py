@@ -28,6 +28,7 @@ from nn.pinfo.docs_system.google_docs_from_files_update.draft_text import (
     LinesDiffer,
     bring_changes_into_draft,
     build_digest,
+    check_that_lines_match,
     is_same_text,
     leave_out_line,
     list_deleted_rows,
@@ -182,6 +183,12 @@ class GoogleDocsFromFiles:
                 f"{title} hasn't moved, because its Google Doc {doc_id} and its file differ, bold, code marks and empty lines aside. "
                 "Make them the same in the doc, or take the page out of pages_with_file_as_home.json. Until then nobody can change it"
             )
+        try:
+            check_that_lines_match(doc.draft, doc.text)
+        except LinesDiffer as error:
+            raise NotUpToDate(
+                f"{title} can't move, because its Google Doc {doc_id} could never be brought up to date: {error}, as with a picture or a soft line break"
+            ) from error
         return doc.text
 
     def _write_header(self, path: Path, folder: Path, name: str, title: str, owner: str) -> tuple[bool, str, str]:
