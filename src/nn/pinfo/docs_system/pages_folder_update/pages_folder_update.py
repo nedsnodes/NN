@@ -259,6 +259,9 @@ class PagesFolderUpdate:
     def path_of(self, title: str) -> Path:
         return find_page_path(title, self._pages_folder, self._closed_folder)
 
+    def _list_home_paths(self) -> set[Path]:
+        return {self.path_of(title) for title in self._home_pages}
+
     def _prepare_folder(self, folder: Path, done: Round) -> None:
         if not (folder / ".git").is_dir():
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -454,12 +457,13 @@ class PagesFolderUpdate:
         kept = {doc_id: [version for version in versions if version.read_at > oldest] for doc_id, versions in state.versions_in_doubt.items()}
         state.versions_in_doubt = {doc_id: versions for doc_id, versions in kept.items() if versions}
         state.not_before = {doc_id: time for doc_id, time in state.not_before.items() if doc_id in state.pages and datetime.fromisoformat(time) > now}
-        home_docs = set(self._home_pages.values())
+        home_docs, home_paths = set(self._home_pages.values()), self._list_home_paths()
         return [
             doc_id
             for doc_id, page in state.pages.items()
             if doc_id not in state.not_before
             and doc_id not in home_docs
+            and self.path_of(page.title) not in home_paths  # the ID in the list may have changed since the last look at the folder
             and (
                 page.changed_at != page.written_version
                 or page.needs_rewrite
@@ -498,6 +502,10 @@ class PagesFolderUpdate:
                             previous_read_at.timestamp() if previous_read_at else 0.0,
                             lambda doc_id=doc_id: threads.submit(self._export, doc_id).result(),
                         )
+                    # While Google was asked, the list can have changed, and page_change the file. No lock, because the other thread asks Google.
+                    self._home_pages = read_pages_with_file_as_home(self._home_list)
+                    if path in self._list_home_paths():
+                        continue
                     write_file_atomically(path, text, 0o444)
                     written_paths.add(path)
                     done.written.append(page.title)
@@ -623,7 +631,8 @@ class PagesFolderUpdate:
 
     def _commit_folder(self, folder: Path, done: Round) -> tuple[list[str], str]:
         """Commit what this program wrote. It writes no page whose home is its file, so a change there is somebody else's. The caller holds the lock."""
-        home_paths = {self.path_of(title) for title in self._home_pages}
+        self._home_pages = read_pages_with_file_as_home(self._home_list)  # it can have changed since the write
+        home_paths = self._list_home_paths()
         undone = self._put_back(folder, [name for name in list_changed_files(folder, self._run_git) if folder / name in home_paths], done)
         if names := list_changed_files(folder, self._run_git):
             self._run_git(["add", "--all"], folder)

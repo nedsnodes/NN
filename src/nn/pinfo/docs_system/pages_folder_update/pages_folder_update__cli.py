@@ -39,9 +39,9 @@ def run_git(arguments: list[str], folder: Path) -> str:
     return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
-def send_to_named_agent(recipient: str, text: str, can_wait: bool) -> None:
+def send_to_named_agent(recipient: str, text: str, can_wait: bool, sender: str = TOOL_NAME) -> None:
     """Raises RuntimeError if the message isn't delivered."""
-    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, subprocess.run, can_wait=can_wait)
+    outcome = run_send_named_agent_message(sender, recipient, text, subprocess.run, can_wait=can_wait)
     if not outcome.reached:
         raise RuntimeError(outcome.problem)
 

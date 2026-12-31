@@ -46,6 +46,10 @@ _FIELDS = {"replace": {"op", "find", "text"}, "insert_after": {"op", "find", "te
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
 
+def send_as_page_change(recipient: str, text: str, can_wait: bool) -> None:
+    send_to_named_agent(recipient, text, can_wait, TOOL_NAME)
+
+
 class ChangeRefused(Exception):
     """Nothing is wrong with the command, but this page can't be changed so."""
 
@@ -165,7 +169,7 @@ def main(
     run_git: RunGit | None = None,
     stdin: Callable[[], str] = sys.stdin.read,
     lock_wait_s: float = LOCK_WAIT_S,
-    send_message: SendMessage = send_to_named_agent,
+    send_message: SendMessage = send_as_page_change,
 ) -> int:
     args = build_page_change_parser().parse_args(arguments)
     git = run_git or run_real_git
