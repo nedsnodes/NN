@@ -284,10 +284,10 @@ def list_reads_for_drive(records: Records) -> list[DocRead]:
 
 
 def choose_failures_to_report(records: Records, failing: Collection[str], now: datetime) -> set[str]:
-    """Those that make this run an error. One that lasts does it once in REPORT_AGAIN_AFTER; one that isn't there any more starts anew."""
-    before = records.failures_reported_at
-    due = {failure for failure in failing if failure not in before or now - datetime.fromisoformat(before[failure]) >= REPORT_AGAIN_AFTER}
-    records.failures_reported_at = {failure: at for failure, at in before.items() if failure in failing} | dict.fromkeys(due, now.isoformat())
+    """Those that make this run an error: each at most once in REPORT_AGAIN_AFTER, also if some runs in between didn't try it."""
+    recent = {failure: at for failure, at in records.failures_reported_at.items() if now - datetime.fromisoformat(at) < REPORT_AGAIN_AFTER}
+    due = {failure for failure in failing if failure not in recent}
+    records.failures_reported_at = recent | dict.fromkeys(due, now.isoformat())
     return due
 
 

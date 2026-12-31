@@ -132,8 +132,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
                 due["full"] = full
     if not due:
         return kept if gets_full_reads else None, None
-    # To the minute, because Drive has the time of the same read so.
-    full_times = [datetime.fromisoformat(time).replace(second=0, microsecond=0) for time in (last_full.get("full_read_at"), in_drive.get("time")) if time]
+    full_times = [read_minute(time) for time in (last_full.get("full_read_at"), in_drive.get("time")) if time]
     last_full_time = max(full_times).isoformat() if full_times else None
     return kept if gets_full_reads else None, CheckedDoc(
         doc_id=file["id"],
@@ -143,6 +142,12 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         last_reads={"fast": f"{check['read_at']} {last_full_time}", "full": last_full_time},  # a full read ends both waits
         is_never_read=state == "never" and not in_drive,
     )
+
+
+def read_minute(time: str) -> datetime:
+    """The time to the minute, as Drive has that of a full read. Drive can also have only its day."""
+    moment = datetime.fromisoformat(time).replace(second=0, microsecond=0)
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def note_due(records: Records, checked: Sequence[CheckedDoc], unchecked: Collection[str], now: datetime) -> None:
@@ -156,8 +161,8 @@ def note_due(records: Records, checked: Sequence[CheckedDoc], unchecked: Collect
         before, last_read = earlier.get(doc.doc_id, {}).get(kind), doc.last_reads[kind]
         if is_first_run and doc.is_never_read:
             return DueSince(NEVER_READ_SINCE.isoformat(), last_read)
-        # One from before the queue began knows only the last read of any kind.
-        if before and (before.last_read == last_read or (is_first_run and str(last_read).startswith(f"{before.last_read} "))):
+        # One from before the queue began knows only the last read of any kind, without the last full one behind it.
+        if before and (before.last_read == last_read or str(last_read).startswith(f"{before.last_read} ")):
             return DueSince(before.since, last_read)
         return DueSince(now.isoformat(), last_read)
 
