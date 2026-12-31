@@ -183,8 +183,8 @@ def test_a_command_runs_with_other_capitals_and_with_underscores_for_hyphens(goo
 
 def test_text_is_matched_with_its_letter_case_and_without_markdown(google, run_command) -> None:
     doc = google.add(google.text(HEADER), google.text("Heading\n", style="HEADING_1"), google.text("beta\n"))
-    assert _replace(run_command, google, "Beta", "NEW").state == "not_found"
-    result = _replace(run_command, google, "## Heading", "NEW")  # it is of level 1
+    assert _replace(run_command, google, "## Heading", "NEW").state == "not_found"  # it is of level 1
+    result = _replace(run_command, google, "Beta", "NEW")
     assert result.state == "not_found", result
     for advice in ("letter case", "#", "suggested for deletion", "edit-link", "settled first"):
         assert advice in result.reasons, result
