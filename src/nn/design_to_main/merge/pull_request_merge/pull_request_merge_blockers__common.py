@@ -219,7 +219,7 @@ def find_merge_short_way_refusals(repo: str, pr: dict, reviews: list[dict], chec
     ]
     if request and not any(request in body for body in bodies):
         refusals.append(
-            f"{REVIEW_APPROVER_LOGIN}'s review of the head {head[:7]} doesn't repeat the line {request}, so it was made without it: push a new commit and have that reviewed"
+            f"{REVIEW_APPROVER_LOGIN}'s review of the head {head[:7]} doesn't repeat the line {request}, so it was made without it: run {MERGE_GATE_COMMAND} run_reviews {pr['number']} --repo {repo} again, without a new commit"
         )
     if not any(check["name"] == ALL_TESTS_CHECK and check.get("conclusion") == "success" for check in checks):
         refusals.append(
