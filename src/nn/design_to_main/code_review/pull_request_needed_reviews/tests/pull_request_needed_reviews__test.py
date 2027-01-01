@@ -724,14 +724,17 @@ def test_codex_and_agy_run_at_the_same_time_and_one_answer_holds_all_reviews(run
 
 
 @pytest.mark.parametrize(
-    ("earlier", "branch", "does"),
-    [([], "codex/a-task", {}), ([posted("codex", NO, OLD)], "some_agent/a-task", {"codex": FAILS})],
-    ids=["codex wrote it", "codex fails twice"],
+    ("earlier", "github", "does", "now"),
+    [
+        ([], FakeGitHub(branch="codex/a-task"), {}, once_agy_is_not_spared),
+        ([posted("codex", NO, OLD)], FakeGitHub(), {"codex": FAILS}, once_agy_is_not_spared),
+        ([posted("codex", NO, OLD)], FakeGitHub(**NO_TRIALS), {"codex": FAILS}, while_agy_is_spared),
+    ],
+    ids=["codex wrote it", "codex fails twice", "codex fails twice in a project without trials"],
 )
-def test_once_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, branch, does):
+def test_when_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, github, does, now):
     claude_and_agy = threading.Barrier(2, timeout=20)
-    fakes = {"during": lambda name: name == "codex" or claude_and_agy.wait(), "now": once_agy_is_not_spared}
-    code, result, launcher = run(*earlier, github=FakeGitHub(branch=branch), **fakes, **does)
+    code, result, launcher = run(*earlier, github=github, during=lambda name: name == "codex" or claude_and_agy.wait(), now=now, **does)
     assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == ["agy", "claude", *(["codex"] * 2 if does else [])]
 
 
