@@ -18,10 +18,6 @@ import sys
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
-
-from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, parse_review_settings
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import is_agent_text
 
 SHORT_WAY_REPO = "nedsnodes/NN"
 SHORT_WAY_LABEL = "short_way"
@@ -39,13 +35,11 @@ BATCH_AGE = timedelta(hours=24)
 
 REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTILINE | re.IGNORECASE)
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
-# The pages that agents get in their first prompt.
-AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
-# Programs that decide what reaches main, with their tests, what sets up many tests at once, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
+# Programs that decide what reaches main, with their tests and the shared code that they import, what sets up many tests at once, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
 RISKY_PLACES = re.compile(
-    r"^\.github/|(^|/)conftest\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/test_systems/affected_tests_run/|^src/nn/tools/changed_files_check/"
+    r"^\.github/|(^|/)conftest\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/(__init__\.py$|common/|test_systems/|agent_systems/mini_agents/|tools/changed_files_check/)"
     r"|hook|backup|cloud_copy|delet|sweep|cleanup|trash|send|mail|publish|export|website|marketing|token|secret|credential|sign_in|login|oauth"
     r"|permission|sudo|(^|[/_])keys?([/_.]|$)",
     re.IGNORECASE,
@@ -125,40 +119,33 @@ def count_code_lines(files: Iterable[ChangedFile]) -> int:
     return sum(file.changed_lines for file in files if is_code(file.path))
 
 
-def read_agent_start_files() -> set[str]:
-    kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
-    return {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
-
-
 def find_risky_call(text: str) -> str | None:
     found = RISKY_CALLS.search(TEMPORARY_FILE_DELETION.sub("", text))
     return found[0] if found else None
 
 
-def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts: Collection[str]) -> list[str]:
+def find_change_disqualifications(files: Collection[ChangedFile]) -> list[str]:
     """Why the change itself must go the long way, whoever asked for it and reviewed it."""
     reasons = []
     lines = count_code_lines(files)
-    start_files = read_agent_start_files()
     if not any(is_code(file.path) for file in files):
         reasons.append("it changes no program outside tests")
     if lines > MAX_CODE_LINES:
         reasons.append(f"it changes {lines} lines of code outside tests, and at most {MAX_CODE_LINES} are allowed")
     for file in files:
-        if is_agent_text(file.path, reviewer_texts) or file.path in start_files:
-            reasons.append(f"{file.path} is a text that agents act on")
-        elif RISKY_PLACES.search(file.path):
+        if RISKY_PLACES.search(file.path):
             reasons.append(f"{file.path} is in a place that always goes the long way")
         elif TEST_PATH.search(file.path):
             continue
-        elif not file.path.endswith((*CODE_ENDINGS, ".md")):
-            reasons.append(f"{file.path} is neither a program, nor a test, nor a page")
+        elif not file.path.endswith(CODE_ENDINGS):
+            # A page too: agents act on what our pages say, whichever page it is.
+            reasons.append(f"{file.path} is neither a program nor a test")
         elif found := next(filter(None, map(find_risky_call, file.texts)), None):
             reasons.append(f"{file.path} can delete, send, stop a program or set rights: it holds {found}")
     return reasons
 
 
-def find_short_way_disqualifications(pr: dict, files: Collection[ChangedFile], reviews: Collection[dict], reviewer_texts: Collection[str]) -> list[str]:
+def find_short_way_disqualifications(pr: dict, files: Collection[ChangedFile], reviews: Collection[dict]) -> list[str]:
     """Why this pull request must go the long way. pr and reviews are as GitHub's REST API gives them."""
     reasons = []
     if not asks_for_short_way(pr):
@@ -169,7 +156,7 @@ def find_short_way_disqualifications(pr: dict, files: Collection[ChangedFile], r
     reviewers = {review["user"]["login"] for review in reviews if review.get("user")} & set(SECOND_REVIEWERS)
     if reviewers:
         reasons.append(f"it already has a review by {' and '.join(sorted(reviewers))}")
-    return reasons + find_change_disqualifications(files, reviewer_texts)
+    return reasons + find_change_disqualifications(files)
 
 
 def find_unread_changes(trial: Collection[TrialPullRequest]) -> list[TrialPullRequest]:
@@ -202,18 +189,13 @@ def find_short_way_closed_reasons(trial: Collection[TrialPullRequest], now: date
     return []
 
 
-def read_reviewer_texts(ask: AskGitHub, repo: str) -> tuple[str, ...]:
-    """The files that the project's settings on the default branch give to the reviewers as rules or words."""
-    return parse_review_settings(ask(["api", *RAW_FILE, f"repos/{repo}/contents/{PROJECT_SETTINGS_FILE_NAME}"])).reviewer_texts
-
-
-def read_changed_files(ask: AskGitHub, repo: str, pr: dict, reviewer_texts: Collection[str]) -> list[ChangedFile]:
+def read_changed_files(ask: AskGitHub, repo: str, pr: dict) -> list[ChangedFile]:
     """The files that the pull request changes, a renamed one under both names. Programs come with their texts, unless the rest already decides."""
     pages = json.loads(ask(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr['number']}/files?per_page=100"]))
     entries = [entry for page in pages for entry in page]
     files = [ChangedFile(entry["filename"], entry["additions"] + entry["deletions"]) for entry in entries]
     files += [ChangedFile(entry["previous_filename"], 0) for entry in entries if entry.get("previous_filename")]
-    if find_change_disqualifications(files, reviewer_texts):
+    if find_change_disqualifications(files):
         return files
 
     def read_text(path: str, commit: str) -> str:
@@ -265,8 +247,7 @@ def find_short_way_refusals(ask: AskGitHub, repo: str, pr: dict, reviews: Collec
     """Why this pull request can't go the short way now; an empty list means that it can. Reads from GitHub what it needs."""
     if repo != SHORT_WAY_REPO:
         return [f"the trial of the short way is only for {SHORT_WAY_REPO}"]
-    reviewer_texts = read_reviewer_texts(ask, repo)
-    reasons = find_short_way_disqualifications(pr, read_changed_files(ask, repo, pr, reviewer_texts), reviews, reviewer_texts)
+    reasons = find_short_way_disqualifications(pr, read_changed_files(ask, repo, pr), reviews)
     return reasons or find_short_way_closed_reasons(read_trial(ask, repo, merged_now, now), now)
 
 
