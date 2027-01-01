@@ -757,8 +757,9 @@ def with_commits(setup: Setup, **fields: Any) -> None:
         ("Ordinary\n\nAsk hUsH-hush.", "x = 1", "--verify-gate"),
         ("Ordinary", "x = 'hUsH-hush'", "--export"),
         ("Ordinary", "++ hUsH-hush", "--verify-gate"),
+        ("Ordinary", "see hUsH\\-hush", "--verify-gate"),
     ],
-    ids=["in the message", "in a line", "in a line that looks like a diff's header"],
+    ids=["in the message", "in a line", "in a line that looks like a diff's header", "in a line as an export writes it"],
 )
 def test_a_forbidden_text_in_a_commit_that_main_lacks_fails_the_gate_also_once_it_is_gone(setup: Setup, message: str, line: str, command: str) -> None:
     with_commits(setup, forbidden_substrings=["Hush-Hush"])
@@ -771,7 +772,7 @@ def test_a_forbidden_text_in_a_commit_that_main_lacks_fails_the_gate_also_once_i
     assert (code, output["output_state"], output["gate"]["commits_checked"]) == (1, "gate_failed", 3)
     (error,) = output["gate"]["errors"]
     assert bad[:7] in error and clean[:7] not in error and last[:7] not in error
-    assert "hush-hush" not in setup.printed.lower()
+    assert "hush-hush" not in setup.printed.lower().replace("\\", "")
 
 
 def test_a_forbidden_text_that_a_commit_takes_away_or_that_came_with_main_passes(setup: Setup) -> None:
