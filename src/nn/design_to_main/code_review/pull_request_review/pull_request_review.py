@@ -65,6 +65,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
     log_code_review_run,
 )
 from nn.design_to_main.code_review.reviewer_jail__common import REVIEWER_JAIL_PATH, build_reviewer_jail
+from nn.design_to_main.merge.short_way_check.short_way__common import SHORT_WAY_REPO, is_batch
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
@@ -435,6 +436,8 @@ def review_pull_request(
             project = read_project_review(lambda path: read_project_file(gh, repo, pr, path), repo, pr, workspace / "project")
             focuses = [choose_review_focus(diff, reviewer.family, project.settings.reviewer_texts) for reviewer in reviewers]
             briefs = [build_review_briefs(repo, pr, head, diff, diff_stat, focus, project.prompts) for focus in focuses]
+            if repo == SHORT_WAY_REPO and is_batch(pr):
+                briefs = [tuple(f"{brief}\n\n{project.prompts.parts['short_way_batch']}" for brief in pair) for pair in briefs]
         except PullRequestMiniAgentReviewError as exc:
             raise PullRequestReviewError(str(exc)) from exc
         pack = project.pack

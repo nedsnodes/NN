@@ -127,10 +127,18 @@ def build_severity_heading(severity: str, output_state: str) -> list[str]:
 
 
 def build_pull_request_mini_agent_review_body(
-    answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str], passed_agent_texts: str = ""
+    answer: dict,
+    head_sha: str,
+    base_ref: str,
+    description: str | None,
+    *,
+    model: str,
+    scrub: list[str],
+    passed_agent_texts: str = "",
+    request: str | None = None,
 ) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
-    email address removed."""
+    email address removed. request: the description's line that quotes the request, if the PR asks for the short way. The merge program looks for exactly this line."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
 
     def clean(text: str) -> str:
@@ -151,8 +159,10 @@ def build_pull_request_mini_agent_review_body(
         lines.append("")
     lines.append(
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
-        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
+        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's, except on the short way._"
     )
+    if request:
+        lines += ["", "This review judged the change by this line of the description:", "", request, ""]
     if passed_agent_texts:
         lines.append(build_passed_agent_texts_line(passed_agent_texts))
     lines.append(build_description_line(description))

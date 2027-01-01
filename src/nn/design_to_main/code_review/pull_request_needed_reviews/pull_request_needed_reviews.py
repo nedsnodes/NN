@@ -36,6 +36,9 @@ review the PR or the PR changes something in RISKY_PATHS there. It still stands 
 it also starts only once Claude has approved the commit, except if codex repeats a request for changes, because a request by Claude brings a new commit, which agy would have to review again.
 The run waits for an agy that it starts after Claude's approval, so that nobody merges before its answer.
 
+A PR that asks for the short way (short_way__common), a trial, is reviewed as if Claude were the only reviewer, unless the check of the short way
+refuses it. If Claude approved the head before the description had the line that quotes the request as it is now, it reviews the head again.
+
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
@@ -78,6 +81,7 @@ from nn.design_to_main.code_review.agy_sparing__common import AGY_SPARED_UNTIL, 
 from nn.design_to_main.code_review.codex_sparing__common import CODEX_SPARED_UNTIL, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
+    parse_pull_request_mini_agent_review_marker,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
 from nn.design_to_main.code_review.pull_request_needed_reviews.needed_reviews_answer import (
@@ -104,6 +108,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     build_second_family_review_gh,
 )
 from nn.design_to_main.git_and_github.pages_line__common import build_pages_line_step, has_pages_line
+from nn.design_to_main.merge.short_way_check.short_way__common import asks_for_short_way, find_request, find_short_way_refusals
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
@@ -116,6 +121,9 @@ AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "cod
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
 # The pages that agents get in their first prompt.
 AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
+MAKE_UP_FOR_SHORT_WAY_STEP = (
+    "Before the merge, make up for what the short way let you leave out: the contract and the test_manager's tests, where design_to_main__AA asks for them."
+)
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 AGY_EARLIER_RUN_POSTED_REASON = (
     "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
@@ -227,6 +235,25 @@ def find_second_reviewers(repo: str, settings: ReviewSettings, installation_sett
     return allowed
 
 
+def find_refusals(gh: GhRunner, repo: str, pr: dict, reviews: list[dict], now: datetime) -> list[str]:
+    """Why a PR that asks for the short way gets the ordinary reviews; an empty list means that only Claude reviews it."""
+    try:
+        return find_short_way_refusals(lambda arguments: gh(arguments).decode(), repo, pr, reviews, now)
+    except Exception as exc:  # noqa: BLE001 - whatever goes wrong here, the PR can still get the ordinary reviews
+        return [f"couldn't find out whether it may go the short way ({type(exc).__name__}: {exc})"]
+
+
+def leave_out_reviews_without_request(pr: dict, reviews: list[dict]) -> list[dict]:
+    """Without Claude's reviews of the head that don't repeat the description's line with the request: on the short way, neither the review tool nor the merge program counts them."""
+    request, head = find_request(pr), pr["head"]["sha"]
+
+    def counts(review: dict) -> bool:
+        marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
+        return marker is None or marker[0] != head or (request is not None and request in review["body"])
+
+    return [review for review in reviews if counts(review)]
+
+
 def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[dict]]:
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
@@ -282,6 +309,17 @@ def run_needed_reviews(
     started_at = now()
     settings = read_review_settings(gh, repo, pr)
     second_reviewers = find_second_reviewers(repo, settings, installation_settings)
+    goes_short_way = False
+    if asks_for_short_way(pr):
+        refusals = find_refusals(gh, repo, pr, reviews, started_at)
+        goes_short_way = not refusals
+        if goes_short_way:
+            second_reviewers = ()
+            reviews = leave_out_reviews_without_request(pr, reviews)
+        else:
+            result.reasons.append(
+                f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}. {MAKE_UP_FOR_SHORT_WAY_STEP}"
+            )
     is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     options = {
@@ -396,6 +434,12 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
+    if goes_short_way:
+        found, reviews = len(reviews), leave_out_reviews_without_request(pr, reviews)
+        if len(reviews) < found and not has_reviewed("claude", reviews, head, base):
+            result.reasons.append(
+                "a review by Claude of this commit doesn't count, because it doesn't repeat the description's line with the request as it is now"
+            )
     state = build_review_state(pr, reviews, description, known, **options)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
@@ -423,6 +467,8 @@ def run_needed_reviews(
         result.next_step = build_conflict_step(base)
     else:
         result.next_step = build_next_step(result, state, unread, pr.get("body"), settings)
+        if result.output_state == "approve" and asks_for_short_way(pr) and not goes_short_way:
+            result.next_step = f"{MAKE_UP_FOR_SHORT_WAY_STEP} {result.next_step}"
     result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 

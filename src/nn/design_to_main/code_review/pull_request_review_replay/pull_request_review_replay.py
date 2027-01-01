@@ -12,6 +12,7 @@ the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sh
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review_replay
 instead tests main's code with the gate's own sign-in.
+run leaves out short_way_request, the words that the second pass gets on the short way; review_replay has them for a PR that has the label and the line.
   --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files. The project's own words for their {slots} (review_brief_parts)
                       don't come from there, but from the commit of --review_rules_commit: to test a change to them, commit it locally and name that commit.
   --review_rules_commit REF    the commit that the project's words for both passes, and the rules for the second, come from, with the

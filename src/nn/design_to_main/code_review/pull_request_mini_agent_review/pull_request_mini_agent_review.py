@@ -5,7 +5,7 @@ Usage:
         [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--review_past_commit SHA [--effort LEVEL]]
 
 Its verdict gates merging: pull_request_merge needs this tool's approval, posted as the
-GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
+GitHub App nn-review1, besides codex's or agy's except on the short way (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
      carries this tool's review of the description as it is now, ends here: nothing is run or posted.
@@ -22,6 +22,8 @@ except the review itself:
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
      If the PR changes texts for agents together with code, a second review of those texts, also of two passes, runs beside
      it (TEXT_BESIDE_CODE_FOCUS), unless an earlier one passed the same changes to them. Both must approve.
+     If the PR asks for the short way, the second pass also judges whether the quoted request is exact and the change does just that,
+     and the posted review repeats the line with the quote.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
      or REQUEST_CHANGES. pull_request_merge merges no PR without nn-review1[bot]'s approval of the head commit (the user,
      2026-12-10). Its body's last line is a marker naming the
@@ -102,6 +104,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
 )
 from nn.design_to_main.code_review.reviewer_jail__common import jail_claude
 from nn.design_to_main.git_and_github.fetch_with_token__common import GitFetchError, fetch_with_token
+from nn.design_to_main.merge.short_way_check.short_way__common import SECOND_REVIEWERS, SHORT_WAY_REPO, asks_for_short_way, find_request
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
     GitHubTokenMintError,
@@ -193,6 +196,13 @@ def check_pull_request_mini_agent_review_source_is_main(
         )
 
 
+def find_request_to_judge(repo: str, pr: dict, reviews: list[dict]) -> str | None:
+    """The line that quotes the request, if the PR may merge with Claude's approval alone (short_way__common). A PR that codex or agy has reviewed may not."""
+    if repo != SHORT_WAY_REPO or not asks_for_short_way(pr) or any((review.get("user") or {}).get("login") in SECOND_REVIEWERS for review in reviews):
+        return None
+    return find_request(pr)
+
+
 def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> str | None:
     """Append one JSON line to the cost log; return a warning instead of failing the review if it can't."""
     try:
@@ -249,7 +259,10 @@ def review_pull_request_with_mini_agent(
     description = pr.get("body")
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"{pr_api_path}/reviews"], env=github_env).stdout)
     reviews = [review for page in pages for review in page]
-    prior = find_pull_request_mini_agent_review_verdict(reviews, head_sha, base_ref, description)
+    request = find_request_to_judge(repo, pr, reviews)
+    # A review from before the author set the label hasn't judged the request.
+    standing = [review for review in reviews if request in (review.get("body") or "")] if request else reviews
+    prior = find_pull_request_mini_agent_review_verdict(standing, head_sha, base_ref, description)
     if prior and not past_commit:
         result.output_state = prior
         result.reasons.append(
@@ -302,6 +315,8 @@ def review_pull_request_with_mini_agent(
             project_commit=f"origin/{default_branch}",
             use_small_pack=number % 2 == 0 and not past_commit,
         )
+        if request:
+            job = replace(job, brief=f"{job.brief}\n\n{job.project.prompts.parts['short_way_request']}")
         setup, project, pack, brief, head_dir = job.setup, job.project, job.project.pack, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
@@ -465,6 +480,7 @@ def review_pull_request_with_mini_agent(
             model=setup.model,
             scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())],
             passed_agent_texts=passed_agent_texts,
+            request=request,
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review
@@ -530,7 +546,7 @@ def run_pull_request_mini_agent_review_cli(
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
-            "an approval, which every merge needs besides codex's or agy's, or a change request."
+            "an approval, which every merge needs, besides codex's or agy's except on the short way, or a change request."
         ),
     )
     parser.add_argument("number", type=int, help="PR number")

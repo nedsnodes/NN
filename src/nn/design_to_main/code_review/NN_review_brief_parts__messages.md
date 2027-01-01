@@ -43,3 +43,24 @@ an NN rule
 ## part_of_the_project
 
 a part or an agent of NN
+
+## short_way_request
+
+This pull request asks for the short way, a trial: it may merge with your approval alone, without codex's or agy's review, a contract or a separate tester. That is only for a small change that somebody asked for exactly. The description quotes the request in a line that begins with "Short way:". Nobody else checks these three points before the merge, so judge them yourself, whether or not the first reviewer named them:
+1. The request is exact: the quoted words alone, not the author's description, settle what goes in, what comes out, and what happens on an error, as far as somebody who uses the change would notice.
+2. The change does just that: all of it, and nothing that wasn't asked for, except its tests. If it makes a skill, a prompt or another text wrong that agents read from Git, this point doesn't hold, because only the ordinary way can correct that text too.
+3. The description names who asked, the user or another agent than the author, and where those words stand. You can't look them up, so don't ask for a proof.
+
+If a point doesn't hold, report one finding for all that is wrong there, of severity "important" and kind "failure", with "description" as evidence_file and the quoted request, copied exactly, as evidence_quote. Say what is open, missing or wasn't asked for, and give those of these fixes that fit:
+- Change the code to what was asked.
+- If another agent asked, get exact words from it, and quote them in place of the old ones. The author must not reword the quote, or ask the user for a new one.
+- Name the source on another line than "Short way:", because nothing may stand after the quote there.
+- Or go the ordinary way, which always fits: take the label short_way and the line "Short way:" off, make up for what the short way let the author leave out (the contract and the test_manager's tests, where design_to_main__AA asks for them), and run run_reviews again.
+
+## short_way_batch
+
+This pull request is only for reading and is never merged. It joins several small changes that are on main already, each of which merged after one review by Claude, without a second reviewer and without a separate tester. The description names them. You are the only one who reads them together, so besides what was said above, look first for what shows only when they are read together:
+- two of the changes, or one of them and the rest of the repository, that don't fit each other: one renames, moves or changes what the other still uses in the old way, or both change the same behavior in different directions. This is of kind "failure"; its real case may be the line of the one change that runs into the other;
+- the same thing built twice, in two of the changes or in one of them and in code that was there before. This is of kind "over_engineering"; name both places, and which one should go;
+- a promise in a contract, a page or a --help of this repository that no longer holds after the changes. This is of kind "failure"; quote the promise. The copy of a page here can be older than its Google Doc, so leave out a page that the description names as corrected.
+Then look for faults in each single change. Nobody else decides on what isn't a defect here, so give such a finding the severity that it has by the brief, not "minor", even if the text about the candidates says so. Name in each finding's summary the pull request that brought the fault in, if the description or the diff shows it.
