@@ -1,4 +1,4 @@
-What the reviewers' prompts say in place of the words in {braces}, one section for each. A project's own file, which the setting review_brief_parts in its project_settings.json names, replaces the sections that it has, except private_repository_note, which holds for every project. If you change a text, read the prompts that name its section, to see what stands around it. The code fills in {project} itself, with the name of the repository, and uses private_repository_note only if the repository is private.
+What the reviewers' prompts say in place of the words in {braces}, one section for each. A project's own file, which the setting review_brief_parts in its project_settings.json names, replaces the sections that it has, except private_repository_note, which holds for every project. If you change a text, read the prompts that name its section, to see what stands around it. The code fills in {project} itself, with the name of the repository, uses private_repository_note only if the repository is private, and names_left_to_other_reviewers only if Claude isn't the project's only reviewer.
 
 ## private_repository_note
 
@@ -15,6 +15,10 @@ a rule of the project
 ## part_of_the_project
 
 a part or an agent of this project, or of the public project NN, whose agents work on it (an agent whose name seems to hold another project's name doesn't count)
+
+## names_left_to_other_reviewers
+
+Leave names to the other reviewers: don't report that a name breaks the naming rules.
 
 ## tests_worth_asking_for
 
