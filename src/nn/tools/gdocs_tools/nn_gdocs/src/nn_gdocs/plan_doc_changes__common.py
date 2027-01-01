@@ -459,11 +459,10 @@ def _requests_in_order(ordered: list[_Located], write_mode: WriteMode) -> list[d
         made_after: list[dict[str, Any]] = []
         if held:
             deletion, span = held
-            touches = loc.end == span["startIndex"]
-            if deleted and touches:
+            if deleted and deleted["endIndex"] == span["startIndex"]:  # not loc.end: a change can keep the last words or the line break that it found
                 held = loc, {**deleted, "endIndex": span["endIndex"]}
                 continue
-            if touches and loc.new_text.endswith("\n") and not deletion.starts_line:
+            if not deleted and loc.end == span["startIndex"] and loc.new_text.endswith("\n") and not deletion.starts_line:
                 span = {**span, **{edge: _index_after(loc.requests, span[edge], write_mode) for edge in ("startIndex", "endIndex")}}
                 made_after = [{"deleteContentRange": {"range": span}}]
             else:
