@@ -248,7 +248,7 @@ def start_long_turn(session: ClaudeInTmux) -> None:
 
 
 def read_answers(session_id: str) -> list[dict]:
-    return [record["message"] for record in read_transcript(session_id) if record.get("type") == "assistant"]
+    return [record for record in read_transcript(session_id) if record.get("type") == "assistant"]
 
 
 def is_renamed_while_busy(session: ClaudeInTmux, name: str) -> bool:
@@ -262,7 +262,9 @@ def is_renamed_while_busy(session: ClaudeInTmux, name: str) -> bool:
 
     def turn_went_to_its_end() -> bool:
         answers = read_answers(session.session_id)[answers_before:]
-        return bool(answers) and answers[-1].get("stop_reason") == "end_turn"
+        if answers and answers[-1].get("error"):  # such as rate_limit, when the usage limit is reached
+            raise OutsideDependencyStepMalfunctioned(f"the turn with the long task ended with the error {answers[-1]['error']}")
+        return bool(answers) and answers[-1]["message"].get("stop_reason") == "end_turn"
 
     answers_before = len(read_answers(session.session_id))
     start_long_turn(session)
