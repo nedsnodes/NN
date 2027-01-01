@@ -262,10 +262,40 @@ def test_an_approval_of_a_frozen_doc_is_compared_with_the_header_in_its_file(goo
     doc.drive = {"parents": [google.nn_folder_id]}
     file = page.write(BODY.replace("#edit", f"{in_file} · #edit"))
     text, words = file.read_text(encoding="utf-8"), doc.text()
-    result = run_command("doc_approval_record", google.doc_id, "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z")
+    result = run_command(APPROVE[0], google.doc_id, *APPROVE[1:])
     assert result.state == "ok" and "nn_user_approval" in doc.drive["properties"], result
     assert ("#not_user_approved" in "\n".join(result.out.get("warnings", []))) is warns, result
     assert file.read_text(encoding="utf-8") == text and doc.text() == words
+
+
+APPROVE = ["doc_approval_record", "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z"]
+
+
+def test_an_approval_warns_that_it_covers_changes_on_which_the_user_has_not_decided(google, run_command, page) -> None:
+    page.write(BODY.replace("#edit", "#live · #edit"))  # with the right tag, no other warning
+
+    def warnings(*options: str) -> list[str]:
+        result = run_command(APPROVE[0], google.doc_id, *APPROVE[1:], *options)
+        assert result.state == "ok", result
+        return result.out.get("warnings", [])
+
+    assert warnings("--time", "2026-01-01T10:00Z") == []  # only the time, so no text is approved
+    for options in (["--dry-run"], []):
+        (warning,) = warnings(*options)
+        assert "--withdraw" in warning and "--time" in warning, (options, warning)  # how to record the approval without the text
+
+
+def test_the_owner_review_and_approval_of_a_frozen_doc_come_from_drive_or_else_from_its_file(google, run_command, page) -> None:
+    doc = google.add(google.text("Owner: old_manager · #not_user_approved · #edit\n"), google.horizontal_line(), google.text("Stale words.\n"), title=TITLE)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    page.write(BODY.replace("#edit", "#last_full_review: 2026-01-02T10:00Z · #last_user_approval: 2026-01-03T10:00Z · #edit"))
+    out = run_command("read", google.doc_id).out
+    assert (out["owner"], out["owner_from"]) == ("page_manager", "header"), out
+    found = {name: (out[name]["time"][:10], out[name]["from"]) for name in ("last_full_review", "user_approval")}
+    assert found == {"last_full_review": ("2026-01-02", "header"), "user_approval": ("2026-01-03", "header")}, out
+    doc.drive["properties"] = {"nn_owner": "other_manager"}
+    out = run_command("read", google.doc_id).out
+    assert (out["owner"], out["owner_from"]) == ("other_manager", "drive"), out
 
 
 # Cold reads and reviews.
