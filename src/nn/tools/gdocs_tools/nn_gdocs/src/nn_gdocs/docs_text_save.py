@@ -111,8 +111,9 @@ def add_docs_text_save_command(sub: CommandList) -> None:
         "docs_text_save",
         help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
         description=(
-            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
-            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
+            "Write FILE, a JSON list with one object for each NN doc: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
+            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. "
+            "The text of a page that docs_text_find names in docs_left_out is that of the page's file, which can hold changes on which the user hasn't decided. Changes no doc. "
             "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
             "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
             "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
