@@ -7,6 +7,7 @@ import json
 import shlex
 import stat
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -152,8 +153,8 @@ def test_text_that_may_have_been_lost_stops_the_page_and_docs_manager_is_told_on
     assert (code, output["not_copied"], world.head(title), world.head_text(OTHER)) == (1, [title], before, "New.\n")
     assert world.messages == []
     printed, world.undelivered = world.shown.out + world.shown.err, False
-    for _ in range(2):
-        world.pass_time(3700)
+    for seconds in (0, 3700):  # the next start sends it again at once
+        world.pass_time(seconds)
         assert world.once()[0] == 1
         printed += world.shown.out + world.shown.err
     ((recipient, text),) = world.messages
@@ -163,6 +164,8 @@ def test_text_that_may_have_been_lost_stops_the_page_and_docs_manager_is_told_on
     code, output = world.once()
     assert (code, [(copied["title"], copied["version"]) for copied in output["copied"]]) == (0, [(title, newest)])
     assert str(newest) in world.head(title).split("\n")[0] and world.head(title).split("\n")[1:] == before.split("\n")[1:]
+    world.server.page(title)["texts"][newest] = "Secret: lost once more.\n"
+    assert world.once()[0] == 1 and len(world.messages) == 2  # the same trouble later is told anew
     if title == PLAN:
         assert not any(words in printed + text for words in ("Secret", "First rule"))
 
@@ -171,6 +174,20 @@ def test_lost_text_is_noticed_within_an_hour_without_a_new_version(world: World)
     world.add_moved()
     world.follow([nothing, lambda: lost_text(world, PAGE), *[nothing] * 14], at_least=600)
     assert [recipient for recipient, _ in world.messages] == ["docs_manager"] and world.head_text() == TEXT
+
+
+def test_a_message_that_is_not_delivered_is_tried_again_after_an_hour(world: World) -> None:
+    world.add_moved()
+    lost_text(world, PAGE)
+    world.undelivered = True
+
+    def deliver() -> None:
+        world.undelivered = False
+
+    world.follow([*[nothing] * 30, deliver, *[nothing] * 30], at_least=300)
+    assert len(world.tried_at) == 4  # at the start, after 1 and 2 hours, and after 3, when it is delivered
+    assert all(3600 <= (later - earlier).total_seconds() <= 3900 for earlier, later in pairwise(world.tried_at))
+    assert [recipient for recipient, _ in world.messages] == ["docs_manager"]
 
 
 @pytest.mark.parametrize("is_gone", [False, True], ids=["emptied", "gone"])
