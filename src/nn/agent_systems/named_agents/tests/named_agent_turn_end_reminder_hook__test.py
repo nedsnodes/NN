@@ -144,6 +144,9 @@ NO_REMINDER = {
     "the marker beside the last calls": set_parts(closing=request("msg_closing", SENT, THE_MARKER)),
     "a call that is no hand-over": made_calls(LOOK),
     "a hand-over beside another call": made_calls(SENT, LOOK),
+    "a subagent whose answer came at once": made_calls(
+        Call("Agent", {"prompt": "Check the plan.", "run_in_background": False}, [{"type": "text", "text": "Two cases are missing."}])
+    ),
     "a message without calls before it": made_calls(text="I wait."),
     "a park beside the hand-over": made_calls(SENT, bash("git push; python -m nn.agent_systems.named_agents.named_agent_park trial nn-claude", "{}")),
     "a hand-over failed": made_calls(SENT, bash("git push", "! [rejected]", failed=True)),
