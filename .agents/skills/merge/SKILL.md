@@ -1,11 +1,11 @@
 ---
 name: merge
-description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval.
+description: Merge a pull request of NN (nedsnodes/NN), or of another project in nedsnodes that has a project_settings.json. Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval.
 ---
 
 # Merge an NN Pull Request
 
-The user approves at the design-doc level, not per PR.
+The user approves at the design-doc level, not per PR. For a PR of another project, put that project's repo in place of nedsnodes/NN in the launcher's commands, add --repo OWNER/REPO to the gh commands, and put its main checkout in place of ~/NN in the git commands. Otherwise you would review or merge NN's PR with the same number. What its PRs need may differ: project_settings.json at the top of its repo says it under reviewers and github_checks.
 
 Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background. Don't stop a run_reviews that is going: it goes on as the merge gate's own user, and a new one for the same pull request is refused until it ends.
 
@@ -33,7 +33,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 1. Start the reviews, in the background:
 
 ```
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER --repo nedsnodes/NN
 ```
 
 It works out which reviews the head still needs, runs them, and posts each one on the PR: Claude's as nn-review1, codex's as nn-codex and agy's as nn-agy. For a PR's first commit, those are all three, but codex or agy never reviews a PR that it wrote. Until 2027-01-04 21:40 UTC, agy is left out of most first rounds, to save its weekly limit: the command knows when. Claude's review starts only once codex has approved the head or a tie-break has settled codex's request on it, in the same run, or at once if codex wrote the PR or can't review. If codex requests changes, settle its findings first, and don't start Claude's review yourself unless next_step says so. Claude's review also waits until you have answered a request for changes by agy on the head, unless agy had already requested changes before that. The command doesn't wait for agy, unless it is before 2027-01-04 21:40 UTC, codex wrote the PR or can't review, agy has to break a tie, or agy looks again at the same commit. If a review that it waits for fails, the command runs it once more. If agy requests changes after the command has ended, you get a message with the findings from late_agy_finding_alert. At its end the command prints one JSON object, with every finding of the reviews it waited for, reasons and a next_step. Exit 0 means that the head has the approvals it needs and that no request for changes on it is open. Whatever the exit code, do what next_step says, or the reasons if there is no next_step.
@@ -65,7 +65,7 @@ Right before you run the merge command (not before a dry run), correct every pag
 The author merges, or nn-leader, and only through the launcher:
 
 ```
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo nedsnodes/NN
 ```
 
 Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: the tests that the PR and up to 7 others waiting to merge can affect, run on all of them combined with the latest main. If they fail, each PR is tested alone, so a failure that you see is your own PR's. All tests run on main every few hours. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
