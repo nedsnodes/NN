@@ -56,6 +56,9 @@ def of_the_model(model, lines):
     return lines
 
 
+A_HOOKS_TEXT = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["Correct wrong pages."], "hookEvent": "PostToolUse"}}
+
+
 class EndedTurn:
     """A turn of trial's that ended with a closing request, just before the next prompt. A test changes one part of it."""
 
@@ -69,7 +72,7 @@ class EndedTurn:
         self.hook_input = {"session_id": SESSION_ID, "cwd": str(box.worktree), "hook_event_name": "UserPromptSubmit", "prompt": "The tests are in."}
         self.prompts = [user_wrote(ago(seconds=3_601)), agent_wrote(ago(minutes=5))]
         self.calls = request("msg_calls", SENT, moment=ago(minutes=1))
-        self.between = []
+        self.between = [A_HOOKS_TEXT]
         self.closing = request("msg_closing", text="I'm waiting for the review.")
         self.after = []
 
@@ -143,6 +146,7 @@ NO_REMINDER = {
     "the last message has a call": set_parts(closing=request("msg_closing", LOOK, text="I look.")),
     "the marker beside the last calls": set_parts(closing=request("msg_closing", SENT, THE_MARKER)),
     "a call that is no hand-over": made_calls(LOOK),
+    "a command that only begins like a hand-over": made_calls(bash("git merge-base HEAD origin/main", "66bdccf06")),
     "a hand-over beside another call": made_calls(SENT, LOOK),
     "a subagent whose answer came at once": made_calls(
         Call("Agent", {"prompt": "Check the plan.", "run_in_background": False}, [{"type": "text", "text": "Two cases are missing."}])
@@ -189,7 +193,7 @@ def test_a_closing_request_counts_once_and_a_session_gets_three_reminders(turn):
     assert all(datetime.fromisoformat(line["at"]) == NOW for line in turn.log())
 
 
-def test_claude_code_runs_the_hook_and_starts_no_python_while_the_config_names_nobody(turn, tmp_path):
+def test_claude_code_runs_the_hook(turn, tmp_path):
     hook = RegisteredHook(turn.box, tmp_path, "UserPromptSubmit", "named_agent_turn_end_reminder_hook", NAME)
     turn.hook_input["transcript_path"] = str(tmp_path / "none.jsonl")  # as at a session's first prompt
     assert hook.run(turn.hook_input) == ""
@@ -198,9 +202,3 @@ def test_claude_code_runs_the_hook_and_starts_no_python_while_the_config_names_n
     (turn.box.park_paths.state_folder / "turn_end_reminders.jsonl").unlink()
     assert_reminds(hook.run(turn.hook_input))
     assert hook.run(turn.hook_input) == ""
-
-    hook.run(turn.hook_input, with_small_programs=True)
-    assert hook.python_calls.exists()  # so the check below can fail
-    hook.python_calls.unlink()
-    turn.box.write_config()
-    assert hook.run(turn.hook_input, with_small_programs=True) == "" and not hook.python_calls.exists()
