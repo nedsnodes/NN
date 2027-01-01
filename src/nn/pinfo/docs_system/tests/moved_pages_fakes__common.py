@@ -134,6 +134,7 @@ class MovedPages:
         self.server = FakePageServer(lambda what, call: self.around(what, call))
         self.messages: list[tuple[str, str]] = []
         self.undelivered = False
+        self.tried_at: list[datetime] = []  # when a program sent each message, delivered or not
         self.updated_docs: list[str] = []
         self.doc_trouble = ""  # why the Google Doc isn't up to date
         self.step: Callable[[int, str], None] = lambda number, what: None  # called after each call of an outside program
@@ -270,6 +271,7 @@ class MovedPages:
         return str(self.around("git", lambda: git(folder, *arguments)))
 
     def send(self, recipient: str, text: str, _can_wait: bool) -> None:
+        self.tried_at.append(self.now)
         if self.undelivered:
             raise RuntimeError("not delivered")
         self.messages.append((recipient, text))

@@ -288,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         tool_name=TOOL_NAME,
         description="Move the home of a page from its file in ~/NN-pages or ~/NN-closed-pages to the page server, or back. Exit 0 if the page has moved, 1 if it stays where it was, "
-        "2 if the command couldn't do its work. If it was stopped, nobody can change the page until you run the same command again.",
+        "2 if the command couldn't do its work. It runs google_docs_from_files_update, and if that takes over a minute, leaves it running. If it was stopped, nobody can change the page until you run the same command again.",
     )
     parser.add_argument("title", help="The page's exact title.")
     way = parser.add_mutually_exclusive_group(required=True)
