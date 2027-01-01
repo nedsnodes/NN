@@ -522,3 +522,36 @@ def test_docs_manager_is_told_of_words_that_reach_the_server_when_the_page_is_ba
     assert any("no answer from Google" in warning for warning in output["warnings"]) and len(output["warnings"]) == 2, (output, world.messages)
     ((recipient, message),) = world.messages
     assert recipient == "docs_manager" and PAGE in message and output["home"] == "file"
+
+
+@pytest.mark.parametrize("with_words", ["Added.\nThree.\n", "Three.\nAdded.\n"], ids=["before", "behind"])
+def test_words_added_just_as_the_gone_notice_goes_in_survive_a_stop_at_any_step_after_it(make_world: MakeWorld, with_words: str) -> None:
+    start = on_server(make_world)
+    trial = make_world(start)
+    steps_to_stop_at(trial, "killed", *BACK)
+    notice_goes_in = trial.calls.index("change_page") + 1
+    for stop in count(notice_goes_in):
+        world = make_world(start)
+
+        def add_and_kill(number: int, what: str, world: World = world, stop: int = stop) -> None:
+            if number == notice_goes_in - 1:
+                world.server.write("a_page", with_words, "b_writer")
+            if number == stop:
+                raise Killed
+
+        world.steps, world.step = 0, add_and_kill
+        try:
+            world.move(*BACK)
+        except Killed:
+            world.capsys.readouterr()
+        else:
+            break
+        world.let_run()
+        code, output = world.move(*BACK)
+        if stop == notice_goes_in:
+            assert (code, output["home"], world.state_of(), world.server.text("a_page")) == (1, "server", "moved", with_words)
+        if code == 1:
+            assert build_gone_notice(PAGE) not in world.head()
+            world.moved(*BACK)
+        assert world.state_of() == "" and world.head_text() == with_words, stop
+    assert stop > notice_goes_in

@@ -157,8 +157,11 @@ def test_text_that_may_have_been_lost_stops_the_page_and_docs_manager_is_told_on
         printed += world.shown.out + world.shown.err
     ((recipient, text),) = world.messages
     assert recipient == "docs_manager" and title in text and world.head(title) == before
+    world.server.add_entry(title, comment="Where is the text?")  # so that the next version is another one than in HEAD
     newest = world.server.write(title, world.head_text(title))  # somebody puts the lost text back
-    assert world.once()[0] == 0 and str(newest) in world.head(title).split("\n")[0] and world.head(title).split("\n")[1:] == before.split("\n")[1:]
+    code, output = world.once()
+    assert (code, [(copied["title"], copied["version"]) for copied in output["copied"]]) == (0, [(title, newest)])
+    assert str(newest) in world.head(title).split("\n")[0] and world.head(title).split("\n")[1:] == before.split("\n")[1:]
     if title == PLAN:
         assert not any(words in printed + text for words in ("Secret", "First rule"))
 

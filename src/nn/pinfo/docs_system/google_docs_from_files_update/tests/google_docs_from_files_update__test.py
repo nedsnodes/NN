@@ -1385,6 +1385,7 @@ def test_the_doc_of_a_page_on_the_page_server_follows_the_file_which_stays_as_it
     world.run(minutes_later=11)
     ((_, message),) = world.messages
     assert f"change_it {PAGE} --now" in message and "page_change" not in message and "Typed by the user." in world.doc()
+    assert "nn-leader" in message  # the way to answer the user, because nn-gdocs refuses a comment in this doc
     assert world.path().read_text(encoding="utf-8") == text == git(world.folder, "show", f"HEAD:{PAGE}.md")
 
 
