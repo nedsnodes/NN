@@ -1,4 +1,4 @@
-"""What the tests of the two hooks that end an agent's turn share: lines of a transcript, and the hook's command in .claude/settings.json."""
+"""What the tests of the two hooks that end an agent's turn, and of the one that reminds it to, share: tool calls, lines of a transcript, and the hook's command in .claude/settings.json."""
 
 import json
 import os
@@ -28,6 +28,22 @@ def agent_wrote(moment):
 def user_wrote_unread(moment):
     """A message of the user's that Claude Code queued and never passed on to the session."""
     return {"type": "queue-operation", "operation": "enqueue", "timestamp": user_wrote(moment)["timestamp"], "content": "Please stay here."}
+
+
+class Call:
+    """One tool call with its result. Claude Code gives a Bash result as a text with is_error, and that of most other tools as a list of parts without it."""
+
+    def __init__(self, tool, tool_input, result, **is_error):
+        self.tool, self.tool_input, self.result, self.is_error = tool, tool_input, result, is_error
+
+
+def bash(command, result, *, failed=False, **more):
+    return Call("Bash", {"command": command, **more}, result, is_error=failed)
+
+
+def send_message(**result):
+    parts = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
+    return Call("SendMessage", {"to": "agy_manager", "message": "It is reviewed."}, parts)
 
 
 def assert_ends_the_turn(printed):
