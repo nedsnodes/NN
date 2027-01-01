@@ -63,7 +63,7 @@ Send {owner} the change, as the call-agent skill says, or push it to your own br
 ## push_to_main_branch
 
 nobody pushes to {branch} or deletes it: a change reaches it only through a reviewed pull request.
-If the user has said that this project may be pushed, push the same commit to a branch of your own from your own worktree: git push {remote} {commit}:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder. Then open a pull request from it. Otherwise push nothing, and tell the project's manager.
+If the user has allowed agents to push branches of this project, push the same commit to a branch of your own from your own worktree: git push {remote} {commit}:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder. Then open a pull request from it. Otherwise push nothing, and tell the project's manager.
 
 ## deletion_of_main_branch
 
@@ -72,11 +72,11 @@ nobody deletes {branch}, the project's main branch.
 ## push_to_another_owners_branch_in_project
 
 the branch {branch} belongs to {owner}, and you are in the worktree {folder}. In this project, the worktree's folder says whose branch it is, not NN_AGENT_NAME, and only its own owner pushes to a branch.
-Tell the project's manager what should change there, or push your commit to a branch of your own: git push {remote} {commit}:refs/heads/{folder}/TASK
+Tell the project's manager what should change there. Or, only if the user has allowed agents to push branches of this project, push your commit to a branch of your own: git push {remote} {commit}:refs/heads/{folder}/TASK
 
 ## project_settings_unusable
 
-the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Don't change it yourself: tell the project's manager, and push again once it is repaired.
+the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Don't change it yourself: tell the project's manager.
 
 ## branch_owner_not_checked
 
@@ -127,7 +127,7 @@ the search for text of the user's private projects failed ({error_type}), so not
 
 ## setup_left_to_do
 
-{error}. You are on {branch}, and only the setup commands are left: run this command again.
+{error}. You are on {branch}, and only the setup commands are left. Put right what failed, then run this command again.
 
 ## no_remote_to_start_from
 
@@ -178,7 +178,7 @@ task_to_pull_request {command} did its work, but a second log can't be written (
 
 ## wrong_github_account
 
-gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. Set GH_TOKEN to {author}'s own token for this command, and run it again.
+gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. If {author} is your own agent account, set GH_TOKEN to its token for this command, and run it again. Otherwise don't use {author}'s token, and never the user's: tell nn-leader, or in a project other than NN the project's manager, who says which author its commits need.
 
 ## pages_line_missing
 
@@ -244,7 +244,8 @@ PR {number} is open. The project's own rules, or its manager, say who reviews an
 
 ## no_project_settings_to_install_for
 
-{checkout} has no project_settings.json, which names the branch that the hook protects, so nothing was installed. Put the file on the project's main branch, push it, bring this checkout up to date, and run this again.
+{checkout} has no project_settings.json, which names the branch that the hook protects, so nothing was installed, and no hook protects this repo yet. Tell the project's manager, and go on with your work.
+For the manager: the file has to be on the project's main branch first. That takes one direct push to main, so ask the user for it if they haven't allowed it. Then bring this checkout up to date with that branch, and run this again.
 
 ## hooks_path_is_set
 
