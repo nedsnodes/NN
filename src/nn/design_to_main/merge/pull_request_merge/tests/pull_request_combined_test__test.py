@@ -19,6 +19,7 @@ from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import has_required_test, parse_merge_settings, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers__common import ALL_TESTS_CHECK
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import (
     PYTEST,
     REPO,
@@ -30,6 +31,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test
     needs_timeout,
     settings,
 )
+from nn.design_to_main.merge.short_way_check.short_way__common import SHORT_WAY_LABEL
 
 AFFECTED = "uv run python -m nn.test_systems.affected_tests_run"
 COULD_NOT_TELL = f"{AFFECTED} --fake-exit=2"
@@ -126,6 +128,29 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     # What a merge into NN needs besides claude's approval.
     for_merges = parse_merge_settings(text)
     assert (for_merges.main_branch, for_merges.reviewers, for_merges.github_checks) == ("main", ("claude", "codex_or_agy"), "required")
+
+
+def test_the_check_for_the_short_way_runs_all_tests():
+    """The merge program sees only that this check succeeded, not what it ran. Under another name, its skipped run would block every other PR."""
+    # As for ci.yml, a PR that changes the workflow holds it in the staging folder until it is pushed.
+    staged = NN_REPO / ".github" / "workflows-staged" / "all_tests.yml"
+    workflow = (staged if staged.exists() else NN_REPO / ".github" / "workflows" / "all_tests.yml").read_text(encoding="utf-8")
+    workflow = re.sub(r"(^|\s)#.*", "", workflow)
+    before_jobs, jobs = re.split(r"^jobs:", workflow, flags=re.MULTILINE)
+    [types] = re.findall(r"^  pull_request:\s+types:\s*((?:\[[^]]*\])|(?:\s+- \w+)+)", before_jobs, re.MULTILINE)
+    assert {"labeled", "opened", "synchronize", "reopened"} <= set(re.findall(r"\w+", types))
+    checks = {}
+    for job_id, job in re.findall(r"^  ([\w-]+):[ ]*\n((?:(?:    .*)?\n)+)", jobs + "\n", re.MULTILINE):
+        name = re.search(r"^    name: *(.+)", job, re.MULTILINE)
+        checks[name[1].strip(" \"'") if name else job_id] = job
+    job = checks[ALL_TESTS_CHECK]
+    [condition] = re.findall(r"^    if: *(.+(?:\n      .+)*)", job, re.MULTILINE)
+    assert f"'{SHORT_WAY_LABEL}'" in condition
+    steps = re.split(r"^\s+- ", job, flags=re.MULTILINE)[1:]
+    [tests] = [step for step in steps if "affected_tests_run" in step]
+    assert re.findall(r"^\s*run: (.+?)\s*$", tests, re.MULTILINE) == [f"{AFFECTED} --base HEAD^ --then-others"]
+    # Either of these would let the check succeed although the tests failed or didn't run.
+    assert "continue-on-error" not in job and not re.search(r"^\s*if:", tests, re.MULTILINE)
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
