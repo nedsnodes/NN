@@ -30,8 +30,8 @@ SYNC_FAILURE_ADVICE = (
 )
 TIME_OUT_ADVICE = "Tell test_systems_manager too, because ned-box may be running too many tests at once"
 FAILED_TESTS_LISTED = 20
-# Where other accounts keep files, temporary ones and mounted disks included.
-HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
+# Where other accounts keep files, temporary ones and mounted disks included. The last one has the merge gate's logs, which quote private projects.
+HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media", "/var/lib/nn-merge-gate")
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # nn-merge-test's own uv, which merge_gate_install puts there.
 UV_PATH = Path.home() / ".local" / "bin" / "uv"

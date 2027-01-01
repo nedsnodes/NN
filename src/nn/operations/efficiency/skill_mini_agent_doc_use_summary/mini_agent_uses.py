@@ -16,6 +16,7 @@ from nn.agent_systems.mini_agents.mini_agent_run_log__common import MINI_AGENT_R
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import Use
 
 GATE_LOGS = Path("/var/lib/nn-merge-gate/code-review")
+NN_REPO = "nedsnodes/NN"
 TEST_PROGRAMS = ("agent_eval_run", "pull_request_review_replay")  # their runs try a prompt out
 TIMER_KINDS = "tool-message-"  # in ordinary use only a timer runs these; an agent does to try a prompt out
 # $ per 1M tokens: input, input from the cache, output. From third-party price lists, 2026-12-28; NN pays a flat rate for both.
@@ -102,10 +103,11 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
             if family == "claude":  # the first log has these with their price
                 continue
             at = str(review.get("time") or review.get("at"))
+            of_project = "" if review.get("repo", NN_REPO) == NN_REPO else " of another project"  # cost_per_merged_lines counts only NN's
             parts = [usage or review, review.get("text_beside_code") or {}]  # Claude's second review, of agent texts, is in the first one's entry
             yield Use(
                 kind="mini_agent",
-                name=f"code-review by {family or 'claude'}",
+                name=f"code-review{of_project} by {family or 'claude'}",
                 id=f"{name}/{number}",
                 at=at,
                 agent="",

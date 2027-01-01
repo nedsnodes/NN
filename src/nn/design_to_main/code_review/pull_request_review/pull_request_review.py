@@ -111,8 +111,8 @@ SHORT_REPEAT_PROMPT_FILE = Path(__file__).with_name("pull_request_review_short_r
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
-# It names private projects, and the merge gate, as which the reviewers run, may read it.
-INSTALLATION_SETTINGS_FOLDER = INSTALLATION_SETTINGS_PATH.parent
+# The installation's settings name private projects, and the merge gate's logs quote their reviews. The merge gate, as which the reviewers run, may read both.
+PRIVATE_PROJECTS_FOLDERS = (INSTALLATION_SETTINGS_PATH.parent, Path("/var/lib/nn-merge-gate"))
 REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 # agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
 # exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
@@ -260,8 +260,8 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
     review_dir, and besides them only what mounts (bwrap arguments) adds. variables join PATH and HOME in its environment."""
     home = str(Path.home())
     jail = ["bwrap", "--ro-bind", "/", "/"]
-    installation_settings = [str(INSTALLATION_SETTINGS_FOLDER)] if INSTALLATION_SETTINGS_FOLDER.is_dir() else []  # bwrap can't hide what isn't there
-    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *installation_settings, home):
+    private = [str(folder) for folder in PRIVATE_PROJECTS_FOLDERS if folder.is_dir()]  # bwrap can't hide what isn't there
+    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *private, home):
         jail += ["--tmpfs", folder]
     jail += ["--dev", "/dev", "--proc", "/proc"]
     if RESOLVER_FOLDER.is_dir():
