@@ -35,6 +35,7 @@ from nn.pinfo.docs_system.google_docs_from_files_update.draft_text import (
     list_deleted_rows,
     list_plain_lines,
 )
+from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import FROZEN, MovedPages, find_moved_pages_list, read_moved_pages
 from nn.pinfo.docs_system.page_change.page_change import save
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
@@ -129,7 +130,9 @@ class GoogleDocsFromFiles:
         titles: Mapping[str, str],
         now: Callable[[], datetime],
         lock_wait_s: float,
+        moved_pages_list: Path | None = None,
     ) -> None:
+        self._moved_pages_list = moved_pages_list
         self._pages_folder, self._closed_folder = pages_folder, closed_folder
         self._run_gdocs, self._run_git, self._find_recipient, self._now, self._lock_wait_s = run_gdocs, run_git, find_recipient, now, lock_wait_s
         self._titles = titles
@@ -236,12 +239,17 @@ class GoogleDocsFromFiles:
         with hold_folder_lock(folder, self._lock_wait_s):  # until the commit is known, else page_change could make another in between
             old = self._read_committed(folder, name)
             body = remove_copy_notice(old)
+            if title in self._read_moved_pages().pages:  # only moved_pages_update and page_home_move write this file
+                return False, self._read_last_commit(folder, name), body
             new = f"{build_home_notice(title, kind.readers if kind else '')}\n\n{write_owner_line(body, owner) if owner else body}"
             if new == old:
                 return False, self._read_last_commit(folder, name), body
             if list_changed_files(folder, self._run_git, name):
                 raise NotUpToDate(f"{title}: its file differs from its last commit; pages_folder_update puts it back within seconds")
             return True, save(path, folder, title, new, TOOL_NAME, self._run_git), remove_copy_notice(new)
+
+    def _read_moved_pages(self) -> MovedPages:
+        return read_moved_pages(self._moved_pages_list) if self._moved_pages_list else MovedPages()
 
     def _read_doc(self, title: str, doc_id: str, folder: Path) -> SavedDoc:
         """The version comes first: if a write is based on it, nobody changed the doc in between, so the draft and the text are of this version too."""
@@ -337,9 +345,11 @@ class GoogleDocsFromFiles:
 
     def _describe_typing(self, title: str, doc_id: str, owner: str, old_page: str, doc_text: str, *, is_quiet: bool) -> NotUpToDate:
         recipient = self._find_recipient(normalize_agent_name(owner))
+        moved = self._read_moved_pages()
+        home, how = ("the page server", moved.describe_change(title)) if title in moved.pages else ("its file", "page_change")
         digest = build_digest(doc_text)
         reason = (
-            f"somebody typed in the Google Doc of {title}, whose home is its file, so the doc isn't updated until {recipient} has carried that into the file. "
+            f"somebody typed in the Google Doc of {title}, whose home is {home}, so the doc isn't updated until {recipient} has carried that there. "
             f"{recipient} gets a message about it once nobody has typed there for 10 minutes, so there is nothing for anybody else to do"
         )
         if title.endswith("__test_plan") and not may_read_test_plans(recipient):
@@ -350,8 +360,8 @@ class GoogleDocsFromFiles:
             if len(what_changed) > MAX_SHOWN_CHARACTERS:
                 what_changed = f"{what_changed[:MAX_SHOWN_CHARACTERS]}\n(Cut here: compare the doc with the file for the rest.)"
         message = (
-            f"Somebody typed in the Google Doc [{title}](https://docs.google.com/document/d/{doc_id}/edit), but the home of this page is its file. Please make the same changes in the file, "
-            f"with page_change, and do what they ask for. It can also be that a page which this one links has a new title: then only that link has changed. If it was the user, answer in the doc, in a comment. Until then the doc gets no changes from the file.\n\n{what_changed}\n\n"
+            f"Somebody typed in the Google Doc [{title}](https://docs.google.com/document/d/{doc_id}/edit), but the home of this page is {home}. Please make the same changes there, "
+            f"with {how}, and do what they ask for. It can also be that a page which this one links has a new title: then only that link has changed. If it was the user, answer in the doc, in a comment. Until then the doc gets no changes from there.\n\n{what_changed}\n\n"
             f"When the file has them, run this on ned-box, which writes the file's text over what was typed:\n"
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )
@@ -396,6 +406,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pages_folder", type=Path, default=home / "NN-pages", help="Default: %(default)s.")
     parser.add_argument("--closed_folder", type=Path, default=home / "NN-closed-pages", help="Default: %(default)s.")
     parser.add_argument("--pages_with_file_as_home", type=Path, default=PAGES_WITH_FILE_AS_HOME, help="The list of these pages (default: %(default)s).")
+    parser.add_argument(
+        "--moved_pages_list",
+        type=Path,
+        default=find_moved_pages_list(),
+        help="The list of the pages whose home is the page server by now (default: %(default)s).",
+    )
     parser.add_argument(
         "--pages_state",
         type=Path,
@@ -445,9 +461,13 @@ def main(
                 titles={doc_id: page["title"] for doc_id, page in drive_pages.items()} | {doc_id: title for title, doc_id in homes.items()},
                 now=now,
                 lock_wait_s=lock_wait_s,
+                moved_pages_list=args.moved_pages_list,
             )
+            moved_pages = read_moved_pages(args.moved_pages_list).pages
             for title, doc_id in homes.items():
                 known = pages[title]
+                if title in moved_pages and moved_pages[title].google_doc == FROZEN:
+                    continue
                 if known.doc_id != doc_id:  # another doc is a move of its own: nothing that is known of the old one holds for it
                     known = pages[title] = KnownPage(doc_id=doc_id)
                 try:
