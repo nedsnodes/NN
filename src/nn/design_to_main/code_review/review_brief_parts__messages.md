@@ -1,4 +1,4 @@
-What the reviewers' prompts say in place of the words in {braces}, one section for each. A project's own file, which the setting review_brief_parts in its project_settings.json names, replaces the sections that it has. If you change a text, read the prompts that name its section, to see what stands around it. The code fills in {project} itself, with the name of the repository, and uses private_repository_note only if the repository is private.
+What the reviewers' prompts say in place of the words in {braces}, one section for each. A project's own file, which the setting review_brief_parts in its project_settings.json names, replaces the sections that it has, except private_repository_note, which holds for every project. If you change a text, read the prompts that name its section, to see what stands around it. The code fills in {project} itself, with the name of the repository, and uses private_repository_note only if the repository is private.
 
 ## private_repository_note
 

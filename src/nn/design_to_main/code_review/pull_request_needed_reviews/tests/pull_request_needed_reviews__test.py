@@ -25,6 +25,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     OWN_WORDS_PATH,
     REPO,
     RULES_PATH,
+    SETTINGS_PATH,
     UNUSABLE_SETTINGS,
     FakeGitHub,
     FakeReviewers,
@@ -501,6 +502,8 @@ RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
     "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
     "NN's own words for the reviewers' prompts": (["src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md"], True),
+    "the project's settings, which name the reviewers' rules": ([SETTINGS_PATH], True),
+    "a file of that name in another folder": ([f"src/nn/operations/{SETTINGS_PATH}"], False),
     "other messages in a risky folder": (["src/nn/design_to_main/code_review/a__messages.md"], False),
 }
 

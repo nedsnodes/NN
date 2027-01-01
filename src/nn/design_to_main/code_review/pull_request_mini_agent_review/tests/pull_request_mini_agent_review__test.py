@@ -33,6 +33,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     OTHER_SHA,
     OWN_RULE,
     OWN_WORDS_PATH,
+    PRIVATE_NOTE_OF_ITS_OWN,
     REPO,
     RULES,
     RULES_PATH,
@@ -617,6 +618,14 @@ def test_a_section_of_the_projects_own_words_reaches_the_second_run(world):
     assert world.run()[0] == 0
     given = [call.request + call.rules for call in world.reviews]
     assert OWN_RULE in given[1] and "Not in a section." not in "".join(given)
+
+
+def test_no_project_can_replace_the_words_on_a_private_repo(world):
+    world.github.private = True
+    world.commit(files_with_own_words(PRIVATE_NOTE_OF_ITS_OWN), "Its own note")
+    assert world.run()[0] == 0
+    for call in world.reviews:
+        assert "project's own name" in call.request and "Nothing here is private." not in call.request + call.rules
 
 
 def test_a_pr_in_another_repo_is_reviewed_by_that_repos_rules_and_named_by_its_name(world):
