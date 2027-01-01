@@ -1,4 +1,4 @@
-"""Run nn-gdocs auth status: tell whether each account can still sign in to Google."""
+"""The auth commands of nn-gdocs: sign an account in, list the accounts, and tell whether each can still sign in to Google."""
 
 from __future__ import annotations
 

@@ -1,4 +1,7 @@
-"""Define all commands of nn-gdocs, with their options and their help."""
+"""List all commands of nn-gdocs, and define those whose work has no file of its own.
+
+A command whose work has one is defined and run there, by an add_..._command that build_parser calls: see CommandList in print_cli_result__common.
+"""
 
 from __future__ import annotations
 

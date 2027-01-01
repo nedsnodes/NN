@@ -1,4 +1,4 @@
-"""Print the result of a command of nn-gdocs, and put a doc's ID in place of its title."""
+"""What the commands of nn-gdocs share: print a result, put a doc's ID in place of its title, and read a list of changes."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ _TOOL_NAME = "nn-gdocs"
 DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
 NO_FOLDER = "Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER."
 
-CommandList = argparse._SubParsersAction  # where a module adds its commands
+# A module adds its commands to this list. set_defaults gives each one run(client, args, parser), which returns the exit code, or run_without_client(args, parser)
+# if it opens its own client. check(args, parser) is for arguments to refuse before a client is opened.
+CommandList = argparse._SubParsersAction
 
 
 def _one_line(exc: BaseException | str) -> str:
