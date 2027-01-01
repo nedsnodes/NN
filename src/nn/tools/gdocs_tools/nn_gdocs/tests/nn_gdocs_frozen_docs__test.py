@@ -1,0 +1,219 @@
+"""tools__contract, section 3, "Pages kept elsewhere", frozen docs: what a command reads comes from the page's file, and Google's old text is never given as the page's."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import re
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+TITLE = "frozen__page"
+OTHER_ID = "IdOther_0123456789-abcdefghijklmnopqrstuvwxy"
+HEADER = "Owner: page_manager · #edit\n\n---\n\n"
+FIRST_LINE = "(The home of the page frozen__page is elsewhere.)\n\n"
+BODY = HEADER + "## Newest part\n\nFresh words with a [link](https://example.com/a) and **bold** ones.\n\n- One item\n"
+OLD = "Stale"  # a word that only Google's old text has
+
+
+@pytest.fixture
+def page(google, monkeypatch, tmp_path):
+    """A frozen doc that holds old text, a pending suggestion and a comment, with its page's file. write() writes the file, and freeze() the list."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    (Path.home() / ".local/state/nn-agents/cold_reads").mkdir(parents=True)
+    module = importlib.import_module("nn_gdocs.pages_kept_elsewhere")
+    listed, folders = tmp_path / "pages_kept_elsewhere.json", (tmp_path / "pages", tmp_path / "closed")
+    for folder in folders:
+        folder.mkdir()
+    monkeypatch.setattr(module, "PAGES_KEPT_ELSEWHERE", listed)
+    monkeypatch.setattr(module, "PAGE_FOLDERS", folders)
+    doc = google.add(
+        google.text("Owner: page_manager · #edit\n"),
+        google.horizontal_line(),
+        google.text("Stale part\n", style="HEADING_2"),
+        google.text("Stale words"),
+        google.text(" and more", inserted_by="suggest.agent"),
+        google.text(".\n"),
+        title=TITLE,
+    )
+    doc.drive = {"parents": [google.nn_folder_id]}
+    doc.add_thread("suggestion", "suggest.agent", "Agent")
+    doc.add_thread("comment", "comment.user", "The user")
+
+    def freeze(google_doc: str = "frozen") -> None:
+        pages = {TITLE: {"doc_id": google.doc_id, "google_doc": google_doc}}
+        listed.write_text(json.dumps({"change_command": "page_tool change TITLE --with CHANGES", "pages": pages}))
+
+    def write(body: str = BODY, folder: int = 0) -> Path:
+        file = folders[folder] / f"{TITLE}.md"
+        file.write_text(FIRST_LINE + body, encoding="utf-8")
+        return file
+
+    freeze()
+    return SimpleNamespace(doc=doc, freeze=freeze, write=write)
+
+
+# Each way to read a doc's text, with the words of the file that it must give.
+READS: dict[str, tuple[list[str], str]] = {
+    "read": (["read"], "Fresh words"),
+    "marks": (["read", "--pending_suggestions", "mark"], "Fresh words"),
+    "addresses": (["read", "--link_addresses"], "https://example.com/a"),
+    "section": (["read", "--section", "newest"], "Fresh words"),
+    "outline": (["read", "--outline-only"], "Newest part"),
+    "tail": (["read", "--tail-chars", "30"], "One item"),
+    "lines": (["read", "--lines_with", "words", "--format", "json"], "Fresh words"),
+    "export": (["export"], "Fresh words"),
+    "export_applied": (["export", "--pending-suggestions", "apply"], "Fresh words"),
+    "cold_read": (["check_cold_read", "--with_text"], "Fresh words"),
+}
+TOOLS = {"gdocs_read": "Fresh words", "gdocs_export_md": "Fresh words"}
+
+
+@pytest.mark.parametrize("name", [*READS, *TOOLS])
+def test_the_text_of_a_frozen_doc_comes_from_its_file_or_not_at_all(google, run_command, run_mcp_tool, page, name) -> None:
+    def run() -> dict[str, Any]:
+        if name in TOOLS:
+            return run_mcp_tool(name, doc_id_or_url=google.doc_id)
+        command, *options = READS[name][0]
+        return run_command(command, google.doc_id, *options).out
+
+    out = run()  # the file isn't there
+    assert "raised" in out or out["output_state"] == "error", out
+    assert OLD not in json.dumps(out), out
+    words = TOOLS[name] if name in TOOLS else READS[name][1]
+    for folder in (1, 0):  # the second folder counts only without a file in the first
+        file = page.write(BODY.replace("item", f"item{folder}"), folder)
+        out = run()
+        assert words in json.dumps(out, ensure_ascii=False) and OLD not in json.dumps(out) and out["text_from"] == str(file), out
+    page.freeze("kept_up_to_date")
+    out = run()
+    assert OLD in json.dumps(out), out
+    assert "Fresh" not in json.dumps(out) and "text_from" not in out, out
+
+
+@pytest.mark.parametrize("options", [["--format", "text"], ["--lines_with", "words"]], ids=["text", "lines"])
+def test_a_read_of_a_frozen_doc_as_plain_text_gives_the_file(google, capsys, page, options) -> None:
+    def run() -> tuple[int, str]:
+        capsys.readouterr()
+        code = sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", "claude", "read", google.doc_id, *options])
+        return code, capsys.readouterr().out
+
+    assert run() == (2, "")
+    page.write()
+    code, out = run()
+    assert code == 0 and "Fresh words" in out and OLD not in out, out
+
+
+def test_a_frozen_doc_is_read_as_its_file_stands_with_the_threads_of_the_google_doc(google, run_command, tmp_path, page) -> None:
+    page.doc.drive["properties"] = {"nn_owner": "other_manager"}
+    page.write()
+    out = run_command("read", google.doc_id).out
+    assert out["text"].strip() == BODY.strip() and out["suggestions"] == [], out
+    assert [thread["id"] for thread in out["threads_awaiting_agent"]] == ["comment.user"] and out["owner"] == "other_manager", out
+    target = tmp_path / "out.md"
+    assert run_command("export", google.doc_id, "-o", str(target)).state == "ok" and target.read_text(encoding="utf-8").strip() == BODY.strip()
+    page.write(BODY.replace("Fresh", "Fresher"))
+    assert run_command("read", google.doc_id).out["revision_id"] != out["revision_id"]
+
+
+def test_a_draft_of_a_frozen_doc_is_refused_with_the_command_for_the_page(google, run_command, tmp_path, page) -> None:
+    page.write()
+    result = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft"))
+    assert (result.state, result.exit_code) == ("refused", 1) and f"page_tool change {TITLE} --with CHANGES" in result.reasons, result
+    assert not list((tmp_path / "draft").glob("*"))
+
+
+def test_a_search_of_all_docs_leaves_frozen_docs_out_and_names_them(google, run_command, tmp_path, page) -> None:
+    page.write()
+    other = google.add(google.text("Stale and Fresh words.\n"), doc_id=OTHER_ID, title="other__page")
+    other.drive = {"parents": [google.nn_folder_id]}
+    for word in ("Stale", "Fresh"):
+        result = run_command("docs_text_find", word)
+        assert [doc["document_id"] for doc in result.out["docs"]] == [OTHER_ID] and TITLE in "\n".join(result.out["warnings"]), result
+    saved = tmp_path / "docs.json"
+    result = run_command("docs_text_save", str(saved))
+    assert [doc["id"] for doc in json.loads(saved.read_text())] == [OTHER_ID] and TITLE in "\n".join(result.out["warnings"]), result
+
+
+# Cold reads and reviews.
+
+
+def _rich_doc(google) -> list[list[dict]]:
+    """A page in which each kind of mark stands more than ten times, so that one that counted as a word would show."""
+    parts = [google.text("Owner: page_manager · #edit\n"), google.horizontal_line()]
+    for n in range(12):
+        parts += [
+            google.text(f"Part {n} of all\n", style="HEADING_2"),
+            google.text(f"Plain words {n} with my_long_name, <agent> and a "),
+            google.text(f"linked place {n}", link=f"https://example.com/{n}"),
+            google.text(" in the middle, and "),
+            google.text(f"run_it --now {n}", font="Roboto Mono"),
+            google.text(" as code.\n"),
+            google.text(f"First item {n}\n", bullet=True),
+            google.text(f"Item below it {n}\n", bullet="nested bullet"),
+            google.text(f"Step {n}\n", bullet="number"),
+        ]
+    return [*parts, google.table(["Name", "Meaning"], *([f"name {n}", f"what it means {n}"] for n in range(12))), google.text("The end.\n")]
+
+
+def _freeze_as_it_is(google, run_command, page) -> tuple[dict[str, Any], str]:
+    """Give the doc rich text and a cold-read record of it, and freeze it with the same words in the file. The result is what check_cold_read gave before, and the file's text."""
+    page.freeze("kept_up_to_date")
+    drive = page.doc.drive
+    google.add(*_rich_doc(google), title=TITLE).drive = drive
+    before = run_command("check_cold_read", google.doc_id, "--with_text").out
+    record = Path.home() / ".local/state/nn-agents/cold_reads" / f"{google.doc_id}.json"
+    record.write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": before["text"]}))
+    body = run_command("export", google.doc_id).out["markdown"]
+    page.write(body)
+    page.freeze()
+    return before, body
+
+
+def test_a_page_with_the_same_words_needs_no_cold_read_when_it_is_frozen(google, run_command, page) -> None:
+    before, _ = _freeze_as_it_is(google, run_command, page)
+    result = run_command("check_cold_read", google.doc_id, "--with_text")
+    assert (result.state, result.exit_code) == ("current", 0) and result.out["words_changed"] <= 10, result
+    paragraphs = [line for line in before["text"].splitlines() if re.match(r"(Part|Plain words|First item|Item below|Step) ", line)]
+    assert len(paragraphs) == 60 and set(paragraphs) <= set(result.out["text"].splitlines()), result
+
+
+@pytest.mark.parametrize(("added", "state"), [(25, "changed_a_little"), (120, "changed")])
+def test_a_change_of_a_frozen_pages_file_makes_a_cold_read_due(google, run_command, run_mcp_tool, page, added, state) -> None:
+    _, body = _freeze_as_it_is(google, run_command, page)
+    page.write(body + "\n\n" + " ".join(f"new{n}" for n in range(added)) + "\n")
+    result = run_command("check_cold_read", google.doc_id)
+    assert (result.state, result.exit_code) == (state, 1), result
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        assert out["cold_read"], out
+
+
+def test_a_review_of_a_frozen_doc_counts_until_the_file_changes(google, run_command, page) -> None:
+    page.write()
+    fingerprint = run_command("check_cold_read", google.doc_id).out["fingerprint"]
+    assert run_command("doc_full_review_record", google.doc_id, "--fingerprint", fingerprint).state == "ok"
+    assert run_command("read", google.doc_id).out["last_full_review"]["text_changed"] is False
+    page.write(BODY + "\nAnother rule.\n")
+    assert run_command("read", google.doc_id).out["last_full_review"]["text_changed"] is True
+    assert run_command("check_cold_read", google.doc_id).out["fingerprint"] != fingerprint
+
+
+def test_the_time_of_a_change_is_that_of_the_file(google, run_command, page) -> None:
+    page.doc.revisions = []
+    page.doc.add_edit("The user", "2026-01-01T03:04:05.000Z")
+    file = page.write()
+
+    def times(written: datetime) -> tuple[str, str, str]:
+        os.utime(file, (written.timestamp(), written.timestamp()))
+        activity = run_command("check_cold_read", google.doc_id, "--with_activity").out["activity"]
+        (listed,) = [found for found in run_command("list-folder").out["files"] if found["id"] == google.doc_id]
+        return activity["text_changed_at"], activity["user_changed_at"], listed["modifiedTime"][:19]
+
+    assert times(datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)) == ("2026-05-06T07:08:09Z", "2026-01-01T03:04:05Z", "2026-05-06T07:08:09")
+    assert times(datetime(2025, 5, 6, 7, 8, 9, tzinfo=UTC)) == ("2025-05-06T07:08:09Z", "2026-01-01T03:04:05Z", "2026-01-01T00:00:00")
