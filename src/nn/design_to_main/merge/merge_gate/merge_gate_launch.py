@@ -164,7 +164,7 @@ def pass_merge_stop_on(_signal_number: int, _frame: FrameType | None) -> None:
 def parse_merge_gate_repo(text: str) -> str:
     if not re.fullmatch(rf"{MERGE_GATE_ORGANIZATION}/[\w.-]+", text, re.ASCII):
         raise argparse.ArgumentTypeError(f"the merge gate serves only repos of {MERGE_GATE_ORGANIZATION}, such as {MERGE_GATE_REPO} (got {text!r})")
-    return text
+    return MERGE_GATE_REPO if text.lower() == MERGE_GATE_REPO.lower() else text
 
 
 def build_merge_gate_parser() -> MergeGateArgumentParser:
@@ -286,7 +286,8 @@ def build_merge_gate_environment(home: Path) -> dict[str, str]:
 def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
     if args.number is None:
         return args.subcommand
-    return f"{args.subcommand}-{args.repo.replace('/', '-')}-{args.number}"
+    repo = args.repo if args.repo == MERGE_GATE_REPO else args.repo.lower()  # GitHub takes names in any case
+    return f"{args.subcommand}-{repo.replace('/', '-')}-{args.number}"
 
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
