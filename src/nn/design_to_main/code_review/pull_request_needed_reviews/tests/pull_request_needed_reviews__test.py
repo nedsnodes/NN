@@ -479,6 +479,13 @@ AGY_IS_SPARED = {
     "a first request by claude, whose review was started alone, which the author has answered": ([was("claude", NO)], FakeGitHub(), ["codex"]),
     "the same, on a risky program": ([was("claude", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
     "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), ["agy", "codex"]),
+    "a new commit after codex's request": ([posted("codex", NO, OLD)], FakeGitHub(), ["codex"]),
+    "the same new commit, on a risky program": ([posted("codex", NO, OLD)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
+    "the same, and agy has reviewed the risky program once": (
+        [posted("codex", NO, OLD), posted("agy", YES, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        ["codex"],
+    ),
 }
 
 
@@ -718,6 +725,12 @@ AGY_AFTER_CLAUDE = {
     "codex wrote it": ([], FakeGitHub(branch="codex/a-task"), {}, True),
     "plain pages": ([], pr_that_changes("docs/a.md"), {}, True),
     "a risky program": ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {}, False),
+    "a risky program, whose first round ended before agy could start": (
+        [posted("codex", NO, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {},
+        False,
+    ),
     "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), {}, False),
     "agy's second look": ([was("codex", YES), was("agy", NO)], FakeGitHub(), {}, True),
 }
@@ -750,9 +763,19 @@ def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_aw
         ([posted("claude", NO)], FakeGitHub(), {"codex": FAILS}, NO, ["codex", "codex"]),
         ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {"codex": NO}, NO, ["codex"]),
         ([posted("codex", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, YES, ["agy", "claude"]),
+        ([posted("codex", NO, OLD), posted("agy", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
+        ([was("codex", NO), was("agy", NO), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
         ([], pr_that_changes("docs/a.md"), {"agy": FAILS}, YES, ["claude", "agy", "agy", "codex"]),
     ],
-    ids=["claude approved before", "claude requested changes before", "claude isn't due", "tie-break", "plain pages, and agy fails twice"],
+    ids=[
+        "claude approved before",
+        "claude requested changes before",
+        "claude isn't due",
+        "tie-break",
+        "codex repeats its request, and agy had requested changes on an earlier commit",
+        "codex repeats its request, and agy had requested changes on the same head",
+        "plain pages, and agy fails twice",
+    ],
 )
 def test_who_runs_in_which_order_while_agy_is_spared(run, reviews, github, does, state, ran):
     _, result, launcher = run(*reviews, github=github, now=while_agy_is_spared, **does)
