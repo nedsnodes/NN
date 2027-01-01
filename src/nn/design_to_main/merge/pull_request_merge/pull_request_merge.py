@@ -226,7 +226,7 @@ def read_all_pages(path: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
     return [entry for page in json.loads(gh(["api", "--paginate", "--slurp", path], env)) for entry in page]
 
 
-def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], settings: MergeSettings, *, checks_required: bool = True) -> list[str]:
+def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], settings: MergeSettings) -> list[str]:
     """Return why a PR can't merge yet; an empty list means it's ready."""
     blockers: list[str] = []
     run_reviews = f"{MERGE_GATE_COMMAND} run_reviews {pr['number']} --repo {pr['base']['repo']['full_name']}"
@@ -242,7 +242,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], setti
     # GitHub starts no checks for a PR that conflicts, so without this its author is told only that there are none.
     if pr.get("mergeable") is False:
         blockers.append(f"conflicts with {base}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed")
-    if checks_required and settings.github_checks == "required" and not checks:
+    if settings.github_checks == "required" and not checks:
         reason = "no status checks ran on the head commit"
         if pr.get("mergeable") is None:
             reason += f"; GitHub starts none for a PR that conflicts, so if this one conflicts with {base}, merge origin/{base} into the branch"
@@ -512,7 +512,7 @@ def log_merge_run(result: PullRequestMergeResult) -> None:
         )
 
 
-def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool = True) -> tuple[dict, list[str]]:
+def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner) -> tuple[dict, list[str]]:
     """Read the PR and everything its readiness depends on; return it with why it can't merge yet."""
     pr_path = f"repos/{repo}/pulls/{number}"
     pr = json.loads(gh(["api", pr_path], env))
@@ -526,7 +526,7 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     if current_pr["head"]["sha"] != head or current_pr["base"]["ref"] != pr["base"]["ref"]:
         raise GhError(f"PR {number} head or base changed while its state was being read. Run the merge check again.")
     # The second reading: GitHub may have found a conflict in the meantime.
-    return current_pr, find_merge_blockers(current_pr, reviews, checks, settings, checks_required=checks_required) + nn_gdocs_blockers
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, settings) + nn_gdocs_blockers
 
 
 def read_merge_settings(repo: str, pr: dict, env: dict[str, str], gh: GhRunner) -> MergeSettings:
