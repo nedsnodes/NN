@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     REVIEWERS,
     PullRequestReviewError,
@@ -56,7 +57,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
-PRIVATE_FOLDERS = {"/etc/nn", "/var/lib/nn-merge-gate"}  # they tell of private projects, so the jail hides those that exist
+PRIVATE_FOLDERS = {str(folder) for folder in PRIVATE_PROJECTS_FOLDERS}  # the jail hides those that exist
 FIND_MODELS = {"gpt": "gpt-6.2-sol", "gemini": "gemini-4-neon-high"}  # of the first pass
 READERS = {"gpt": {"reader": "codex", "effort": "high", "cost_usd": None}, "gemini": {"reader": "agy", "effort": None, "cost_usd": None}}  # in the run line
 OUTCOME_FIELDS = [

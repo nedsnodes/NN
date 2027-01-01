@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     AGY_SIGN_IN_FILES,
     AGY_SIGN_IN_FOLDER,
@@ -128,7 +129,7 @@ def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path],
             "/mnt",
             "/media",
             Path.home(),
-            *(name for name in ("/etc/nn", "/var/lib/nn-merge-gate") if Path(name).exists()),
+            *(folder for folder in PRIVATE_PROJECTS_FOLDERS if folder.exists()),
         )
     ]
     script += [
