@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 REPO = "nedsnodes/NN"
+TOKEN = "merge-token-of-the-caller"
 PYTEST = "uv run pytest"
 SETTINGS_FILE = "project_settings.json"
 
@@ -25,10 +26,10 @@ class FakeMachine:
     def __init__(self, origin, report=None, returncode=0):
         self.url = f"https://github.com/{REPO}.git"
         self.origin, self.report, self.returncode = origin, report, returncode
-        self.spec, self.envs = None, []
+        self.spec, self.calls = None, []
 
     def __call__(self, cmd, **options):
-        self.envs.append(options["env"])
+        self.calls.append((cmd, options))
         if cmd[0] != "sudo":
             del options["check"]
             return subprocess.run([str(self.origin.folder) if part == self.url else part for part in cmd], check=False, **options)

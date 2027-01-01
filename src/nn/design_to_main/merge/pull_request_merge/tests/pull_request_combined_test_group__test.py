@@ -9,6 +9,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test
     PYTEST,
     REPO,
     SETTINGS_FILE,
+    TOKEN,
     FakeMachine,
     StandInMachine,
     git,
@@ -32,7 +33,7 @@ def add_pr(origin, number, files, start="main"):
 
 
 def run_group(machine, heads, limit_s=200):
-    return node.run_pull_request_group_combined_test(REPO, heads, "main", limit_s, runner=machine)
+    return node.run_pull_request_group_combined_test(REPO, heads, "main", limit_s, TOKEN, runner=machine)
 
 
 def find_answers(origin, tmp_path, heads, questions, number, *, is_first=False):

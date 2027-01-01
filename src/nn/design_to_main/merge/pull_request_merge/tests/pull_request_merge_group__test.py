@@ -109,6 +109,7 @@ def test_the_waiting_prs_are_tested_once_and_merged_one_after_another(combined_t
     result = merge(gh)
     [(repo, heads, base, limit_s)] = combined_tests["group_calls"]
     assert (repo, heads, base) == (REPO, [(number, head_of(number)) for number in (7, 12, 100, 3)], "main") and 235 <= limit_s <= 240
+    assert combined_tests["tokens"] == ["merge-token"]
     assert combined_tests["calls"] == [] and gh.merge_calls == gh.merged == [7, 12, 100, 3]
     assert (result.output_state, result.changed, result.merged_sha, result.reasons, result.warnings) == ("merged", True, merged_sha_of(7), [], [])
     assert (result.group, result.group_state) == ([7, 12, 100, 3], "passed") and result.wait_s >= 0 and result.test_s >= 0
@@ -214,7 +215,7 @@ def test_a_group_that_does_not_pass_merges_nothing_and_the_pr_is_tested_alone(mo
         assert gh.merge_calls == []
         return CombinedTestResult(group_state, MAIN, ["why the group did not pass"])
 
-    def test_alone(_repo, number, head, base, limit_s):
+    def test_alone(_repo, number, head, base, limit_s, token):
         time.sleep(0.2)
         assert gh.merge_calls == [] and (number, head, base) == (7, HEAD, "main")
         limits.append(limit_s)

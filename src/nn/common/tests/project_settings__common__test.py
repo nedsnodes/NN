@@ -9,6 +9,7 @@ from nn.common.project_settings__common import (
     ProjectSettingsError,
     environment_without_nn_python,
     has_required_test,
+    parse_merge_settings,
     parse_project_settings,
     parse_review_settings,
 )
@@ -42,8 +43,9 @@ def test_each_setting_that_only_nn_has_is_false_unless_the_file_says_true(name):
 
 @pytest.mark.parametrize("text", ["", "{not json", "[]", "null"])
 def test_a_text_that_is_no_json_object_is_refused(text):
-    with pytest.raises(ProjectSettingsError, match="project_settings.json"):
-        parse_project_settings(text)
+    for parse in (parse_project_settings, parse_merge_settings):
+        with pytest.raises(ProjectSettingsError, match="project_settings.json"):
+            parse(text)
 
 
 # Each bad command stands beside a good one, so that only the bad one can be refused. "ab" could pass for a pair.
@@ -109,6 +111,33 @@ def test_a_setting_for_reviews_of_another_shape_is_refused_and_named(name, value
     with pytest.raises(ProjectSettingsError) as error:
         parse_review_settings(json.dumps(REVIEWS | {name: value}))
     assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value)
+
+
+FOR_MERGES = {"main_branch": "trunk", "reviewers": ["claude"], "github_checks": "none"}
+
+
+def test_the_settings_for_merges_are_read_whatever_the_others_are():
+    read = parse_merge_settings(json.dumps(FOR_MERGES | {"tests": 5}))
+    assert (read.main_branch, read.reviewers, read.github_checks) == ("trunk", ("claude",), "none")
+    read = parse_merge_settings(json.dumps(FOR_MERGES | {"reviewers": ["claude", "codex_or_agy"], "github_checks": "required"}))
+    assert (read.reviewers, read.github_checks) == (("claude", "codex_or_agy"), "required")
+
+
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [
+        ("main_branch", (None, 5)),
+        ("reviewers", (None, "claude", [], ["codex_or_agy"], ["claude", "codex"])),
+        ("github_checks", (None, "", "optional", False, ["required"])),
+    ],
+)
+def test_a_missing_or_wrong_setting_for_merges_is_refused_and_named(name, values):
+    """Otherwise a typing error could switch off a review or the checks."""
+    without = {key: value for key, value in FOR_MERGES.items() if key != name}
+    for settings in (without, *(FOR_MERGES | {name: value} for value in values)):
+        with pytest.raises(ProjectSettingsError) as error:
+            parse_merge_settings(json.dumps(settings))
+        assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value), settings
 
 
 @pytest.mark.parametrize(
