@@ -683,7 +683,7 @@ def run_needed_reviews(
         return
     needed = find_missing_reviewers(state)
     # Claude waits for codex. So if codex repeats its request, agy, which may then settle it, can't wait for Claude.
-    is_agy_held = is_agy_spared(started_at) and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
+    is_agy_held = is_agy_short and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
     # A risky program gets one review by agy, which a request for changes may have put off in the first round.
     if is_agy_held and not state.is_agy_left_out and "agy" not in state.before and "agy" not in needed:
         needed.append("agy")
@@ -716,7 +716,7 @@ def run_needed_reviews(
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
         if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, **spared).is_claude_waiting):
             second_batch.append("claude")
-    if is_agy_spared(started_at) and agy is None and "agy" in second_batch:
+    if is_agy_short and agy is None and "agy" in second_batch:
         is_agy_held = True
         second_batch.remove("agy")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)
