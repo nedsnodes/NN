@@ -53,8 +53,8 @@ def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github
         env = dict(options["env"])
         if asks_github:
             with_token.append(env.pop("GH_TOKEN"))
-        elsewhere = [*map(str, cmd), *env.values(), (options.get("input") or b"").decode()]
-        assert not any(TOKEN in text or "inherited" in text for text in elsewhere), cmd
+        elsewhere = [*(str(text).encode() for text in (*cmd, *env.values())), options.get("input") or b""]
+        assert not any(secret in text for secret in (TOKEN.encode(), b"inherited") for text in elsewhere), cmd
     assert with_token == [TOKEN] * 2
 
 
