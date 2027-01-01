@@ -28,6 +28,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
     run_mini_agent_start_cli,
 )
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.tests.claude_output__common import claude_output
 
 
@@ -146,10 +147,11 @@ def test_claude_command_is_isolated_and_preapproves_only_setup_tools(tmp_path: P
     assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(cmd)
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # Keys and credentials stay unreadable even if --restricted's cwd fence changes: a reviewer reads PR text.
-    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**", "~/repos/**")
-    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**", "//var/lib/nn-merge-gate/**")
+    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**")
+    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**")
+    private_projects = tuple(f"/{folder}/**" for folder in PRIVATE_PROJECTS_FOLDERS)  # two slashes, as in //etc/nn/**
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
-    assert sorted(denied) == sorted(f"{tool}({path})" for tool in ("Read", "Grep") for path in in_home + elsewhere)
+    assert sorted(denied) == sorted(f"{tool}({path})" for tool in ("Read", "Grep") for path in in_home + elsewhere + private_projects)
     no_tools = build_claude_command(read_mini_agent_setup(_setup(tmp_path, tools=[])), tmp_path / "p.txt")
     assert no_tools[no_tools.index("--tools") + 1] == "" and not {"--allowedTools", "--disallowedTools"} & set(no_tools)
     assert no_tools[no_tools.index("--permission-mode") + 1] == "dontAsk" and "--safe-mode" in no_tools
