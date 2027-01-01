@@ -51,7 +51,8 @@ class PageKeptElsewhere:
     def why_doc_stays(self) -> str:
         return (
             f"the page {self.title!r} is kept by another program than Google Docs, so a change or a comment made in this Google Doc would not reach it. "
-            f"What its #edit or #suggest tag allows still holds. Change the page with this command, whose --help says how to suggest: {self.change_command}"
+            f"What its #edit or #suggest tag allows still holds. Change the page with this command, whose --help says how to suggest: {self.change_command} . "
+            "If you only have a question or a concern, and the --help names no way to comment, message the page's owner"
         )
 
 
@@ -214,7 +215,7 @@ def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     ]
     warnings = (
         [
-            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere."
+            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, but ask test_systems_manager to search a test plan that you may not read."
         ]
         if left_out
         else []

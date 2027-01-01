@@ -54,7 +54,7 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.pages_kept_elsewhere import revision_of, text_from, with_page_file, with_page_file_if_there
+from nn_gdocs.pages_kept_elsewhere import page_file_of, revision_of, text_from, with_page_file_if_there, with_text_of_file
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
@@ -143,6 +143,15 @@ def build_header_requests(raw: dict[str, Any], edits: list[tuple[int, int, str]]
     return requests
 
 
+def _with_header_of_file(raw: dict[str, Any], command: str) -> dict[str, Any]:
+    """For a frozen doc, whose header in Google is out of date, the doc with the text of the page's file. The names of notified agents are only in Google's header."""
+    if command not in _ABOUT_THE_TEXT:
+        raw = with_page_file_if_there(raw)
+        if command == "notified_agents_change" or not page_file_of(raw):
+            return raw
+    return with_text_of_file(raw)
+
+
 def _change(
     client: GoogleDocsClient,
     doc_id_or_url: str,
@@ -156,10 +165,9 @@ def _change(
 ) -> dict[str, Any]:
     """Write what plan asks for, first in the header and then in Drive, and return the command's result."""
     doc_id = extract_doc_id(doc_id_or_url)
-    add_page_file = with_page_file if command in _ABOUT_THE_TEXT else with_page_file_if_there
     for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
         old = client.get_drive_values(doc_id)  # before the doc, so that an agent noted after the read of the doc isn't taken away
-        raw = add_page_file(client.get_raw_doc(doc_id, include_comments=False))
+        raw = _with_header_of_file(client.get_raw_doc(doc_id, include_comments=False), command)
         revision = revision_of(raw)
 
         found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision, **text_from(raw)}
