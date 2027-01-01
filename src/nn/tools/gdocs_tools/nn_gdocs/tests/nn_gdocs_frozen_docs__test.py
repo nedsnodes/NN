@@ -90,7 +90,8 @@ def test_the_text_of_a_frozen_doc_comes_from_its_file_or_not_at_all(google, run_
     for folder in (1, 0):  # the second folder counts only without a file in the first
         file = page.write(BODY.replace("item", f"item{folder}"), folder)
         out = run()
-        assert words in json.dumps(out, ensure_ascii=False) and OLD not in json.dumps(out) and out["text_from"] == str(file), out
+        assert words in json.dumps(out, ensure_ascii=False) and OLD not in json.dumps(out), out
+        assert out.get("text_from") == str(file) or name == "lines", out  # section 8 names all fields of that result, without this one
     page.freeze("kept_up_to_date")
     out = run()
     assert OLD in json.dumps(out), out
@@ -159,7 +160,7 @@ def _rich_doc(google) -> list[list[dict]]:
             google.text(f"Item below it {n}\n", bullet="nested bullet"),
             google.text(f"Step {n}\n", bullet="number"),
         ]
-    return [*parts, google.table(["Name", "Meaning"], *([f"name {n}", f"what it means {n}"] for n in range(12))), google.text("The end.\n")]
+    return [*parts, google.table(["Name", "Meaning"], *([f"name {n}", f"what it means | says {n}"] for n in range(12))), google.text("The end.\n")]
 
 
 def _freeze_as_it_is(google, run_command, page) -> tuple[dict[str, Any], str]:
@@ -170,7 +171,8 @@ def _freeze_as_it_is(google, run_command, page) -> tuple[dict[str, Any], str]:
     before = run_command("check_cold_read", google.doc_id, "--with_text").out
     record = Path.home() / ".local/state/nn-agents/cold_reads" / f"{google.doc_id}.json"
     record.write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": before["text"]}))
-    body = run_command("export", google.doc_id).out["markdown"]
+    exported = run_command("export", google.doc_id).out["markdown"]
+    body = re.sub(r"\\([^\w\s|])|\\(_)", r"\1\2", exported)  # the pages' files have no backslashes before marks, but for a | in a table row
     page.write(body)
     page.freeze()
     return before, body
