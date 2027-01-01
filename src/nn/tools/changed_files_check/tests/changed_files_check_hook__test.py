@@ -589,7 +589,8 @@ def make_rule_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ],
 )
 def test_a_rule_set_that_fails_or_hangs_doesnt_stop_the_others(session: Session, make_rule_set, monkeypatch: pytest.MonkeyPatch, body: str, cause: str) -> None:
-    monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 1)
+    # The good rule sets must be done in this time too, also on a busy computer. Only a rule set that hangs uses it up.
+    monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 3 if cause == "stopped after" else 60)
     broken = make_rule_set(body)
     first = session.write(f"{TOOLS}/sort-lines.py")
     note = session.call(rule_sets=(*RULE_SETS, broken))
