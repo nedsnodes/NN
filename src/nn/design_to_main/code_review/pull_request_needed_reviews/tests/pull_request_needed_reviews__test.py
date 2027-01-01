@@ -21,6 +21,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     HEAD,
     NUMBER,
     OTHER_SHA,
+    OWN_WORDS_PATH,
     REPO,
     RULES_PATH,
     UNUSABLE_SETTINGS,
@@ -29,6 +30,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_reasons_say,
     files_on_the_default_branch,
+    files_with_own_words,
     finding,
     github_review,
     make_codex_environ,
@@ -401,6 +403,12 @@ def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
         github = pr_that_changes(*names, base="release")  # the settings are still those of the default branch
         _, result, _ = run(github=github, argv=("--dry-run",), now=now)
         assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
+
+
+def test_the_file_with_the_projects_own_words_is_no_plain_page(run):
+    github = pr_that_changes(OWN_WORDS_PATH, default_files=files_with_own_words("## project_rules\nBe brief.\n"))
+    _, result, _ = run(github=github, argv=("--dry-run",), now=while_codex_is_spared)
+    assert sorted(result["planned"]) == ["agy", "codex"]
 
 
 def test_without_nns_trials_neither_codex_nor_agy_is_spared(run):
