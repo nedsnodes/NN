@@ -40,7 +40,7 @@ from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, read_pull_request_blockers, run_gh
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import GhError, GhRunner, read_pull_request_blockers, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
