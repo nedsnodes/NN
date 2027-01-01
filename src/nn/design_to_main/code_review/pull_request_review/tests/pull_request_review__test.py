@@ -283,7 +283,7 @@ def test_only_in_a_private_repo_the_request_says_that_names_of_private_projects_
         requests[private] = [set(call.request.replace(str(call.cwd.parent), "FOLDER").splitlines()) for call in reviewers.calls]
     for in_private, in_public in zip(requests[True], requests[False], strict=True):
         only_in_private = " ".join(in_private - in_public).lower()
-        assert "private" in only_in_private and "home path" in only_in_private
+        assert all(words in only_in_private for words in ("private", "home path", "secret", "personal"))  # the last two still count
 
 
 def test_nns_own_settings_and_the_files_that_they_name_can_be_read(setting, family):

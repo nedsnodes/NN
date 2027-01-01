@@ -398,7 +398,8 @@ def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
 def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
     names, is_plain = PLAIN_PAGES[case]
     for now, spares in ((while_codex_is_spared, is_plain), (once_codex_is_not_spared, False)):
-        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        github = pr_that_changes(*names, base="release")  # the settings are still those of the default branch
+        _, result, _ = run(github=github, argv=("--dry-run",), now=now)
         assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
 
 
