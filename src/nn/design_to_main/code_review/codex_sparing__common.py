@@ -20,8 +20,10 @@ from nn.design_to_main.code_review.agy_sparing__common import changes_risky_prog
 CODEX_SPARED_UNTIL = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
 CODEX_MEDIUM_EFFORT_UNTIL = datetime(2027, 1, 8, 8, 0, tzinfo=UTC)  # 00:00 PST
 # Besides RISKY_PATHS of agy: programs whose path says that they delete, send, publish, write to others' pages, or handle keys, rights or backups.
+# Only the path counts, because words like send_ stand in most programs. Put a program here that does such a thing and whose path doesn't say so.
 LASTING_HARM_WORDS = re.compile(
-    r"backup|cloud_copy|delet|sweep|cleanup|trash|send|mail|publish|token|secret|credential|sign_in|login|oauth|permission|sudo|(^|[/_])keys?([/_.]|$)|/nn_gdocs/src/",
+    r"backup|cloud_copy|delet|sweep|cleanup|trash|send|push|mail|publish|website|from_files_update|page_change|rename_or_move|processes_stop|records_fetch"
+    r"|token|secret|credential|sign_in|login|oauth|permission|sudo|(^|[/_])keys?([/_.]|$)|/nn_gdocs/src/",
     re.IGNORECASE,
 )
 WHOLE_REVIEWS_FIRST = 2  # before a new commit can get a short one: a second whole look finds real faults that the first one missed
