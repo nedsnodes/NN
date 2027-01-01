@@ -16,7 +16,7 @@ except the review itself:
      from the files that review_rules in the repo's project_settings.json names, all on its default branch in --repo-dir (fetched
      first), so a PR can't change its own reviewer's rules, and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
      refuses to run unless the NN code it runs from (src/nn) matches origin/main.
-  4. Run the mini-agent (NN Mini-Agent__hld) twice, each time in a jail (reviewer_jail__common), and check each answer against the answer shape before acting on it.
+  4. Run the mini-agent (NN Mini-Agent__hld) twice, and check each answer against the answer shape before acting on it.
      The first pass gets no context pack, and the find prompt in place of the brief's reporting rules, so it reports
      every problem it suspects. The second gets the pack and the brief in pull_request_mini_agent_review__prompt.md,
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
@@ -312,12 +312,15 @@ def review_pull_request_with_mini_agent(
             text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS, project.prompts)
             text_job = replace(job, focus=TEXT_BESIDE_CODE_FOCUS, find_brief=text_find_brief, brief=text_brief)
 
+        # If the jail failed in the merge gate, a real review in it would block every merge, also that of the repair. So replays try it first.
+        claude_runner = jail_claude(runner) if past_commit else runner
+
         def run_review(job: ReviewJob) -> tuple[dict, list[dict]]:
             """The review's record, and one record for each of its passes."""
             pass_records: list[dict] = []
 
             def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
-                pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=jail_claude(runner)))
+                pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=claude_runner))
                 return pass_records[-1]
 
             return run_two_pass_review(run_pass, job.project, job.find_brief, job.brief, job.focus), pass_records
