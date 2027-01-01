@@ -1137,6 +1137,43 @@ def test_the_owner_hears_of_the_new_title_of_a_page_that_the_file_names_without_
     assert world.run()[0] == 0 and world.calls == [] and shown in world.doc() and len(world.messages) == 1
 
 
+@pytest.mark.parametrize("why_late", ["a new title", "a new page"])
+@pytest.mark.parametrize("meanwhile", ["nothing", "the file changes", "somebody types"])
+def test_a_bare_title_that_becomes_known_only_after_the_write_does_not_count_as_typed(world: World, why_late: str, meanwhile: str) -> None:
+    address = world.add_linked("b__AA" if why_late == "a new title" else "c__AA")
+    doc_id = address.split("/")[-2]
+    world.add_moved()
+    if why_late == "a new page":
+        del world.linked[doc_id]
+    shown = f"See [c__AA]({address})."
+    world.shown_as = {"See c__AA.": shown}
+    world.edit("Middle.", "See c__AA.")
+    for _ in range(2):
+        assert world.run()[0] == 0 and shown in world.doc()
+
+    world.linked[doc_id] = "c__AA"  # pages_folder_update catches up
+    if meanwhile == "somebody types":
+        world.type(shown, f"Always {shown}")
+        typed = world.doc()
+        for _ in range(2):
+            assert world.run(minutes_later=11)[0] == 1
+        ((recipient, message),) = world.messages
+        assert recipient == "a_manager" and "Always" in message and world.doc() == typed
+        return
+    if meanwhile == "the file changes":
+        world.edit("Last rule.", "The very last rule.")
+    for _ in range(3):
+        assert world.run(minutes_later=11)[0] == 0
+    assert shown in world.doc() and ("The very last rule." in world.doc()) == (meanwhile == "the file changes") and world.messages == []
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
+
+    world.linked[doc_id] = "d__AA"  # a title that the file doesn't name
+    for _ in range(2):
+        assert world.run(minutes_later=11)[0] == 1
+    assert world.told() == ["a_manager"] and "d__AA" in world.messages[0][1]
+
+
 @pytest.mark.parametrize(
     "stopped_by",
     [
