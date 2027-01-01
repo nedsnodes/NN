@@ -106,6 +106,7 @@ WRONG, NO_ANSWER = False, True  # why an episode failed
         pytest.param([{3: WRONG}, {3: WRONG}], [{3: WRONG}], [], [3], [], [], id="main fails too"),
         pytest.param([{3: WRONG}], [], [], [], [3], [], id="fails once"),
         pytest.param([dict.fromkeys(ALL, NO_ANSWER)], [], [], [], ALL, [], id="Google is back in the second run"),
+        pytest.param([{3: NO_ANSWER, 5: WRONG, 7: NO_ANSWER}], [], [], [], [3, 5, 7], [], id="each fails once, one of them with an answer"),
         pytest.param([dict.fromkeys(ALL, NO_ANSWER)] * 2, [dict.fromkeys(ALL, NO_ANSWER)], [], ALL, [], ALL, id="Google stays away"),
         pytest.param([{3: WRONG, 5: WRONG}] * 2, [{5: NO_ANSWER}], [3], [5], [], [5], id="one counts, one isn't tried on main"),
     ],
@@ -143,7 +144,9 @@ def test_the_result_and_its_comment(tmp_path, capsys, head, on_main, counts, als
     [line] = (tmp_path / ".local/state/NN_logs/test_systems/nn_gdocs_end_to_end_test.jsonl").read_text(encoding="utf-8").splitlines()
     logged = ("output_state", "head", "failures", "also_on_main", "only_once", "not_tried_on_main")
     assert json.loads(line).items() >= {key: out[key] for key in logged}.items()
-    assert len(world.messages) == (1 if also_on_main or only_once else 0)
+    # An episode that got no answer and then passed shows no fault, so nobody is told.
+    tells = also_on_main or any(first[episode] == WRONG for episode in only_once)
+    assert len(world.messages) == (1 if tells else 0)
     for message in world.messages:
         assert message[message.index("--to") + 1] == "test_systems_manager" and "--can_wait" in message
 
