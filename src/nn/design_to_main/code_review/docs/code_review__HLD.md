@@ -139,7 +139,7 @@ Both of codex's run at high effort, except as "Temporary limits" says. Sol makes
 
 **Its job:** a trial in \`NN\`, in which a small, exact change merges after Claude's review alone. Section 7 says why there is no lighter review otherwise.
 
-- A PR with the label short\_way that short\_way\_check lets through ([merge\_\_HLD](../../merge/docs/merge__HLD.md)) is reviewed by Claude alone, at once. If the check refuses, the ordinary reviews apply. Claude's second pass then also judges three things: whether the request that the description quotes is exact, whether the change does just that, and whether it says who asked. The posted review repeats the quote.
+- A PR with the label short\_way that short\_way\_check lets through ([merge\_\_HLD](../../merge/docs/merge__HLD.md)) is reviewed by Claude alone, at once. If the check refuses, the ordinary reviews apply. Claude's second pass then also judges three things, and asks for changes if one doesn't hold: (1) The quoted words alone settle what goes in, what comes out and what happens on an error. (2) The change does all of that and nothing else, except its tests, and makes no skill, prompt or other text wrong that agents read from Git. (3) The description names who asked, the \`user\` or another agent than the author, and where those words stand. Claude can't look them up, so it asks for no proof. The posted review repeats the quote.
 - After the merge, codex or agy reads such changes in batches, which external\_benchmarks\_manager puts together, as a PR with the label short\_way\_batch that is never merged, and looks first for changes that don't fit each other, things built twice and broken promises.
 
 ## Temporary limits
@@ -150,7 +150,7 @@ Each limit on codex's or agy's use ends by itself, at a time in the code.
 | --- | --- | --- |
 | agy is spared: it skips most first reviews and waits for Claude's approval ([pull\_request\_needed\_reviews\_\_HLD](./pull_request_needed_reviews__HLD.md)) | 2027-01-04 21:40 | agy\_sparing\_\_common |
 | codex is spared: it makes short repeat reviews ("codex and agy"), and agy reviews PRs of plain pages (docs other than prompts, skills, instructions and the reviewers' own rules) in its place | 2027-01-06 01:48 | codex\_sparing\_\_common |
-| codex runs at medium effort, for a test against high | 2027-01-08 08:00 | codex\_sparing\_\_common |
+| codex runs at medium effort, for a test against high | The test's result, when code\_review\_system\_manager sets the effort that wins, by a change of the code. At the latest 2027-01-08 08:00, when the code goes back to high by itself | codex\_sparing\_\_common |
 | agy runs at medium effort on PRs whose number leaves 1 or 2 when divided by 4, for a test against high | from 2027-01-04 21:40 to 2027-01-18 21:40 | agy\_medium\_trial\_\_common |
 
 ## The jail
