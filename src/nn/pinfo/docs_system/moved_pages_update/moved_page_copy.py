@@ -30,7 +30,11 @@ def changes_text(entry: Json) -> bool:
     return entry.get("result") == "applied" and ("edits" in entry or "move" in entry)
 
 
-def name_author(entry: Json) -> str:
+def name_author(entry: Json, server_page: str, server: PageServer) -> str:
+    """Whose words the entry brought into the text. One that lets a suggestion in names the suggestion, and at most who kept it."""
+    suggestion = entry.get("of")
+    if entry.get("kind") in ("taken", "keep") and isinstance(suggestion, int):
+        entry = server.list_entries(server_page, suggestion - 1, suggestion)[0]
     return (entry.get("by") or {}).get("name") or "outside"
 
 
@@ -104,7 +108,20 @@ def copy_new_versions(title: str, page: MovedPage, moved: MovedPages, folders: P
 
     Raises TextMayBeLost, PageServerError, and PageIsMoving if the list has another state for the page by now."""
     newest = server.read_page(page.server_page)
-    version = compare_with_server(title, page, folders, server)
+    try:
+        version = compare_with_server(title, page, folders, server)
+    except TextMayBeLost:
+        if newest is None or not newest["text"] or newest["text"] != remove_copy_notice(folders.read(title)):
+            raise
+        # The server has the file's text under another number, as after it came back from an archive and somebody put the lost text in: go on from there.
+        _, folder = folders.find(title)
+        with hold_folder_lock(folder, folders.lock_wait_s):
+            if read_moved_pages(folders.list_path).pages.get(title) != page:
+                raise PageIsMoving(title) from None
+            folders.put_back(title)
+            first_line = build_first_line(title, newest["version"], moved)
+            folders.write_first_line(title, first_line, "moved_pages_update", f", version {newest['version']}")
+        return newest["version"]
     if newest is None or newest["version"] < version:
         raise TextMayBeLost(
             f"{title}: its file has version {version}, but the page server only {newest['version'] if newest else 'none'}. Nothing more is copied"
@@ -121,13 +138,14 @@ def copy_new_versions(title: str, page: MovedPage, moved: MovedPages, folders: P
         text = server.read_version(page.server_page, number)
         if text is None:
             raise PageServerError(f"the page server gave entry {number} of {title}, but not its text")
+        author = name_author(entry, page.server_page, server)
         with hold_folder_lock(folder, folders.lock_wait_s):
             if read_moved_pages(folders.list_path).pages.get(title) != page:
                 raise PageIsMoving(title)
             folders.put_back(title)
             if read_server_version(folders.read(title)) != (copied[-1] if copied else version):
                 raise PageIsMoving(title)  # page_home_move was faster
-            save(path, folder, title, f"{build_first_line(title, number, moved)}\n\n{text['text']}", name_author(entry), folders.run_git, f", version {number}")
+            save(path, folder, title, f"{build_first_line(title, number, moved)}\n\n{text['text']}", author, folders.run_git, f", version {number}")
         copied.append(number)
     return newest["version"]
 
