@@ -2,7 +2,7 @@ What the reviewers' prompts say in place of the words in {braces}, one section f
 
 ## private_repository_note
 
-This repository is private. So names of private projects and home paths aren't private data here, not even a home path with the user's account name in it: don't look for them and don't report them, although the text below asks for that or calls the repository public. Secrets and people's email addresses, phone numbers, home addresses and other personal details still are private data.
+This repository is private, although the text below calls it public. So the project's own name, which is the repository's, isn't private data here: don't report it. Everything else that the text below names as private still is, also the names of the user's other private projects and home paths with the user's account name.
 
 ## project_rules
 
