@@ -67,7 +67,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     run_command,
     run_find_pass,
 )
-from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import read_posted_reviews
+from nn.design_to_main.code_review.pull_request_needed_reviews.review_state__common import read_posted_reviews
 
 TOOL_NAME = "pull_request_review_replay"
 COMMAND = f"uv run python -m nn.design_to_main.code_review.{TOOL_NAME}"
