@@ -36,6 +36,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     read_job,
     top_of_checkout,
     undecided,
+    with_checkout_files,
     workflows_in_the_way,
 )
 
@@ -204,7 +205,7 @@ def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[st
 
 
 def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
-    matcher, plan, repo = NameMatcher(job.renames), Plan(), top_of_checkout(args.repo)
+    matcher, plan, repo = NameMatcher(job.renames, job.files), Plan(), top_of_checkout(args.repo)
     plan_repo(repo, job, matcher, plan)
     not_emptied = folders_not_emptied(repo, plan) if args.exports_later else []
     later = leave_exports_for_later(repo, job, plan, matcher) if args.exports_later else LaterExports()
@@ -335,7 +336,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
     _check_arguments(parser, args)
     job = None
     try:
-        job = read_job(_read_file(args.names_file))
+        job = with_checkout_files(read_job(_read_file(args.names_file)), args.repo)
         output = _run(args, job)
     except Exception as error:  # noqa: BLE001
         may_have_changed = job is not None and not isinstance(error, DecisionsClashError) and args.action not in (PLAN, CHECK) and not args.dry_run

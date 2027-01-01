@@ -77,7 +77,7 @@ class Docs:
 
 def rename_titles(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
     """Rename the docs, and then the Drive folders named in the names file. The words of links to them are text, which rename_text changes."""
-    matcher = NameMatcher(job.renames)
+    matcher = NameMatcher(job.renames, job.files)
     wanted, left, kept = [], [], {}
     files = docs.call("list-folder", scope.folder_id)["files"]
     for file in files:
@@ -293,7 +293,7 @@ def _texts_to_find(job: Job, matcher: NameMatcher) -> list[str]:
 
 
 def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
-    matcher = NameMatcher(job.renames)
+    matcher = NameMatcher(job.renames, job.files)
     report: dict[str, Any] = {"edits": {}, "kept": {}, "changed": False, "left": [], "seen": []}
     jobs: list[tuple[dict[str, Any], Job, dict[str, list[Edit]]]] = []
     # The names file knows the docs by their titles from before the rename.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -221,6 +222,7 @@ CLASHES = {
         "red_car zebra green_bus",
         [_decision("red_car zebra", None), _decision("red_car zebra green_bus", "blue_van, later yellow_tram")],
     ),
+    "keeps_words_that_an_earlier_one_changes": ("Red_Car was red_car zebra", [_decision("Red_Car", "Blue_Van"), _decision("Red_Car was red_car zebra", None)]),
     "two_that_overlap": (
         "old my_red_cars zebra my_red_cars end",
         [_decision("old my_red_cars zebra", "old vans"), _decision("zebra my_red_cars end", "vans end")],
@@ -244,6 +246,13 @@ def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(tri
     assert re.search(r"\b7\b", reasons)
     assert "zebra" not in done.stdout + done.stderr
     assert snapshot(trial.repo) == before
+
+
+def test_a_sentence_that_is_kept_first_stays_whole(trial: RenameTrial) -> None:
+    trial.write_names([NAME], decisions=[_decision("Red_Car was red_car then", None), _decision("Red_Car", "Blue_Van")])
+    assert _changed_text(trial, "Red_Car was red_car then. Red_Car.") == "Red_Car was red_car then. Blue_Van."
+    assert trial.run("apply_repo")["changed"] is False
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
 @pytest.mark.parametrize("text", ["ABCar", "CarList", "cars", "car2"])
@@ -440,6 +449,70 @@ def test_a_workflow_is_staged_only_when_all_its_places_are_decided(checkout: Ren
     checkout.write_names([NAME], keep={"old/*": "a record"}, decisions=[{"find": "Red_Car", "new": "Blue_Van", "why": "a title", "path": path}])
     assert checkout.run("apply_repo")["output_state"] == "applied"
     assert _files(checkout)[".github/workflows-staged/test.yml"] == "run: blue_van Blue_Van\n"
+
+
+# In the file docs/index.md, with the files old/red_car.txt, old/red_car/results.txt, red_car/record.txt and docs/red_car.md kept: its text, and what must become of it.
+KEPT_PATHS = {
+    "path": ("old/red_car.txt says so.", "old/red_car.txt says so."),
+    "relative_link": ("[Record](../old/red_car.txt)", "[Record](../old/red_car.txt)"),
+    "link_to_a_file_beside_it": ("[Notes](red_car.md)", "[Notes](red_car.md)"),
+    "behind_other_folders": ("https://example.com/main/old/red_car.txt", "https://example.com/main/old/red_car.txt"),
+    "escaped": ("old/red\\_car.txt", "old/red\\_car.txt"),
+    "folder_with_the_name": ("red_car/record.txt and red_car/part.txt", "red_car/record.txt and blue_van/part.txt"),
+    "folder_of_only_kept_files": ("old/red_car/ and [all](../old/red_car)", "old/red_car/ and [all](../old/red_car)"),
+    "beside_typographic_marks": (
+        "“old/red_car.txt”, old/red_car.txt—so, old/red_car.txt… old/red_car.txt! old/red_car.txt’s",
+        "“old/red_car.txt”, old/red_car.txt—so, old/red_car.txt… old/red_car.txt! old/red_car.txt’s",
+    ),
+    "another_file": ("new/red_car.txt, red_car and old/red_car.txt", "new/blue_van.txt, blue_van and old/red_car.txt"),
+}
+
+
+@pytest.mark.parametrize("case", KEPT_PATHS)
+def test_the_path_of_a_kept_file_stays_in_texts_and_links_elsewhere(trial: RenameTrial, case: str) -> None:
+    text, expected = KEPT_PATHS[case]
+    trial.write_names([NAME], keep=dict.fromkeys(["old/*", "red_car/record.txt", "docs/red_car.md"], "a record"))
+    link = trial.repo / "record"
+    link.symlink_to("old/red_car.txt")
+    kept = {"old/red_car.txt": "red_car then\n", "old/red_car/results.txt": "x\n", "red_car/record.txt": "red_car then\n", "docs/red_car.md": "red_car then\n"}
+    trial.commit({**kept, "new/red_car.txt": "x\n", "red_car/part.txt": "x\n", "docs/index.md": text + "\n", MANIFEST: '{"files": {}}'})
+    assert _plan(trial, "plan", exit_code=0)[1]["undecided"] == []
+    result = trial.run("apply_repo")
+    after = _files(trial)
+    assert (result["left"], after["docs/index.md"], link.readlink()) == ([], expected + "\n", Path("old/red_car.txt"))
+    assert {name: after[name] for name in kept} == kept
+    assert {"new/blue_van.txt", "blue_van/part.txt"} <= after.keys()
+    git(trial.repo, "add", "--all")
+    assert trial.run("apply_repo")["changed"] is False
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_the_path_of_a_kept_file_stays_beside_an_escape_in_code(trial: RenameTrial) -> None:
+    trial.write_names([NAME], keep={"old/*": "a record"})
+    code = 'print("Read old/red_car.txt\\n")\nprint("Records:\\nold/red_car.txt")\n'
+    notebook = json.dumps({"source": ["open('old/red_car.txt')\n", "\told/red_car.txt\n"]})
+    trial.commit({"old/red_car.txt": "red_car then\n", "show.py": code, "show.ipynb": notebook, MANIFEST: '{"files": {}}'})
+    trial.run("apply_repo")
+    after = _files(trial)
+    assert (after["show.py"], after["show.ipynb"]) == (code, notebook)
+
+
+def test_a_decided_wording_for_a_text_with_the_path_of_a_kept_file_is_carried_out(trial: RenameTrial) -> None:
+    decision = {"find": "Start from old/red_car.txt", "new": "Start from new/blue_van.txt", "why": "the record is no example", "path": "notes.txt"}
+    trial.write_names([NAME], keep={"old/*": "a record"}, decisions=[decision])
+    trial.commit({"old/red_car.txt": "x\n", "new/red_car.txt": "x\n"})
+    assert _changed_text(trial, "Start from old/red_car.txt. See old/red_car.txt.") == "Start from new/blue_van.txt. See old/red_car.txt."
+
+
+def test_the_path_of_a_stand_in_gets_the_new_name_elsewhere(trial: RenameTrial) -> None:
+    trial.write_names([NAME], keep={"src/red_car/run.sh": "a stand-in until all callers use the new path"})
+    stand_in = "exec src/red_car/run.sh\n"
+    files = {"src/red_car/run.sh": stand_in, "src/blue_van/run.sh": "echo\n", "docs/index.md": "src/red_car/run.sh [a](../src/red_car/run.sh)\n"}
+    trial.commit({**files, MANIFEST: '{"files": {}}'})
+    trial.run("apply_repo")
+    after = _files(trial)
+    assert after["docs/index.md"] == "src/blue_van/run.sh [a](../src/blue_van/run.sh)\n"
+    assert after["src/red_car/run.sh"] == stand_in
 
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
