@@ -87,6 +87,8 @@ class Task:
         self.has_origin = "origin" in self.git("remote").split()
         worktrees = (self.main_checkout / self.settings.worktrees).resolve()
         agent_name = (environ.get(AGENT_NAME_VARIABLE) or None) if self.settings.branch_owner_from_session_name else None
+        if self.worktree.parent != worktrees and not self.settings.branch_owner_from_session_name:
+            raise Blocked(fill_message("not_in_a_projects_worktree", worktree=self.worktree, worktrees=worktrees))
         if self.worktree.parent != worktrees:
             raise Blocked(fill_message("not_in_an_agents_worktree", worktree=self.worktree, own_worktree=worktrees / (agent_name or "AGENT")))
         self.agent = agent_name or self.worktree.name
@@ -101,7 +103,7 @@ class Task:
         try:
             return parse_project_settings(file.read_text(encoding="utf-8"))
         except (OSError, ProjectSettingsError) as error:
-            raise CommandFailed(f"{file} can't be used: {error}") from error
+            raise CommandFailed(fill_message("project_settings_unusable_in_worktree", file=file, error=error)) from error
 
     def try_run(self, cwd: Path, *command: str, **options) -> subprocess.CompletedProcess:
         return self.run(list(command), cwd=cwd, capture_output=True, text=True, check=False, timeout=COMMAND_TIMEOUT_S, **options)
@@ -254,7 +256,8 @@ def run_task_to_pull_request_cli(
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("start", help="make the branch AGENT/TASK from the newest main in this worktree")
     start.add_argument("task", help="the TASK in AGENT/TASK, for example rename_commands")
-    open_ = commands.add_parser("open", help="push this branch and open its pull request")
+    open_does = "push this branch and open its pull request; in a project other than NN, only if the user has allowed agents to push its branches"
+    open_ = commands.add_parser("open", help=open_does, description=open_does)
     open_.add_argument("--title", required=True)
     open_.add_argument("--body-file", type=Path, required=True, help="a file with the description, outside the worktree")
     open_.add_argument("--base", help="the branch a stacked pull request builds on (default: the project's main branch)")

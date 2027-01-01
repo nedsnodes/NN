@@ -2,10 +2,7 @@
 
 import io
 import json
-import os
-import re
 import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,9 +11,16 @@ import pytest
 from nn.agent_systems.named_agents.named_agent_park import main as park_main
 from nn.agent_systems.named_agents.named_agent_park_turn_end_hook import run_park_turn_end_hook
 from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
+from nn.agent_systems.named_agents.tests.hooks_that_end_a_turn__common import (
+    RegisteredHook,
+    agent_wrote,
+    assert_ends_the_turn,
+    record,
+    user_wrote,
+    user_wrote_unread,
+)
 from nn.agent_systems.named_agents.tests.waiting_messages_in_transcripts__common import deliver_at_a_prompt, keep
 
-REPOSITORY = next(folder for folder in Path(__file__).resolve().parents if (folder / ".claude" / "settings.json").is_file())
 NAME, ACCOUNT = "trial", "test-account"
 SESSION_ID, ANOTHER_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8", "11111111-2222-4333-8444-555555555555"
 NOW = datetime(2026, 12, 30, 20, tzinfo=UTC)
@@ -24,26 +28,6 @@ PARK_COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.n
 ANOTHER_OBJECT = json.dumps({"output_state": "saved", "name": NAME, "changed": True, "reasons": [], "warnings": []}, indent=2)
 REFUSED_REPORT = json.dumps({"output_state": "refused", "changed": False, "reasons": ["The quote isn't in the file."], "warnings": []}, indent=2)
 PARK_CALL_ID, PARK_MESSAGE_ID = "toolu_park", "msg_park"
-
-
-def user_wrote(moment):
-    return record("user", moment, "Please go on.", origin={"kind": "human"})
-
-
-def agent_wrote(moment):
-    message = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
-    origin = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
-    return record("user", moment, f"Another Claude session sent a message:\n{message}", origin=origin, isMeta=True)
-
-
-def record(role, moment, content, **fields):
-    timestamp = moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    return {"type": role, "timestamp": timestamp, "message": {"role": role, "content": content}, **fields}
-
-
-def user_wrote_unread(moment):
-    """A message of the user's that Claude Code queued and never passed on to the session."""
-    return {"type": "queue-operation", "operation": "enqueue", "timestamp": user_wrote(moment)["timestamp"], "content": "Please stay here."}
 
 
 def agent_said(block, message_id, minutes_ago=0):
@@ -128,11 +112,6 @@ class ParkingTurn:
 @pytest.fixture
 def turn(box, capsys, monkeypatch):
     return ParkingTurn(box, capsys, monkeypatch)
-
-
-def assert_ends_the_turn(printed):
-    output = json.loads(printed)
-    assert output["continue"] is False and isinstance(output["stopReason"], str) and output["stopReason"].strip()
 
 
 ENDS_THE_TURN = {
@@ -265,47 +244,17 @@ def test_in_every_other_case_the_turn_goes_on(turn, change):
 
 
 def test_claude_code_runs_the_hook_and_starts_no_python_after_other_commands(turn, tmp_path):
-    """Runs the command in .claude/settings.json, which may hide errors, so that only its output shows whether it worked."""
-    groups = json.loads((REPOSITORY / ".claude" / "settings.json").read_text())["hooks"]["PostToolUse"]
-    [(group, command)] = [(group, hook["command"]) for group in groups for hook in group["hooks"] if "named_agent_park_turn_end_hook" in hook["command"]]
-    assert group.get("matcher", "") in ("", "*") or re.fullmatch(group["matcher"], "Bash")
-    calls, programs = tmp_path / "calls", tmp_path / "programs"
-    (programs / "bin").mkdir(parents=True)
-    for program in ("uv", "python", "python3"):
-        (programs / "bin" / program).write_text(f'#!/bin/sh\necho "{program} $*" >> "{calls}"\n')
-        (programs / "bin" / program).chmod(0o755)
-
-    def run_registered_hook(*, with_small_programs=False):
-        home = tmp_path / ("home_with_small_programs" if with_small_programs else "home")
-        links = {
-            "NN/.venv": programs if with_small_programs else Path(sys.prefix),
-            "NN/src": REPOSITORY / "src",
-            "NN-worktrees": turn.box.park_paths.worktrees_folder,
-            ".config/nn-agents": turn.box.park_paths.instructions_folder,
-            ".local/state/nn-agents": turn.box.park_paths.state_folder,
-        }
-        for link, target in links.items():
-            (home / link).parent.mkdir(parents=True, exist_ok=True)
-            if not (home / link).is_symlink():
-                (home / link).symlink_to(target)
-        path = f"{programs / 'bin'}{os.pathsep}{os.environ['PATH']}" if with_small_programs else os.environ["PATH"]
-        environment = {"PATH": path, "HOME": str(home), "CLAUDE_PROJECT_DIR": str(REPOSITORY), "NN_AGENT_NAME": NAME}
-        result = subprocess.run(
-            ["sh", "-c", command], env=environment, cwd=turn.box.worktree, input=json.dumps(turn.hook_input), capture_output=True, text=True, check=False
-        )
-        assert result.returncode == 0
-        return result.stdout
-
+    hook = RegisteredHook(turn.box, tmp_path, "PostToolUse", "named_agent_park_turn_end_hook", NAME, tool="Bash")
     now = datetime.now(UTC)
     turn.write_transcript(user_wrote(now - timedelta(hours=2)), agent_wrote(now - timedelta(minutes=5)))
-    assert_ends_the_turn(run_registered_hook())
-    run_registered_hook(with_small_programs=True)
-    assert calls.exists()  # so the check below can fail
-    calls.unlink()
+    assert_ends_the_turn(hook.run(turn.hook_input))
+    hook.run(turn.hook_input, with_small_programs=True)
+    assert hook.python_calls.exists()  # so the check below can fail
+    hook.python_calls.unlink()
 
     hands_off(turn)
-    assert run_registered_hook() == ""
+    assert hook.run(turn.hook_input) == ""
 
     turn.hook_input["tool_input"]["command"], turn.stdout = "ls", "README.md\n"
     assert "named_agent_park" not in json.dumps(turn.hook_input)
-    assert run_registered_hook(with_small_programs=True) == "" and not calls.exists()
+    assert hook.run(turn.hook_input, with_small_programs=True) == "" and not hook.python_calls.exists()
