@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import fcntl
 import os
-import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+from nn.common.command_run__common import Runner, run_command
 
 FETCH_TIMEOUT_S = 300
 # The token reaches git through a credential helper that reads the environment, never an argument.
 CREDENTIAL_HELPER = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
-
-Runner = Callable[..., subprocess.CompletedProcess]
 
 
 class GitFetchError(RuntimeError):
@@ -23,16 +22,12 @@ def fetch_with_token(runner: Runner, folder: Path, repo: str, refs: Sequence[str
     """Fetch refs from origin into the clone in folder. If folder is empty, make the clone first. The token is GH_TOKEN in environment
     (None: the caller's own). A run that shares the clone waits until this one has fetched."""
 
-    def git(*arguments: str) -> str:
-        command = ["git", "-C", str(folder), *arguments]
-        try:
-            done = runner(command, capture_output=True, text=True, check=False, timeout=FETCH_TIMEOUT_S, env=dict(environment) if environment else None)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise GitFetchError(f"git {arguments[0]} in {folder} could not run: {error}") from error
-        if done.returncode != 0:
-            raise GitFetchError(f"git {arguments[0]} in {folder} exited {done.returncode}: {done.stderr.strip()[:300]}")
-        return done.stdout.strip()
+    options = {"env": dict(environment)} if environment else {}
 
+    def git(*arguments: str) -> None:
+        run_command(["git", "-C", str(folder), *arguments], runner, timeout=FETCH_TIMEOUT_S, error=GitFetchError, **options)
+
+    # The lock is on the folder itself: a lock file in it would make an empty folder look like a clone.
     lock = os.open(folder, os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
