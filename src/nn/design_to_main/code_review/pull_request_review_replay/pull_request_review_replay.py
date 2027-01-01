@@ -16,7 +16,7 @@ instead tests main's code with the gate's own sign-in.
                       don't come from there, but from the commit of --review_rules_commit: to test a change to them, commit it locally and name that commit.
   --review_rules_commit REF    the commit that the project's words for both passes, and the rules for the second, come from, with the
                       project_settings.json that names them, instead of origin/main. In NN, its setup file also sets the model, effort, tools
-                      and time limit of both passes.
+                      and time limit of both passes, so for another project REF must be in the NN checkout too, such as a branch of the same name.
   --find_only         only the first pass.
   --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
 
@@ -185,7 +185,7 @@ def replay_review(
             prompt_folder=prompts,
             focus=TEXT_BESIDE_CODE_FOCUS if text_beside_code else None,
         )
-        if text_beside_code and not read_agent_texts_beside_code(diff, job.project.settings.review_rules):
+        if text_beside_code and not read_agent_texts_beside_code(diff, job.project.settings.reviewer_texts):
             raise PullRequestMiniAgentReviewError(
                 "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
             )

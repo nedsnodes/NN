@@ -22,6 +22,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     MANAGER,
     NUMBER,
     OTHER_SHA,
+    OWN_WORDS_PATH,
     REPO,
     RULES_PATH,
     UNUSABLE_SETTINGS,
@@ -30,6 +31,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_reasons_say,
     files_on_the_default_branch,
+    files_with_own_words,
     finding,
     github_review,
     let_companies_read,
@@ -421,6 +423,12 @@ def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
         assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
 
 
+def test_the_file_with_the_projects_own_words_is_no_plain_page(run):
+    github = pr_that_changes(OWN_WORDS_PATH, default_files=files_with_own_words("## project_rules\nBe brief.\n"))
+    _, result, _ = run(github=github, argv=("--dry-run",), now=while_codex_is_spared)
+    assert sorted(result["planned"]) == ["agy", "codex"]
+
+
 def test_without_nns_trials_neither_codex_nor_agy_is_spared(run):
     for name in ("docs/a.md", "x.py"):
         _, result, _ = run(github=pr_that_changes(name, **NO_TRIALS), argv=("--dry-run",), now=while_agy_is_spared)
@@ -492,6 +500,8 @@ RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "tests in a risky folder": (["src/nn/design_to_main/merge/a/tests/x__test.py"], False),
     "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
     "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
+    "NN's own words for the reviewers' prompts": (["src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md"], True),
+    "other messages in a risky folder": (["src/nn/design_to_main/code_review/a__messages.md"], False),
 }
 
 

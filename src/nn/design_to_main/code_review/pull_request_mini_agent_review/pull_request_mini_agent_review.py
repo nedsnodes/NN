@@ -305,7 +305,7 @@ def review_pull_request_with_mini_agent(
         if past_commit:
             setup = replace(setup, effort=replay_effort)
 
-        agent_texts = read_agent_texts_beside_code(diff, project.settings.review_rules)
+        agent_texts = read_agent_texts_beside_code(diff, project.settings.reviewer_texts)
         text_job = None
         if agent_texts and not past_commit and not have_agent_texts_passed(reviews, agent_texts):
             text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS, project.prompts)

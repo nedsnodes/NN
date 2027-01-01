@@ -500,11 +500,11 @@ def read_changed_files(gh: GhRunner, repo: str, number: int) -> tuple[list[dict]
     return files, [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
 
 
-def can_spare_codex(changed: list[str], review_rules: tuple[str, ...]) -> bool:
+def can_spare_codex(changed: list[str], reviewer_texts: tuple[str, ...]) -> bool:
     """Whether the PR changes only plain pages of docs, and none that agents get in their first prompt."""
     kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
     start_files = {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
-    return changes_only_plain_pages(changed, review_rules) and start_files.isdisjoint(changed)
+    return changes_only_plain_pages(changed, reviewer_texts) and start_files.isdisjoint(changed)
 
 
 def build_conflict_step(base: str) -> str:
@@ -672,7 +672,7 @@ def run_needed_reviews(
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     options = {
         "second_reviewers": second_reviewers,
-        "without_codex": is_codex_short and can_spare_codex(changed, settings.review_rules),
+        "without_codex": is_codex_short and can_spare_codex(changed, settings.reviewer_texts),
         "is_agy_left_out": is_agy_short and not changes_risky_program(changed),
     }
     without_codex = options["without_codex"]

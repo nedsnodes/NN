@@ -63,6 +63,11 @@ class ReviewSettings:
     pages_line: bool = False
     trials: bool = False
 
+    @property
+    def reviewer_texts(self) -> tuple[str, ...]:
+        """The files that change what the reviewers do, so a change to one is reviewed as a text for agents, whatever its name."""
+        return (*self.review_rules, *([self.review_brief_parts] if self.review_brief_parts else []))
+
 
 def parse_project_settings(text: str) -> ProjectSettings:
     """The settings in the text of a project_settings.json, or ProjectSettingsError. Those for reviews are left out: parse_review_settings reads them."""

@@ -27,9 +27,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     HEAD,
     NUMBER,
     OWN_RULE,
+    OWN_WORDS_PATH,
     PROMPT_DIFF,
     REPO,
     RULES,
+    RULES_PATH,
     SETTINGS_PATH,
     SMALL_DIFF,
     UNUSABLE_SETTINGS,
@@ -215,6 +217,13 @@ def test_the_files_of_the_diff_decide_what_the_reviewer_is_told_to_look_for(sett
         for second, (other_focus, other_requests) in told.items():
             same = [request == other for request, other in zip(requests, other_requests, strict=True)]
             assert same == [focus == other_focus] * 2, (first, second)
+
+
+@pytest.mark.parametrize("name", [OWN_WORDS_PATH, RULES_PATH], ids=["the project's own words", "a rules file"])
+def test_a_page_that_the_settings_name_for_the_reviewers_is_an_agent_text(setting, family, name):
+    github = FakeGitHub(diff=SMALL_DIFF.replace(b"x.py", name.encode()), default_files=files_with_own_words("## project_rules\nBe brief.\n"))
+    (outcome,) = setting.run(family, None, github).reviewers
+    assert outcome.focus == "agent_text"
 
 
 # What it reads
