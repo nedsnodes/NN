@@ -495,7 +495,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
     if subcommand in ("store_agy_token", "store_codex_token"):
         same_job = [[subcommand]]
     elif subcommand != "validate_app_keys":
-        same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
+        same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"], [*ARGV[subcommand], "--repo", "nedsnodes/nn"]]
         others.append([subcommand, "6", *ARGV[subcommand][2:]])
         others.append([*ARGV[subcommand], "--repo", "nedsnodes/wiki"])
     else:
@@ -520,6 +520,27 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
     assert run(tmp_path, ARGV[subcommand], Outer()) == 0
     assert {key: code for key, code in codes.items() if code != (2 if key[0] == "same" else 0)} == {}
     assert run(tmp_path, ARGV[subcommand], FakeRunner()) == 0  # once the first has ended, it may run again
+
+
+def test_nn_in_other_letter_case_is_nn_and_two_spellings_of_another_repo_are_one_job(tmp_path, capsys):
+    """Otherwise the same PR could be reviewed twice at once."""
+    runner = FakeRunner()
+    assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/nn"], runner) == 0
+    arguments = tool_args(runner)
+    assert arguments[arguments.index("--repo") + 1 :] == ["nedsnodes/NN", "--repo-dir", str(find_tool_call(runner)[1]["cwd"])]
+
+    inner = FakeRunner()
+
+    class Outer(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/wiki"], inner) == 2
+            return super().__call__(cmd, **kwargs)
+
+    outer = Outer()
+    assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/Wiki"], outer) == 0
+    assert "nedsnodes/Wiki" in tool_args(outer) and not any("-m" in cmd for cmd, _ in inner.calls)
+    assert "is still going" in " ".join(json.loads(capsys.readouterr().out)["reasons"])
 
 
 @pytest.mark.parametrize(
