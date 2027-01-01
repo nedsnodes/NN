@@ -40,6 +40,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     REPO,
     RULES,
     RULES_PATH,
+    SHORT_WAY_REQUEST,
     UNUSABLE_SETTINGS,
     USABLE_TEXTS,
     Raw,
@@ -53,11 +54,14 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_stands_in_a_block,
     failure,
     files_on_the_default_branch,
+    files_with_nns_words,
     files_with_own_words,
     finding,
     git,
     github_review,
     read_run_lines,
+    read_short_way_words,
+    short_way_pr,
     values_after,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
@@ -784,6 +788,55 @@ def test_a_marker_in_the_reviewers_text_is_never_the_last_line(world):
     world.run()
     body = world.github.posts[0]["body"]
     assert parse_pull_request_mini_agent_review_marker(body) == (world.head, "main", "request_changes")
+
+
+# The short way, a trial in NN: Claude judges the change by the request that the description quotes
+
+
+def test_on_the_short_way_the_review_repeats_the_request_that_claude_read_and_judged(world):
+    def second_request() -> str:
+        world.reviews.clear()
+        world.github.reviews = []
+        world.claude = answer("approve", finding(summary="A small suspicion."))
+        assert world.run()[0] == 0
+        return world.reviews[1].request.replace(str(world.reviews[1].cwd.parent), "FOLDER")
+
+    world.commit(files_with_nns_words(), "NN's own words")
+    vars(world.github).update(short_way_pr())
+    read, words = world.github.body, read_short_way_words("short_way_request")
+    world.during = lambda _: setattr(world.github, "body", read.replace("Set x to 1", "Set x to 2"))  # claude doesn't see this one
+    asked = second_request()
+    lines = world.github.posts[0]["body"].splitlines()
+    assert SHORT_WAY_REQUEST in lines and "Set x to 2" not in "".join(lines)
+    assert lines[-2:] == [build_description_line(read), marker(world.head)]
+    assert words not in world.reviews[0].request + world.reviews[0].rules
+    brief, _, rest = asked.partition(words)
+    assert "A small suspicion." in rest and "A small suspicion." not in brief
+    world.during, world.github.body, world.github.labels = None, read, ()
+    assert "".join(second_request().split()) == "".join((brief + rest).split())  # only these words are added, in one place
+
+
+def reviewed_by(login: str, state: str) -> dict:
+    return github_review(login, "User", state, "Text.")
+
+
+@pytest.mark.parametrize(
+    ("more", "repo"),
+    [
+        ({"labels": ()}, REPO),
+        (short_way_pr(None), REPO),
+        ({"reviews": [reviewed_by("nn-codex", "COMMENTED")]}, REPO),
+        ({"reviews": [reviewed_by("nn-agy", "APPROVED")]}, REPO),
+        ({}, "someone/zebra"),
+    ],
+    ids=["no label", "no request", "codex has reviewed it", "agy has reviewed it", "another repo"],
+)
+def test_off_the_short_way_the_review_repeats_no_request(world, more, repo):
+    world.commit(files_with_nns_words(), "NN's own words")
+    vars(world.github).update(short_way_pr() | more)
+    assert world.run("--repo", repo)[0] == 0
+    assert SHORT_WAY_REQUEST not in world.github.posts[0]["body"]
+    assert all(read_short_way_words("short_way_request") not in call.request + call.rules for call in world.reviews)
 
 
 # What a run changes
