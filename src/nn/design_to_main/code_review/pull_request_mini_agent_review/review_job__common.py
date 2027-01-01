@@ -146,6 +146,8 @@ def read_project_review(
     parts = {name: text for file in parts_files for name, text in read_messages(file).items()}
     private_note = read_messages(GENERAL_BRIEF_PARTS_FILE)["private_repository_note"]  # never a project's own, which could loosen what is private
     parts["repository_note"] = f" {private_note}" if pr["base"]["repo"]["private"] else ""
+    if settings.reviewers == ("claude",):
+        parts["names_left_to_other_reviewers"] = ""
     parts["project"] = repo.rpartition("/")[2]
     return ProjectReview(settings, pack, ReviewPrompts(parts, parts_files, prompt_folder), is_small_pack)
 
