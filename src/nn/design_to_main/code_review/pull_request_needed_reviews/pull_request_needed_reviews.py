@@ -29,7 +29,7 @@ prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
 Until agy's weekly limit starts anew (AGY_SPARED_UNTIL in agy_sparing__common), agy isn't among those who review in the first round, unless codex doesn't
 review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties. Until then
-it also starts only once Claude has approved the commit, except to break a tie, because a request by Claude brings a new commit, which agy would have to review again.
+it also starts only once Claude has approved the commit, except if codex repeats a request for changes, because a request by Claude brings a new commit, which agy would have to review again.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
@@ -231,6 +231,7 @@ class ReviewState:
     # Who requests changes on the head and must look again, because the description has changed. They are in before, not in on_head.
     second_looks: tuple[str, ...] = ()
     is_agy_left_out: bool = False  # of the first round, if codex reviews in it
+    is_agy_owed: bool = False  # until it has reviewed the PR once: in the first round it waits for Claude, and may not get to review
 
     def asked_before(self, name: str) -> bool:
         return name in self.before and self.before[name].verdict == "request_changes"
@@ -241,7 +242,7 @@ class ReviewState:
         # On a first commit, before can hold Claude's request, if Claude's review was started alone and the description has changed since.
         if not self.before or (self.round == 1 and not any(n in self.on_head or n in self.before for n in self.seconds)):
             return ["claude", *(self.seconds[:1] if self.is_agy_left_out else self.seconds)]
-        asked_for_changes = [n for n in self.seconds if self.asked_before(n)]
+        asked_for_changes = [n for n in self.seconds if self.asked_before(n) or (n == "agy" and self.is_agy_owed and n not in self.before)]
         already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
         if not asked_for_changes:
             return ["claude", *(already_looked[:1] or self.seconds[:1])]
@@ -348,11 +349,13 @@ def build_review_state(
     *,
     without_codex: bool = False,
     is_agy_left_out: bool = False,
+    is_agy_owed: bool = False,
 ) -> ReviewState:
     """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
     the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one.
     without_codex: agy reviews in codex's place, as if codex had written the PR, unless codex has already reviewed the PR: then only codex, or whoever decides in its place, settles its requests.
-    is_agy_left_out: agy doesn't have to review in the first round if codex does."""
+    is_agy_left_out: agy doesn't have to review in the first round if codex does.
+    is_agy_owed: agy has to review a later commit too, if it hasn't reviewed the PR yet."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
@@ -363,7 +366,9 @@ def build_review_state(
     last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
-    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round, is_agy_left_out=is_agy_left_out)
+    state = ReviewState(
+        seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round, is_agy_left_out=is_agy_left_out, is_agy_owed=is_agy_owed
+    )
     asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date and (known is None or on_head[name].order < known)}
     others = {name: review for name, review in on_head.items() if name not in asked}
     return replace(state, on_head=others, before=before | asked, second_looks=tuple(asked))
@@ -646,6 +651,7 @@ def run_needed_reviews(
     spared = {
         "without_codex": is_codex_spared(started_at) and can_spare_codex(changed),
         "is_agy_left_out": is_agy_spared(started_at) and not changes_risky_program(changed),
+        "is_agy_owed": is_agy_spared(started_at) and changes_risky_program(changed),
     }
     without_codex = spared["without_codex"]
     state, known = build_review_state(pr, reviews, **spared), len(reviews)
@@ -688,7 +694,8 @@ def run_needed_reviews(
             result.reasons.append(CLAUDE_WAITS_REASON)
         return
 
-    is_agy_held = is_agy_spared(started_at) and "agy" in state.needed and "agy" in needed and "agy" not in state.on_head
+    # Claude waits for codex. So if codex repeats its request, agy, which may then settle it, can't wait for Claude.
+    is_agy_held = is_agy_spared(started_at) and "agy" in state.needed and "agy" in needed and "agy" not in state.on_head and not state.repeats("codex")
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_held and not is_agy_awaited(state) else None
     awaited = [n for n in needed if n != "agy" or (agy is None and not is_agy_held)]
     answers = run_reviews(awaited, repo, number, run)
