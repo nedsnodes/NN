@@ -16,7 +16,7 @@ For whoever changes run\_reviews (pull\_request\_needed\_reviews), or reviews or
 
 From the reviews posted on GitHub, it works out who must still review the head, runs those reviews, and tells the author in next\_step what to do. It posts nothing itself, and it doesn't merge.
 
-**Entrance:** the `merge gate`'s command run\_reviews. It starts each review through the launcher too, with claude\_review, codex\_review or agy\_review. An agent can also run one of these alone, and the next run\_reviews counts that review. The author has to remember to run it after each new commit. If they forget, the merge tool refuses the merge.
+**Entrance:** the `merge gate`'s command run\_reviews. It starts each review through the launcher too, with claude\_review, codex\_review or agy\_review. An agent can also run one of these alone, and the next run\_reviews counts that review. The author has to remember to run it after each new commit. If they forget, the new commit has no approvals, and the merge tool refuses to merge a commit that lacks one that it needs. It doesn't check that run\_reviews itself ran.
 
 ## Who must review
 
