@@ -306,7 +306,8 @@ def _with_new_folders(path: str, matcher: NameMatcher, decisions: Sequence[Decis
 
 
 def with_checkout_files(job: Job, repo: Path) -> Job:
-    """The job, with the files of this checkout that keep their old names."""
+    """The job, with the files of this checkout that keep their old names. Where the new name is there too, the kept file only stands in
+    for it, such as a module at its old path that starts the moved one, so texts get the new path."""
     if not job.keep:
         return job
     try:
@@ -315,10 +316,11 @@ def with_checkout_files(job: Job, repo: Path) -> Job:
         if all(pattern.startswith(("~/", "doc:")) for pattern in job.keep):  # a doc that is kept has a copy in the checkout only if there is one
             return job
         raise
-    tracked, matcher = tracked_files(top), NameMatcher(job.renames)
-    exported, _ = exported_files(top, tracked, matcher, job.decisions)
-    kept = {path for path in tracked if matcher.hits(path, is_code=True) and _why_file_kept(path, exported, job)}
-    return replace(job, files=CheckoutFiles(frozenset(tracked), frozenset(kept)))
+    tracked, matcher = frozenset(tracked_files(top)), NameMatcher(job.renames)
+    exported, _ = exported_files(top, sorted(tracked), matcher, job.decisions)
+    named_old = [path for path in tracked if matcher.hits(path, is_code=True) and _why_file_kept(path, exported, job)]
+    kept = frozenset(path for path in named_old if _new_name(path, matcher, job.decisions) not in tracked - {path})
+    return replace(job, files=CheckoutFiles(tracked, kept))
 
 
 def why_kept(path: str, job: Job) -> str | None:
