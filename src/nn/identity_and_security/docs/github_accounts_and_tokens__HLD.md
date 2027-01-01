@@ -48,7 +48,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 #open-question May we end this risk by moving agents from accounts to Apps, before `NN` leaves testing? Recommendation: yes.
 
 - nn-claude stays as the one machine account that GitHub allows, and still owns its agents' Apps.
-- Apps replace nn-codex and nn-agy, also for the second approval that every PR needs. That takes a reviewed change to the merge tool.
+- Apps replace nn-codex and nn-agy, also for the second approval that every PR of `NN` needs. That takes a reviewed change to the merge tool.
 - Once no tool uses nn-codex or nn-agy any more, the `user` deletes these two accounts. The risk ends only if the three spares go too. That is a separate question for the `user`, who kept them because needs may change and a new account is hard to set up.
 - A business organization alone doesn't end the risk, because the accounts would still exist.
 
@@ -88,7 +88,7 @@ The first two are separate because a bypass actor skips every rule in its rulese
 
 ### The Two Approvals
 
-The merge tool enforces in code the two approvals listed in [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md). The second comes from nn-agy or nn-codex (both posted by pull\_request\_second\_family\_review), because their models come from another company than the Claude reviewer's.
+For `NN`, the merge tool enforces in code the two approvals listed in [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md). The second comes from nn-agy or nn-codex (both posted by pull\_request\_second\_family\_review), because their models come from another company than the Claude reviewer's. For another project, the tool asks for the second approval only if reviewers in its project\_settings.json, on GitHub's default branch, lists codex\_or\_agy.
 
 GitHub can enforce the second approval too, through CODEOWNERS, but only when the reviewer is a user account or a team, since CODEOWNERS cannot name an App. Verify this with a throwaway PR before relying on it.
 
@@ -106,9 +106,9 @@ GitHub can enforce the second approval too, through CODEOWNERS, but only when th
 
 The gate is a launcher on ned-box that runs as a Unix `user` of its own, nn-merge-gate. merge\_gate\_install sets up both.
 
-- What it holds: the nn-merge and `nn-review1` keys, and its own clone of `NN`. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
+- What it holds: the nn-merge and `nn-review1` keys, its own clone of `NN`, and in \~/repos a clone of each other repo that claude\_review or review\_replay has run on. It runs the review and merge tools for every repo of nedsnodes. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR that needs one.
 - How it is reached: through its root-owned launcher, for which a sudoers rule exists.
-- Each run has a clean environment. Each run except validate\_agy\_sign\_in also fetches origin/main and uses a fresh worktree of it. Only claude\_review and review\_replay need the gate's own claude login.
+- Each run has a clean environment. Each run except validate\_agy\_sign\_in also fetches `NN`'s origin/main and uses a fresh worktree of it. Only claude\_review and review\_replay need the gate's own claude login.
 - What it shares: its home is private (700). Only its review cost logs, its log of review results, its merge log and its log of unusual events are shared.
 - nn-codex's token is read only by the launcher's codex\_review verb. run\_reviews reads GitHub with a token of `nn-review1` that can only read.
 
@@ -124,7 +124,7 @@ The gate is a launcher on ned-box that runs as a Unix `user` of its own, nn-merg
 Only the nn-tools App has Workflows: read and write, and only pull\_request\_workflow\_push uses it. No agent account and no other tool gets it, so an agent's own push can't change the workflow files that judge its PR.
 
 - When it acts: once the PR would merge as it stands.
-- What it builds: one commit on the reviewed head that moves the staged files, byte for byte, into .github/workflows/.
+- What it builds: one commit on the reviewed head that moves the PR's files in .github/workflows-staged/, byte for byte, into .github/workflows/.
 - How it pushes: to the PR's branch as nn-tools, fast-forward only. Its token is narrowed to that repo and to contents write, workflows write and pull requests read.
 - What follows: the new head has no approvals, so the PR is reviewed again and then merged as usual. nn-merge needs no Workflows permission for that (checked 2026-12-10).
 
@@ -147,14 +147,14 @@ The test, for test\_systems\_manager, can be fully automated. It opens throwaway
 Before the one that must merge can run:
 
 - nn-canary gets a project\_settings.json with its test commands in its root folder, on the base branch as well as in the PR.
-- nn-canary gets a workflow whose check passes, because a PR with no checks can't merge.
+- nn-canary gets a workflow whose check can pass and fail, because the test needs both.
 
 ## 7. How the Manual Work Can Be Automated
 
 [identity\_and\_security\_manager\_\_runbook](./identity_and_security_manager__runbook.md) says how the `user` and an agent share this work.
 
 - gh and the GitHub API, run as nedlern, cover organization members, repository access, rulesets, App installs and the canary repository. An agent never holds nedlern's credentials.
-- A browser agent is for pages with no API: account settings, the App create button. The `user` creates tokens, because GitHub shows a new token on the page, where the agent's model would see it. The Claude extension in Brave can do this; so can Antigravity's built-in browser and Codex.
+- A browser agent (the Claude extension in Brave, Antigravity's built-in browser or Codex) is for pages with no API: account settings and the form for a new App, where the `user` clicks Create. The `user` creates tokens, because GitHub shows a new token on the page, where the agent's model would see it.
 - The App manifest flow is the most automated path for creating Apps. A local script serves a one-page form describing each App, and the user clicks Create. GitHub redirects back to the script with a code, which the script exchanges for the App's ID and private key. No secret is seen by a model.
 - A GitHub MCP server (github/github-mcp-server) covers repositories, PRs, issues and Actions, but not account settings, token creation or App creation. So it adds little over gh for this work.
-- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_\_HLD](../../design_to_main/code_review/docs/code_review__HLD.md), section 6).
+- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_\_HLD](../../design_to_main/code_review/docs/code_review__HLD.md), section 7).

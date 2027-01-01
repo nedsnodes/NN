@@ -1,8 +1,9 @@
 """outside_dependency_test: the real Claude Code still shows its prompt, takes keys from tmux and writes its session files as NN expects.
 
-agent_systems__contract, section 18, says what named_agents_reconnect_and_continue expects of the prompt, the keys and /rename, and section 1,
-"Running sessions", what the entrypoint in a session's file tells. Section 7 says how a message arrives that send_named_agent_message writes to a
-session's messaging socket. Each test has a throwaway session on the cheapest model, which answers a few short questions.
+agent_systems__contract, section 18, says what named_agents_reconnect_and_continue expects of the prompt, the keys and /rename and, under
+"Forgotten menu", what Claude Code does with a message while a menu is open. Section 1, "Running sessions", says what the entrypoint in a
+session's file tells, and section 7 how a message arrives that send_named_agent_message writes to a session's messaging socket. Each test has a
+throwaway session on the cheapest model, which answers a few short questions.
 Run it with: uv run pytest --tb=line -o addopts="--import-mode=importlib" FILE
 """
 
@@ -42,6 +43,7 @@ QUESTION = "Answer with only one word. Which city is the capital of France?"
 LONG_TASK = "Write the numbers from 1 to 300 as English words, one on each line, and nothing else."
 SENDER = "outside_dependency_trial_sender"
 ANSWER = re.compile(r"^● Paris\b", re.MULTILINE)
+CLOSING_WORDS = ("esc to close", "esc to go back", "esc to clear")  # of a menu such as /plugins
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 EMPTY_PROMPT = re.compile(r"\x1b\[39m❯\N{NO-BREAK SPACE}")
 GREY_PROMPT = re.compile(r"\x1b\[39m❯\N{NO-BREAK SPACE}\x1b\[38;5;240m[^\x1b]+(\x1b\[39m)?")  # tmux doesn't always print the last code
@@ -373,6 +375,51 @@ def came_during_a_turn(session_id: str, word: str) -> bool:
     return False
 
 
+def read_queue_operations(session_id: str) -> list[str]:
+    return [str(record.get("operation")) for record in read_transcript(session_id) if record.get("type") == "queue-operation"]
+
+
+def check_message_waits_while_a_menu_is_open(session: ClaudeInTmux, send: Callable[[str], None], text: str, word: str) -> None:
+    """The session is idle. Sends the text while /plugins is open, and closes the menu with one Escape."""
+
+    def last_lines() -> str:
+        return "\n".join([line for line in session.screen().splitlines() if line.strip()][-3:])
+
+    def shows_closing_words() -> bool:
+        return any(words in last_lines().lower() for words in CLOSING_WORDS)
+
+    def is_waiting_at_a_menu() -> bool:
+        record = read_session_file(session.session_id)
+        return (record.get("status"), record.get("waitingFor")) == ("waiting", "dialog open")
+
+    def check_menu(is_right: bool, expected: str) -> None:
+        if not is_right:
+            record = read_session_file(session.session_id)
+            seen = {"status": record.get("status"), "waitingFor": record.get("waitingFor"), "queue": read_queue_operations(session.session_id)[before:]}
+            raise OutsideDependencyFailed(f"{expected}. Instead, there is {seen}, and the screen ends with: {last_lines()}")
+
+    before = len(read_queue_operations(session.session_id))
+    session.press("-l", "/plugins")
+    time.sleep(0.5)
+    session.press("Enter")
+    check_menu(happens(is_waiting_at_a_menu, 15), "while /plugins is open, the session's file should have status waiting and waitingFor dialog open")
+    check_menu(happens(shows_closing_words, 15), f"one of the last 3 lines of /plugins that aren't empty should hold one of {CLOSING_WORDS}")
+
+    send(text)
+    check_menu(happens(lambda: read_queue_operations(session.session_id)[before:] == ["enqueue"], 15), "a message sent while /plugins is open should be queued")
+    left_the_queue = happens(
+        lambda: read_queue_operations(session.session_id)[before:] != ["enqueue"] or find_message(session.session_id, word) is not None, 10
+    )
+    check_menu(not left_the_queue, "the message should stay in the queue while /plugins is open")
+    check_menu(is_waiting_at_a_menu() and shows_closing_words(), "a message in the queue should leave /plugins open, with the same status and closing words")
+
+    session.press("Escape")
+    check_menu(
+        happens(lambda: find_message(session.session_id, word) is not None, 30), "after one Escape in /plugins, the message should be taken out of the queue"
+    )
+    check_menu(read_queue_operations(session.session_id)[before:][-1] != "enqueue", "a line with another operation should show that the message was taken out")
+
+
 def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_another_session() -> None:
     """The tool runs in this process, never in a child of the session, whose messages Claude Code would take whatever the settings say."""
 
@@ -431,3 +478,7 @@ def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_anothe
         check_arrival(during_a_turn, word)
         if not came_during_a_turn(session.session_id, word):
             raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
+        if not happens(lambda: has_status("idle"), 120):
+            raise OutsideDependencyStepMalfunctioned("the turn with the second message never ended")
+
+        check_message_waits_while_a_menu_is_open(session, send, *write_text(QUESTION))

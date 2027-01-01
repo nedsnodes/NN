@@ -130,7 +130,7 @@ class Reviewer:
 
 
 REVIEWERS = (
-    # A trial from 2026-12-29 to 2027-01-05: at list prices Sol costs a quarter of Astra. To end it, take out find_model here.
+    # At list prices Sol costs a quarter of Astra. To have Astra make the first pass too, take out find_model here.
     Reviewer("gpt", "gpt-6.3-astra", find_model="gpt-6.2-sol"),
     Reviewer("gemini", AGY_HIGH_MODEL),
 )
