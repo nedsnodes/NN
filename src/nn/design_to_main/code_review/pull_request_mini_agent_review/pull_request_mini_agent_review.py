@@ -259,7 +259,10 @@ def review_pull_request_with_mini_agent(
     description = pr.get("body")
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"{pr_api_path}/reviews"], env=github_env).stdout)
     reviews = [review for page in pages for review in page]
-    prior = find_pull_request_mini_agent_review_verdict(reviews, head_sha, base_ref, description)
+    request = find_request_to_judge(repo, pr, reviews)
+    # A review from before the author set the label hasn't judged the request.
+    standing = [review for review in reviews if request in (review.get("body") or "")] if request else reviews
+    prior = find_pull_request_mini_agent_review_verdict(standing, head_sha, base_ref, description)
     if prior and not past_commit:
         result.output_state = prior
         result.reasons.append(
@@ -312,7 +315,6 @@ def review_pull_request_with_mini_agent(
             project_commit=f"origin/{default_branch}",
             use_small_pack=number % 2 == 0 and not past_commit,
         )
-        request = find_request_to_judge(repo, pr, reviews)
         if request:
             job = replace(job, brief=f"{job.brief}\n\n{job.project.prompts.parts['short_way_request']}")
         setup, project, pack, brief, head_dir = job.setup, job.project, job.project.pack, job.brief, job.head_dir
