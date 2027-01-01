@@ -759,9 +759,18 @@ def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_aw
     assert result["not_awaited"] == [] and not not_awaited_log.exists()
 
 
-@pytest.mark.parametrize("case", AGY_AFTER_CLAUDE)
+AGY_IS_WAITED_FOR = AGY_AFTER_CLAUDE | {
+    "a risky program that claude and codex had approved before the run": (
+        [posted("codex", YES), posted("claude", YES)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", AGY_IS_WAITED_FOR)
 def test_the_request_of_an_agy_that_started_after_claudes_approval_is_in_the_answer(run, case):
-    reviews, github, does = AGY_AFTER_CLAUDE[case]
+    reviews, github, does = AGY_IS_WAITED_FOR[case]
     code, result, _ = run(*reviews, github=github, now=while_agy_is_spared, agy_works=LATE, agy=NO, **does)
     assert (code, result["output_state"], result["not_awaited"]) == (1, NO, [])
     assert [found["reviewer"] for found in result["findings"]] == ["agy"]
