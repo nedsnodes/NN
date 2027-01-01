@@ -42,21 +42,17 @@ HAND_OVER_COMMAND = re.compile(
 
 @dataclass(frozen=True)
 class LastMessages:
-    """The agent's last two messages in a transcript, each as its lines, and all lines from the first of them to the end."""
+    """The agent's last two messages in a transcript, each as its lines, and all lines from the first of the one to the first of the other."""
 
     before_closing: list[dict[str, Any]]
     closing: list[dict[str, Any]]
-    lines: list[dict[str, Any]]
-
-
-def is_agent_line(line: Mapping[str, Any]) -> bool:
-    return line.get("type") == "assistant" and line["message"].get("model") != "<synthetic>"
+    between: list[dict[str, Any]]
 
 
 def read_last_messages(transcript: Path) -> LastMessages | None:
     """None if the agent has written fewer than two messages. Reads the lines from the end, because a transcript can have tens of megabytes."""
-    lines: list[dict[str, Any]] = []
-    messages: dict[str, list[dict[str, Any]]] = {}  # by ID, last one first
+    lines: list[dict[str, Any]] = []  # last one first, as in messages
+    messages: dict[str, list[dict[str, Any]]] = {}  # by ID
     for text in reversed(transcript.read_bytes().split(b"\n")):
         try:
             line = json.loads(text)
@@ -64,16 +60,16 @@ def read_last_messages(transcript: Path) -> LastMessages | None:
             continue
         if line.get("isSidechain"):
             continue
-        if is_agent_line(line):
-            message_id = line["message"]["id"]
-            if message_id not in messages and len(messages) == 2:
+        lines.append(line)
+        if line.get("type") == "assistant" and line["message"].get("model") != "<synthetic>":
+            messages.setdefault(line["message"]["id"], []).append(line)
+            if len(messages) > 2:
                 break
-            messages.setdefault(message_id, []).insert(0, line)
-        lines.insert(0, line)
     if len(messages) < 2:
         return None
-    closing, before_closing = messages.values()
-    return LastMessages(before_closing, closing, lines[lines.index(before_closing[0]) :])
+    closing, before_closing = list(messages.values())[:2]
+    between = lines[lines.index(closing[-1]) + 1 : lines.index(before_closing[-1]) + 1]
+    return LastMessages(before_closing[::-1], closing[::-1], between[::-1])
 
 
 def list_parts(message: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -106,11 +102,12 @@ def is_hand_over(call: Mapping[str, Any]) -> bool:
     return call["name"] == "SendMessage"
 
 
-def has_handed_over(calls: list[dict[str, Any]], lines: list[dict[str, Any]]) -> bool:
-    """Whether the message with these calls only handed work over, and did so without a failure."""
+def has_handed_over(last: LastMessages) -> bool:
+    """Whether the message before the closing request only handed work over, and did so without a failure."""
+    calls = list_calls(last.before_closing)
     if not calls or not all(is_hand_over(call) for call in calls) or any(NAMED_AGENT_PARK_TOOL_NAME in read_command(call) for call in calls):
         return False
-    results = {event.call_id: event for line in lines for event in list_record_events(line) if event.kind in (EventKind.RESULT, EventKind.FAILED)}
+    results = {event.call_id: event for line in last.between for event in list_record_events(line) if event.kind in (EventKind.RESULT, EventKind.FAILED)}
     return all(call["id"] in results and not has_failed(results[call["id"]]) for call in calls)
 
 
@@ -127,9 +124,7 @@ def brings_a_message(line: Mapping[str, Any]) -> bool:
 def find_needless_closing_request(transcript: Path) -> list[dict[str, Any]] | None:
     """The agent's last message, if it only closed a turn that the marker could have ended one request earlier."""
     last = read_last_messages(transcript)
-    if last is None or not is_closing_request(last.closing) or not has_handed_over(list_calls(last.before_closing), last.lines):
-        return None
-    if any(brings_a_message(line) for line in last.lines[: last.lines.index(last.closing[0])]):
+    if last is None or not is_closing_request(last.closing) or not has_handed_over(last) or any(map(brings_a_message, last.between)):
         return None
     closed_at = datetime.fromisoformat(last.closing[-1]["timestamp"]).timestamp()
     # Last, because it reads the whole transcript.
