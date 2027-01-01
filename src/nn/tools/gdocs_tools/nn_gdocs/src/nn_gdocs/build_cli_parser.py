@@ -215,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     rd = sub.add_parser(
         "read",
         help="Read doc text (pending suggestions applied), links, and open threads.",
-        description="Read a Google Doc, by default with its pending suggestions applied, as if they were accepted; pending_suggestions_note then says how many there are. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
+        description="Read a Google Doc, by default with its pending suggestions applied, as if they were accepted; pending_suggestions_note then says how many there are. If the result has text_from, the text comes from the page's file: it can hold changes on which the user hasn't decided, and no note counts them. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
         "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
