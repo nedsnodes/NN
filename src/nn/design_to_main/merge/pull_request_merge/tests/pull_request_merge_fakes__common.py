@@ -4,7 +4,7 @@ import itertools
 import json
 import re
 
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import GhError
 
 REPO = "nedsnodes/NN"
 HEAD = "a" * 40
