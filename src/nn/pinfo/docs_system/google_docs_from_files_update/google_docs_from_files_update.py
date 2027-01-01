@@ -352,7 +352,9 @@ class GoogleDocsFromFiles:
     def _describe_typing(self, title: str, doc_id: str, owner: str, old_page: str, doc_text: str, *, is_quiet: bool) -> NotUpToDate:
         recipient = self._find_recipient(normalize_agent_name(owner))
         moved = self._read_moved_pages()
-        home, how = ("the page server", moved.describe_change(title)) if title in moved.pages else ("its file", "page_change")
+        home, how, answer = "its file", "page_change", "answer in the doc, in a comment"
+        if title in moved.pages:  # nn-gdocs refuses a new comment in its doc
+            home, how, answer = "the page server", moved.describe_change(title), "have nn-leader tell them what you did"
         digest = build_digest(doc_text)
         reason = (
             f"somebody typed in the Google Doc of {title}, whose home is {home}, so the doc isn't updated until {recipient} has carried that there. "
@@ -367,7 +369,7 @@ class GoogleDocsFromFiles:
                 what_changed = f"{what_changed[:MAX_SHOWN_CHARACTERS]}\n(Cut here: compare the doc with the file for the rest.)"
         message = (
             f"Somebody typed in the Google Doc [{title}](https://docs.google.com/document/d/{doc_id}/edit), but the home of this page is {home}. Please make the same changes there, "
-            f"with {how}, and do what they ask for. It can also be that a page which this one links has a new title: then only that link has changed. If it was the user, answer in the doc, in a comment. Until then the doc gets no changes from there.\n\n{what_changed}\n\n"
+            f"with {how}, and do what they ask for. It can also be that a page which this one links has a new title: then only that link has changed. If it was the user, {answer}. Until then the doc gets no changes from there.\n\n{what_changed}\n\n"
             f"When the file has them, run this on ned-box, which writes the file's text over what was typed:\n"
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )

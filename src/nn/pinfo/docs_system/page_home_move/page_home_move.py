@@ -219,24 +219,30 @@ class PageHomeMove:
         return on_server is not None and on_server["text"] == build_gone_notice(self._title)
 
     def _may_be_gone(self, page: MovedPage) -> bool:
-        """Whether the notice is on the server, or nobody can say. Then moved_pages_update mustn't go on, because it would copy the notice."""
+        """Whether the notice is on the server, also among other words, or nobody can say. Then moved_pages_update mustn't go on, because it would copy the notice."""
         try:
-            return self._is_gone(page)
+            on_server = self._server.read_page(page.server_page)
+            return on_server is not None and build_gone_notice(self._title) in on_server["text"]
         except PageServerError:
             return True
 
     def _take_from_server(self, page: MovedPage) -> int:
         """Bring the last changes into the file, and put the notice in the page's place on the server. Returns the version that the file has."""
+        self._keep_added_words(page)  # a run can have been stopped before it did this
         if self._is_gone(page):  # a run that was stopped did it
             return compare_with_server(self._title, page, self._folders, self._server)
         version = copy_new_versions(self._title, page, self._moved, self._folders, self._server, [])
-        text, notice = self._read_body(), build_gone_notice(self._title)
-        self._server.change_page(page.server_page, version, replace_words(text, text, notice), GONE_TITLE)
-        after = self._server.read_page(page.server_page)
-        if after is not None and after["text"] != notice and notice in after["text"]:  # somebody added words before or behind the page in this moment
-            self._server.change_page(page.server_page, after["version"], replace_words(after["text"], notice, text), "Put back")
-            raise TextMayBeLost("somebody changed it there meanwhile")
+        text = self._read_body()
+        self._server.change_page(page.server_page, version, replace_words(text, text, build_gone_notice(self._title)), GONE_TITLE)
+        self._keep_added_words(page)
         return version
+
+    def _keep_added_words(self, page: MovedPage) -> None:
+        """If somebody added words before or behind the page just when the notice took its place, put the page's text, which the file has, back beside them."""
+        on_server, notice = self._server.read_page(page.server_page), build_gone_notice(self._title)
+        if on_server is not None and on_server["text"] != notice and notice in on_server["text"]:
+            self._server.change_page(page.server_page, on_server["version"], replace_words(on_server["text"], notice, self._read_body()), "Put back")
+            raise TextMayBeLost("somebody changed it there meanwhile")
 
     def go_back(self, page: MovedPage) -> int | None:
         """Returns the version that the file has, None if the page had never got to the server."""
@@ -340,18 +346,21 @@ def main(
             send_message=send_message,
             warnings=output["warnings"],
         )
-        known = moved.pages.get(title)
-        output["home"] = ("server" if known.state == MOVED else None) if known else "file"
+
+        def find_home() -> str | None:
+            """What the list says now."""
+            known = read_moved_pages(args.moved_pages_list).pages.get(title)
+            return ("server" if known.state == MOVED else None) if known else "file"
+
+        output["home"] = find_home()
         try:
             page = mover.check_way_back() if args.back else mover.check_way_there(args.to_server, is_dry_run=args.dry_run)
             target = "file" if args.back else "server"
             if args.dry_run:
                 return {**output, "output_state": "moved", "changed": True, "planned_actions": [f"make the {target} the home of {title}"]}
             output["version"] = mover.go_back(page) if args.back else mover.go_there(page)
-        except StillMoving as blocked:
-            return {**output, "output_state": "blocked", "home": None, "reasons": blocked.reasons}
         except MoveBlocked as blocked:
-            return {**output, "output_state": "blocked", "reasons": blocked.reasons}
+            return {**output, "output_state": "blocked", "home": find_home(), "reasons": blocked.reasons}
         except PageServerError as error:
             return {**output, "output_state": "blocked", "reasons": [str(error)]}
         if args.back and (problem := update_docs(title)):

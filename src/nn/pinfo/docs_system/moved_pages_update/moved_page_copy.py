@@ -127,6 +127,7 @@ def copy_new_versions(title: str, page: MovedPage, moved: MovedPages, folders: P
             folders.put_back(title)
             first_line = build_first_line(title, newest["version"], moved)
             folders.write_first_line(title, first_line, "moved_pages_update", f", version {newest['version']}")
+        copied.append(newest["version"])
         return newest["version"]
     if newest is None or newest["version"] < version:
         raise TextMayBeLost(
