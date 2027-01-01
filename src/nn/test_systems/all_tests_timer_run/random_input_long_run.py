@@ -44,8 +44,13 @@ def run_random_input_file(checkout: Path, file: str, seconds: float, output_file
             output_file.open("w", encoding="utf-8") as output,
         ):
             environment = {**os.environ, "PYTEST_RANDOM_INPUT": "long", "PYTEST_DEBUG_TEMPROOT": temporary}
-            outcome = run(command, cwd=checkout / project, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=RANDOM_INPUT_RUN_LIMIT_S)
-        runs, passed = runs + 1, outcome.returncode == 0
+            try:
+                outcome = run(command, cwd=checkout / project, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=RANDOM_INPUT_RUN_LIMIT_S)
+                passed = outcome.returncode == 0
+            except subprocess.TimeoutExpired:
+                output.write(f"\nStopped after {RANDOM_INPUT_RUN_LIMIT_S // 3600} hours: an input probably makes the program or the test hang.\n")
+                passed = False
+        runs += 1
     if passed:
         output_file.unlink()
     return {"file": file, "runs": runs, "seconds": round(clock() - began), "output_state": "passed" if passed else "failed"}
