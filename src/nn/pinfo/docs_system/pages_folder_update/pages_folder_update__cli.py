@@ -24,6 +24,7 @@ from nn.common.json_file__common import read_JSON_file
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.common.nn_gdocs_run__common import find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import find_moved_pages_list
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import LOCK_WAIT_S, PAGES_WITH_FILE_AS_HOME
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import TOOL_NAME, PagesFolderUpdate, RunGdocs, RunGit
 
@@ -36,7 +37,12 @@ GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@loc
 def run_git(arguments: list[str], folder: Path) -> str:
     # A named agent's session names its GitHub App in these, and they would win over -c user.name.
     environment = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
-    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, text=True, timeout=120, check=True).stdout
+    done = subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, timeout=120, check=False)
+    # Not text=True, which would turn each line end of another kind in a page into \n.
+    output, errors = done.stdout.decode("utf-8"), done.stderr.decode("utf-8", "replace")
+    if done.returncode != 0:
+        raise subprocess.CalledProcessError(done.returncode, done.args, output, errors)
+    return output
 
 
 def send_to_named_agent(recipient: str, text: str, can_wait: bool, sender: str = TOOL_NAME) -> None:
@@ -132,6 +138,12 @@ def build_pages_folder_update_parser() -> argparse.ArgumentParser:
         default=PAGES_WITH_FILE_AS_HOME,
         help="The JSON file that lists the pages whose home is their file (default: %(default)s). Only page_change changes those.",
     )
+    parser.add_argument(
+        "--moved_pages_list",
+        type=Path,
+        default=find_moved_pages_list(),
+        help="The JSON file that lists the pages whose home is the page server (default: %(default)s). Only moved_pages_update writes their files.",
+    )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     return parser
 
@@ -176,6 +188,7 @@ def run_pages_folder_update_cli(
                 find_recipient=find_owner_recipient,
                 pause=sleep,
                 pages_with_file_as_home=args.pages_with_file_as_home,
+                moved_pages_list=args.moved_pages_list,
                 lock_wait_s=lock_wait_s,
             )
             seconds_to_question = 0.0
