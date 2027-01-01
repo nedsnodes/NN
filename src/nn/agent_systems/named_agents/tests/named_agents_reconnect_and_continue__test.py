@@ -771,6 +771,12 @@ def leave_a_menu_open(terminal, seconds=601):
     terminal.change(status="waiting", waitingFor="dialog open", statusUpdatedAt=terminal.trial.milliseconds(-seconds))
 
 
+def open_another_menu_during_the_run(terminal):
+    """The old menu is closed and a new one opened, so only the session's file tells the two apart."""
+    terminal.is_small = True
+    terminal.after_enlarging = lambda: leave_a_menu_open(terminal, 0)
+
+
 A_MESSAGE_WAITS = [answer(), queue_line("enqueue", ago(601))]
 MENU_STAYS_OPEN = {  # the records of its transcript, what else is different, and whether waiting names the session
     "a permission prompt": (A_MESSAGE_WAITS, lambda each: each.change(waitingFor="permission prompt"), None),
@@ -778,6 +784,7 @@ MENU_STAYS_OPEN = {  # the records of its transcript, what else is different, an
     "the account question": (A_MESSAGE_WAITS, lambda each: setattr(each, "menu", QUESTION), True),
     "a tmux mode": (A_MESSAGE_WAITS, lambda each: setattr(each, "in_mode", True), True),
     "a menu opened less than 10 minutes ago": (A_MESSAGE_WAITS, lambda each: leave_a_menu_open(each, 599), None),
+    "another menu, opened while the program looks": (A_MESSAGE_WAITS, open_another_menu_during_the_run, None),
     "no message": ([answer()], None, None),
     "a message that came less than 10 minutes ago": ([answer(), queue_line("enqueue", ago(599))], None, None),
     "a message that was taken out": ([*A_MESSAGE_WAITS, queue_line("dequeue", ago(600))], None, None),
@@ -804,7 +811,9 @@ def test_only_a_forgotten_menu_that_holds_up_a_message_is_closed():
             )
             result = machine.check()
             assert (session.escapes, session.typed, result["menus_closed"], result["output_state"]) == (1, [], [name], "acted")
-            assert machine.check(1)["menus_closed"] == [] and session.escapes == 1
+            escapes = 2 if menu is PLUGIN_DETAILS else 1  # the first one only goes back to the list, and the next run presses again
+            assert machine.check(1)["menus_closed"] == [name] * (escapes - 1) and session.escapes == escapes
+            assert machine.check(2)["menus_closed"] == [] and session.escapes == escapes and session.menu is None
 
     for case, (records, prepare, is_named) in MENU_STAYS_OPEN.items():
         with claude_terminals() as machine:

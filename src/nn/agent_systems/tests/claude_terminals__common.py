@@ -181,8 +181,9 @@ class Terminal:
         self.asks_after_typing: float | None = None  # the same, but from the next text that is typed, before any Enter
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
         self.after_first_look: Callable[[], object] | None = None  # happens a second after the program first looks at the screen
+        self.after_enlarging: Callable[[], object] | None = None  # happens while the program waits for the enlarged window
         self.typed: list[str] = []
-        self.escapes = 0  # how often the program pressed Escape, which closes the menu
+        self.escapes = 0  # how often the program pressed Escape, which closes the menu or goes back in it
         self.sent: list[tuple[float, str]] = []
 
     def change(self, **fields) -> None:
@@ -250,6 +251,9 @@ class Terminal:
                 f"Escape in {self.name}, which shows no such menu"
             )
             self.escapes += 1
+            if self.menu is PLUGIN_DETAILS:  # back to the list: the menu stays open, its time in the file stays, and so does the message in the queue
+                self.menu = PLUGINS_MENU
+                return
             self.menu = None
             self.change(status="idle", waitingFor=...)
             self.write(queue_line("dequeue", NOW + timedelta(seconds=self.trial.clock)))
@@ -470,6 +474,8 @@ class ClaudeTerminals:
             case ["resize-window", "-t", pane, "-x", "160", "-y", "50"] if pane in panes:
                 panes[pane].enlarged_at = self.clock
                 self.enlarged.append(panes[pane].name)
+                if event := panes[pane].after_enlarging:
+                    self.after(REDRAWN_AFTER / 2, event)
                 return ""
             case ["set-option", "-w", "-u", "-t", pane, "window-size"] if pane in panes:
                 panes[pane].enlarged_at = None
