@@ -28,6 +28,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     NUMBER,
     OWN_RULE,
     OWN_WORDS_PATH,
+    PRIVATE_NOTE_OF_ITS_OWN,
     PROMPT_DIFF,
     REPO,
     RULES,
@@ -285,12 +286,13 @@ def test_a_section_of_the_projects_own_words_replaces_only_the_general_one_of_th
 
 
 def test_only_in_a_private_repo_the_request_says_that_the_projects_own_name_and_nothing_else_is_no_private_data(setting, family):
-    requests = {}
-    for private in (True, False):
+    def requests(private: bool, words: str) -> list[set[str]]:
         reviewers = FakeReviewers(**{family: answer("approve", finding())})
-        setting.run(family, reviewers, FakeGitHub(private=private))
-        requests[private] = [set(call.request.replace(str(call.cwd.parent), "FOLDER").splitlines()) for call in reviewers.calls]
-    for in_private, in_public in zip(requests[True], requests[False], strict=True):
+        setting.run(family, reviewers, FakeGitHub(private=private, default_files=files_with_own_words(words)))
+        return [set(call.request.replace(str(call.cwd.parent), "FOLDER").splitlines()) for call in reviewers.calls]
+
+    assert requests(True, PRIVATE_NOTE_OF_ITS_OWN) == requests(True, "")  # no project can replace these words
+    for in_private, in_public in zip(requests(True, ""), requests(False, ""), strict=True):
         (added,), (replaced,) = in_private - in_public, in_public - in_private  # the one line that gets more words, so nothing that counts is left out
         assert added.startswith(replaced)
         assert all(words in added.removeprefix(replaced).lower() for words in ("private", "own name", "everything else", "still"))

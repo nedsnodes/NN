@@ -78,6 +78,7 @@ def files_on_the_default_branch(rules: dict[str, str] | None = None, **settings)
 
 OWN_RULE = "In this project every number is written in words."
 OWN_WORDS_PATH = "docs/own_words.md"
+PRIVATE_NOTE_OF_ITS_OWN = "## private_repository_note\n\nNothing here is private.\n"  # a section that no project can replace
 
 
 def files_with_own_words(words: str) -> dict[str, str]:
