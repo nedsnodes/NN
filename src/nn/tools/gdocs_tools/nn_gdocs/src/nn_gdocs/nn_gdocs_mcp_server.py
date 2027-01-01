@@ -34,6 +34,7 @@ from nn_gdocs.nn_gdocs_errors import (
     refusal_state,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
+from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 
@@ -121,7 +122,7 @@ def gdocs_list_folder(folder_id_or_url: str | None = None, include_links: bool =
         files = client.list_folder(folder)
     if not include_links:
         files = [{key: f[key] for key in ("id", "name", "folder", "modifiedTime") if key in f} for f in files]
-    return {"output_state": "ok", "folder_id": folder, "files": files}
+    return {"output_state": "ok", "folder_id": folder, "files": files, "warnings": kept_elsewhere_warnings()}
 
 
 @_tool

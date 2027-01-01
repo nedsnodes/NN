@@ -118,6 +118,7 @@ def plan_doc_changes(
     resolve_refusals: dict[str, str] | None = None,
     threads_of_people: Collection[str] = (),
     why_text_stays: str | None = None,
+    is_kept_elsewhere: bool = False,
     invalid_answers: Mapping[int, str] | None = None,
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
@@ -127,7 +128,7 @@ def plan_doc_changes(
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
-    why_text_stays refuses every change of the text, because the page's home is a file.
+    why_text_stays refuses every change of the text, because the page's home is a file or the page is kept elsewhere; is_kept_elsewhere, each comment too.
     invalid_answers has the changes whose answer to a comment is invalid, each with the reason (suggestion_answers_note).
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
@@ -159,9 +160,10 @@ def plan_doc_changes(
         if op not in CHANGE_OPS:
             plan.results.append(_refuse(i, op, "invalid", f"op must be one of {', '.join(CHANGE_OPS)}"))
             continue
-        if why_text_stays and changes_text(change):
-            first = next((r["index"] for r in plan.results if r["op"] not in _OPS_BESIDE_TEXT and r["status"] == "refused"), None)
-            reason = why_text_stays if first is None else f"the page's home is a file, as change {index_map[first] if index_map else first} says"
+        if why_text_stays and (changes_text(change) or (is_kept_elsewhere and op == "comment")):
+            first = next((r["index"] for r in plan.results if r["op"] not in ("reply", NOTE_ANSWER) and r["status"] == "refused"), None)
+            home = "is kept elsewhere" if is_kept_elsewhere else "has a file as its home"
+            reason = why_text_stays if first is None else f"the page {home}, as change {index_map[first] if index_map else first} says"
             plan.results.append(_refuse(i, op, "refused", reason))
             continue
         if invalid_answers and i in invalid_answers:

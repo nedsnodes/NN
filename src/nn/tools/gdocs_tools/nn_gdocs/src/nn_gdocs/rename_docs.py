@@ -23,7 +23,7 @@ from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, text_snippet
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, FileHomeRefusedError, RenameRefusedError, WriteUnconfirmedError
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _load_json_list, _print_json, _print_reasons
@@ -176,10 +176,10 @@ def _rename_and_fix(
         old = item.get("expect_title")
         try:
             result = client.rename_doc(doc_id, title=item["title"], expect_title=old, dry_run=dry_run)
-        except (RenameRefusedError, RuntimeError, ValueError, httpx.HTTPError) as exc:
+        except (FileHomeRefusedError, RenameRefusedError, RuntimeError, ValueError, httpx.HTTPError) as exc:
             if raises:
                 raise
-            state = "refused" if isinstance(exc, RenameRefusedError) else "not_found" if isinstance(exc, ApiNotFoundError) else "error"
+            state = "refused" if isinstance(exc, (FileHomeRefusedError, RenameRefusedError)) else "not_found" if isinstance(exc, ApiNotFoundError) else "error"
             changed = None if isinstance(exc, WriteUnconfirmedError) else False
             results.append({"output_state": state, "changed": changed, "document_id": doc_id, "title": item["title"], "reasons": [_why(exc)]})
             continue
