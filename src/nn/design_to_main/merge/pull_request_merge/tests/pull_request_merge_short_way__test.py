@@ -257,6 +257,7 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
     "a text for agents": {"files": [change(), change("AGENTS.md")]},
+    "a page in an agent's first prompt": {"files": [change(), change("src/nn/pinfo/glossaries/docs/NN_glossary.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
     "a risky call goes": {"files": [change(before="path.unlink()\n")]},
     "it deletes its own temporary file and another": {"files": [change(after=f"{OWN_TEMPORARY_FILES}path.unlink()\n")]},
@@ -517,6 +518,15 @@ def test_short_way_check_past_looks_only_at_the_changed_files_of_merged_prs(caps
     assert (code, output["past"], may_go) == (0, True, {7: True}), output
     code, _, may_go = run_check(capsys, gh, "7", "8", "9", "--past")
     assert (code, may_go) == (1, {7: True, 8: False, 9: False})
+
+
+@pytest.mark.parametrize("number", ["0", "-7"])
+def test_short_way_check_refuses_a_number_that_is_not_positive(capsys, number):
+    gh = ShortWayGh(7)
+    with pytest.raises(SystemExit) as stopped:
+        short_way_check.main(["7", number], gh=gh)
+    shown = capsys.readouterr()
+    assert (stopped.value.code, shown.out, gh.calls) == (2, "", []) and "usage" in shown.err
 
 
 def test_short_way_check_runs_as_a_module():
