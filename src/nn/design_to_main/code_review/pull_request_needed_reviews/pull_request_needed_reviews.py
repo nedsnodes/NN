@@ -5,7 +5,7 @@ Usage (only through the merge gate's launcher):
 
 The project's settings limit all that follows. Only the reviewers that project_settings.json names take part, and of codex and agy only those whose company
 may read the repo (installation_settings.json). Where Claude is the only one, it waits for nobody. The line "Pages: ..." is needed only where pages_line is true,
-and codex and agy are spared only where trials is.
+and codex and agy are spared only where trials is. In a private repo it starts no review, until Claude's reviewer runs in a jail (output_state error).
 
 It reads the PR's reviews from GitHub, and decides by code_review__runbook who must review the head:
   - First round: Claude, codex and agy, except the one that wrote the PR.
@@ -80,6 +80,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import PullRequestMiniAgentReviewError, check_repo_is_public
 from nn.design_to_main.code_review.pull_request_needed_reviews.needed_reviews_answer import (
     MERGE_GATE_LAUNCHER,
     NeededReviewsResult,
@@ -278,6 +279,7 @@ def run_needed_reviews(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
+    check_repo_is_public(repo, pr)
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
     started_at = now()
     settings = read_review_settings(gh, repo, pr)
@@ -465,7 +467,7 @@ def run_pull_request_needed_reviews_cli(
     result = NeededReviewsResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
         run_needed_reviews(result, build_gh(args.repo), run, start, not_awaited_log, sleep, now, installation_settings)
-    except (NeededReviewsError, PullRequestReviewError, GitHubTokenMintError) as exc:
+    except (NeededReviewsError, PullRequestMiniAgentReviewError, PullRequestReviewError, GitHubTokenMintError) as exc:
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result.reasons.append(f"unexpected {type(exc).__name__}: {exc}")
