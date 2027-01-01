@@ -1,11 +1,11 @@
 ---
 name: merge
-description: Merge a pull request of NN (nedsnodes/NN), or of another project in nedsnodes that has a project_settings.json. Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval.
+description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval of an NN PR.
 ---
 
 # Merge an NN Pull Request
 
-The user approves at the design-doc level, not per PR. For a PR of another project, put that project's repo in place of nedsnodes/NN in the launcher's commands, add --repo OWNER/REPO to the gh commands, and put its main checkout in place of ~/NN in the git commands. Otherwise you would review or merge NN's PR with the same number. What its PRs need may differ: project_settings.json at the top of its repo says it under reviewers and github_checks.
+The user approves at the design-doc level, not per PR. This skill is for NN's PRs only. How a PR of another project is reviewed, and who may merge it, is in external_projects__AA (in Google Drive).
 
 Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background. Don't stop a run_reviews that is going: it goes on as the merge gate's own user, and a new one for the same pull request is refused until it ends.
 

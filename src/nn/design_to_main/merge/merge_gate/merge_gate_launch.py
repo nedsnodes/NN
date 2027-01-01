@@ -30,8 +30,8 @@ Each run:
   2. Takes a lock per subcommand and PR, so the same PR is never reviewed or merged twice at once.
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
-     For claude_review and review_replay of another repo, it also prepares an empty clone of that repo in ~/repos, which stays. The tool
-     fetches into it with its own token, because the launcher has none and the repo may be private. NN's PRs are fetched into the worktree.
+     For claude_review and review_replay of another repo, it also makes a folder in ~/repos, which stays. The tool makes its clone there
+     with its own token, because the launcher has none and the repo may be private. NN's PRs are fetched into the worktree.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
      GH_HOST, whatever sudo passes): pull_request_mini_agent_review,
      pull_request_merge --app nn-merge, pull_request_mini_agent_review --review_past_commit (review_replay: how deeply the gate's own claude and
@@ -349,16 +349,6 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
     return worktree, worktree_lock
 
 
-def prepare_merge_gate_clone(runner: Runner, clone: Path, repo: str, home: Path, env: dict[str, str]) -> None:
-    """Make another repo's clone, still empty, or leave it as it is: both git commands can be repeated."""
-    clone.mkdir(parents=True, exist_ok=True)
-    with (home / ".merge_gate_fetch.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        run_merge_gate_setup_step(runner, ["git", "init", "--quiet", str(clone)], env, f"make the clone {clone}")
-        address = ["config", "remote.origin.url", f"https://github.com/{repo}.git"]
-        run_merge_gate_setup_step(runner, ["git", "-C", str(clone), *address], env, f"give {clone} its address")
-
-
 def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: dict[str, str]) -> str | None:
     try:
         run_merge_gate_setup_step(runner, ["git", "-C", str(home / "NN"), "worktree", "remove", "--force", str(worktree)], env, f"remove {worktree}")
@@ -438,8 +428,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 return validate_merge_gate_agy_sign_in(runner, home, env)
             worktree, worktree_lock = add_merge_gate_worktree(runner, home, env)
             cmd = build_merge_gate_tool_command(args, worktree, home)
-            if args.subcommand in ("claude_review", "review_replay") and args.repo != MERGE_GATE_REPO:
-                prepare_merge_gate_clone(runner, find_merge_gate_clone(args.repo, worktree, home), args.repo, home, env)
+            if args.subcommand in ("claude_review", "review_replay"):
+                find_merge_gate_clone(args.repo, worktree, home).mkdir(parents=True, exist_ok=True)
             timeout_s = MERGE_GATE_TIMEOUT_S[args.subcommand]
             if args.subcommand == "merge":
                 signal.signal(signal.SIGTERM, pass_merge_stop_on)
