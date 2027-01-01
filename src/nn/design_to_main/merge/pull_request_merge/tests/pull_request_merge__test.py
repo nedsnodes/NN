@@ -838,7 +838,17 @@ def test_without_usable_settings_on_the_default_branch_nothing_merges(capsys, co
     gh.settings = settings
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge", *dry_run], gh=gh)
     assert (code, output["output_state"], output["changed"]) == (2, "error", False)
-    assert "project_settings.json" in output["reasons"][0] and named in output["reasons"][0]
+    assert all(text in output["reasons"][0] for text in ("project_settings.json", named, "project's manager"))
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_when_github_fails_to_give_the_settings_the_reason_says_to_run_it_again(capsys, combined_tests):
+    """Nothing is wrong with the file, so the project's manager couldn't help."""
+    gh = FakeGh(pr(), APPROVALS, [check()], fail_on="contents/project_settings.json", error=GhError("(HTTP 502)"))
+    code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False)
+    reason = " ".join(output["reasons"])
+    assert "again" in reason and "project's manager" not in reason, reason
     assert combined_tests["calls"] == [] and not is_merge_called(gh)
 
 
