@@ -206,7 +206,6 @@ GOOD = {
             change(),
             change("src/nn/tools/line_count/tests/line_count__test.py", additions=400, after="shutil.rmtree(folder)\n"),
             change("src/nn/tools/line_count/tests/answers.json", additions=400),
-            change("src/nn/tools/line_count/conftest.py", additions=400),
             change("src/nn/tools/line_count/docs/line_count__notes.md", additions=400),
         ]
     },
@@ -248,6 +247,8 @@ NOT_GOOD = {
     "only a test": {"files": [change("src/nn/tools/line_count/tests/line_count__test.py")]},
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
     "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
+    "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
+    "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
     "a text for agents": {"files": [change(), change("AGENTS.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
