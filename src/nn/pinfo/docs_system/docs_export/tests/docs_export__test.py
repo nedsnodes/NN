@@ -751,6 +751,13 @@ def with_commits(setup: Setup, **fields: Any) -> None:
     setup.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
 
+def main_gets(setup: Setup, files: dict[str, str]) -> None:
+    """origin/main gets another commit with these files, while the branch topic stays as it is."""
+    setup.git("switch", "-q", "--detach", "origin/main")
+    setup.git("update-ref", "refs/remotes/origin/main", setup.commit("More about hush-hush", files))
+    setup.git("switch", "-q", "topic")
+
+
 @pytest.mark.parametrize(
     "message, line, command",
     [
@@ -778,14 +785,27 @@ def test_a_forbidden_text_in_a_commit_that_main_lacks_fails_the_gate_also_once_i
 def test_a_forbidden_text_that_a_commit_takes_away_or_that_came_with_main_passes(setup: Setup) -> None:
     with_commits(setup, forbidden_substrings=["Hush-Hush"])
     setup.git("switch", "-q", "-c", "topic")
-    setup.commit("Take it out", {"old.py": "x = 1\n"})
-    setup.git("switch", "-q", "--detach", "origin/main")
-    main = setup.commit("More about hush-hush", {"more.py": "y = 'hush-hush'\n"})
-    setup.git("update-ref", "refs/remotes/origin/main", main)
-    setup.git("switch", "-q", "topic")
-    setup.git("merge", "-q", "--no-ff", "-m", "Merge main", "origin/main")
+    setup.commit("Take it out", {"old.py": "x = 1\n", "both.py": "y = 1\n"})
+    main_gets(setup, {"more.py": "z = 'hush-hush'\n", "both.py": "y = 'hush-hush'\n"})
+    setup.git("merge", "-q", "-X", "theirs", "-m", "Merge main", "origin/main")  # in the conflict, main's line stays
+    assert "hush-hush" in setup.file("both.py")
     code, output = setup.run("--verify-gate")
-    assert (code, output["gate"]["errors"], output["gate"]["commits_checked"]) == (0, [], 1)
+    assert (code, output["gate"]["errors"], output["gate"]["commits_checked"]) == (0, [], 2)
+
+
+@pytest.mark.parametrize("message, line", [("Merge main\n\nAsk hush-hush.", "y = 3"), ("Merge main", "y = 'hush-hush'")], ids=["message", "conflict"])
+def test_a_forbidden_text_that_a_merge_by_hand_brings_in_fails_the_gate_also_once_it_is_gone(setup: Setup, message: str, line: str) -> None:
+    with_commits(setup, forbidden_substrings=["Hush-Hush"])
+    setup.git("switch", "-q", "-c", "topic")
+    setup.commit("Ordinary", {"both.py": "y = 1\n"})
+    main_gets(setup, {"both.py": "y = 2\n"})
+    setup.git("merge", "-q", "--no-commit", "-X", "ours", "origin/main")
+    merge = setup.commit(message, {"both.py": f"{line}\n"})
+    setup.commit("Take it out", {"both.py": "y = 3\n"})
+    code, output = setup.run("--verify-gate")
+    assert (code, output["gate"]["commits_checked"]) == (1, 3)
+    (error,) = output["gate"]["errors"]
+    assert merge[:7] in error and "hush-hush" not in setup.printed.lower()
 
 
 @pytest.mark.parametrize("lacks", ["forbidden_substrings", "a config", "origin/main"])
