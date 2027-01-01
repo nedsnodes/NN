@@ -422,7 +422,7 @@ def _commit_errors(repo_root: Path, forbidden: tuple[str, ...]) -> tuple[int, li
         folded = _fold("\n".join([message, *added]))
         if any(needle in folded for needle in forbidden):
             errors.append(
-                f"FORBIDDEN SUBSTRING in commit {commit[:9]}: don't push it, also if a later commit takes the text out. Make the branch again without it"
+                f"FORBIDDEN SUBSTRING in commit {commit[:9]}: a push makes it public, also if a later commit takes the text out. If it isn't pushed yet, make the branch again without it. If it is, do what the git-and-github skill says about private data in a pushed commit"
             )
     return len(commits), errors
 
