@@ -1838,6 +1838,7 @@ MERGED_TWO_DAYS_AGO = {  # no other company has read it yet, so the short way is
     "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "y.py", "additions": 1, "deletions": 1}]},
     "reviews": {"nodes": []},
 }
+OTHER_REQUEST = 'Short way: "Set x to 2."'
 # The reviews before the run, what claude does, the state, and how often claude runs
 THE_SHORT_WAY = {
     "first round": ([], YES, YES, 1),
@@ -1847,7 +1848,7 @@ THE_SHORT_WAY = {
     "claude has approved the change for this request": ([posted("claude", YES, request=SHORT_WAY_REQUEST)], YES, YES, 0),
     "the same, and then other words of the description changed": ([posted("claude", YES, read=BEFORE, request=SHORT_WAY_REQUEST)], YES, YES, 0),
     "claude has approved the change, but not for a request": ([posted("claude", YES)], YES, YES, 1),
-    "claude has approved the change for another request": ([posted("claude", YES, read=BEFORE, request='Short way: "Set x to 2."')], YES, YES, 1),
+    "claude has approved the change for another request": ([posted("claude", YES, read=BEFORE, request=OTHER_REQUEST)], YES, YES, 1),
 }
 
 
@@ -1859,6 +1860,35 @@ def test_on_the_short_way_only_claude_reviews_and_for_the_request_as_it_is_now(r
     _, result, launcher = run(*reviews, github=FakeGitHub(**short_way_pr()), claude=does)
     assert (result["output_state"], launcher.ran) == (state, ["claude"] * runs)
     assert "the short way isn't open to it" not in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [posted("claude", YES), posted("claude", YES, read=BEFORE, request=OTHER_REQUEST), posted("claude", NO)],
+    ids=["an approval for no request", "an approval for another request", "a request for changes"],
+)
+def test_on_the_short_way_claudes_review_for_another_request_counts_for_nothing_when_the_new_one_fails(run, earlier):
+    code, result, launcher = run(earlier, github=FakeGitHub(**short_way_pr()), claude=FAILS)
+    assert (code, result["output_state"], launcher.ran) == (1, "incomplete", ["claude"] * 2)
+    assert_reasons_say(result, "doesn't count")
+
+
+@pytest.mark.parametrize("verdict", [YES, NO])
+def test_on_the_short_way_claudes_review_counts_for_nothing_if_the_request_changes_meanwhile(run, verdict):
+    github = FakeGitHub(**short_way_pr())
+    review = posted("claude", verdict, read=github.body, request=SHORT_WAY_REQUEST)
+    answered = {"output_state": verdict, "repo": REPO, "number": NUMBER, "head_sha": HEAD, "changed": True}
+    answered |= {"summary": "Summary of claude.", "review_url": review["html_url"]}
+    if verdict == NO:
+        answered["findings"] = [finding("important")]
+
+    def change_the_request(_: str) -> None:
+        github.body = github.body.replace(SHORT_WAY_REQUEST, OTHER_REQUEST)
+
+    code, result, launcher = run(github=github, during=change_the_request, claude=(0 if verdict == YES else 1, answered, review))
+    assert OTHER_REQUEST in github.body and set(launcher.ran) == {"claude"}
+    assert (code, result["output_state"]) == (1, "incomplete")
+    assert_reasons_say(result, "doesn't count")
 
 
 # A pull request with the label, the reviews before the run, and words of the reason. Each differs in one thing from a pull request that may go the short way
