@@ -63,7 +63,7 @@ def build_codex_command(setup: MiniAgentSetup, answer_file: Path) -> list[str]:
     for feature in (*_TOOLS_OFF, *_FAST_MODES_OFF):
         command += ["--disable", feature]
     if setup.effort:
-        command += ["-c", f'model_reasoning_effort="{setup.effort}"']
+        command += ["--effort", setup.effort]
     return [*command, "-o", str(answer_file), "-"]
 
 
