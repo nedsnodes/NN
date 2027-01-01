@@ -202,7 +202,8 @@ class WriteResult:
     def to_dict(self) -> dict[str, Any]:
         """The result as commands print it and MCP tools return it."""
         without = {"how_to_change", "is_agent_settled", *(name for name in ("page_words", "page_growth") if getattr(self, name) is None)}
-        return {name: value for name, value in dataclasses.asdict(self).items() if name not in without}
+        shown = {name: value for name, value in dataclasses.asdict(self).items() if name not in without}
+        return {**shown, "revision_id": revision_of({"documentId": self.document_id, "revisionId": self.revision_id})}
 
 
 _NO_NN_FOLDER = (
@@ -1124,7 +1125,7 @@ class GoogleDocsClient:
             document_id=doc_id,
             url=doc_url(doc_id),
             write_mode=write_mode,
-            revision_id=rev_id and revision_of({"documentId": doc_id, "revisionId": rev_id}),
+            revision_id=rev_id,
             comment_update_state=comment_state,
             replies=resp.get("replies", []),
         )
