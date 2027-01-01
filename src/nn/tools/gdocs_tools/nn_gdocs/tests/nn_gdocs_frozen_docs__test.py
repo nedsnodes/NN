@@ -91,7 +91,7 @@ def test_the_text_of_a_frozen_doc_comes_from_its_file_or_not_at_all(google, run_
         file = page.write(BODY.replace("item", f"item{folder}"), folder)
         out = run()
         assert words in json.dumps(out, ensure_ascii=False) and OLD not in json.dumps(out), out
-        assert out.get("text_from") == str(file) or name == "lines", out  # section 8 names all fields of that result, without this one
+        assert out["text_from"] == str(file), out
     page.freeze("kept_up_to_date")
     out = run()
     assert OLD in json.dumps(out), out
