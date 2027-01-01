@@ -57,7 +57,8 @@ from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, FileHomeRefusedError, Rev
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
-from nn_gdocs.pages_with_file_as_home import page_list_warnings, read_pages_by_doc, refuse_if_home_is_file, why_home_is_file
+from nn_gdocs.pages_kept_elsewhere import read_pages_kept_elsewhere
+from nn_gdocs.pages_with_file_as_home import page_list_warnings, read_why_text_stays, refuse_if_home_is_file
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, changes_text, plan_doc_changes
 from nn_gdocs.suggestion_answers_note import NOTE_ANSWER, CheckedAnswers, answers_a_comment, check_answers, note_answers
 from nn_gdocs.write_mode__common import how_to_change
@@ -221,6 +222,10 @@ def _with_answers_noted(
     return result
 
 
+def _needs_page_lists(change: dict[str, Any]) -> bool:
+    return changes_text(change) or change.get("op") == "comment"
+
+
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
     return any(change.get("op") == "table_row_delete" or answers_a_comment(change) for change in changes)
 
@@ -255,6 +260,7 @@ def _apply_in_one_mode(
     threads_of_people: Collection[str],
     names: DocNameLinker,
     why_text_stays: str | None = None,
+    is_kept_elsewhere: bool = False,
     expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify.
@@ -278,6 +284,7 @@ def _apply_in_one_mode(
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
             why_text_stays=why_text_stays,
+            is_kept_elsewhere=is_kept_elsewhere,
             invalid_answers=answers.invalid,
             names=names,
         )
@@ -491,10 +498,14 @@ def apply_doc_changes(
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     index_map = index_map or list(range(len(changes)))
     why_text_stays: str | None = None
+    is_kept_elsewhere = False
     if from_home_file:
         refuse_if_home_is_file(doc_id, from_home_file=True)
-    elif any(changes_text(change) for change in changes) and (title := read_pages_by_doc().get(doc_id)):
-        why_text_stays = why_home_is_file(title)
+    elif any(map(_needs_page_lists, changes)):
+        if kept := read_pages_kept_elsewhere().get(doc_id):
+            why_text_stays, is_kept_elsewhere = kept.why_doc_stays, True
+        elif any(map(changes_text, changes)):
+            why_text_stays = read_why_text_stays(doc_id)
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     refusable = {
         str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and reply_refusal_reason(str(c.get("text") or ""))
@@ -527,6 +538,7 @@ def apply_doc_changes(
             threads_of_people=threads_of_people,
             names=names,
             why_text_stays=why_text_stays,
+            is_kept_elsewhere=is_kept_elsewhere,
             expected_revision_id=expected,
         )
 
@@ -637,8 +649,10 @@ def apply_doc_change_list(
     refs = [str(change.get("doc") or default_doc or "") for change in changes]
     if "" in refs:
         raise ValueError(f'change {refs.index("")} names no doc; give it a "doc" field or pass the doc argument.')
-    if from_home_file or any(changes_text(change) for change in changes):
-        read_pages_by_doc()  # a list that can't be used is an error before anything is written in any of the docs
+    if from_home_file or any(map(_needs_page_lists, changes)):  # a list that can't be used is an error before anything is written in any of the docs
+        read_pages_kept_elsewhere()
+    if from_home_file or any(map(changes_text, changes)):
+        read_why_text_stays("")
     by_title = _find_docs_by_title(client, refs)
     groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, or its ID, and indices)
     titles: dict[tuple[str, str | None], str] = {}

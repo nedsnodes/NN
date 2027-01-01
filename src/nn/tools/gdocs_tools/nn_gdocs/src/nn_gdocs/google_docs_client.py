@@ -90,6 +90,7 @@ from nn_gdocs.nn_gdocs_errors import (
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
+from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings, refuse_if_kept_elsewhere
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
@@ -467,6 +468,7 @@ class GoogleDocsClient:
             applied_suggestion_ids = settled.pending_ids
         else:
             raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
+        warnings += kept_elsewhere_warnings()
         drop_notified_entry(raw)
         rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         markdown = rendered.markdown
@@ -904,6 +906,8 @@ class GoogleDocsClient:
             "revision_id": raw.get("revisionId"),
             "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
+        if warnings := kept_elsewhere_warnings():
+            result["warnings"] = warnings
         if with_text:
             result["text"] = cold_read_text(raw)
         if with_activity:
@@ -1537,6 +1541,7 @@ class GoogleDocsClient:
         if not title.strip():
             raise ValueError("title is empty; pass the new title.")
         doc_id = extract_doc_id(doc_id_or_url)
+        refuse_if_kept_elsewhere(doc_id)
         meta = self._request(
             "GET",
             f"{DRIVE_API}/{doc_id}",
@@ -1611,6 +1616,7 @@ class GoogleDocsClient:
         if junk is not None and not junk.strip():
             raise ValueError("junk must say why nobody needs the doc any more; it is empty.")
         doc_id = extract_doc_id(doc_id_or_url)
+        refuse_if_kept_elsewhere(doc_id)
         meta = self._request(
             "GET",
             f"{DRIVE_API}/{doc_id}",
@@ -1965,6 +1971,7 @@ class GoogleDocsClient:
     ) -> WriteResult:
         """Create a native text-anchored inline comment on ``quote``."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        refuse_if_kept_elsewhere(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
         how = how_to_change(raw, effective_tab, tab_id_only)
         anchor = find_text_range(raw, quote, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)

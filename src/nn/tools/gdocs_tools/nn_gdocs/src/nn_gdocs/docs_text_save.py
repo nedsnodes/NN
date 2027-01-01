@@ -24,6 +24,7 @@ from nn_gdocs.docs_text_find import NOTE_MARK_RE, READS_AT_ONCE, _about, _View, 
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings
 from nn_gdocs.print_cli_result__common import CommandList, _print_json, _print_reasons
 
 if TYPE_CHECKING:
@@ -99,6 +100,7 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
         "docs": len(docs) - len(failed),
         "docs_failed": failed,
         "reasons": reasons,
+        "warnings": kept_elsewhere_warnings(),
     }
 
 

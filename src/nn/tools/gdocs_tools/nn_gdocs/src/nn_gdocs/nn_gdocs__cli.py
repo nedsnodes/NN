@@ -27,6 +27,7 @@ from nn_gdocs.nn_gdocs_errors import (
     refusal_state,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
+from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings
 from nn_gdocs.pages_with_file_as_home import why_home_is_file_if_listed
 from nn_gdocs.print_cli_result__common import (
     _TOOL_NAME,
@@ -109,7 +110,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if not folder:
                 parser.error(NO_FOLDER)
             files, paths = client.list_folder_tree(folder, drive_values=args.drive_values, open_to_anyone=args.open_to_anyone)
-            _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
+            folders = [{"id": key, "folder": path} for key, path in paths.items()]
+            _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": folders, "warnings": kept_elsewhere_warnings()})
         elif args.command == "read":
             short_links = not (args.link_addresses or args.include_links)
             result = read_doc_by_ID_or_title(
