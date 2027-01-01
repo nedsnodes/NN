@@ -241,13 +241,31 @@ def test_a_rename_lists_the_old_title_in_the_file_of_a_frozen_page(google, run_c
     assert page.doc.snapshot() == before and file.read_text(encoding="utf-8") == text
 
 
-def test_a_read_with_marks_warns_that_a_frozen_page_shows_no_suggestions(google, run_command, page) -> None:
+def test_a_warning_says_when_text_without_undecided_changes_was_asked_for(google, run_command, page) -> None:
+    """The file can hold changes on which the user hasn't decided, and doesn't mark them."""
     page.write()
-    plain, marked = (
-        run_command("read", google.doc_id).out.get("warnings", []),
-        run_command("read", google.doc_id, "--pending_suggestions", "mark").out["warnings"],
-    )
-    assert len(marked) == len(plain) + 1 and "user" in "\n".join(set(marked) - set(plain)), (plain, marked)
+
+    def warnings(*argv: str) -> set[str]:
+        return set(run_command(argv[0], google.doc_id, *argv[1:]).out.get("warnings", []))
+
+    for command, option in (("read", "--pending_suggestions"), ("export", "--pending-suggestions")):
+        without = warnings(command, option, "apply")
+        for asked in ([option, "exclude"], [option, "mark"] if command == "read" else []):
+            (added,) = warnings(command, *asked) - without
+            assert "user" in added, (command, asked, added)
+    assert warnings("read") == warnings("read", "--pending_suggestions", "apply")
+
+
+@pytest.mark.parametrize(("in_file", "in_google", "warns"), [("#live", "#not_user_approved", False), ("#not_user_approved", "#live", True)])
+def test_an_approval_of_a_frozen_doc_is_compared_with_the_header_in_its_file(google, run_command, page, in_file, in_google, warns) -> None:
+    doc = google.add(google.text(f"Owner: page_manager · {in_google} · #edit\n"), google.horizontal_line(), google.text("Stale words.\n"), title=TITLE)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    file = page.write(BODY.replace("#edit", f"{in_file} · #edit"))
+    text, words = file.read_text(encoding="utf-8"), doc.text()
+    result = run_command("doc_approval_record", google.doc_id, "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z")
+    assert result.state == "ok" and "nn_user_approval" in doc.drive["properties"], result
+    assert ("#not_user_approved" in "\n".join(result.out.get("warnings", []))) is warns, result
+    assert file.read_text(encoding="utf-8") == text and doc.text() == words
 
 
 # Cold reads and reviews.
