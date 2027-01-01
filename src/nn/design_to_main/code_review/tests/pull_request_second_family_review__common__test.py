@@ -639,10 +639,15 @@ def test_there_is_no_other_short_review(tmp_path, capsys, tool, now):
     )
 
 
-def test_without_nns_trials_codex_reviews_the_whole_pr_with_high_effort(codex):
+def test_without_nns_trials_codex_reviews_the_whole_pr_with_high_effort_and_its_deciding_model_in_both_runs(codex):
     codex.now = while_codex_is_spared
     reviews, changes, _ = REPEATS["40 lines"]
-    assert_reviewed_whole(codex, codex.github(reviews=reviews, changes_since=changes, default_files=files_on_the_default_branch(trials=False)))
+    github = codex.github(reviews=reviews, changes_since=changes, default_files=files_on_the_default_branch(trials=False))
+    line, reviewers = run_repeat(codex, github)
+    assert line["short_repeat_since"] is None and "short_repeat_review" not in github.posts[-1]["body"]
+    assert [call.argv[call.argv.index("-m") + 1] for call in reviewers.calls] == [CODEX.model] * 2
+    assert (line["model"], line["find_model"]) == (CODEX.model, CODEX.model)
+    assert f"by codex ({CODEX.model}) on" in github.posts[-1]["body"]
     assert read_run_lines(codex.log)[-1]["readers"][0]["effort"] == "high"
 
 
