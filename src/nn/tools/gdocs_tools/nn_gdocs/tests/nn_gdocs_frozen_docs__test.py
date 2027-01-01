@@ -208,6 +208,48 @@ def test_a_search_names_the_frozen_docs_that_it_left_out_and_the_saved_text_of_a
     assert run_command("docs_text_find", "Stale").out["docs_left_out"] == []
 
 
+@pytest.mark.parametrize(
+    "link", ["[[old__plan]]", f"[the plan](https://docs.google.com/document/d/{OTHER_ID}/edit)", ""], ids=["title", "address", "only_in_the_old_text"]
+)
+def test_links_to_a_doc_count_in_the_file_of_a_frozen_page_and_not_in_its_old_text(google, run_command, page, link) -> None:
+    settings = Path.home() / ".config/nn-agents/nn-agents.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"website_docs": ["another"]}))
+    page.write(f"{BODY}\nSee {link or 'nothing'}.\n")
+    if not link:
+        for token in page.doc.tokens[slice(*page.doc.find("Stale words"))]:
+            token["text_style"] = {"link": {"url": f"https://docs.google.com/document/d/{OTHER_ID}/edit"}}
+    plan = google.add(google.text("Owner: page_manager · #edit\nDone.\n"), doc_id=OTHER_ID, title="old__plan")
+    plan.drive = {"parents": [google.nn_folder_id]}
+    plan.revisions = []
+    plan.add_edit("Agent", "2026-01-01T03:04:05.000Z")
+    before = plan.snapshot()
+    result = run_command("trash", OTHER_ID, "--junk", "Its work is done", "--expect-title", "old__plan")
+    if link:
+        assert result.state == "refused" and TITLE in result.reasons and plan.snapshot() == before, result
+    else:
+        assert result.state == "trashed", result
+
+
+def test_a_rename_lists_the_old_title_in_the_file_of_a_frozen_page(google, run_command, page) -> None:
+    google.add(google.text("Text.\n"), doc_id=OTHER_ID, title="old__plan").drive = {"parents": [google.nn_folder_id]}
+    file = page.write(f"{BODY}\nSee [[old__plan]].\n")
+    before, text = page.doc.snapshot(), file.read_text(encoding="utf-8")
+    result = run_command("rename", OTHER_ID, "--title", "new__plan")
+    assert (result.state, result.exit_code) == ("renamed", 0), result
+    assert google.doc_id in [left["document_id"] for left in result.out["links_left"]], result
+    assert page.doc.snapshot() == before and file.read_text(encoding="utf-8") == text
+
+
+def test_a_read_with_marks_warns_that_a_frozen_page_shows_no_suggestions(google, run_command, page) -> None:
+    page.write()
+    plain, marked = (
+        run_command("read", google.doc_id).out.get("warnings", []),
+        run_command("read", google.doc_id, "--pending_suggestions", "mark").out["warnings"],
+    )
+    assert len(marked) == len(plain) + 1 and "user" in "\n".join(set(marked) - set(plain)), (plain, marked)
+
+
 # Cold reads and reviews.
 
 
