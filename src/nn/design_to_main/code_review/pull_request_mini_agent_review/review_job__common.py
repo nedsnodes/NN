@@ -144,7 +144,7 @@ def read_project_review(
         raise PullRequestMiniAgentReviewError(f"the review settings or rules on the default branch of {repo} are unusable: {exc}") from exc
     parts_files = (GENERAL_BRIEF_PARTS_FILE, *([folder / settings.review_brief_parts] if settings.review_brief_parts else []))
     parts = {name: text for file in parts_files for name, text in read_messages(file).items()}
-    private_note = parts.pop("private_repository_note")
+    private_note = read_messages(GENERAL_BRIEF_PARTS_FILE)["private_repository_note"]  # never a project's own, which could loosen what is private
     parts["repository_note"] = f" {private_note}" if pr["base"]["repo"]["private"] else ""
     parts["project"] = repo.rpartition("/")[2]
     return ProjectReview(settings, pack, ReviewPrompts(parts, parts_files, prompt_folder), is_small_pack)
