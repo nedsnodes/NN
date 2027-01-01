@@ -289,6 +289,8 @@ def test_only_in_a_private_repo_the_request_says_that_names_of_private_projects_
 def test_nns_own_settings_and_the_files_that_they_name_can_be_read(setting, family):
     repo = Path(__file__).resolve().parents[6]
     settings = json.loads((repo / SETTINGS_PATH).read_text())
+    wanted = {"manager": "nn-leader", "reviewers": ["claude", "codex_or_agy"], "pages_line": True}
+    assert {name: settings.get(name) for name in wanted} == wanted
     names = [SETTINGS_PATH, *settings["review_rules"], *([settings["review_brief_parts"]] if "review_brief_parts" in settings else [])]
     github = FakeGitHub(default_files={name: (repo / name).read_text() for name in names})
     assert setting.run(family, None, github).output_state == "observed"
