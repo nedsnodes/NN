@@ -39,3 +39,7 @@ If the pull request changes how NN uses Git, GitHub or the review and merge tool
 ## a_project_rule
 
 an NN rule
+
+## part_of_the_project
+
+a part or an agent of NN

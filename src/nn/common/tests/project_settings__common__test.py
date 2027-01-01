@@ -74,21 +74,34 @@ def test_a_missing_setting_is_refused_and_named(name):
     assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value)
 
 
-REVIEWS = {"review_rules": ["docs/rules.md"], "review_brief_parts": "docs/words.md", "trials": True}
+REQUIRED_FOR_REVIEWS = {"manager": "some_manager", "reviewers": ["claude"], "review_rules": []}
+REVIEWS = REQUIRED_FOR_REVIEWS | {"review_rules": ["docs/rules.md"], "review_brief_parts": "docs/words.md", "pages_line": True, "trials": True}
 
 
-def test_the_settings_for_reviews_are_read_and_only_the_rules_are_required():
-    read = parse_review_settings(json.dumps(GOOD | REVIEWS | {"a_later_setting": 5}))
-    assert (list(read.review_rules), read.review_brief_parts, read.trials) == (["docs/rules.md"], "docs/words.md", True)
-    read = parse_review_settings('{"review_rules": []}')
-    assert (list(read.review_rules), read.trials) == ([], False) and not read.review_brief_parts
+def test_the_settings_for_reviews_are_read_and_those_left_out_are_off():
+    read = parse_review_settings(json.dumps(GOOD | REVIEWS | {"reviewers": ["claude", "codex_or_agy"], "a_later_setting": 5}))
+    assert (read.manager, list(read.reviewers), list(read.review_rules)) == ("some_manager", ["claude", "codex_or_agy"], ["docs/rules.md"])
+    assert (read.review_brief_parts, read.pages_line, read.trials) == ("docs/words.md", True, True)
+    read = parse_review_settings(json.dumps(REQUIRED_FOR_REVIEWS))
+    assert (list(read.reviewers), list(read.review_rules), read.pages_line, read.trials) == (["claude"], [], False, False)
+    assert not read.review_brief_parts
+
+
+@pytest.mark.parametrize("name", REQUIRED_FOR_REVIEWS)
+def test_a_missing_setting_for_reviews_is_refused_and_named(name):
+    with pytest.raises(ProjectSettingsError) as error:
+        parse_review_settings(json.dumps({key: value for key, value in REVIEWS.items() if key != name}))
+    assert PROJECT_SETTINGS_FILE_NAME in str(error.value) and name in str(error.value)
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
     [
         *(("review_rules", value) for value in (None, "docs/rules.md", [5])),
+        *(("manager", value) for value in (None, "", ["some_manager"])),
+        *(("reviewers", value) for value in (None, "claude", [], ["codex_or_agy"], ["claude", "codex"], ["claude", "codex_or_agy", "agy"])),
         ("review_brief_parts", 5),
+        ("pages_line", "false"),
         ("trials", "false"),
     ],
 )

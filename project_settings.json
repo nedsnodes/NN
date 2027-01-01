@@ -14,6 +14,8 @@
   "tests": [["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ >/dev/null"]],
   "required_test": "uv run python -m nn.test_systems.affected_tests_run",
   "test_selection": "NN_tests_by_links",
+  "manager": "nn-leader",
+  "reviewers": ["claude", "codex_or_agy"],
   "review_rules": [
     "AGENTS.md",
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md",

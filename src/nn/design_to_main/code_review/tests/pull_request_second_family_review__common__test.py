@@ -38,6 +38,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     files_on_the_default_branch,
     finding,
     github_review,
+    let_companies_read,
     make_codex_environ,
     markdown_outside_code,
     once_agy_is_not_spared,
@@ -83,7 +84,7 @@ class Setting:
         self.built: list[str] = []  # the token that each gh of the runs was made from
 
     def let_companies_read(self, companies: dict[str, list[str]]) -> None:
-        self.installation_settings.write_text(json.dumps({"repos": {repo: {"companies": names} for repo, names in companies.items()}}))
+        let_companies_read(self.installation_settings, companies)
 
     def github(self, **more) -> FakeGitHub:
         return FakeGitHub(**{"login": self.tool.login, **more})

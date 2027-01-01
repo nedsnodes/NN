@@ -100,6 +100,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
     list_prompt_files,
     log_code_review_run,
 )
+from nn.design_to_main.git_and_github.fetch_with_token__common import GitFetchError, fetch_with_token
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
     GitHubTokenMintError,
@@ -257,7 +258,10 @@ def review_pull_request_with_mini_agent(
 
     base, default_branch = f"origin/{base_ref}", pr["base"]["repo"]["default_branch"]
     branches = [f"+refs/heads/{branch}:refs/remotes/origin/{branch}" for branch in dict.fromkeys((base_ref, default_branch))]
-    run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", *branches, f"refs/pull/{number}/head"])
+    try:
+        fetch_with_token(runner, repo_dir, repo, [*branches, f"refs/pull/{number}/head"], github_env)
+    except GitFetchError as exc:
+        raise PullRequestMiniAgentReviewError(str(exc)) from exc
     try:
         run_command(runner, ["git", "-C", str(repo_dir), "cat-file", "-e", f"{head_sha}^{{commit}}"])
     except PullRequestMiniAgentReviewError as exc:
@@ -531,7 +535,10 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--repo", default=PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO, help="owner/repo (default nedsnodes/NN)")
     parser.add_argument(
-        "--repo-dir", type=Path, default=Path.cwd(), help="a clone of the repo to fetch into (default: current folder); its checkout is not changed"
+        "--repo-dir",
+        type=Path,
+        default=Path.cwd(),
+        help="a clone of the repo to fetch into, or an empty folder to make one in (default: current folder); its checkout is not changed",
     )
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument(

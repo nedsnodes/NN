@@ -31,6 +31,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_bad_argument,
     assert_reasons_say,
     failure,
+    files_on_the_default_branch,
     finding,
     git,
     github_review,
@@ -404,7 +405,7 @@ def test_the_rules_and_the_setup_come_from_the_review_rules_commit_and_never_fro
     git(world.clone, "switch", "--quiet", "--create", "other")
     git(world.clone, "merge", "--quiet", "--ff-only", "origin/main")
     settings, rules = world.clone / SETTINGS_PATH, world.clone / "other_rules.md"
-    settings.write_text(json.dumps({"review_rules": [rules.name]}))
+    settings.write_text(files_on_the_default_branch(review_rules=[rules.name])[SETTINGS_PATH])
     rules.write_text("Rules of another commit.\n")
     git(world.clone, "add", "--all")
     git(world.clone, "commit", "--quiet", "--message=Other rules")

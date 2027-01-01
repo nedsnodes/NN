@@ -8,6 +8,8 @@ NN is one such project. Each setting that every project has:
   tests          the commands that test it; at least one
   required_test  the start of a command that tests must hold at the top of the repo, so that nobody drops the project's tests unseen
   test_selection how affected_tests_run chooses what to run. all: every command in tests; NN_tests_by_links: NN's tests that the changes can affect
+  manager        the agent that decides where the author of a pull request can't
+  reviewers      whose approval a merge needs: ["claude"] or ["claude", "codex_or_agy"]
   review_rules   the files of the project that the reviewers get as its rules; may be empty
 One may be left out:
   review_brief_parts  a file with the project's own words for the reviewers' prompts, as review_brief_parts__messages.md in code_review says
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 
 PROJECT_SETTINGS_FILE_NAME = "project_settings.json"
 TEST_SELECTIONS = ("all", "NN_tests_by_links")
+REVIEWER_CHOICES = (["claude"], ["claude", "codex_or_agy"])
 
 FolderCommand = tuple[str, str]
 
@@ -53,8 +56,11 @@ class ProjectSettings:
 
 @dataclass(frozen=True)
 class ReviewSettings:
+    manager: str
+    reviewers: tuple[str, ...]
     review_rules: tuple[str, ...]
     review_brief_parts: str | None = None
+    pages_line: bool = False
     trials: bool = False
 
     @property
@@ -89,12 +95,15 @@ def parse_project_settings(text: str) -> ProjectSettings:
 def parse_review_settings(text: str) -> ReviewSettings:
     """The settings for reviews in the text of a project_settings.json, or ProjectSettingsError."""
     settings = _parse_object(text)
-    rules, parts = settings.get("review_rules"), settings.get("review_brief_parts")
+    manager = _parse_text(settings, "manager", "the agent that decides where an author can't")
+    reviewers, rules, parts = (settings.get(name) for name in ("reviewers", "review_rules", "review_brief_parts"))
+    if reviewers not in REVIEWER_CHOICES:
+        raise ProjectSettingsError(f"reviewers in {PROJECT_SETTINGS_FILE_NAME} must be one of {', '.join(map(json.dumps, REVIEWER_CHOICES))}")
     if not isinstance(rules, list) or not all(isinstance(path, str) for path in rules):
         raise ProjectSettingsError(f"review_rules in {PROJECT_SETTINGS_FILE_NAME} must be a list of paths, or [] if the reviewers get no rules")
     if not isinstance(parts, str | None):
         raise ProjectSettingsError(f"review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} must be a path, or left out")
-    return ReviewSettings(tuple(rules), parts, _parse_switch(settings, "trials"))
+    return ReviewSettings(manager, tuple(reviewers), tuple(rules), parts, _parse_switch(settings, "pages_line"), _parse_switch(settings, "trials"))
 
 
 def has_required_test(tests: tuple[FolderCommand, ...], required_test: str) -> bool:

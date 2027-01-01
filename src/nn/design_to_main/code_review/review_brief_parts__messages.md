@@ -12,6 +12,10 @@ the project's rules, if you were given any
 
 a rule of the project
 
+## part_of_the_project
+
+a part or an agent of this project, or of the public project NN, whose agents work on it (an agent whose name seems to hold another project's name doesn't count)
+
 ## tests_worth_asking_for
 
 only a test that doesn't exist yet and that a rule of the project asks for, or without which nobody would notice that ordinary use gives a wrong result or loses data

@@ -102,12 +102,13 @@ def read_agent_texts_beside_code(diff: str, reviewer_texts: Collection[str]) -> 
     return "".join(part for part in parts if any(is_agent_text(path, reviewer_texts) for path in read_changed_paths(part) or []))
 
 
-def choose_review_focus(diff: str, family: str, reviewer_texts: Collection[str]) -> ReviewFocus:
+def choose_review_focus(diff: str, family: str, reviewer_texts: Collection[str], *, is_only_reviewer: bool = False) -> ReviewFocus:
     """code if anything but prose changes. Otherwise agent_text if an agent text is among it. For pages of docs only, codex
-    (gpt) looks for all that it looks for in code, and claude and gemini only for private data. reviewer_texts: those of the project's settings."""
+    (gpt) looks for all that it looks for in code, and claude and gemini only for private data. reviewer_texts: those of the project's settings.
+    A family that reviews alone looks for all of it, because nobody else does."""
     paths = read_changed_paths(diff) or []
     if changes_only_plain_pages(paths, reviewer_texts):
-        return CODE_FOCUS if family == "gpt" else PRIVATE_DATA_FOCUS
+        return CODE_FOCUS if family == "gpt" or is_only_reviewer else PRIVATE_DATA_FOCUS
     return AGENT_TEXT_FOCUS if changes_only_pages(paths) else CODE_FOCUS
 
 
