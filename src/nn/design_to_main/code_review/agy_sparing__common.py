@@ -13,6 +13,7 @@ AGY_SPARED_UNTIL = datetime(2027, 1, 4, 21, 40, tzinfo=UTC)  # agy's weekly limi
 # What a path starts with. A choice of where agy's few reviews go, not all programs that touch a token: codex and Claude review those too.
 RISKY_PATHS = (
     ".github/",
+    "project_settings.json",  # the reviewers' rules and which trials hold
     "src/nn/agent_systems/named_agents/named_agent_git",  # the agents' GitHub sign-in
     "src/nn/design_to_main/code_review/",
     "src/nn/design_to_main/git_and_github/",
