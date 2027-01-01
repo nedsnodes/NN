@@ -46,11 +46,16 @@ a part or an agent of NN
 
 ## short_way_request
 
-This pull request asks for the short way: it may merge with your approval alone, without codex's or agy's review, a contract or a separate tester. That is only for a small change that was asked for exactly. Its description has a line that begins with "Short way:" and quotes the request. So also judge three things yourself, whether or not the first reviewer named them:
-1. Is the request exact? It is if the quoted words leave no choice that somebody who uses the change would notice: what goes in, what comes out, and what happens on an error. The description may explain what the words refer to, but a choice that only the description settles is still open, because the author made it. Choices inside the code, such as names of variables, don't count.
-2. Does the change do just that: all of it, and nothing that the request doesn't ask for? Its tests, and pages that it makes wrong, belong to it.
-3. Does the description name who asked for it, the user or another agent than the author, and where those words stand, such as a message or a row of a task list? You can't look them up, so don't ask for a proof.
-If any answer is no, report one finding of severity "important" and kind "failure", with "description" as evidence_file and the quoted request, copied exactly, as evidence_quote. Name the choice that is left open, the part that is missing or wasn't asked for, or the source that isn't named. Give as the fix: change the code to what was asked, name the source in the description, or take the label short_way and the line "Short way:" off, make up for what the short way let the author leave out (the contract and the test_manager's tests, where design_to_main__AA asks for them), and run run_reviews again for the ordinary reviews. If nothing was missing, that needs no new commit.
+This pull request asks for the short way, a trial: it may merge with your approval alone, without codex's or agy's review, a contract or a separate tester. That is only for a small change that somebody asked for exactly. The description quotes the request in a line that begins with "Short way:". Nobody else checks these three points before the merge, so judge them yourself, whether or not the first reviewer named them:
+1. The request is exact: the quoted words leave no choice that somebody who uses the change would notice, in what goes in, what comes out, and what happens on an error. The description may explain what the words refer to, but a choice that only the description settles is still open, because the author made it.
+2. The change does just that: all of it, and nothing that wasn't asked for. Its tests belong to it. A page that it makes wrong is only named in the line "Pages:", because the author corrects it in Google Docs just before the merge, so don't ask for it in the diff.
+3. The description names who asked, the user or another agent than the author, and where those words stand, such as a message or a row of a task list. You can't look them up, so don't ask for a proof.
+
+If a point doesn't hold, report one finding for all that is wrong there, of severity "important" and kind "failure", with "description" as evidence_file and the quoted request, copied exactly, as evidence_quote. Say what is open, missing or wasn't asked for, and give those of these fixes that fit:
+- Change the code to what was asked.
+- Get exact words from the one who asked, and quote them in place of the old ones. The author must not complete or reword the quote.
+- Name the source on another line than "Short way:", because nothing may stand after the quote there.
+- Or go the ordinary way, which always fits: take the label short_way and the line "Short way:" off, make up for what the short way let the author leave out (the contract and the test_manager's tests, where design_to_main__AA asks for them), and run run_reviews again.
 
 ## short_way_batch
 

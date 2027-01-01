@@ -121,6 +121,9 @@ AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "cod
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
 # The pages that agents get in their first prompt.
 AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
+MAKE_UP_FOR_SHORT_WAY_STEP = (
+    "Before the merge, make up for what the short way let you leave out: the contract and the test_manager's tests, where design_to_main__AA asks for them."
+)
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 AGY_EARLIER_RUN_POSTED_REASON = (
     "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
@@ -315,7 +318,7 @@ def run_needed_reviews(
             reviews = leave_out_reviews_without_request(pr, reviews)
         else:
             result.reasons.append(
-                f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}. Before the merge, make up for what the short way let you leave out: the contract and the test_manager's tests, where design_to_main__AA asks for them"
+                f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}. {MAKE_UP_FOR_SHORT_WAY_STEP}"
             )
     is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
@@ -464,6 +467,8 @@ def run_needed_reviews(
         result.next_step = build_conflict_step(base)
     else:
         result.next_step = build_next_step(result, state, unread, pr.get("body"), settings)
+        if result.output_state == "approve" and asks_for_short_way(pr) and not goes_short_way:
+            result.next_step = f"{MAKE_UP_FOR_SHORT_WAY_STEP} {result.next_step}"
     result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 
