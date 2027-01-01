@@ -111,4 +111,5 @@ needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason
 def settings(tests, *, setup=(("", "true"),), checks=(), required_test=PYTEST, **others):
     """The text of a project_settings.json."""
     required = {"main_branch": "main", "worktrees": "../worktrees", "setup": setup, "checks": checks, "tests": tests}
-    return json.dumps(required | {"required_test": required_test, "test_selection": "all"} | others)
+    for_reviews_and_merges = {"manager": "some_manager", "reviewers": ["claude"], "review_rules": [], "github_checks": "none"}
+    return json.dumps(required | {"required_test": required_test, "test_selection": "all"} | for_reviews_and_merges | others)

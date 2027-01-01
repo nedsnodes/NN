@@ -212,6 +212,59 @@ def test_settings_that_are_missing_or_wrong_stop_the_test_and_the_reason_says_wh
     assert result.output_state == "passed", result.reasons
 
 
+RULES, WORDS = "docs/the rules é.md", "docs/words.md"
+
+
+def leave_out(name):
+    return lambda its: its.pop(name)
+
+
+def change(**settings):
+    return lambda its: its.update(settings)
+
+
+@pytest.mark.parametrize(
+    ("change_settings", "deleted", "named"),
+    [
+        (leave_out("github_checks"), None, ["github_checks"]),
+        (change(github_checks="optional"), None, ["github_checks"]),
+        (change(reviewers=["codex"]), None, ["reviewers"]),
+        (leave_out("manager"), None, ["manager"]),
+        (change(main_branch="trunk"), None, ["main_branch"]),
+        (change(review_rules=[RULES, "docs/no.md", "docs/neither.md"]), None, ["docs/no.md", "docs/neither.md"]),
+        (change(review_brief_parts="docs/no.md"), None, ["docs/no.md"]),
+        (change(), RULES, [RULES]),  # the PR deletes a file that the settings still name
+        (change(), WORDS, [WORDS]),
+        (change(review_rules=[RULES, "from_pr.txt", "from_main.txt"]), None, None),
+        (change(review_rules=[]), RULES, None),
+    ],
+)
+def test_a_pr_whose_settings_would_stop_every_later_review_or_merge_does_not_pass(origin, change_settings, deleted, named):
+    """Reviews and merges read them on main, so not even the PR that repairs them could merge."""
+    good = json.loads(settings([["", PYTEST]], review_rules=[RULES], review_brief_parts=WORDS))
+    (origin.folder / "docs").mkdir()
+    for name in (RULES, WORDS):
+        (origin.folder / name).write_text("text\n")
+    commit_settings(origin, json.dumps(good), branch="main")
+    git(origin.folder, "switch", "--quiet", "topic")
+    if deleted:
+        (origin.folder / deleted).unlink()
+    change_settings(good)
+    result = run(origin, FakeMachine(origin), head=commit_settings(origin, json.dumps(good)))
+    if named:
+        assert_blames_the_settings(result, *named)
+    else:
+        assert result.output_state == "passed", result.reasons
+
+
+def test_a_pr_can_bring_the_settings_for_reviews_and_merges_that_main_lacks(origin):
+    good = settings([["", PYTEST]])
+    old = {name: value for name, value in json.loads(good).items() if name not in ("manager", "reviewers", "review_rules", "github_checks")}
+    commit_settings(origin, json.dumps(old), branch="main")
+    result = run(origin, FakeMachine(origin), head=commit_settings(origin, good))
+    assert result.output_state == "passed", result.reasons
+
+
 def without_command(result, command):
     """The reasons without the command they quote, which may hold the text that a test looks for."""
     reasons = " ".join(result.reasons)
