@@ -13,7 +13,10 @@ import pytest
 
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import build_description_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import ClaudeError, World
-from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import run_pull_request_needed_reviews_cli
+from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import (
+    build_pull_request_needed_reviews_gh,
+    run_pull_request_needed_reviews_cli,
+)
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
@@ -44,6 +47,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     while_agy_is_spared,
     while_codex_is_spared,
 )
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken
 
 LAUNCHER = "/usr/local/bin/nn-merge-gate"
 COMMANDS = {"claude_review": "claude", "codex_review": "codex", "agy_review": "agy"}
@@ -1819,3 +1823,23 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
         "agy": (NO, "Sets x to 1."),
     }
     assert result["findings"] == [finding("important") | {"reviewer": "agy"}]
+
+
+def test_it_reads_github_with_a_token_for_that_repo_alone_that_can_only_read_and_is_renewed_after_45_minutes():
+    minted, used, minutes = [], [], [0]
+
+    def mint(app, repos, permissions) -> GitHubToken:
+        minted.append((app, repos, permissions))
+        return GitHubToken(
+            role=app, token=f"token-{len(minted)}", expires_at="2027-01-01T01:00:00Z", permissions={}, repository_selection="selected", repositories=None
+        )
+
+    def run(cmd, **options) -> subprocess.CompletedProcess:
+        used.append(options["env"]["GH_TOKEN"])
+        return subprocess.CompletedProcess(cmd, 0, b"{}", b"")
+
+    gh = build_pull_request_needed_reviews_gh("someone/zebra", mint_token=mint, run=run, clock=lambda: 1000 + 60 * minutes[0])
+    for minutes[0] in (0, 44, 46, 89, 92):
+        gh(["api", "repos/someone/zebra/pulls/7"])
+    assert used == ["token-1", "token-1", "token-2", "token-2", "token-3"]
+    assert minted == [("nn-review1", ["zebra"], {"contents": "read", "pull_requests": "read"})] * 3

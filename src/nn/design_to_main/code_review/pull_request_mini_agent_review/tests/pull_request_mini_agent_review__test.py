@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -1046,6 +1047,23 @@ def test_two_runs_that_share_a_clone_fetch_one_after_the_other(new_project, is_n
     with ThreadPoolExecutor(2) as pool:
         codes = [run.result(timeout=30) for run in [pool.submit(dry_run), pool.submit(dry_run)]]
     assert (codes, most) == ([0, 0], [1, 1])
+
+
+@pytest.mark.parametrize("kind", ["a clone", "a worktree of a clone", "an empty folder"])
+def test_it_fetches_while_the_launcher_holds_a_lock_on_the_folder(new_project, kind):
+    world, clone = new_project, new_project.folder / "clone"
+    if kind == "a clone":
+        world.clone = clone
+    elif kind == "a worktree of a clone":
+        git(clone, "worktree", "add", "--quiet", "--detach", str(world.clone))
+    launchers = os.open(world.clone, os.O_RDONLY)
+    fcntl.flock(launchers, fcntl.LOCK_EX)
+    with ThreadPoolExecutor(1) as pool:
+        run = pool.submit(run_pull_request_mini_agent_review_cli, world.argv("--dry-run"), **world.fakes())
+        try:
+            assert run.result(timeout=20) == 0
+        finally:
+            os.close(launchers)  # lets a run that waits for the lock end
 
 
 # Replays
