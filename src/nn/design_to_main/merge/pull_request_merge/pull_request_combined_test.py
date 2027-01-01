@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import (
     PROJECT_SETTINGS_FILE_NAME,
     ProjectSettings,
@@ -212,7 +213,8 @@ def run_pull_request_group_combined_test(
             with tarfile.open(fileobj=packed, mode="w") as archive:
                 archive.add(f"{folder}/tree", arcname=".")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
-        spec = json.dumps({"limit_s": left_s, "memory_folder": memory_folder, "sync": settings.setup, "commands": settings.checks + settings.tests})
+        limits = {"limit_s": left_s, "memory_folder": memory_folder, "private_folders": [str(private) for private in PRIVATE_PROJECTS_FOLDERS]}
+        spec = json.dumps(limits | {"sync": settings.setup, "commands": settings.checks + settings.tests})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
         script = COMBINED_TEST_RUN_PATH.read_text(encoding="utf-8")
         report = json.loads(

@@ -64,6 +64,7 @@ from nn.common.external_tool_wrapper__common import (
     read_external_tool_input,
     read_external_tool_output,
 )
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -96,7 +97,6 @@ CLAUDE_READ_ONLY_TOOL_NAMES = frozenset({"Read", "Grep", "Glob"})
 # /proc is denied too: /proc/self/environ and /proc/PID/environ hold the environment, which can include a claude login
 # (CLAUDE_CODE_OAUTH_TOKEN). ~/.claude and ~/.claude.json hold a normal sign-in's tokens and the account's email address.
 # /mnt and /media hold mounted disks, such as a backup with copies of all of these; /var/tmp holds others' temporary files.
-# The last two are the merge gate's: its logs, which quote private projects' reviews, and its clones of those projects.
 # In Claude Code's rules ~/ is the home folder and // an absolute path (a single / is relative to the project).
 MINI_AGENT_DENIED_PATHS = (
     "~/.config/**",
@@ -110,8 +110,7 @@ MINI_AGENT_DENIED_PATHS = (
     "//mnt/**",
     "//media/**",
     "//var/tmp/**",
-    "//var/lib/nn-merge-gate/**",
-    "~/repos/**",
+    *(f"/{folder}/**" for folder in PRIVATE_PROJECTS_FOLDERS),
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]

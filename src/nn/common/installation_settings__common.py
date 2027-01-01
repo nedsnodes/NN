@@ -11,6 +11,9 @@ import json
 from pathlib import Path
 
 INSTALLATION_SETTINGS_PATH = Path("/etc/nn/installation_settings.json")
+# What the merge gate keeps of private projects: these settings, its logs, and its clones. No reviewer and no test may read them,
+# because what they answer about a public repo is public. Each program that starts one takes the folders from here.
+PRIVATE_PROJECTS_FOLDERS = (INSTALLATION_SETTINGS_PATH.parent, Path("/var/lib/nn-merge-gate"), Path.home() / "repos")
 
 
 def read_allowed_companies(repo: str, path: Path = INSTALLATION_SETTINGS_PATH) -> tuple[str, ...]:

@@ -37,7 +37,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_env, parse_mini_agent_answer
-from nn.common.installation_settings__common import INSTALLATION_SETTINGS_PATH
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, ReviewSettings, parse_review_settings
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.agy_medium_trial__common import AGY_HIGH_MODEL
@@ -111,8 +111,6 @@ SHORT_REPEAT_PROMPT_FILE = Path(__file__).with_name("pull_request_review_short_r
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
-# The installation's settings name private projects, and the merge gate's logs quote their reviews. The merge gate, as which the reviewers run, may read both.
-PRIVATE_PROJECTS_FOLDERS = (INSTALLATION_SETTINGS_PATH.parent, Path("/var/lib/nn-merge-gate"))
 REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 # agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
 # exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
