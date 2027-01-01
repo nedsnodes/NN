@@ -19,6 +19,7 @@ GOOD = {
     "checks": [["", "ruff"]],
     "tests": [["", "test it"], ["inner", "test more"]],
     "required_test": "test",
+    "test_selection": "all",
 }
 ONLY_IN_NN = ("branch_owner_from_session_name", "pages_line", "trials")
 
@@ -27,6 +28,8 @@ def test_good_settings_are_read_and_other_names_ignored():
     read = parse_project_settings(json.dumps(GOOD | {"a_later_setting": 5}))
     assert (read.setup, read.checks, read.tests) == ((), (("", "ruff"),), (("", "test it"), ("inner", "test more")))
     assert (read.main_branch, read.worktrees, read.required_test) == ("trunk", "../its-worktrees", "test")
+    assert read.test_selection == "all"
+    assert parse_project_settings(json.dumps(GOOD | {"test_selection": "NN_tests_by_links"})).test_selection == "NN_tests_by_links"
 
 
 @pytest.mark.parametrize("name", ONLY_IN_NN)
@@ -53,6 +56,7 @@ BAD_LISTS = [None, 5, "ab", {}, *([["", "good"], bad] for bad in (5, "ab", ["tru
         *((name, value) for name in ("setup", "checks") for value in (None, [["", 5]])),
         *(("required_test", value) for value in (None, 5, "", ["test"])),
         *((name, value) for name in ("main_branch", "worktrees") for value in (None, 5)),
+        *(("test_selection", value) for value in (None, "", "some", ["all"])),
         *((name, "false") for name in ONLY_IN_NN),
     ],
 )

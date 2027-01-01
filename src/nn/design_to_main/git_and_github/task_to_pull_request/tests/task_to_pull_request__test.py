@@ -39,6 +39,7 @@ class Machine:
         "checks": [],
         "tests": [["", "true"]],
         "required_test": "true",
+        "test_selection": "all",
         "branch_owner_from_session_name": True,
         "pages_line": True,
         "trials": True,
