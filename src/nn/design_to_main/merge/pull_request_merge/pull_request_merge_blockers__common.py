@@ -18,7 +18,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     parse_second_family_review_marker,
 )
 from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMMAND
-from nn.design_to_main.merge.short_way_check.short_way__common import BATCH_LABEL, asks_for_short_way, find_short_way_refusals, is_batch
+from nn.design_to_main.merge.short_way_check.short_way__common import BATCH_LABEL, asks_for_short_way, find_request, find_short_way_refusals, is_batch
 from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import CHECK_NAME as NN_GDOCS_CHECK_NAME
 from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import COMMAND as NN_GDOCS_CHECK_COMMAND
 from nn.test_systems.nn_gdocs_end_to_end_test.result_comment__common import changes_nn_gdocs, find_result
@@ -212,6 +212,15 @@ def find_merge_short_way_refusals(repo: str, pr: dict, reviews: list[dict], chec
         refusals = find_short_way_refusals(lambda args: gh(args, env), repo, pr, reviews, datetime.now(UTC), MERGED_IN_THIS_RUN)
     except Exception as exc:  # noqa: BLE001 - whatever goes wrong here, the PR can still merge with both approvals
         return [f"couldn't find out whether it may go the short way ({type(exc).__name__}: {exc})"]
+    # An approval from before the author asked for the short way, or for another request, doesn't say that the request is exact.
+    request, head = find_request(pr), pr["head"]["sha"]
+    bodies = [
+        review.get("body") or "" for review in reviews if review["user"] and review["user"]["login"] == REVIEW_APPROVER_LOGIN and review["commit_id"] == head
+    ]
+    if request and not any(request in body for body in bodies):
+        refusals.append(
+            f"{REVIEW_APPROVER_LOGIN}'s review of the head {head[:7]} doesn't repeat the line {request}, so it was made without it: push a new commit and have that reviewed"
+        )
     if not any(check["name"] == ALL_TESTS_CHECK and check.get("conclusion") == "success" for check in checks):
         refusals.append(
             f"the check {ALL_TESTS_CHECK}, which runs all tests, hasn't passed on the head {pr['head']['sha'][:7]}; if it was skipped, the label came too late: take it off and set it again"

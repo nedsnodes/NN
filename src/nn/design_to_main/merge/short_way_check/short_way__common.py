@@ -36,7 +36,7 @@ BATCH_CHANGES = 10
 BATCH_CODE_LINES = 200
 BATCH_AGE = timedelta(hours=24)
 
-REQUEST_LINE = re.compile(r'^\W*Short way:\W*["“].*\w.*["”]\W*$', re.MULTILINE | re.IGNORECASE)
+REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTILINE | re.IGNORECASE)
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
@@ -57,7 +57,7 @@ RISKY_CALLS = re.compile(
 # The pull requests of the trial. Only the right to read pull requests is needed.
 TRIAL_QUERY = """query($owner:String!,$name:String!,$labels:[String!]){repository(owner:$owner,name:$name){
 pullRequests(labels:$labels,first:100){pageInfo{hasNextPage} nodes{number state mergedAt body headRefOid
-labels(first:30){nodes{name}} files(first:100){nodes{path additions deletions}}
+labels(first:30){nodes{name}} files(first:100){pageInfo{hasNextPage} nodes{path additions deletions}}
 reviews(last:100){nodes{author{login} state commit{oid}}}}}}}"""
 
 RAW_FILE = ("-H", "Accept: application/vnd.github.raw+json")  # without it, GitHub puts JSON around a file
@@ -101,6 +101,14 @@ def is_batch(pr: dict) -> bool:
     return any(label["name"] == BATCH_LABEL for label in pr.get("labels") or [])
 
 
+def find_request(pr: dict) -> str | None:
+    """The line of the pull request's description that quotes the request, without what stands around it, or None.
+
+    Claude's review repeats it, which shows that Claude has judged the change by this request."""
+    found = REQUEST_LINE.search((pr.get("body") or "").replace("\r", ""))
+    return found[1] if found else None
+
+
 def is_code(path: str) -> bool:
     return path.endswith(CODE_ENDINGS) and not TEST_PATH.search(path)
 
@@ -136,7 +144,7 @@ def find_short_way_disqualifications(pr: dict, files: Collection[ChangedFile], r
     reasons = []
     if not asks_for_short_way(pr):
         reasons.append(f"it doesn't have the label {SHORT_WAY_LABEL}")
-    if not REQUEST_LINE.search((pr.get("body") or "").replace("\r", "")):
+    if find_request(pr) is None:
         reasons.append('its description has no line: Short way: "QUOTE", with the words in which exactly this change was asked for')
     # Otherwise the label could get a pull request past a request for changes.
     reviewers = {review["user"]["login"] for review in reviews if review.get("user")} & set(SECOND_REVIEWERS)
@@ -214,6 +222,8 @@ def read_trial(ask: AskGitHub, repo: str, merged_now: Collection[int] = (), now:
         raise ShortWayUnreadableError("more than 100 pull requests have a label of the trial, and only 100 were read")
     trial = []
     for node in found["nodes"]:
+        if node["files"]["pageInfo"]["hasNextPage"]:
+            raise ShortWayUnreadableError(f"PR {node['number']} changes more than 100 files, and only 100 were read")
         merged_at = datetime.fromisoformat(node["mergedAt"]) if node["mergedAt"] else now if node["number"] in merged_now else None
         trial.append(
             TrialPullRequest(
