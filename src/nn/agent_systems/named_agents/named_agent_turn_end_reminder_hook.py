@@ -35,7 +35,6 @@ REMINDER_FILE = Path(__file__).with_name("named_agent_turn_end_reminder__prompt.
 LOG_NAME = "turn_end_reminders.jsonl"
 MAX_REMINDERS_IN_A_SESSION = 3
 CLOSING_TEXT_MAX_CHARACTERS = 300
-HAND_OVER_TOOLS = ("SendMessage", "Agent")
 HAND_OVER_COMMAND = re.compile(
     r"""\bgit(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:commit|push|merge)(?![\w-])|send_named_agent_message|doc_change_list_apply|edit-replace"""
 )
@@ -99,9 +98,12 @@ def is_closing_request(message: list[dict[str, Any]]) -> bool:
 
 def is_hand_over(call: Mapping[str, Any]) -> bool:
     """Whether the agent can wait after this call, because its result matters only if it failed."""
-    if call["name"] in HAND_OVER_TOOLS:
-        return True
-    return call["name"] == "Bash" and (call["input"].get("run_in_background") is True or HAND_OVER_COMMAND.search(read_command(call)) is not None)
+    runs_in_background = call["input"].get("run_in_background")
+    if call["name"] == "Agent":  # which runs in the background unless the call says otherwise
+        return runs_in_background is not False
+    if call["name"] == "Bash":
+        return runs_in_background is True or HAND_OVER_COMMAND.search(read_command(call)) is not None
+    return call["name"] == "SendMessage"
 
 
 def has_handed_over(calls: list[dict[str, Any]], lines: list[dict[str, Any]]) -> bool:
@@ -129,7 +131,7 @@ def find_needless_closing_request(transcript: Path) -> list[dict[str, Any]] | No
         return None
     if any(brings_a_message(line) for line in last.lines[: last.lines.index(last.closing[0])]):
         return None
-    closed_at = datetime.fromisoformat(last.closing[0]["timestamp"]).timestamp()
+    closed_at = datetime.fromisoformat(last.closing[-1]["timestamp"]).timestamp()
     # Last, because it reads the whole transcript.
     return None if did_user_write_lately(transcript, closed_at, ignore_later=True) else last.closing
 
