@@ -24,12 +24,11 @@ from pathlib import Path
 from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
-    RESOLVER_FOLDER,
-    build_reviewer_jail,
     find_codex_auth_file,
     parse_codex_usage,
     save_refreshed_codex_login,
 )
+from nn.design_to_main.code_review.reviewer_jail__common import RESOLVER_FOLDER, build_reviewer_jail
 from nn.pinfo.prose_review.cold_read.codex_reader_run import find_codex_error, price_codex_usage
 
 CODEX_MODEL = "gpt-6.3-astra"

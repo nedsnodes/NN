@@ -54,6 +54,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     once_codex_has_high_effort,
     read_fake_codex_version,
     read_run_lines,
+    values_after,
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
@@ -425,12 +426,6 @@ def test_codexs_runs_get_only_path_and_codex_home_from_the_caller(setting, monke
     for call in reviewers.calls:
         assert set(call.env) == ({"PATH", "CODEX_HOME"} if has_codex_home else {"PATH"})
         assert not any("a-made-up-key" in arg for arg in call.argv)
-
-
-def values_after(argv: list[str], option: str, count: int = 1) -> list:
-    """The value or values after each use of option."""
-    found = [argv[i + 1 : i + 1 + count] for i, arg in enumerate(argv) if arg == option]
-    return [value[0] for value in found] if count == 1 else found
 
 
 def before_codex_has_high_effort() -> datetime:

@@ -37,7 +37,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_env, parse_mini_agent_answer
-from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, ReviewSettings, parse_review_settings
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.agy_medium_trial__common import AGY_HIGH_MODEL
@@ -65,6 +64,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
     list_prompt_files,
     log_code_review_run,
 )
+from nn.design_to_main.code_review.reviewer_jail__common import REVIEWER_JAIL_PATH, build_reviewer_jail
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
@@ -107,11 +107,6 @@ CHECK_ROLE_PROMPT_FILE = Path(__file__).with_name("pull_request_review_check_rol
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # What codex does in a short repeat review (codex_sparing__common), after the whole brief.
 SHORT_REPEAT_PROMPT_FILE = Path(__file__).with_name("pull_request_review_short_repeat__prompt.md")
-# DNS on ned-box resolves through systemd-resolved's stub file under /run, which the reviewers' jail otherwise hides.
-RESOLVER_FOLDER = Path("/run/systemd/resolve")
-# Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
-REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
-REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 # agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
 # exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
 AGY_SIGN_IN_FOLDER = Path(".gemini") / "antigravity-cli"
@@ -251,25 +246,6 @@ def read_reviewer_prompt(path: Path, **fields: object) -> str:
         return read_prompt_file(path, **fields)
     except PromptFileError as exc:
         raise PullRequestReviewError(str(exc)) from exc
-
-
-def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], variables: dict[str, str]) -> list[str]:
-    """The bwrap command, up to the reviewer's own, that keeps the machine from a reviewer: it can read the system and
-    review_dir, and besides them only what mounts (bwrap arguments) adds. variables join PATH and HOME in its environment."""
-    home = str(Path.home())
-    jail = ["bwrap", "--ro-bind", "/", "/"]
-    private = [str(folder) for folder in PRIVATE_PROJECTS_FOLDERS if folder.is_dir()]  # bwrap can't hide what isn't there
-    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *private, home):
-        jail += ["--tmpfs", folder]
-    jail += ["--dev", "/dev", "--proc", "/proc"]
-    if RESOLVER_FOLDER.is_dir():
-        jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
-    jail += ["--ro-bind", str(review_dir), str(review_dir), *mounts, "--chdir", str(start_dir), "--clearenv"]
-    for name, value in {"PATH": REVIEWER_JAIL_PATH, "HOME": home, **variables}.items():
-        jail += ["--setenv", name, value]
-    # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts the reviewer
-    # outside the group run_reviewer kills, and the reviewer dies with bwrap only when bwrap owns the process list.
-    return [*jail, "--unshare-pid", "--die-with-parent", "--new-session"]
 
 
 def read_project_file(gh: GhRunner, repo: str, pr: dict, path: str) -> bytes:

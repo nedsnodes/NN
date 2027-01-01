@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -37,7 +36,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
-    CLAUDE_CACHE_TTL_VARIABLE,
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
     MiniAgentContextPack,
@@ -68,14 +66,13 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     run_find_pass,
 )
 from nn.design_to_main.code_review.pull_request_needed_reviews.review_state__common import read_posted_reviews
+from nn.design_to_main.code_review.reviewer_jail__common import jail_claude
 
 TOOL_NAME = "pull_request_review_replay"
 COMMAND = f"uv run python -m nn.design_to_main.code_review.{TOOL_NAME}"
 EXIT_CODES = {"built": 0, "replayed": 0, "too_large": 1}
 # The merge gate's own log of nn-review1's reviews.
 REVIEW_LOG_PATH = Path("/var/lib/nn-merge-gate/code-review/pull_request_mini_agent_review.jsonl")
-# claude gets only these, so that the settings of a caller that is itself a Claude session don't change the review. run_mini_agent_job sets the last one.
-CLAUDE_ENVIRONMENT = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR", CLAUDE_CACHE_TTL_VARIABLE)
 DESCRIPTION_QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { body userContentEdits(first: 100) { nodes { editedAt diff } } } } }"""
 
@@ -165,10 +162,6 @@ def replay_review(
         "deletions": sum(deleted),
     }
 
-    def run_claude(command: list[str], **options) -> subprocess.CompletedProcess:
-        environment = options.get("env", os.environ)  # claude --version is run without one
-        return runner(command, **{**options, "env": {name: environment[name] for name in CLAUDE_ENVIRONMENT if name in environment}})
-
     with tempfile.TemporaryDirectory(prefix="nn-review-replay-") as folder:
         job = build_review_job(
             runner,
@@ -190,10 +183,10 @@ def replay_review(
                 "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
             )
         setup = replace(job.setup, effort=effort or job.setup.effort)
-        result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(run_claude)}
+        result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(runner)}
 
         def run_pass(pack: MiniAgentContextPack, brief: str) -> dict:
-            return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=run_claude)
+            return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=jail_claude(runner))
 
         if not find_only:  # so that a fault in these prompts shows before the first pass is paid for
             role = job.project.prompts.read(job.focus.check_role_prompt)
