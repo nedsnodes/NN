@@ -87,6 +87,8 @@ class Task:
         self.has_origin = "origin" in self.git("remote").split()
         worktrees = (self.main_checkout / self.settings.worktrees).resolve()
         agent_name = (environ.get(AGENT_NAME_VARIABLE) or None) if self.settings.branch_owner_from_session_name else None
+        if self.worktree.parent != worktrees and not self.settings.branch_owner_from_session_name:
+            raise Blocked(fill_message("not_in_a_projects_worktree", worktree=self.worktree, worktrees=worktrees))
         if self.worktree.parent != worktrees:
             raise Blocked(fill_message("not_in_an_agents_worktree", worktree=self.worktree, own_worktree=worktrees / (agent_name or "AGENT")))
         self.agent = agent_name or self.worktree.name

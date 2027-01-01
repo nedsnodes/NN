@@ -76,7 +76,8 @@ Tell the project's manager what should change there. Or, only if the user has al
 
 ## project_settings_unusable
 
-the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Don't change it yourself: tell the project's manager.
+the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so every push from this repo is refused: {error}. Don't change it yourself: tell the project's manager.
+For the manager: correct the file in {checkout} itself, which makes pushes work again, then bring the same correction to the main branch through a pull request from a worktree, and undo the one in {checkout} before you update that checkout. If the file is right, tell git_and_github_manager.
 
 ## branch_owner_not_checked
 
@@ -116,6 +117,10 @@ the search for text of the user's private projects failed ({error_type}), so not
 ## not_in_an_agents_worktree
 
 {worktree} is not an agent's worktree. Run this again from your own: cd {own_worktree}
+
+## not_in_a_projects_worktree
+
+{worktree} isn't one of this project's worktrees, which are directly in {worktrees}. Run this again from the worktree that you were given; its folder needn't have your agent's name. If you were given none there, ask the project's manager.
 
 ## in_another_agents_worktree
 
@@ -236,7 +241,7 @@ get it reviewed, then merge it, as the merge skill says: PR {number}
 
 ## after_pull_request_opened_in_project
 
-PR {number} is open. The project's own rules, or its manager, say who reviews and merges it. NN's merge skill is only for NN.
+PR {number} is open. Tell the project's manager, who has it reviewed. Don't merge it yourself: external_projects__AA says who merges in a project. NN's merge skill is only for NN.
 
 ## push_may_have_landed
 
