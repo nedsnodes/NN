@@ -68,8 +68,10 @@ def run_on_copy(root, home, *argv, read=None, answers=None, snapshot_meanwhile=N
 
 def main():
     from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
+    from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
     from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
+    run_cold_read.CODEX_SPARED_UNTIL = None  # so that no test depends on the date
     tool_file = Path(sys.modules[run_cold_read_cli.__module__].__file__).resolve()
     assert tool_file.is_relative_to(Path.cwd().resolve()), "the tool isn't the copy's"
     case = json.load(sys.stdin)
