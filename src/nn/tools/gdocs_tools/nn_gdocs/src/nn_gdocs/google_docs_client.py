@@ -485,6 +485,7 @@ class GoogleDocsClient:
             applied_suggestion_ids = settled.pending_ids
         else:
             raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
+        warnings += [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions == "exclude" else []
         warnings += kept_elsewhere_warnings()
         drop_notified_entry(raw)
         rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
@@ -868,8 +869,8 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         out["cold_read"] = cold_read_line(raw)
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
-        # A caller that asks for the marks wants to know what the user has decided on.
-        of_file = [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions == "mark" else []
+        # A caller that asks for the marks, or for the text without suggestions, wants to know what the user has decided on.
+        of_file = [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions in ("mark", "exclude") else []
         if more_warnings := [*of_file, *page_list_warnings()]:
             out["warnings"] = [*out.get("warnings", []), *more_warnings]
         return {**out, **values}
