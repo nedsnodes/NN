@@ -4,7 +4,7 @@ pull_request_combined_test passes this file's text to python3 -I -c, because nn-
 checkout. So it is stdlib only, imports nothing from NN, and runs on the machine's own python3.
 
 Input: one JSON argument (limit_s, sync and commands as [folder, command] pairs, and memory_folder, where the run's folder
-goes, or null for nn-merge-test's home), and a tar of the combined files on
+goes, or null for nn-merge-test's home, and private_folders, which the commands may not see), and a tar of the combined files on
 stdin. Each command runs in its own bwrap jail with an empty home, no other account's files and its own process list,
 so nothing outlives it. The PR's code can't change the verdict: this process, outside the jail, reads the exit codes.
 
@@ -13,6 +13,7 @@ its output) or "not_run" (reason says why). Exit 0 either way; anything else mea
 """
 
 import json
+import os
 import re
 import signal
 import subprocess
@@ -43,10 +44,10 @@ def end_on_sigterm(_signal_number: int, _frame: FrameType | None) -> None:
     sys.exit(2)
 
 
-def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]:
+def build_jail_command(run_folder: Path, folder: str, command: str, private_folders: list[str]) -> list[str]:
     jail = ["bwrap", "--ro-bind", "/", "/"]
-    for hidden in HIDDEN_FOLDERS:
-        if Path(hidden).is_dir():
+    for hidden in (*private_folders, *HIDDEN_FOLDERS):
+        if os.path.isdir(hidden):
             jail += ["--tmpfs", hidden]
     if RESOLVER_FOLDER.is_dir():
         jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
@@ -60,14 +61,16 @@ def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]
     return [*jail, "--unshare-pid", "--die-with-parent", "--new-session", "bash", "-c", command]
 
 
-def run_commands(run_folder: Path, commands: list[list[str]], deadline: float) -> list[dict]:
+def run_commands(run_folder: Path, commands: list[list[str]], private_folders: list[str], deadline: float) -> list[dict]:
     """Run the commands at the same time; a command still running at the deadline is killed, with returncode None."""
     started = []
     try:
         for number, (folder, command) in enumerate(commands):
             log = run_folder / "logs" / f"command-{number}.log"
             with log.open("wb") as output:
-                process = subprocess.Popen(build_jail_command(run_folder, folder, command), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+                process = subprocess.Popen(
+                    build_jail_command(run_folder, folder, command, private_folders), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT
+                )
             started.append((folder, command, log, process))
         results = []
         for folder, command, log, process in started:
@@ -95,12 +98,12 @@ def run_combined_test(spec: dict, run_folder: Path) -> dict:
     (run_folder / "logs").mkdir()
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
         archive.extractall(run_folder / "tree", filter="data")
-    for sync in run_commands(run_folder, spec["sync"], deadline):
+    for sync in run_commands(run_folder, spec["sync"], spec["private_folders"], deadline):
         if sync["returncode"] != 0:
             ended = "ran out of time" if sync["returncode"] is None else f"exited {sync['returncode']}"
             advice = "" if sync["returncode"] is None else f". {SYNC_FAILURE_ADVICE}"
             return {"state": "not_run", "reason": f"{sync['command']} {ended}: {sync['output_tail'].strip()}{advice}"}
-    results = run_commands(run_folder, spec["commands"], deadline)
+    results = run_commands(run_folder, spec["commands"], spec["private_folders"], deadline)
     late = [result["command"] for result in results if result["returncode"] is None]
     if late and all(result["returncode"] in (0, None) for result in results):
         return {"state": "not_run", "reason": f"time ran out while these were running: {', '.join(late)}. {TIME_OUT_ADVICE}"}

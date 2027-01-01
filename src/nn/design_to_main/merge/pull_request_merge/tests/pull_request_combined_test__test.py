@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import nn
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import has_required_test, parse_merge_settings, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
@@ -33,6 +34,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test
 AFFECTED = "uv run python -m nn.test_systems.affected_tests_run"
 COULD_NOT_TELL = f"{AFFECTED} --fake-exit=2"
 NN_REPO = Path(__file__).resolve().parents[6]
+RUN_AGAIN = "un the merge again"  # in what most reasons of not_run say
 NN_SETTINGS = json.loads((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
 
 
@@ -40,17 +42,38 @@ def run(origin, machine, head=None):
     return node.run_pull_request_combined_test(REPO, 7, head or origin.head, "main", 200, TOKEN, runner=machine)
 
 
+def read_git_login(cmd, options):
+    """The password with which this git command would sign in to GitHub. The logins of whoever runs the tests don't count."""
+    env = options["env"] | {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    git_options = cmd[: cmd.index("fetch" if "fetch" in cmd else "clone")]
+    question = b"protocol=https\nhost=github.com\n\n"
+    asked = subprocess.run([*git_options, "credential", "fill"], env=env, cwd=options.get("cwd"), input=question, check=True, capture_output=True)
+    return dict(line.split("=", 1) for line in asked.stdout.decode().splitlines())["password"]
+
+
 @pytest.mark.parametrize("in_group", [False, True])
 def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github_get_the_token(origin, monkeypatch, in_group):
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
         monkeypatch.setenv(name, "inherited")
-    machine = FakeMachine(origin)
+    logins = []
+
+    class AskedForALogin(FakeMachine):
+        """GitHub asks for a login for a private repo, but the local origin doesn't."""
+
+        def __call__(self, cmd, **options):
+            if self.url in cmd or "fetch" in cmd:
+                logins.append(read_git_login(cmd, options))
+            return super().__call__(cmd, **options)
+
+    machine = AskedForALogin(origin)
     if in_group:
         result = node.run_pull_request_group_combined_test(REPO, {7: origin.head}, "main", 200, TOKEN, runner=machine)
     else:
         result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert (machine.spec["sync"], machine.spec["commands"]) == ([["", "true"]], [["", PYTEST]])
+    private = machine.spec["private_folders"]
+    assert private == [str(folder) for folder in PRIVATE_PROJECTS_FOLDERS] and {"/etc/nn", "/var/lib/nn-merge-gate"} <= set(private)
     with_token = []
     for cmd, options in machine.calls:
         asks_github = machine.url in cmd or "fetch" in cmd
@@ -59,13 +82,13 @@ def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github
             with_token.append(env.pop("GH_TOKEN"))
         elsewhere = [*(str(text).encode() for text in (*cmd, *env.values())), options.get("input") or b""]
         assert not any(secret in text for secret in (TOKEN.encode(), b"inherited") for text in elsewhere), cmd
-    assert with_token == [TOKEN] * 2
+    assert with_token == logins == [TOKEN] * 2
 
 
 def test_tests_that_could_not_run_are_not_reported_as_failed(origin):
     result = run(origin, FakeMachine(origin, returncode=1))
     assert result.output_state == "not_run" and "didn't run" in result.reasons[0] and "sudo: a password is required" in result.reasons[0]
-    assert "design_to_main_manager" in " ".join(result.reasons)  # whom to tell if it happens again
+    assert all(text in " ".join(result.reasons) for text in (RUN_AGAIN, "design_to_main_manager"))  # whom to tell if it happens again
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -106,11 +129,35 @@ def test_nn_is_tested_with_the_commands_ci_runs():
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
-    jail = run_node.build_jail_command(tmp_path, "", "true")
+    jail = run_node.build_jail_command(tmp_path, "", "true", [])
     assert ["--tmpfs", "/home"] == jail[jail.index("/home") - 1 : jail.index("/home") + 1]
     assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(jail)
     assert jail.index("/home") < jail.index("--bind")
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
+
+
+def test_the_jail_hides_each_folder_with_private_projects_data_that_exists(tmp_path):
+    """Two ordinary folders stand in for them, because most machines have none. bwrap fails on a folder that doesn't exist."""
+    jail = run_node.build_jail_command(tmp_path, "", "true", ["/usr/share", "/no/such/folder", "/usr/lib"])
+    hidden = [jail[i + 1] for i, part in enumerate(jail) if part == "--tmpfs"]
+    assert {"/usr/share", "/usr/lib"} <= set(hidden) and "/no/such/folder" not in jail
+    assert jail.index("/") < min(jail.index("/usr/share"), jail.index("/usr/lib"))  # what is mounted later lies on top
+
+
+@needs_timeout
+def test_every_command_runs_in_a_jail_without_the_folders_it_was_given(origin, tmp_path):
+    class WithAnotherList(StandInMachine):
+        def __call__(self, cmd, **options):
+            if cmd[0] == "sudo":
+                cmd = [*cmd[:-1], json.dumps(json.loads(cmd[-1]) | {"private_folders": ["/usr/share"]})]
+            return super().__call__(cmd, **options)
+
+    machine = WithAnotherList(origin, tmp_path)
+    result = run_own(origin, tmp_path, [["", PYTEST]], machine=machine)
+    assert result.output_state == "passed", result.reasons
+    jails = [json.loads(line) for line in (machine.bin / "bwrap_arguments").read_text().splitlines()]
+    assert [jail[-1] for jail in jails] == ["true", PYTEST]
+    assert all(["--tmpfs", "/usr/share"] in [jail[i : i + 2] for i in range(len(jail))] for jail in jails)
 
 
 def commit_settings(origin, text, branch="topic"):
@@ -136,6 +183,7 @@ def assert_blames_the_settings(result, *named):
     reasons = " ".join(result.reasons)
     assert result.output_state == "not_run", reasons
     assert all(text in reasons for text in (SETTINGS_FILE, *named)), reasons
+    assert RUN_AGAIN not in reasons and "design_to_main_manager" not in reasons, reasons  # neither would help
 
 
 @needs_timeout

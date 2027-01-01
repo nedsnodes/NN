@@ -140,12 +140,14 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.write_log(
         machine.gate_logs / "pull_request_mini_agent_review.jsonl",
         {**review, "time": "2026-12-16T07:59:59+00:00", "cost_usd": 64.0},
-        {**review, "time": "2026-12-17T07:59:59+00:00", "cost_usd": 0.5},
+        {**review, "time": "2026-12-17T07:59:59+00:00", "cost_usd": 0.5, "repo": "nedsnodes/NN"},
+        {**review, "time": "2026-12-16T20:00:00+00:00", "cost_usd": 256.0, "repo": "someone/other_project"},
         {**review, "time": "2026-12-17T08:00:00+00:00", "cost_usd": 128.0},
     )
     gpt_usage = {"input_tokens": 100_000, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 10_000, "reasoning_output_tokens": 0}
     gpt_review = {"at": "2026-12-16T20:00:00+00:00", "tool": "pull_request_review", "number": 1, "output_state": "approve", "wall_s": 9.0}
-    machine.write_log(machine.gate_logs / "pull_request_review.jsonl", {**gpt_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage})
+    gpt_review = {**gpt_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage}
+    machine.write_log(machine.gate_logs / "pull_request_review.jsonl", gpt_review, {**gpt_review, "number": 2, "repo": "someone/other_project"})
 
     machine.merge("2026-12-14T20:00:00Z", {"uv.lock": lines(300)})
     machine.merge(LAST_SECOND_OF_15TH, {"a.py": lines(50)})

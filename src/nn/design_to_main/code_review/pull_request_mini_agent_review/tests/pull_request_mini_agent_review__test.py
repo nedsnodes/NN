@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     build_description_line,
     parse_pull_request_mini_agent_review_marker,
@@ -962,7 +963,7 @@ def test_the_reviewer_can_only_read_and_starts_in_the_heads_files(mixed):
         assert (call.value("--tools"), call.value("--allowedTools")) == ("Read,Grep,Glob", "Read,Grep,Glob")
         assert (call.value("--output-format"), call.value("--permission-mode"), call.value("--model")) == ("json", "dontAsk", "some-model")
         paths = ["~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**"]
-        paths += ["//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**"]
+        paths += ["//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**", *(f"/{folder}/**" for folder in PRIVATE_PROJECTS_FOLDERS)]
         assert {f"{tool}({path})" for tool in ("Read", "Grep", "Glob") for path in paths} <= set(call.value("--disallowedTools").split(","))
         assert call.files == {"x.py": b"x = 1\n", "docs/a.md": b"A.\n", SKILL: b"Do it.\n"} and not call.cwd.is_relative_to(mixed.clone)
 

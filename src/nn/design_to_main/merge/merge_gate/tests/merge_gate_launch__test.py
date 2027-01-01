@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 
 # Left from before. Nothing uses it any more.
@@ -355,6 +356,49 @@ def test_a_run_goes_on_when_the_callers_folder_is_deleted(tmp_path, monkeypatch)
     assert {str(kwargs["cwd"]) for cmd, kwargs in runner.calls if "-m" not in cmd} == {str(tmp_path)}
 
 
+class GitWithoutGitHub(RealGit):
+    """As RealGit, but a command that would ask GitHub fails the test before it runs."""
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[0] == "git" and any("github.com" in part or "/repos/" in part for part in cmd):
+            assert not {"clone", "fetch", "pull", "ls-remote"} & set(cmd), cmd
+        return super().__call__(cmd, **kwargs)
+
+
+def test_the_claude_review_of_another_repo_gets_that_repos_own_folder_which_stays(tmp_path):
+    clone, found = tmp_path / "repos" / "nedsnodes-wiki", []
+
+    class CloningTool(GitWithoutGitHub):
+        """Notes what the review tool finds in the folder, and leaves a file there, as the tool leaves its clone."""
+
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                found.append([path.name for path in clone.iterdir()])
+                (clone / "left_by_the_tool").touch()
+            return super().__call__(cmd, **kwargs)
+
+    for argv in (ARGV["claude_review"], ARGV["review_replay"]):
+        runner = CloningTool(tmp_path)
+        assert run(tmp_path, [*argv, "--repo", "nedsnodes/wiki"], runner) == 0
+        arguments = tool_args(runner)
+        assert arguments[arguments.index("--repo") + 1] == "nedsnodes/wiki" and arguments[arguments.index("--repo-dir") + 1] == str(clone)
+        assert_checkout_deleted(runner)  # NN's, whose tool it runs
+    assert found == [[], ["left_by_the_tool"]]  # the tool makes its clone only in an empty folder
+    # The launcher can't import the list, by which reviews and tests of other repos can't read this folder.
+    assert Path.home() / clone.parent.relative_to(tmp_path) in PRIVATE_PROJECTS_FOLDERS
+
+
+@pytest.mark.parametrize("subcommand", ["merge", "codex_review", "agy_review", "run_reviews"])
+def test_the_other_tools_get_the_name_of_another_repo(tmp_path, subcommand):
+    give_the_gate_review_logins(tmp_path)
+    started = []
+    for repo in ("nedsnodes/NN", "nedsnodes/wiki"):
+        runner = GitWithoutGitHub(tmp_path)
+        assert run(tmp_path, [*ARGV[subcommand], "--repo", repo], runner) == 0
+        started.append(tool_args(runner))
+    assert started[1] == [part.replace("nedsnodes/NN", "nedsnodes/wiki") for part in started[0]] != started[0]
+
+
 def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
     for path in (path for _, paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
         (home / path).parent.mkdir(parents=True, exist_ok=True)
@@ -449,8 +493,9 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
     if subcommand in ("store_agy_token", "store_codex_token"):
         same_job = [[subcommand]]
     elif subcommand != "validate_app_keys":
-        same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
+        same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"], [*ARGV[subcommand], "--repo", "nedsnodes/nn"]]
         others.append([subcommand, "6", *ARGV[subcommand][2:]])
+        others.append([*ARGV[subcommand], "--repo", "nedsnodes/wiki"])
     else:
         same_job = [["validate_app_keys"], ["validate_app_keys", "nn-merge"]]
     same_job += [[old_name, *ARGV[subcommand][1:]] for old_name in OLD_NAMES.get(subcommand, [])]
@@ -473,6 +518,27 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
     assert run(tmp_path, ARGV[subcommand], Outer()) == 0
     assert {key: code for key, code in codes.items() if code != (2 if key[0] == "same" else 0)} == {}
     assert run(tmp_path, ARGV[subcommand], FakeRunner()) == 0  # once the first has ended, it may run again
+
+
+def test_nn_in_other_letter_case_is_nn_and_two_spellings_of_another_repo_are_one_job(tmp_path, capsys):
+    """Otherwise the same PR could be reviewed twice at once."""
+    runner = FakeRunner()
+    assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/nn"], runner) == 0
+    arguments = tool_args(runner)
+    assert arguments[arguments.index("--repo") + 1 :] == ["nedsnodes/NN", "--repo-dir", str(find_tool_call(runner)[1]["cwd"])]
+
+    inner = FakeRunner()
+
+    class Outer(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/wiki"], inner) == 2
+            return super().__call__(cmd, **kwargs)
+
+    outer = Outer()
+    assert run(tmp_path, [*ARGV["claude_review"], "--repo", "nedsnodes/Wiki"], outer) == 0
+    assert "nedsnodes/Wiki" in tool_args(outer) and not any("-m" in cmd for cmd, _ in inner.calls)
+    assert "is still going" in " ".join(json.loads(capsys.readouterr().out)["reasons"])
 
 
 @pytest.mark.parametrize(
@@ -600,7 +666,10 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         [*ARGV["review_replay"], "--dry-run"],
         [*ARGV["review_replay"], "--effort", "extreme"],
         ["validate_app_keys", "--repo", "nedsnodes/NN"],
-        ["merge", "5", "--repo", "nedsnodes/nn-gdocs"],
+        ["merge", "5", "--repo", "wiki"],
+        ["claude_review", "5", "--repo", "nedsnodes/"],
+        ["claude_review", "5", "--repo", "nedsnodes/../wiki"],  # its clone would be outside the folder for clones
+        ["claude_review", "5", "--repo", "nedsnodes/wiki/more"],
     ],
 )
 def test_no_other_option_reaches_a_tool(tmp_path, capsys, argv):

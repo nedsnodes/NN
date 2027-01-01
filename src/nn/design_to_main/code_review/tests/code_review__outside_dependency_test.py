@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     AGY_SIGN_IN_FILES,
     AGY_SIGN_IN_FOLDER,
@@ -121,7 +122,15 @@ def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path],
     # List before anything is written, since what the script writes shows too. head stops a jail that hides nothing from listing a whole disk.
     script = [
         f"ls -A {place} >/dev/null || exit 1; find {place} -mindepth 1 -printf 'LISTED %p\\n' | head -n 1000"
-        for place in ("/run", "/tmp", "/var/tmp", "/mnt", "/media", Path.home(), *(["/etc/nn"] if Path("/etc/nn").exists() else []))
+        for place in (
+            "/run",
+            "/tmp",
+            "/var/tmp",
+            "/mnt",
+            "/media",
+            Path.home(),
+            *(folder for folder in PRIVATE_PROJECTS_FOLDERS if folder.exists()),
+        )
     ]
     script += [
         'cat "$REVIEW/x.py" "$REVIEW/tree/x.py"',

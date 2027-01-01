@@ -64,6 +64,7 @@ from nn.common.external_tool_wrapper__common import (
     read_external_tool_input,
     read_external_tool_output,
 )
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -109,6 +110,7 @@ MINI_AGENT_DENIED_PATHS = (
     "//mnt/**",
     "//media/**",
     "//var/tmp/**",
+    *(f"/{folder}/**" for folder in PRIVATE_PROJECTS_FOLDERS),
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]

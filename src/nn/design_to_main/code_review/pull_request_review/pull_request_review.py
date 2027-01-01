@@ -37,7 +37,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_env, parse_mini_agent_answer
-from nn.common.installation_settings__common import INSTALLATION_SETTINGS_PATH
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, ReviewSettings, parse_review_settings
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.agy_medium_trial__common import AGY_HIGH_MODEL
@@ -111,8 +111,6 @@ SHORT_REPEAT_PROMPT_FILE = Path(__file__).with_name("pull_request_review_short_r
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
-# It names private projects, and the merge gate, as which the reviewers run, may read it.
-INSTALLATION_SETTINGS_FOLDER = INSTALLATION_SETTINGS_PATH.parent
 REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 # agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
 # exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
@@ -260,8 +258,8 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
     review_dir, and besides them only what mounts (bwrap arguments) adds. variables join PATH and HOME in its environment."""
     home = str(Path.home())
     jail = ["bwrap", "--ro-bind", "/", "/"]
-    installation_settings = [str(INSTALLATION_SETTINGS_FOLDER)] if INSTALLATION_SETTINGS_FOLDER.is_dir() else []  # bwrap can't hide what isn't there
-    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *installation_settings, home):
+    private = [str(folder) for folder in PRIVATE_PROJECTS_FOLDERS if folder.is_dir()]  # bwrap can't hide what isn't there
+    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *private, home):
         jail += ["--tmpfs", folder]
     jail += ["--dev", "/dev", "--proc", "/proc"]
     if RESOLVER_FOLDER.is_dir():

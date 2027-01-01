@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     REVIEWERS,
     PullRequestReviewError,
@@ -56,6 +57,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
+PRIVATE_FOLDERS = {str(folder) for folder in PRIVATE_PROJECTS_FOLDERS}  # the jail hides those that exist
 FIND_MODELS = {"gpt": "gpt-6.2-sol", "gemini": "gemini-4-neon-high"}  # of the first pass
 READERS = {"gpt": {"reader": "codex", "effort": "high", "cost_usd": None}, "gemini": {"reader": "agy", "effort": None, "cost_usd": None}}  # in the run line
 OUTCOME_FIELDS = [
@@ -463,7 +465,7 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
     assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media"} < set(values_after(bwrap, "--tmpfs"))
     assert {str(Path.home()), setting.environ["HOME"]} & set(values_after(bwrap, "--tmpfs"))
-    assert ("/etc/nn" in values_after(bwrap, "--tmpfs")) is Path("/etc/nn").exists()
+    assert {name for name in PRIVATE_FOLDERS if Path(name).exists()} == PRIVATE_FOLDERS & set(values_after(bwrap, "--tmpfs"))
     review_folder = call.cwd.parent
     assert any(review_folder == Path(source) or review_folder in Path(source).parents for source, _ in values_after(bwrap, "--ro-bind", 2))
     assert len(values_after(bwrap, "--bind", 2)) == 1 and not call.cwd.is_relative_to(codex_login_copy(call).parent)
@@ -500,7 +502,7 @@ def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_fol
         bwrap = call.argv[:start]
         assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
         assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home)} <= set(values_after(bwrap, "--tmpfs"))
-        assert ("/etc/nn" in values_after(bwrap, "--tmpfs")) is Path("/etc/nn").exists()
+        assert {name for name in PRIVATE_FOLDERS if Path(name).exists()} == PRIVATE_FOLDERS & set(values_after(bwrap, "--tmpfs"))
         shown = [Path(source) for source, _ in values_after(bwrap, "--ro-bind", 2)]
         assert "--bind" not in bwrap and {call.cwd, call.cwd.parent} & set(shown)
         assert {path for path in shown if path.is_relative_to(home)} == {program, *sign_in}
