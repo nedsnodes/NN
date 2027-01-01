@@ -450,3 +450,35 @@ def test_two_moves_at_the_same_time_lose_no_entry(make_world: MakeWorld) -> None
         assert (world.state_of(PAGE) == "moved") == (code == 0), step
         assert (world.state_of(OTHER) == "") == (codes == [0]), step
     assert step > 5
+
+
+@pytest.mark.parametrize("first", ["move back", "copy"])
+def test_a_copy_and_a_move_back_at_the_same_time_lose_and_repeat_no_version(make_world: MakeWorld, first: str) -> None:
+    """One program runs whole after each step of the other."""
+    start = on_server(make_world)
+    for step in count(1):
+        world = make_world(start)
+        reached: list[bool] = []
+
+        def run_other(number: int, what: str, world: World = world, at: int = step, reached: list[bool] = reached) -> None:
+            if number == at:
+                reached.append(True)
+                if first == "move back":
+                    world.copy()
+                else:
+                    world.move(*BACK)
+
+        world.steps, world.step = 0, run_other
+        if first == "move back":
+            world.move(*BACK)
+        else:
+            world.copy()
+        world.let_run()
+        if not reached:
+            break
+        if world.state_of():
+            world.moved(*BACK)
+        assert world.state_of() == "" and world.head() == f"{build_home_notice(PAGE)}\n\nThree.\n", step
+        own, *copied = [(author, text) for author, _, text in world.history()]  # the first is page_home_move's first line, when the page moved there
+        assert own == ("page_home_move", TEXT) and copied == [("b_writer", "Two.\n"), ("a_writer", "Three.\n")], step
+    assert step > 5
