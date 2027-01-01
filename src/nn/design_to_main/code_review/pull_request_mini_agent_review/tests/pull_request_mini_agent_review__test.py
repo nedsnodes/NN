@@ -621,6 +621,19 @@ def test_a_section_of_the_projects_own_words_reaches_the_second_run(world):
     assert OWN_RULE in given[1] and "Not in a section." not in "".join(given)
 
 
+@pytest.mark.parametrize("has_own_words", [False, True], ids=["NN's general words", "the project's own words"])
+@pytest.mark.parametrize("reviewers", [["claude", "codex_or_agy"], ["claude"]], ids=["with others", "only claude"])
+def test_the_second_run_leaves_names_to_the_other_reviewers_only_if_there_are_others(world, reviewers, has_own_words):
+    own = {OWN_WORDS_PATH: "## names_left_to_other_reviewers\n\nSomebody else reads the names.\n"} if has_own_words else {}
+    settings = {"review_brief_parts": OWN_WORDS_PATH} if has_own_words else {}
+    world.commit(files_on_the_default_branch(reviewers=reviewers, **settings) | own, "Who reviews")
+    assert world.run()[0] == 0
+    assert world.logged()[0]["focus"] == "code"
+    given = world.reviews[1].request + world.reviews[1].rules
+    found = ["Leave names to the other reviewers" in given, "Somebody else reads the names." in given]
+    assert found == ([False, False] if reviewers == ["claude"] else [not has_own_words, has_own_words])
+
+
 def test_no_project_can_replace_the_words_on_a_private_repo(world):
     world.github.private = True
     world.commit(files_with_own_words(PRIVATE_NOTE_OF_ITS_OWN), "Its own note")

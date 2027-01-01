@@ -96,7 +96,9 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
                 continue
             outcome = run_send_named_agent_message(LATE_AGY_FINDING_ALERT_TOOL_NAME, recipient, build_message(commit, findings), run)
             if not outcome.reached:
-                output["reasons"].append(f"agy's late findings on PR {commit['number']} didn't reach {recipient}: {outcome.problem}")
+                output["reasons"].append(
+                    f"agy's late findings on PR {commit['number']} didn't reach {recipient}, and the next run tries again: {outcome.problem}"
+                )
                 continue  # the next run tries again
             output["sent"].append({"to": recipient, "number": commit["number"]})
             output["changed"] = True

@@ -51,7 +51,7 @@ No person posts an approval on GitHub, not even the user.
 4. If a reviewer requests changes again, and only findings that you had declined before its review are left, push nothing, since a new commit cancels the approvals you have, leave the PR description as it is, and do what next_step says for that case:
 - codex's approval settles what agy repeats: ask nobody.
 - The other of codex and agy decides (the tie-break for a request by codex): run the command again. If agy agrees with a finding of codex, fix that finding. If agy raises something new, fix that, or decline it and run the command again without a new commit: both then look again.
-- nn-leader decides, also on a request by nn-review1. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you, put that decision in the PR description. If the head still lacks an approval that it needs, then get it without a new commit, with the command that next_step names.
+- nn-leader decides, also on a request by nn-review1. On nn-leader's own PR, a manager who didn't work on it decides instead. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you, put that decision in the PR description. If the head still lacks an approval that it needs, then get it without a new commit, with the command that next_step names.
 
 ## Merge
 

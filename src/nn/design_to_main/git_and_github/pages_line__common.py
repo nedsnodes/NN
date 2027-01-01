@@ -1,6 +1,6 @@
 """Whether a pull request's description says which of NN's pages the change makes wrong or incomplete.
 
-task_to_pull_request opens no pull request without that line, except a draft, and pull_request_needed_reviews starts no first review without it.
+Where a project's pages_line setting is true, task_to_pull_request opens no pull request without that line, except a draft, and pull_request_needed_reviews starts no first review without it.
 """
 
 from __future__ import annotations
