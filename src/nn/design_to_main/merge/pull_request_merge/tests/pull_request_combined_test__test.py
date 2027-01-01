@@ -95,6 +95,14 @@ def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
 
 
+def test_the_jail_hides_the_merge_gates_logs_where_there_are_any(tmp_path):
+    """They quote private projects. The folder is there on ned-box and in the gate's own jail, but not on a Mac or in CI."""
+    jail, logs = run_node.build_jail_command(tmp_path, "", "true"), "/var/lib/nn-merge-gate"
+    hidden = [jail[i + 1] for i, part in enumerate(jail) if part == "--tmpfs"]
+    assert (logs in hidden) is Path(logs).exists()
+    assert logs not in jail or jail.index("/") < jail.index(logs)  # what is mounted later lies on top
+
+
 def commit_settings(origin, text, branch="topic"):
     """Give the PR, or main, its own project_settings.json, or none if text is None, and return the PR's new head."""
     git(origin.folder, "switch", "--quiet", branch)
