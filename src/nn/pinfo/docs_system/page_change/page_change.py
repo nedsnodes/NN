@@ -23,6 +23,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
+from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import MovedPagesListError, find_moved_pages_list, read_moved_pages
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
@@ -160,8 +161,8 @@ def find_agent(environment: Mapping[str, str], current_folder: Path, home: Path)
     raise ValueError("no agent's name: run it in your worktree, or set NN_AGENT_NAME to your name")
 
 
-def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: RunGit) -> str:
-    """Write and commit the page's new text; returns the commit. The caller holds the lock."""
+def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: RunGit, more: str = "") -> str:
+    """Write and commit the page's new text; returns the commit. more: what the commit's first line says after the title. The caller holds the lock."""
     name = str(path.relative_to(folder))
     old = path.read_text(encoding="utf-8")
     identity = ["-c", f"user.name={agent}", "-c", f"user.email={agent}@localhost"]
@@ -170,7 +171,7 @@ def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: Ru
         run_git(["read-tree", "HEAD"], folder)  # pages_folder_update can have been stopped with other files in the index
         run_git(["add", "--", name], folder)
         tree, head = run_git(["write-tree"], folder).strip(), run_git(["rev-parse", "HEAD"], folder).strip()
-        commit = run_git([*identity, "commit-tree", tree, "-p", head, "-m", f"{agent}: {title}"], folder).strip()
+        commit = run_git([*identity, "commit-tree", tree, "-p", head, "-m", f"{agent}: {title}{more}"], folder).strip()
         run_git(["update-ref", "HEAD", commit, head], folder)  # the last step: before it nothing has changed, and after it nothing can fail
     except Exception:
         write_file_atomically(path, old, 0o444)
@@ -215,6 +216,7 @@ def main(
     lock_wait_s: float = LOCK_WAIT_S,
     send_message: SendMessage = send_as_page_change,
     update_docs: UpdateGoogleDocs | None = None,
+    moved_pages_list: Path | None = None,
 ) -> int:
     args = build_page_change_parser().parse_args(arguments)
     git = run_git or run_real_git
@@ -222,6 +224,8 @@ def main(
     title = args.title
     if update_docs is None and pages_folder is closed_folder is pages_with_file_as_home is None:
         update_docs = update_google_docs  # it knows only the real folders and the real list
+    if moved_pages_list is None and pages_with_file_as_home is None:
+        moved_pages_list = find_moved_pages_list()
     output: dict[str, Any] = {
         "output_state": "error",
         "changed": False,
@@ -233,6 +237,13 @@ def main(
         "dry_run": args.dry_run,
     }
 
+    def refuse_if_moved() -> None:
+        moved = read_moved_pages(moved_pages_list) if moved_pages_list else None
+        if moved and title in moved.pages:
+            raise ChangeRefused(
+                f"the home of {title} is the page server, or the page is just moving there or back. Change it with {moved.describe_change(title)}"
+            )
+
     def change() -> dict[str, Any]:
         if (machine or socket.gethostname().partition(".")[0]) != MACHINE:
             raise ValueError(f"the copy here is overwritten from {MACHINE}, so change the page there: ssh {MACHINE}, with the same command")
@@ -240,6 +251,7 @@ def main(
         changes = None
         if args.changes:
             changes = read_changes(stdin() if args.changes == "-" else Path(args.changes).read_text(encoding="utf-8"))
+        refuse_if_moved()
         if title not in read_pages_with_file_as_home(pages_with_file_as_home or PAGES_WITH_FILE_AS_HOME):
             raise ChangeRefused(f"the home of {title} isn't a file. If it is a Google Doc, change it with nn-gdocs doc_change_list_apply")
         open_folder, closed = pages_folder or home / "NN-pages", closed_folder or home / "NN-closed-pages"
@@ -263,6 +275,7 @@ def main(
         undone = ""
         try:
             with hold_folder_lock(folder, lock_wait_s):
+                refuse_if_moved()  # once more: page_home_move takes the page's text under this lock
                 if list_changed_files(folder, git, name):
                     undone = put_back(folder, [name], git)
                 if (new := build_new_text()) is not None:
@@ -289,7 +302,7 @@ def main(
             return {**output, "output_state": "blocked", "reasons": [str(error)]}
         except subprocess.CalledProcessError as error:
             return {**output, "reasons": [f"git failed: {' '.join((error.stderr or str(error)).split())}"]}
-        except (ValueError, OSError, PagesFolderBusy) as error:
+        except (MovedPagesListError, ValueError, OSError, PagesFolderBusy) as error:
             return {**output, "reasons": [str(error)]}
 
     return run_and_print_tool_output(TOOL_NAME, change_or_refuse, EXIT_CODES, error_fields={"changed": False})

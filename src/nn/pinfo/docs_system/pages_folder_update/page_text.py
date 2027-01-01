@@ -17,6 +17,11 @@ HOME_NOTICE = (
     "(The home of the page {title} is this file. Never edit it by hand: change it with uv run --project ~/NN python -m nn.pinfo.docs_system.page_change {quoted_title} "
     "--changes FILE. Its Google Doc is a copy, which gets each change within a few minutes.{readers})"
 )
+SERVER_NOTICE = (
+    "(The home of the page {title} is the page server. This file is a copy of its version {version}, and gets each change within seconds. Never edit it: "
+    "change the page with {change_command}{readers})"
+)
+_SERVER_VERSION_RE = re.compile(r"\(The home of the page .* is the page server\. This file is a copy of its version (\d+), ")
 # Read from left to right, so that each part is taken for what it is: a backslash before a backtick starts no code, and one in code is no escape.
 _ESCAPE_RE = re.compile(
     r"""
@@ -79,13 +84,24 @@ def build_home_notice(title: str, readers: str = "") -> str:
     return HOME_NOTICE.format(title=title, quoted_title=shlex.quote(title), readers=readers and " " + readers)
 
 
+def build_server_notice(title: str, version: int, change_command: str, readers: str = "") -> str:
+    """The first line of a page whose home is the page server. readers: as in build_page_text."""
+    return SERVER_NOTICE.format(title=title, version=version, change_command=change_command, readers=f". {readers}" if readers else "")
+
+
+def read_server_version(page_text: str) -> int | None:
+    """Which version on the page server this copy has, or None if its first line doesn't say."""
+    found = _SERVER_VERSION_RE.match(page_text)
+    return int(found[1]) if found else None
+
+
 def is_home_file(page_text: str) -> bool:
-    """Whether the page has moved to its file, as its first line says."""
+    """Whether the page's home isn't its Google Doc any more, as its first line says."""
     return page_text.startswith("(The home of the page ")
 
 
 def remove_copy_notice(page_text: str) -> str:
-    """The page without its first line, which one of the two notices is."""
+    """The page without its first line, which one of the notices is."""
     return page_text.partition("\n\n")[2]
 
 
