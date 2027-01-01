@@ -112,8 +112,8 @@ class MergeUnknownError(GhError):
     """The merge call got no clear answer, so the PR may have merged."""
 
 
-class MergeStoppedError(Exception):
-    """SIGTERM stopped the run before it merged anything. Not a GhError, which some callers take for GitHub's failure and go on."""
+class MergeStoppedError(BaseException):
+    """SIGTERM stopped the run before it merged anything. Not an Exception, which some callers take for a failure and go on."""
 
 
 class MergeStop:
