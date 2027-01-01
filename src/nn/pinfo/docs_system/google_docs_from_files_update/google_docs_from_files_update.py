@@ -345,7 +345,7 @@ class GoogleDocsFromFiles:
         )
         return NotUpToDate(
             f"the text of the Google Doc {doc_id} of {title} isn't the file's, and the program can't tell whose it is: somebody changed the doc in the seconds in which it was "
-            "brought up to date, perhaps only with a comment, or the program was stopped or got no answer while it wrote. Compare the two, carry what somebody typed {place} and then run this on ned-box: "
+            f"brought up to date, perhaps only with a comment, or the program was stopped or got no answer while it wrote. Compare the two, carry what somebody typed {place} and then run this on ned-box: "
             f"uv run --project ~/NN python -m nn.pinfo.docs_system.{TOOL_NAME} --replace_typed_text {digest}"
         )
 
