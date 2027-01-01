@@ -32,14 +32,14 @@ How a `smart_meta_tool` works inside: code and tools do the mechanical parts, an
 
 What makes meta-tools last: in Claude Code's Code Mode, an agent writes new code for each task. A meta-tool is saved, so it can be designed, linted, reviewed, tested, tuned and shared, like a good Unix tool. A compiler that builds meta-tools from tools, AI models and state machines is an idea for later; `NN` has none yet.
 
-`CPC` and `CPC_node`. A `CPC` is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC_node`, so natural-language rules scale like code; its model returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, CPC\_nodes are written in Python, tested, documented and available to every agent.
+`CPC` and `CPC_node`. A `CPC` is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC_node`; its model returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, CPC\_nodes are written in Python, tested, documented and available to every agent.
 
 ## 2. When a Meta-Tool Pays
 
 Before you build one, work out its ratio, benefit divided by cost, and write it in the format of [agent\_tasks\_\_runbook](../../../agent_systems/agent_tasks/docs/agent_tasks__runbook.md), The Cost-Benefit Line. Build it only if the ratio passes the test given there.
 
 - Benefit a day: the turns that each run removes, at the price in §1 with its $0.02 included, times the runs a day that agents will really make. Subtract what the meta-tool's own model calls cost. Leave out what a cheaper model alone would save: that is mini-agent work ([mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)).
-- Cost a day: about $0.005 for each line of code and tests, plus about $0.40 for each failed run that the calling agent has to redo by hand.
+- Cost a day: about $0.005 for each line of code and tests, plus about $0.40 for each failed run that the calling agent has to redo by hand. Both are estimates.
 
 ### 2.1 When It Doesn't Pay
 
@@ -56,14 +56,13 @@ Build the runner only when a meta-tool worth building can't be written as a shor
 
 A plain pipe isn't enough, because most chains need a small state machine. The full runner needs:
 
-1. Typed steps: shell command, tool call, mini-agent. Plain code runs as a shell command. A `CPC_node` becomes a mini-agent step with command steps around it. Every step has a time limit.
+1. Typed steps: shell command, tool call, mini-agent, and a single prompt to a small model. Plain code runs as a shell command. A `CPC_node` becomes a single-prompt step with command steps around it. Every step has a time limit.
 2. Named values that later steps can read.
 3. Guards that branch on a step's status or output. After an error the next step is usually a different one, so a chain must stop or branch there.
 4. A for-each loop and a bounded until loop. An until loop that reaches its limit returns a problem.
 5. Parallel steps (fan-out, then wait for all).
-6. Small judgment steps on a small model.
-7. One return shape: ok with the answer, or a problem with the failing step and its last output. Both name the trace's path.
-8. A trace of every step on disk, so the calling agent can drill in without re-running.
+6. One return shape: ok with the answer if the run ends in `$pass`, and otherwise a problem with the state it ended in, the failing step and its last output. Both name the trace's path.
+7. A trace of every step on disk, so the calling agent can drill in without re-running.
 
 Meta-tools built on the runner live on disk as data, not as separate MCP tools. One runner adds one tool schema to every agent. Twenty bespoke tools would add their schemas to every turn of every agent.
 
@@ -78,7 +77,7 @@ Sources: [Stripe's Minions, part 1](https://stripe.dev/blog/minions-stripes-one-
 
 ## 4. Ranked Candidates
 
-The names are working labels. The shares are of what `NN`'s Claude sessions on ned-box cost: about $141 a day for ranks 1 to 4 and 6 (a sample of jobs, 2026-12-09 to 12-25), and about $350 a day for ranks 5, 7 and 8 (all sessions, 2026-12-21 to 12-26). To turn a share into dollars, use its own period's cost.
+The names are working labels. The shares are of what `NN`'s Claude sessions on ned-box cost: about $141 a day for ranks 1 to 4 and 6 (a sample of jobs, 2026-12-09 to 12-25), and about $350 a day for ranks 5, 7 and 8 (all sessions, 2026-12-21 to 12-26). To compare candidates, turn each share into dollars with its own period's cost: the ranks aren't in order of dollars.
 
 No kind of job on agent\_jobs\_\_list (Drive only) is known to pay clearly when an agent hands the whole job to a mini-agent. If one is tried, choose a long job with many mechanical steps, and let code do those steps and a mini-agent only the judgment: a mini-agent that does every step saves much less.
 
@@ -91,7 +90,7 @@ In the table, Opus or Sonnet is the model that the mini-agent runs on. Each savi
 | 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | `smart_meta_tool`; extends run\_cold\_read | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
 | 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Built, as a tool with a skill and no mini-agent: see section 13 of tools\_\_contract (Drive only). |
 | 5 | Clean up after a merge: update \~/NN, and delete the branches that the pull request has finished with | `meta_tool`; a new command in task\_to\_pull\_request | 0.6 to 1.4% | Below the bar as a new command: ratio about 1.2 to 2.7 (300 lines with tests). Its owner, git\_and\_github\_manager, may find a cheaper way. |
-| 6 | update\_doc\_to\_match: find the passages a decision makes wrong, and draft new text | `smart_meta_tool`; could start from documentation-expert | 0.8% on Opus, 1.1% on Sonnet (the job is 5%) | Not now. Most of these jobs take 2 turns, too few to gain. |
+| 6 | update\_doc\_to\_match: find the passages a decision makes wrong, and draft new text | `smart_meta_tool` | 0.8% on Opus, 1.1% on Sonnet (the job is 5%) | Not now. Most of these jobs take 2 turns, too few to gain. |
 | 7 | Google Docs read-then-edit, beyond what doc\_change\_list\_apply covers | `meta_tool`; extends doc\_change\_list\_apply | 1.0% | Not now. |
 | 8 | Review round: start the reviews, wait for them and for CI, and return every finding at once | `meta_tool` | 0.6% | Not alone. Rank 1 would include it. |
 
@@ -119,7 +118,7 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 
 ## 5. State Machine Language
 
-Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and `CPC`. The design: the machine is in its `__state_machine` JSON file and, once the runner is needed (§3), a small loop runs it. Don't store a state that code can look up, such as which reviews a pull request still needs: work it out at each call, because a stored copy goes out of date. Parts fit together because every step reports one of the same standard states (`NN_state` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
+Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and `CPC`. Until the runner is built (§3), a machine is a plain Python program and needs no JSON file. With the runner, its `__state_machine` JSON file defines it, and the runner, a small loop, runs it. Don't store a state that code can look up, such as which reviews a pull request still needs: work it out at each call, because a stored copy goes out of date. Parts fit together because every step reports one of the same standard states (`NN_state` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
 
 ## 6. Claude Code's Own Features
 
@@ -145,4 +144,4 @@ doc\_change\_list\_apply applies a list of changes to Google Docs in one call. I
 
 What it accepts, refuses and returns is in tools\_\_contract (Drive only), sections 3 and 4.
 
-Each change is refused or applied on its own: a refused change is never written, and it doesn't stop the others. So fix the refused changes and resend only those; resending the whole list would repeat the ones already applied. If a change is reported as unverified, or the call ends without a result, read the doc before you resend anything, because it may have been written.
+Each change is refused or applied on its own: a refused change is never written, and it doesn't stop the others. So one wrong quote doesn't hold up the rest of a long list. A change that is reported as unverified, or whose call ends without a result, may have been written. What the calling agent does then is in [meta\_tools\_\_AA](../meta_tools__AA.md).

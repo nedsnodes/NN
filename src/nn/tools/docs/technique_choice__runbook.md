@@ -86,7 +86,7 @@ If you can't decide, ask meta\_tools\_manager.
 
 ## 1. Look for one that exists
 
-Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md) and the repo (git grep), and ask the docs (the ask-docs skill). Unless the extension is small, both to make and to maintain, ask first whether it pays, as in step 7.
+Search [tools\_\_list](../tools__list.md), [skills\_\_list](../skills__list.md), \~/NN-pages and the repo (git grep). Unless the extension is small, both to make and to maintain, ask first whether it pays, as in step 7.
 
 ## 2. Rule, fact or job
 

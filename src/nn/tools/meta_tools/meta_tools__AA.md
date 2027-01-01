@@ -4,7 +4,7 @@ Parent: [tools\_\_AA](../tools__AA.md)
 
 To use or change meta\_tools, read: [tools\_\_list](../tools__list.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)
 
-To change how meta\_tools itself works (its rules, code or tests), also read: [meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) · [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md)
+To change how meta\_tools itself works (its rules, code or tests), also read: [meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) · [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · meta\_tools\_manager\_\_runbook (Drive only)
 
 ---
 
@@ -30,7 +30,7 @@ Call it as you would any tool. You get back one short result, and the steps in b
 
 If a meta-tool of either kind can't finish, its result says so: output\_state names the outcome, and reasons says what failed and why, and what was and wasn't done. Don't make again the changes that were already made. If the result doesn't say what was changed, look before you run it again. What else a tool returns is in its --help or its contract.
 
-For doc\_change\_list\_apply: do with each refused change what its reason says, and never resend one that is applied. A change with the status unverified may have been written, and reasons doesn't name it. So unless output\_state is applied, look at the status of each change and at warnings too. If a change is unverified, or the call ends without a result, read the doc before you resend anything.
+For doc\_change\_list\_apply: do with each refused change what its reason says, and never resend one that is applied. A change with the status unverified may have been written, and reasons doesn't name it. So unless output\_state is applied, look at the status of each change. Look at warnings in every result, also when it is applied: a change can be made while something beside it failed, such as the note that a suggestion answers a comment. If a change is unverified, or the call ends without a result, read the doc before you resend anything.
 
 ## 3. You wonder whether NN should get a new one
 

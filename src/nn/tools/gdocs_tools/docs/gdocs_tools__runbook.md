@@ -29,7 +29,7 @@ Done when: every change is applied or suggested, or you have reported why not, a
 What nn-gdocs can't decide for you:
 
 - `PAC` or not: on a `#suggest` page other than AGENTS, make `PAC` ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)) directly, with --mode edit. A change that alters a rule is `PAC` there only if the `user` approved it.
-- Suggestion or comment: put wording that you propose in a suggestion, never in a comment, and don't ask first whether you may suggest. Use a comment for a question, or if you have no wording. On an `#edit` page, suggest only what the `user` should decide, and whatever you propose while the `user` is working in the page or just has been, with --mode suggest.
+- Suggestion or comment: put wording that you propose in a suggestion, never in a comment (except on a page whose home is a file: step 3), and don't ask first whether you may suggest. Use a comment for a question, or if you have no wording. On an `#edit` page, suggest only what the `user` should decide, and whatever you propose while the `user` is working in the page or just has been, with --mode suggest.
 - One suggestion for each decision: if the `user` should be able to accept one change and reject another, leave unchanged words between them.
 - A suggestion that you no longer want: withdraw it with delete-suggestion. Reject another agent's only if that agent agrees.
 - Links: a reader sees a page's title, never a bare address. Only a command that the reader is to copy keeps its raw URL. nn-gdocs makes the names of `NN` docs into links by itself.
@@ -66,7 +66,7 @@ Who does it: the agent that writes the page.
 
 Done when: it is linked as step 4 says, and the cold read that is due is done.
 
-1. Look for a page that already covers it: [agents\_roster](../../../agent_systems/named_agents/agents_roster.md), which links each subsystem's page, nn-gdocs list-folder, or the ask-docs skill. Extend that one if you can.
+1. Look for a page that already covers it: [agents\_roster](../../../agent_systems/named_agents/agents_roster.md), which links each subsystem's page, nn-gdocs list-folder, or a search of \~/NN-pages. Extend that one if you can.
 2. Write the page as a Markdown file. It starts with the header and the title line that [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 5, describes, with a line --- between them. Put your tables in now too: nn-gdocs can add neither the line nor a table later (section 5).
 3. Run nn-gdocs create --title NAME --beside DOC --from-md FILE, where DOC is a page in the folder that yours belongs in. If the folder is empty, use --folder ID instead of --beside DOC. For a new Drive folder, ask directory\_structure\_manager. Give a throwaway doc a title that starts with trial\_, so that you can trash it without a reason.
 4. Link the page from its parent page, unless it is a `__test_plan` or a \_risky\_cases\_\_list, which no page of its system links. Only the `__AA` page of a top-level subsystem is linked from the list "Subsystems and their managers" on [agents\_roster](../../../agent_systems/named_agents/agents_roster.md) instead. To have it copied to Git, message docs\_manager: only it exports pages ([docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4). The master of a skill or prompt is made another way: [agent\_instructions\_\_AA](../../../agent_systems/agent_instructions/agent_instructions__AA.md), section 5. Then see whether a cold read is due (section 1, step 5).

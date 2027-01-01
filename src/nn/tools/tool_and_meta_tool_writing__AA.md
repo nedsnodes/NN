@@ -18,7 +18,7 @@ Write plain code unless a step needs judgment. A plain tool does one job that an
 
 ## 2. One Entry Point
 
-Each tool has one way to run it: uv run python -m nn.SUBSYSTEM.TOOL (a package with a \_\_main\_\_.py file) for NN, or, for a tool that only reads or writes Google Docs, a subcommand of nn-gdocs. Exception: a script that must still work when uv or Python is what's broken, such as job\_failure\_alert, may be a shell script. A tool that agents run often may also have a short command, such as ask\_docs: a shell script linked into \~/.local/bin that only passes its arguments on to the entry point, if need be over ssh from the user's Mac to ned-box, and returns its output and exit code. Every other module in the tool's package ends with a guard that, when the module is run directly, prints the right command on stderr and exits 2, so that running the wrong one never looks like success.
+Each tool has one way to run it: uv run python -m nn.SUBSYSTEM.TOOL (a package with a \_\_main\_\_.py file) for NN, or, for a tool that only reads or writes Google Docs, a subcommand of nn-gdocs. Exception: a script that must still work when uv or Python is what's broken, such as job\_failure\_alert, may be a shell script. A tool that agents run often may also have a short command: a shell script linked into \~/.local/bin that only passes its arguments on to the entry point, if need be over ssh from the user's Mac to ned-box, and returns its output and exit code. Every other module in the tool's package ends with a guard that, when the module is run directly, prints the right command on stderr and exits 2, so that running the wrong one never looks like success.
 
 \--help (or -h) prints the help on stdout and exits 0. A call with missing or bad arguments prints the error and the usage line on stderr and exits 2. The argparse description states the question the exit code answers (section 3), for example "Exit 0 if merged, 1 if blocked, 2 if it could not tell."
 
@@ -103,6 +103,7 @@ Use these, and don't write one again: the reviewer of a pull request that adds a
 
 - Add a record to a log of JSON lines, whatever text it holds and whoever else writes there: append\_json\_line, in src/nn/common/json\_file\_\_common.py
 - Check the files that agents have just made, and move them or tell the agent: add a rule set to RULE\_SETS, in src/nn/tools/changed\_files\_check/rule\_sets.py
+- Fetch from a repo on GitHub, private ones too, into a clone that several programs share: fetch\_with\_token, in src/nn/design\_to\_main/git\_and\_github/fetch\_with\_token\_\_common.py
 - Find the agent that owns a file, from the nearest `__AA` page: find\_owner, in src/nn/common/page\_owner\_find\_\_common.py
 - Give a command its usage errors, JSON output, failure line and exit code (section 3): ToolArgumentParser and run\_and\_print\_tool\_output, in src/nn/common/command\_frame\_\_common.py. A command whose error output depends on how far it got, or that does more after an error, catches every Exception itself and ends with print\_tool\_output.
 - Give a wrapper of an outside program typed input and output (section 3): read\_external\_tool\_input and read\_external\_tool\_output, in src/nn/common/external\_tool\_wrapper\_\_common.py
