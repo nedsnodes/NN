@@ -26,6 +26,7 @@ REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 # nn-review1's reviewer is a Claude model, so a project can also ask for the approval of one of these: agents of other model
 # families (Gemini, GPT).
 OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
+NN_REPO = "nedsnodes/NN"
 
 
 class GhError(Exception):
@@ -144,7 +145,8 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], setti
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed, so the head {head[:7]} has no approval: run {run_reviews}")
         elif review.get("commit_id") == head:
-            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as the merge skill says")
+            guide = "the merge skill" if pr["base"]["repo"]["full_name"] == NN_REPO else "the page external_projects__AA"
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as {guide} says")
         else:
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: run {run_reviews}")
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
