@@ -1331,6 +1331,29 @@ def test_new_lines_do_not_take_the_kind_that_another_change_gives_the_paragraph_
     _assert_lines(doc, [before[0], ("bullet", "x"), ("bullet", "y"), ("h1", "b"), ("bullet", "c")], before)
 
 
+DELETED = _replacing(("One. ", ""), ("Two.\n", ""))
+
+
+@pytest.mark.parametrize(
+    ("tag", "line", "below", "changes", "added"),
+    [
+        ("#edit", ("text", "One. Two."), "h2", DELETED, []),
+        ("#suggest", ("text", "One. Two."), "h2", DELETED, []),
+        ("#edit", ("h1", "One. Two."), "text", DELETED, []),
+        ("#edit", ("text", "One. Two. Three."), "h2", _replacing(("One. ", ""), ("Two. ", ""), ("Three.\n", "")), []),
+        ("#edit", ("text", "One. Two."), "h2", _replacing(("One. ", "X\n"), ("Two.\n", "")), [("any", "X")]),
+        ("#edit", ("text", "One. Two."), "h2", [{"op": "insert_after", "find": "One. ", "text": "X\n"}, DELETED[1]], [("any", "One. X")]),
+    ],
+    ids=["above_a_heading", "suggested", "a_heading_above_text", "three_changes", "one_writes_a_line", "one_adds_a_line"],
+)
+def test_changes_that_delete_a_line_together_leave_the_style_of_the_paragraph_below(google, apply, tag, line, below, changes, added) -> None:
+    head, rest = ("text", f"Owner: x · {tag}"), [(below, "Next"), ("text", "End.")]
+    before = [head, line, *rest]
+    doc = _add(google, before)
+    apply(*changes)
+    _assert_lines(doc, [head, *added, *rest], before)
+
+
 @pytest.mark.parametrize(
     ("write", "place"), [("edit", {"bookmark": {"id": "kix.a", "tabId": "t.0"}}), ("suggest", {"heading": {"id": "h.a", "tabId": "t.0"}})], indirect=["write"]
 )
