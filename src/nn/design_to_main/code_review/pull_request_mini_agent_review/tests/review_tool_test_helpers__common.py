@@ -59,7 +59,7 @@ class ClaudeError:
 
 @dataclass
 class ClaudeCall:
-    jail: list[str]  # bwrap and its arguments, or nothing
+    jail: list[str]  # bwrap and its arguments
     argv: list[str]  # claude and its own
     request: str
     rules: str  # what --system-prompt-file held
@@ -104,7 +104,6 @@ class World:
         self.reviews: list[ClaudeCall] = []
         self.text_reviews: list[ClaudeCall] = []  # the runs of the review of the agent texts beside code; the others are in reviews
         self.minted: list[tuple] = []
-        self.in_jail = False  # whether claude must run in bwrap
         self.program = self.folder / "bin" / "claude"  # the tool looks for it on PATH, and nothing runs it
         self.program.parent.mkdir(exist_ok=True)
         self.program.write_text("a made-up claude\n")
@@ -186,12 +185,9 @@ class World:
             except PullRequestReviewError as problem:
                 return self.done(cmd, kwargs, 1, b"", str(problem).encode())
         if name == "claude":
-            if cmd[1:] == ["--version"]:
-                return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
-            assert not self.in_jail, "this claude must run in bwrap"
-            return self.run_claude(cmd, kwargs)
+            assert cmd[1:] == ["--version"], "every other claude runs in bwrap"
+            return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
         if name == "bwrap":
-            assert self.in_jail, "only a replay runs claude in bwrap"
             return self.run_claude(cmd, kwargs)
         if name == "pkill":  # after a SIGTERM: stops the children of the review tool's own process
             return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
@@ -239,7 +235,6 @@ class World:
 
     def run(self, *more: str) -> tuple[int, dict]:
         """Run the command, and check that its output has only promised fields, and none that is null or empty except changed."""
-        self.in_jail = "--review_past_commit" in more
         with self.claude_on_path():
             code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more), self.capsys, **self.fakes())
         assert "changed" in result and set(result) <= FIELDS | (DRY_RUN_FIELDS if "--dry-run" in more else set())
