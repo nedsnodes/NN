@@ -355,6 +355,52 @@ def test_a_run_goes_on_when_the_callers_folder_is_deleted(tmp_path, monkeypatch)
     assert {str(kwargs["cwd"]) for cmd, kwargs in runner.calls if "-m" not in cmd} == {str(tmp_path)}
 
 
+class GitWithoutGitHub(RealGit):
+    """As RealGit, but a command that would ask GitHub fails the test before it runs."""
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[0] == "git" and any("github.com" in part or "/repos/" in part for part in cmd):
+            assert not {"clone", "fetch", "pull", "ls-remote"} & set(cmd), cmd
+        return super().__call__(cmd, **kwargs)
+
+
+def test_the_claude_review_of_another_repo_gets_that_repos_own_clone_which_stays(tmp_path):
+    clone, git = tmp_path / "repos" / "nedsnodes-wiki", ["git", "-C", str(tmp_path / "repos" / "nedsnodes-wiki")]
+
+    class FetchingTool(GitWithoutGitHub):
+        """Looks at the clone as the review tool finds it, and leaves a commit there, as a fetch would."""
+
+        commits_found: str | None = None
+
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                folder = subprocess.run([*git, "rev-parse", "--absolute-git-dir"], check=True, capture_output=True, text=True).stdout.strip()
+                assert Path(folder) in (clone, clone / ".git")
+                assert "nedsnodes/wiki" in subprocess.run([*git, "remote", "-v"], check=True, capture_output=True, text=True).stdout
+                self.commits_found = subprocess.run([*git, "for-each-ref"], check=True, capture_output=True, text=True).stdout
+                subprocess.run([*git, "fetch", "--quiet", str(tmp_path / "origin"), "main:refs/heads/fetched"], check=True)
+            return super().__call__(cmd, **kwargs)
+
+    for argv in (ARGV["claude_review"], ARGV["review_replay"]):
+        runner = FetchingTool(tmp_path)
+        assert run(tmp_path, [*argv, "--repo", "nedsnodes/wiki"], runner) == 0
+        arguments = tool_args(runner)
+        assert arguments[arguments.index("--repo") + 1] == "nedsnodes/wiki" and arguments[arguments.index("--repo-dir") + 1] == str(clone)
+        assert ("refs/heads/fetched" in runner.commits_found) is (argv[0] == "review_replay")  # which came second
+        assert_checkout_deleted(runner)  # NN's, whose tool it runs
+
+
+@pytest.mark.parametrize("subcommand", ["merge", "codex_review", "agy_review", "run_reviews"])
+def test_the_other_tools_get_the_name_of_another_repo(tmp_path, subcommand):
+    give_the_gate_review_logins(tmp_path)
+    started = []
+    for repo in ("nedsnodes/NN", "nedsnodes/wiki"):
+        runner = GitWithoutGitHub(tmp_path)
+        assert run(tmp_path, [*ARGV[subcommand], "--repo", repo], runner) == 0
+        started.append(tool_args(runner))
+    assert started[1] == [part.replace("nedsnodes/NN", "nedsnodes/wiki") for part in started[0]] != started[0]
+
+
 def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
     for path in (path for _, paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
         (home / path).parent.mkdir(parents=True, exist_ok=True)
@@ -451,6 +497,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
     elif subcommand != "validate_app_keys":
         same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
         others.append([subcommand, "6", *ARGV[subcommand][2:]])
+        others.append([*ARGV[subcommand], "--repo", "nedsnodes/wiki"])
     else:
         same_job = [["validate_app_keys"], ["validate_app_keys", "nn-merge"]]
     same_job += [[old_name, *ARGV[subcommand][1:]] for old_name in OLD_NAMES.get(subcommand, [])]
@@ -600,7 +647,10 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         [*ARGV["review_replay"], "--dry-run"],
         [*ARGV["review_replay"], "--effort", "extreme"],
         ["validate_app_keys", "--repo", "nedsnodes/NN"],
-        ["merge", "5", "--repo", "nedsnodes/nn-gdocs"],
+        ["merge", "5", "--repo", "wiki"],
+        ["claude_review", "5", "--repo", "nedsnodes/"],
+        ["claude_review", "5", "--repo", "nedsnodes/../wiki"],  # its clone would be outside the folder for clones
+        ["claude_review", "5", "--repo", "nedsnodes/wiki/more"],
     ],
 )
 def test_no_other_option_reaches_a_tool(tmp_path, capsys, argv):
