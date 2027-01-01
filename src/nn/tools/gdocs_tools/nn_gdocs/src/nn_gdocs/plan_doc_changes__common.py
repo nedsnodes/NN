@@ -11,7 +11,7 @@ from functools import partial
 from typing import Any
 
 from nn_gdocs.build_insertion__common import build_append_requests, split_append
-from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
+from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, _index_after, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
 from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, reply_refusal_reason
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab
 from nn_gdocs.doc_change_parts__common import _insert_requests, _Located, _overlaps, _refuse
@@ -441,10 +441,36 @@ def plan_doc_changes(
         ]
         ordered.insert(made, _Located([], line_start, line_start, clears))
     plan.requests += [request for loc in ordered for request in loc.links_off]
-    for loc in ordered:
-        plan.requests.extend(loc.requests)
+    plan.requests += _requests_in_order(ordered, write_mode)
     plan.requests.extend(replies)
     return plan
+
+
+def _requests_in_order(ordered: list[_Located], write_mode: WriteMode) -> list[dict[str, Any]]:
+    """The requests of these changes, of which the last in the doc comes first.
+
+    When a deletion takes a line break, Google gives the paragraph below the style of the line that it joins, unless that one request deletes the
+    whole line. So deletions that touch become one request, and one behind new whole lines is made after them, when what is left of its line is whole.
+    """
+    requests: list[dict[str, Any]] = []
+    held: tuple[_Located, dict[str, Any]] | None = None  # a deletion, and its range with those of the deletions behind it that touch it
+    for loc in ordered:
+        deleted = loc.requests[0].get("deleteContentRange", {}).get("range") if len(loc.requests) == 1 else None
+        made_after: list[dict[str, Any]] = []
+        if held:
+            deletion, span = held
+            touches = loc.end == span["startIndex"]
+            if deleted and touches:
+                held = loc, {**deleted, "endIndex": span["endIndex"]}
+                continue
+            if touches and loc.new_text.endswith("\n") and not deletion.starts_line:
+                span = {**span, **{edge: _index_after(loc.requests, span[edge], write_mode) for edge in ("startIndex", "endIndex")}}
+                made_after = [{"deleteContentRange": {"range": span}}]
+            else:
+                requests.append({"deleteContentRange": {"range": span}})
+        held = (loc, deleted) if deleted else None
+        requests += [*([] if deleted else loc.requests), *made_after]
+    return [*requests, {"deleteContentRange": {"range": held[1]}}] if held else requests
 
 
 def _locate_insertion(
