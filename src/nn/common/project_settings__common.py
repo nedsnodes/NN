@@ -11,6 +11,7 @@ NN is one such project. Each setting that every project has:
   manager        the agent that decides where the author of a pull request can't
   reviewers      whose approval a merge needs: ["claude"] or ["claude", "codex_or_agy"]
   review_rules   the files of the project that the reviewers get as its rules; may be empty
+  github_checks  required: a merge needs at least one check on GitHub. none: it doesn't. Either way, every check that is there must have passed
 One may be left out:
   review_brief_parts  a file with the project's own words for the reviewers' prompts, as review_brief_parts__messages.md in code_review says
 Three more are true or false, and false if they are missing. Only NN's file has them:
@@ -32,6 +33,7 @@ from dataclasses import dataclass
 PROJECT_SETTINGS_FILE_NAME = "project_settings.json"
 TEST_SELECTIONS = ("all", "NN_tests_by_links")
 REVIEWER_CHOICES = (["claude"], ["claude", "codex_or_agy"])
+GITHUB_CHECKS_CHOICES = ("required", "none")
 
 FolderCommand = tuple[str, str]
 
@@ -69,8 +71,15 @@ class ReviewSettings:
         return (*self.review_rules, *([self.review_brief_parts] if self.review_brief_parts else []))
 
 
+@dataclass(frozen=True)
+class MergeSettings:
+    main_branch: str
+    reviewers: tuple[str, ...]
+    github_checks: str
+
+
 def parse_project_settings(text: str) -> ProjectSettings:
-    """The settings in the text of a project_settings.json, or ProjectSettingsError. Those for reviews are left out: parse_review_settings reads them."""
+    """The settings in the text of a project_settings.json, or ProjectSettingsError. Those for reviews and merging are left out: the two functions below read them."""
     settings = _parse_object(text)
     setup, checks, tests = (_parse_commands(settings, name) for name in ("setup", "checks", "tests"))
     if not tests:
@@ -79,7 +88,7 @@ def parse_project_settings(text: str) -> ProjectSettings:
     if test_selection not in TEST_SELECTIONS:
         raise ProjectSettingsError(f"test_selection in {PROJECT_SETTINGS_FILE_NAME} must be one of these: {', '.join(TEST_SELECTIONS)}")
     return ProjectSettings(
-        main_branch=_parse_text(settings, "main_branch", "the name of the branch that work is merged into"),
+        main_branch=_parse_main_branch(settings),
         worktrees=_parse_text(settings, "worktrees", "the folder of the worktrees, relative to the main checkout"),
         setup=setup,
         checks=checks,
@@ -96,14 +105,22 @@ def parse_review_settings(text: str) -> ReviewSettings:
     """The settings for reviews in the text of a project_settings.json, or ProjectSettingsError."""
     settings = _parse_object(text)
     manager = _parse_text(settings, "manager", "the agent that decides where an author can't")
-    reviewers, rules, parts = (settings.get(name) for name in ("reviewers", "review_rules", "review_brief_parts"))
-    if reviewers not in REVIEWER_CHOICES:
-        raise ProjectSettingsError(f"reviewers in {PROJECT_SETTINGS_FILE_NAME} must be one of {', '.join(map(json.dumps, REVIEWER_CHOICES))}")
+    reviewers = _parse_reviewers(settings)
+    rules, parts = settings.get("review_rules"), settings.get("review_brief_parts")
     if not isinstance(rules, list) or not all(isinstance(path, str) for path in rules):
         raise ProjectSettingsError(f"review_rules in {PROJECT_SETTINGS_FILE_NAME} must be a list of paths, or [] if the reviewers get no rules")
     if not isinstance(parts, str | None):
         raise ProjectSettingsError(f"review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} must be a path, or left out")
-    return ReviewSettings(manager, tuple(reviewers), tuple(rules), parts, _parse_switch(settings, "pages_line"), _parse_switch(settings, "trials"))
+    return ReviewSettings(manager, reviewers, tuple(rules), parts, _parse_switch(settings, "pages_line"), _parse_switch(settings, "trials"))
+
+
+def parse_merge_settings(text: str) -> MergeSettings:
+    """The settings for merging in the text of a project_settings.json, or ProjectSettingsError."""
+    settings = _parse_object(text)
+    github_checks = settings.get("github_checks")
+    if github_checks not in GITHUB_CHECKS_CHOICES:
+        raise ProjectSettingsError(f"github_checks in {PROJECT_SETTINGS_FILE_NAME} must be one of these: {', '.join(GITHUB_CHECKS_CHOICES)}")
+    return MergeSettings(_parse_main_branch(settings), _parse_reviewers(settings), github_checks)
 
 
 def has_required_test(tests: tuple[FolderCommand, ...], required_test: str) -> bool:
@@ -136,6 +153,17 @@ def _parse_text(settings: dict, name: str, meaning: str) -> str:
     if not isinstance(text, str) or not text.strip():
         raise ProjectSettingsError(f"{name} in {PROJECT_SETTINGS_FILE_NAME} must be {meaning}")
     return text
+
+
+def _parse_main_branch(settings: dict) -> str:
+    return _parse_text(settings, "main_branch", "the name of the branch that work is merged into")
+
+
+def _parse_reviewers(settings: dict) -> tuple[str, ...]:
+    reviewers = settings.get("reviewers")
+    if reviewers not in REVIEWER_CHOICES:
+        raise ProjectSettingsError(f"reviewers in {PROJECT_SETTINGS_FILE_NAME} must be one of {', '.join(map(json.dumps, REVIEWER_CHOICES))}")
+    return tuple(reviewers)
 
 
 def _parse_switch(settings: dict, name: str) -> bool:

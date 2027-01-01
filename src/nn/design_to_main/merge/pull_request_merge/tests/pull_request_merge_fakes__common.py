@@ -11,6 +11,8 @@ HEAD = "a" * 40
 MAIN = "b" * 40
 PULLS = f"repos/{REPO}/pulls"
 REPO_NODE_ID = "R_nn"
+BASE_REPO = {"full_name": REPO, "node_id": REPO_NODE_ID, "default_branch": "main"}
+MERGE_SETTINGS = {"main_branch": "main", "reviewers": ["claude", "codex_or_agy"], "github_checks": "required"}
 
 
 def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
@@ -18,7 +20,7 @@ def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
         "number": 7,
         "state": state,
         "draft": draft,
-        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO, "node_id": REPO_NODE_ID}},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": BASE_REPO},
         "user": {"login": author},
         "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
     }
@@ -74,8 +76,9 @@ def nn_gdocs_result(state="success", sha=HEAD, **changes):
 
 
 def find_path(args):
-    """What gh api is asked for: a path in the repo, or graphql."""
-    return next(a for a in args if a.startswith("repos/") or a == "graphql")
+    """What gh api is asked for: a path in the repo, or graphql. As on GitHub, upper and lower case of the repo's name don't matter."""
+    path = next(a for a in args if a.startswith("repos/") or a == "graphql")
+    return re.sub(rf"^repos/{REPO}(?=/)", f"repos/{REPO}", path, flags=re.IGNORECASE)
 
 
 def answer_in_pages(args, items, make_page):
@@ -92,12 +95,14 @@ class FakeGh:
     """newest_commits maps each branch to its newest commit, and deleted lists the branches that were deleted. open_prs maps
     the number of each other open PR to its base branch. pulls_error is raised when asked which open PRs have a given base.
     files maps a PR's number to the files that it changes, if not only README.md. comments maps a PR's number to its comments.
-    To ask for those of any other PR is an error, because the tool may ask only when a PR changes nn_gdocs's own code."""
+    To ask for those of any other PR is an error, because the tool may ask only when a PR changes nn_gdocs's own code.
+    settings is the text of project_settings.json on the default branch, or None if it isn't there. To ask for another branch's is an error."""
 
     def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
         self.open_prs = open_prs or {}
         self.pulls_error = pulls_error
         self.files, self.comments = {}, {}
+        self.settings = json.dumps(MERGE_SETTINGS)
         self.responses = {
             f"repos/{REPO}/pulls/7": the_pr,
             f"repos/{REPO}/pulls/7/reviews": [reviews],
@@ -126,6 +131,11 @@ class FakeGh:
             return answer_in_pages(args, self.files.get(int(found[1]), [changed_file("README.md")]), list)
         if found := re.fullmatch(rf"repos/{REPO}/issues/(\d+)/comments(\?.*)?", path):
             return answer_in_pages(args, self.comments[int(found[1])], list)
+        if path == f"repos/{REPO}/contents/project_settings.json?ref=main":
+            assert "Accept: application/vnd.github.raw+json" in args, args  # without it, GitHub puts JSON around the file
+            if self.settings is None:
+                raise GhError("gh: Not Found (HTTP 404)")
+            return self.settings
         return json.dumps(self.responses[path])
 
     def delete_branch(self, args):
@@ -169,6 +179,8 @@ class GroupGh(FakeGh):
         self.merge_calls, self.merged = [], []
         self.merge_errors = {}  # the errors of a PR's next merge calls, by its number
         self.after_merge = {}  # what to do right after a PR has merged, by its number
+        self.commits = {"main": [(MAIN, "base")], "release": [(MAIN, "base")]}  # the sha and message of each commit on a base, oldest first
+        self.comparisons = []  # the two commits of each comparison that was asked for
         self.outdated = set()  # PRs that get main's new commit as their base commit only once they have been read
         for number in numbers:
             self.put(number)
@@ -177,7 +189,7 @@ class GroupGh(FakeGh):
         """Add a ready PR, or replace it, with these changes."""
         head = head or head_of(number)
         its_head = {"sha": head, "ref": f"claude/topic-{number}", "repo": {"full_name": REPO}}
-        its_base = {"ref": base, "sha": MAIN, "repo": {"full_name": REPO, "node_id": REPO_NODE_ID}}
+        its_base = {"ref": base, "sha": MAIN, "repo": BASE_REPO}
         approvals = [review(BOT, "APPROVED", commit=head, body=marker(head, base)), review("nn-codex", "APPROVED", commit=head)]
         self.responses |= {
             f"repos/{REPO}/pulls/{number}": pr() | {"number": number, "head": its_head, "base": its_base} | changes,
@@ -189,10 +201,20 @@ class GroupGh(FakeGh):
         if comments is not None:
             self.comments[number] = comments
 
+    def compare(self, old, new):
+        """What came to main after old, up to new, as GitHub gives it in one page."""
+        self.comparisons.append((old, new))
+        shas = [sha for sha, _ in self.commits["main"]]
+        came = self.commits["main"][shas.index(old) + 1 if old in shas else 0 : shas.index(new) + 1]
+        commits = [{"sha": sha, "commit": {"message": message}} for sha, message in came[:250]]
+        return json.dumps({"status": "ahead" if old in shas else "diverged", "total_commits": len(came), "commits": commits})
+
     def set_merged(self, number):
         self.responses[f"repos/{REPO}/pulls/{number}"] |= {"state": "closed", "merged": True, "merge_commit_sha": merged_sha_of(number)}
 
     def __call__(self, args, env):
+        if (found := re.fullmatch(rf"repos/{REPO}/compare/(\w+)\.\.\.(\w+)", find_path(args))) and self.fail_on != "/compare/":
+            return self.compare(*found.groups())
         if "PUT" not in args:
             answer = super().__call__(args, env)
             for number in [number for number in self.outdated if find_path(args).endswith(f"/pulls/{number}")]:
@@ -206,5 +228,7 @@ class GroupGh(FakeGh):
             raise self.merge_errors[number].pop(0)
         self.set_merged(number)
         self.merged.append(number)
+        base = self.responses[find_path(args).removesuffix("/merge")]["base"]["ref"]
+        self.commits[base].append((merged_sha_of(number), f"PR {number} (#{number})\n\nIts description."))
         self.after_merge.get(number, lambda: None)()
         return json.dumps({"sha": merged_sha_of(number), "merged": True})

@@ -16,6 +16,7 @@
   "test_selection": "NN_tests_by_links",
   "manager": "nn-leader",
   "reviewers": ["claude", "codex_or_agy"],
+  "github_checks": "required",
   "review_rules": [
     "AGENTS.md",
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md",
