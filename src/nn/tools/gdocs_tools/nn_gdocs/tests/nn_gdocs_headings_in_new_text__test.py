@@ -1354,6 +1354,31 @@ def test_changes_that_delete_a_line_together_leave_the_style_of_the_paragraph_be
     _assert_lines(doc, [head, *added, *rest], before)
 
 
+@pytest.mark.parametrize("tag", ["#edit", "#suggest"])
+@pytest.mark.parametrize(
+    ("lines", "changes", "expected"),
+    [
+        (
+            [("text", "We ship on Friday. To be confirmed."), ("h2", "Draft: Open questions")],
+            _replacing((" To be confirmed.\n", "\n"), ("Draft: ", "")),
+            [("text", "We ship on Friday."), ("h2", "Open questions")],
+        ),
+        (
+            [("text", "Top"), ("text", "Old intro."), ("text", "Budget: 500 euro")],
+            _replacing(("Old intro.\nBudget:", "\nBudget:"), (" 500 euro", "")),
+            [("text", "Top"), ("any", ""), ("any", "Budget:")],
+        ),
+    ],
+    ids=["line_break", "words"],
+)
+def test_what_a_replace_puts_back_stays_beside_a_deletion(google, apply, tag, lines, changes, expected) -> None:
+    head, end = ("text", f"Owner: x · {tag}"), ("text", "End.")
+    before = [head, *lines, end]
+    doc = _add(google, before)
+    apply(*changes)
+    _assert_lines(doc, [head, *expected, end], before)
+
+
 @pytest.mark.parametrize(
     ("write", "place"), [("edit", {"bookmark": {"id": "kix.a", "tabId": "t.0"}}), ("suggest", {"heading": {"id": "h.a", "tabId": "t.0"}})], indirect=["write"]
 )
