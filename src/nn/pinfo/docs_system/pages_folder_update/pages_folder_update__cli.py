@@ -37,7 +37,12 @@ GIT_AUTHOR = ("-c", f"user.name={TOOL_NAME}", "-c", f"user.email={TOOL_NAME}@loc
 def run_git(arguments: list[str], folder: Path) -> str:
     # A named agent's session names its GitHub App in these, and they would win over -c user.name.
     environment = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
-    return subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, text=True, timeout=120, check=True).stdout
+    done = subprocess.run(["git", *GIT_AUTHOR, *arguments], cwd=folder, env=environment, capture_output=True, timeout=120, check=False)
+    # Not text=True, which would turn each line end of another kind in a page into \n.
+    output, errors = done.stdout.decode("utf-8"), done.stderr.decode("utf-8", "replace")
+    if done.returncode != 0:
+        raise subprocess.CalledProcessError(done.returncode, done.args, output, errors)
+    return output
 
 
 def send_to_named_agent(recipient: str, text: str, can_wait: bool, sender: str = TOOL_NAME) -> None:

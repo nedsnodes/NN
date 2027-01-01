@@ -20,7 +20,7 @@ from typing import Any
 
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive
+from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive, with_sign_of_life
 from nn.common.file_lock__common import hold_lock
 from nn.common.json_file__common import read_JSON_file, write_state_file
 from nn.pinfo.docs_system.moved_pages_update.moved_page_copy import PageIsMoving, PagesFolders, TextMayBeLost, copy_new_versions
@@ -224,8 +224,8 @@ def main(
                 except RuntimeError as error:
                     print(f"{TOOL_NAME}: {TOLD_OF_PROBLEMS} couldn't be told: {error}", file=sys.stderr, flush=True)
 
-            folders = PagesFolders(args.pages_folder, args.closed_folder, args.moved_pages_list, run_git, lock_wait_s, tell_put_back)
-            update = MovedPagesUpdate(folders, args.state, server=server, send_message=send_message, update_docs=update_docs, now=now)
+            folders = PagesFolders(args.pages_folder, args.closed_folder, args.moved_pages_list, with_sign_of_life(run_git), lock_wait_s, tell_put_back)
+            update = MovedPagesUpdate(folders, args.state, server=server, send_message=with_sign_of_life(send_message), update_docs=update_docs, now=now)
             loaded_code, last_reasons = LoadedCode(), []
             while True:
                 tell_systemd_alive()

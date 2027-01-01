@@ -164,7 +164,7 @@ def find_agent(environment: Mapping[str, str], current_folder: Path, home: Path)
 def save(path: Path, folder: Path, title: str, new: str, agent: str, run_git: RunGit, more: str = "") -> str:
     """Write and commit the page's new text; returns the commit. more: what the commit's first line says after the title. The caller holds the lock."""
     name = str(path.relative_to(folder))
-    old = path.read_text(encoding="utf-8")
+    old = path.read_bytes()
     identity = ["-c", f"user.name={agent}", "-c", f"user.email={agent}@localhost"]
     try:
         write_file_atomically(path, new, 0o444)
