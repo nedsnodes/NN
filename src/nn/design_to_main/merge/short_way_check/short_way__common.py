@@ -49,10 +49,15 @@ RISKY_PLACES = re.compile(
 )
 # Calls that do such things, looked for in the whole text of a changed program.
 RISKY_CALLS = re.compile(
-    r"rmtree|\bunlink|os\.remove|\brmdir|removedirs|[\"']rm[\"']|\brm -|[\"']push[\"']|git push|--force|smtplib|urlopen|\bfetch\(|\bcurl\b"
+    r"rmtree|\bunlink(Sync)?\(|os\.remove|\brmdir|removedirs|[\"']rm[\"']|\brm -|[\"']push[\"']|git push|--force|smtplib|urlopen|\bfetch\(|\bcurl\b"
     r"|requests\.(post|put|patch|delete)|[\"'](POST|PUT|PATCH|DELETE)[\"']|systemctl|os\.kill|\.kill\(|killpg|\.terminate\(|chmod|chown|setfacl"
     r"|SendMessage|send_",
 )
+
+# Deleting a file that the program itself has just made, known by the names that our programs give it, does no lasting harm:
+# temporary.unlink(), unfinished.unlink(), Path(temporary.name).unlink(), os.unlink(tmp_name).
+OWN_TEMPORARY_FILE = r"(temporary|unfinished|tmp|temp)(_\w+)?(\.name)?"
+TEMPORARY_FILE_DELETION = re.compile(rf"(?<![\w.])(Path\({OWN_TEMPORARY_FILE}\)|{OWN_TEMPORARY_FILE})\.unlink\(|\bos\.unlink\({OWN_TEMPORARY_FILE}(?=[,)])")
 
 # The pull requests of the trial. Only the right to read pull requests is needed.
 TRIAL_QUERY = """query($owner:String!,$name:String!,$labels:[String!]){repository(owner:$owner,name:$name){
@@ -117,6 +122,11 @@ def count_code_lines(files: Iterable[ChangedFile]) -> int:
     return sum(file.changed_lines for file in files if is_code(file.path))
 
 
+def find_risky_call(text: str) -> str | None:
+    found = RISKY_CALLS.search(TEMPORARY_FILE_DELETION.sub("", text))
+    return found[0] if found else None
+
+
 def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts: Collection[str]) -> list[str]:
     """Why the change itself must go the long way, whoever asked for it and reviewed it."""
     reasons = []
@@ -134,8 +144,8 @@ def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts
             continue
         elif not file.path.endswith((*CODE_ENDINGS, ".md")):
             reasons.append(f"{file.path} is neither a program, nor a test, nor a page")
-        elif found := next(filter(None, map(RISKY_CALLS.search, file.texts)), None):
-            reasons.append(f"{file.path} can delete, send, stop a program or set rights: it holds {found[0]}")
+        elif found := next(filter(None, map(find_risky_call, file.texts)), None):
+            reasons.append(f"{file.path} can delete, send, stop a program or set rights: it holds {found}")
     return reasons
 
 
