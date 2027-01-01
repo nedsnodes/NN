@@ -1,0 +1,496 @@
+"""The short way: small, exact changes to NN merge with Claude's approval alone (section 1.6 of design_to_main__contract)."""
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from urllib.parse import unquote
+
+import pytest
+
+from nn.design_to_main.merge.pull_request_merge import pull_request_merge_blockers__common as blockers
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import merge_pull_request
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers__common import GhError, GhTimeoutError
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
+    BOT,
+    HEAD,
+    MAIN,
+    MERGE_SETTINGS,
+    REPO,
+    GroupGh,
+    answer_in_pages,
+    check,
+    find_path,
+    head_of,
+    marker,
+    merged_sha_of,
+    review,
+)
+from nn.design_to_main.merge.short_way_check import short_way_check
+
+pytestmark = pytest.mark.usefixtures("combined_tests")
+
+LINE = 'Short way: "Please fix the typo in the message"'
+BODY = f"Fixes a typo.\n\n{LINE}\n\nPages: none"
+PROGRAM = "src/nn/tools/line_count/line_count.py"
+OLD_HEAD = "d" * 40
+
+
+@pytest.fixture(autouse=True)
+def no_merges_yet():
+    """What one run remembers must not reach the next test."""
+    blockers.MERGED_IN_THIS_RUN.clear()
+    yield
+    blockers.MERGED_IN_THIS_RUN.clear()
+
+
+def change(path=PROGRAM, additions=3, deletions=2, status="modified", before="x = 1\n", after="x = 2\n", previous=None):
+    """A changed file, with its whole text before and after."""
+    file = {"filename": path, "status": status, "additions": additions, "deletions": deletions, "before": before, "after": after}
+    return file | ({"previous_filename": previous} if previous else {})
+
+
+def all_tests(conclusion="success", run_id=2):
+    return run("all-tests", conclusion, run_id)
+
+
+def run(name, conclusion="success", run_id=1):
+    times = {"started_at": "2026-12-08T09:00:00Z", "completed_at": "2026-12-08T09:05:00Z" if conclusion else None}
+    about = {"id": run_id, "app": {"id": 1}, "html_url": f"https://github.com/{REPO}/runs/{run_id}"}
+    return check(name, "completed" if conclusion else "in_progress", conclusion) | about | times
+
+
+def claudes(line=LINE, head=HEAD, at="2026-12-08T10:00:00Z"):
+    """Claude's approval. Its review repeats the line with the quote."""
+    return review(BOT, "APPROVED", commit=head, body=f"Good.\n\n{line}\n\n{marker(head)}", at=at)
+
+
+def merged_change(number, lines=5, hours=1, labels=(), reviews=(), path=None, merged=True):
+    """A PR of the trial, as GitHub lists it. It merged that many hours ago."""
+    merged_at = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "number": number,
+        "state": "MERGED" if merged else "CLOSED",
+        "mergedAt": merged_at if merged else None,
+        "body": BODY,
+        "headRefOid": head_of(number),
+        "labels": {"nodes": [{"name": name} for name in ("short_way", *labels)]},
+        "files": {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [
+                {"path": path or f"src/nn/tools/line_count/part_{number}.py", "additions": lines, "deletions": 0},
+                {"path": f"src/nn/tools/line_count/tests/part_{number}__test.py", "additions": 500, "deletions": 0},
+            ],
+        },
+        "reviews": {"nodes": [trial_review(*one) for one in reviews]},
+    }
+
+
+def trial_review(login, state="APPROVED", head=None):
+    return {"author": login and {"login": login}, "state": state, "commit": {"oid": head}}
+
+
+def batch_of(changes, number=900, line=None, reviews=(("nn-codex", "COMMENTED"),), state="OPEN", leave_out=()):
+    """A PR on which codex or agy reads these merged changes together."""
+    files = [file for one in changes for file in one["files"]["nodes"] if file["path"] not in leave_out]
+    return {
+        "number": number,
+        "state": state,
+        "mergedAt": None,
+        "body": f"For reading only.\n{line or 'Short way batch: ' + ', '.join(str(one['number']) for one in changes)}\n",
+        "headRefOid": head_of(number),
+        "labels": {"nodes": [{"name": "short_way_batch"}]},
+        "files": {"pageInfo": {"hasNextPage": False}, "nodes": files},
+        "reviews": {"nodes": [trial_review(login, verdict, *(head or [head_of(number)])) for login, verdict, *head in reviews]},
+    }
+
+
+class ShortWayGh(GroupGh):
+    """trial holds the earlier PRs with a label of the trial. shows_merges: whether GitHub already lists this run's own merges as merged.
+    trouble maps a part of a path to the error that asking for it gives."""
+
+    def __init__(self, *numbers, trial=()):
+        self.trial, self.shows_merges, self.trouble = list(trial), False, {}
+        self.texts, self.has_more_prs = {}, False
+        super().__init__(*numbers)
+        self.settings = json.dumps(MERGE_SETTINGS | {"manager": "nn-leader", "review_rules": []})
+
+    def put(self, number, files=None, labels=("short_way",), body=BODY, reviews=None, checks=None, **changes):
+        files = files or [change(f"src/nn/tools/line_count/part_{number}.py")]
+        head = head_of(number)
+        for file in files:
+            if file["status"] != "added":
+                self.texts[file.get("previous_filename", file["filename"]), MAIN] = file["before"]
+            if file["status"] != "removed":
+                self.texts[file["filename"], head] = file["after"]
+        listed = [{name: value for name, value in file.items() if name not in ("before", "after")} for file in files]
+        reviews = [claudes(head=head)] if reviews is None else reviews
+        checks = [run("lint-and-test"), all_tests()] if checks is None else checks
+        super().put(number, files=listed, reviews=reviews, checks=checks, labels=[{"name": name} for name in labels], body=body, merged_at=None, **changes)
+
+    def set_merged(self, number):
+        super().set_merged(number)
+        self.responses[f"repos/{REPO}/pulls/{number}"]["merged_at"] = "2026-12-08T12:00:00Z"
+
+    def list_trial(self, args):
+        """Every PR with one of the labels that were asked for, those that are about to merge too."""
+        asked = {arg.removeprefix("labels[]=") for arg in args if arg.startswith("labels[]=")}
+        assert asked and "owner=nedsnodes" in args and "name=NN" in args, args
+        nodes = list(self.trial)
+        for path, answer in self.responses.items():
+            if re.fullmatch(rf"repos/{REPO}/pulls/\d+", path):
+                number, is_merged = answer["number"], self.shows_merges and answer.get("merged", False)
+                node = merged_change(number, hours=0, merged=is_merged)
+                files = [{"path": file["filename"], "additions": file["additions"], "deletions": file["deletions"]} for file in self.files[number]]
+                node["files"]["nodes"] = files
+                node["labels"]["nodes"], node["body"] = answer["labels"], answer["body"]
+                node["state"] = "MERGED" if is_merged else "OPEN"
+                [reviews] = self.responses[f"{path}/reviews"]
+                node["reviews"]["nodes"] = [trial_review(one["user"]["login"].removesuffix("[bot]"), one["state"], one["commit_id"]) for one in reviews]
+                nodes.append(node)
+        nodes = [node for node in nodes if asked & {label["name"] for label in node["labels"]["nodes"]}]
+        found = {"pageInfo": {"hasNextPage": self.has_more_prs}, "nodes": nodes}
+        return json.dumps({"data": {"repository": {"pullRequests": found}}})
+
+    def __call__(self, args, env):
+        path = find_path(args)
+        is_trial = path == "graphql" and any(arg.startswith("query=query") for arg in args)
+        for part, error in self.trouble.items():
+            if part == "trial" if is_trial else part in path:
+                self.calls.append((args, env.get("GH_TOKEN")))
+                raise error
+        if is_trial:
+            self.calls.append((args, env.get("GH_TOKEN")))
+            return self.list_trial(args)
+        if path == f"repos/{REPO}/contents/project_settings.json":
+            return self.settings
+        if (found := re.fullmatch(rf"repos/{REPO}/contents/(.+)\?ref=(\w{{40}})", path)) and "project_settings" not in path:
+            assert "Accept: application/vnd.github.raw+json" in args, args
+            self.calls.append((args, env.get("GH_TOKEN")))
+            if (text := self.texts.get((unquote(found[1]), found[2]))) is None:
+                raise GhError("gh: Not Found (HTTP 404)")
+            return text
+        if found := re.fullmatch(rf"repos/{REPO}/pulls/(\d+)/reviews\?.*", path):
+            self.calls.append((args, env.get("GH_TOKEN")))
+            return answer_in_pages(args, self.responses[f"repos/{REPO}/pulls/{found[1]}/reviews"][0], list)
+        return super().__call__(args, env)
+
+    def is_trial_read(self):
+        return any(arg.startswith("query=query") for args, _ in self.calls for arg in args)
+
+
+def merge(gh, number=7, dry_run=False):
+    return merge_pull_request(REPO, number, "merge-token", gh=gh, dry_run=dry_run)
+
+
+def assert_needs_the_second_approval(gh, result, more_reasons=1):
+    """An error of the run would be wrong too: with a second approval, the PR merges all the same."""
+    assert (result.output_state, result.changed) == ("blocked", False) and gh.merge_calls == [], result
+    missing = [reason for reason in result.reasons if f"nn-merge-gate run_reviews 7 --repo {REPO}" in reason]
+    assert len(missing) == 1 and "nn-agy" in missing[0] and "nn-codex" in missing[0], result.reasons
+    assert len(result.reasons) == 1 + more_reasons, result.reasons
+
+
+def read_log(tmp_path):
+    path = tmp_path / ".local/state/NN_logs/design_to_main/merge/short_way.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+GOOD = {
+    "30 lines in two programs": {"files": [change(additions=10, deletions=9), change("src/nn/tools/line_count/page.css", additions=0, deletions=11)]},
+    "long tests and pages": {
+        "files": [
+            change(),
+            change("src/nn/tools/line_count/tests/line_count__test.py", additions=400, after="shutil.rmtree(folder)\n"),
+            change("src/nn/tools/line_count/tests/answers.json", additions=400),
+            change("src/nn/tools/line_count/docs/line_count__notes.md", additions=400),
+        ]
+    },
+    "a new program": {"files": [change(status="added", deletions=0)]},
+    "a program that goes": {"files": [change(), change("src/nn/tools/line_count/old_count.py", status="removed", additions=0)]},
+    "a renamed program": {"files": [change(status="renamed", previous="src/nn/tools/line_count/count.py")]},
+    "curly quotes, upper case": {
+        "body": "SHORT WAY: \u201cfix the typo\u201d",
+        "reviews": [claudes("SHORT WAY: \u201cfix the typo\u201d")],
+    },
+}
+
+
+@pytest.mark.parametrize("why", GOOD)
+def test_a_small_exact_change_merges_with_claudes_approval_alone(tmp_path, why):
+    gh = ShortWayGh()
+    gh.put(7, **GOOD[why])
+    result = merge(gh)
+    assert result.output_state == "merged" and gh.merged == [7], result.reasons
+    assert any("external_benchmarks_manager" in warning for warning in result.warnings)
+    [line] = read_log(tmp_path)
+    assert line["went_short_way"] is True and line["code_lines"] == (30 if why == "30 lines in two programs" else line["code_lines"])
+
+
+NOT_GOOD = {
+    "no line with a quote": {"body": "Fixes a typo."},
+    "no description": {"body": None},
+    "nothing in the quote": {"body": 'Short way: "..."', "reviews": [claudes('Short way: "..."')]},
+    "not at the start of a line": {"body": f"It goes the {LINE}"},
+    "approved before it was asked for": {"reviews": [claudes("")]},
+    "another quote since the approval": {"reviews": [claudes(LINE.replace("typo", "bug"))]},
+    "the line only in a review of an older commit": {"reviews": [claudes(head=OLD_HEAD, at="2026-12-08T09:00:00Z"), claudes("")]},
+    "the line only in someone else's review": {"reviews": [claudes(""), review("mac-claude", "COMMENTED", body=LINE)]},
+    "codex commented on an older commit": {"reviews": [claudes(), review("nn-codex", "COMMENTED", commit=OLD_HEAD)]},
+    "agy's request was dismissed": {"reviews": [claudes(), review("nn-agy", "DISMISSED")]},
+    "31 lines": {"files": [change(additions=16, deletions=15)]},
+    "31 lines in two programs": {"files": [change(additions=16, deletions=0), change("src/nn/tools/line_count/page.js", additions=0, deletions=15)]},
+    "only a page": {"files": [change("src/nn/tools/line_count/docs/line_count__notes.md")]},
+    "only a test": {"files": [change("src/nn/tools/line_count/tests/line_count__test.py")]},
+    "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
+    "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
+    "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
+    "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
+    "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
+    "a text for agents": {"files": [change(), change("AGENTS.md")]},
+    "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
+    "a risky call goes": {"files": [change(before="path.unlink()\n")]},
+    "all-tests is missing": {"checks": [run("lint-and-test")]},
+    "all-tests was skipped": {"checks": [run("lint-and-test"), all_tests("skipped")]},
+    "all-tests was skipped after it passed": {"checks": [run("lint-and-test"), all_tests(run_id=2), all_tests("skipped", run_id=3)]},
+    "all-tests failed": {"checks": [run("lint-and-test"), all_tests("failure")]},
+    "all-tests still runs": {"checks": [run("lint-and-test"), all_tests(None)]},
+}
+
+
+@pytest.mark.parametrize("why", NOT_GOOD)
+def test_any_other_change_needs_the_second_approval(why):
+    gh = ShortWayGh()
+    gh.put(7, **NOT_GOOD[why])
+    assert_needs_the_second_approval(gh, merge(gh), more_reasons=2 if why in ("all-tests failed", "all-tests still runs") else 1)
+
+
+@pytest.mark.parametrize("unreadable", ["trial", "the program's text", "more PRs", "more files"])
+@pytest.mark.parametrize("error", [GhError("gh: Bad Gateway (HTTP 502)"), GhTimeoutError("timed out")])
+def test_what_cannot_be_read_never_helps_and_is_no_error(unreadable, error):
+    earlier = merged_change(100)
+    gh = ShortWayGh(7, trial=[earlier])
+    if unreadable == "more PRs":
+        gh.has_more_prs = True
+    elif unreadable == "more files":
+        earlier["files"]["pageInfo"]["hasNextPage"] = True
+    else:
+        gh.trouble = {"trial" if unreadable == "trial" else "contents/src": error}
+    assert_needs_the_second_approval(gh, merge(gh))
+
+
+def many(count, **about):
+    return [merged_change(number, **about) for number in range(100, 100 + count)]
+
+
+def read(changes, **about):
+    return [*changes, batch_of(changes, **about)]
+
+
+OLD = merged_change(164, hours=25)
+FAULTS = ("short_way_fault", "short_way_second_fault")
+OPEN_TO_ALL = {
+    "2 faults": [merged_change(100, labels=FAULTS)],
+    "a third fault on a change with two approvals": [
+        merged_change(100, labels=FAULTS),
+        merged_change(101, labels=FAULTS[:1], reviews=[("nn-codex", "APPROVED", head_of(101))]),
+    ],
+    "19 merged": read(many(19)),
+    "9 unread": many(9),
+    "199 unread lines": [*many(6, lines=30), merged_change(200, lines=19)],
+    "unread for 23 hours": [merged_change(100, hours=23)],
+    "an old one that was read": read([OLD]),
+    "an old one read by agy, who asks for changes, on a closed PR": read([OLD], reviews=[("nn-agy", "CHANGES_REQUESTED")], state="CLOSED"),
+    "an old one that codex approved": [merged_change(164, hours=25, reviews=[("nn-codex", "APPROVED", head_of(164))])],
+    "an old one that never merged": [merged_change(164, hours=25, merged=False)],
+}
+CLOSED_TO_ALL = {
+    "3 faults on two changes": [merged_change(100, labels=FAULTS), merged_change(101, labels=FAULTS[:1])],
+    "20 merged": read(many(20)),
+    "10 unread": many(10),
+    "200 unread lines": [*many(6, lines=30), merged_change(200, lines=20)],
+    "unread for 25 hours": [OLD],
+    "codex approved only an older commit": [merged_change(164, hours=25, reviews=[("nn-codex", "APPROVED", OLD_HEAD)])],
+    "a batch without a review": read([OLD], reviews=[]),
+    "a batch that only Claude reviewed": read([OLD], reviews=[("nn-review1", "APPROVED")]),
+    "a batch with a new commit": read([OLD], reviews=[("nn-codex", "APPROVED", OLD_HEAD)]),
+    "a batch without one of its files": read([OLD], leave_out=["src/nn/tools/line_count/part_164.py"]),
+    "a batch that names 1641": read([OLD], line="Short way batch: 1641, 16"),
+}
+
+
+@pytest.mark.parametrize(("why", "is_closed"), [*((why, False) for why in OPEN_TO_ALL), *((why, True) for why in CLOSED_TO_ALL)])
+def test_the_short_way_closes_at_its_limits(why, is_closed):
+    gh = ShortWayGh(7, trial=(CLOSED_TO_ALL if is_closed else OPEN_TO_ALL)[why])
+    result = merge(gh, dry_run=True)
+    if is_closed:
+        assert_needs_the_second_approval(gh, result)
+    else:
+        assert result.output_state == "merged", result.reasons
+
+
+def test_without_the_label_nothing_changes():
+    gh = ShortWayGh()
+    gh.put(7, labels=["a label"])
+    result = merge(gh)
+    assert_needs_the_second_approval(gh, result, more_reasons=0)
+    assert not gh.is_trial_read()
+
+
+def test_in_another_repo_the_label_does_not_help():
+    fake = ShortWayGh(7)
+
+    def gh(args, env):
+        return fake([arg.replace("nedsnodes/wiki", REPO).replace("name=wiki", "name=NN") for arg in args], env).replace(REPO, "nedsnodes/wiki")
+
+    result = merge_pull_request("nedsnodes/wiki", 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and fake.merge_calls == [], result.reasons
+
+
+def test_with_the_second_approval_a_pr_with_the_label_merges_like_any_other(tmp_path):
+    gh = ShortWayGh(trial=many(20))
+    gh.trouble = {"trial": GhError("(HTTP 502)")}
+    gh.put(7, files=[change("src/nn/design_to_main/merge/line_count.py", additions=300)], body=None, reviews=[claudes(""), review("nn-codex", "APPROVED")])
+    result = merge(gh)
+    assert result.output_state == "merged" and result.warnings == [], result.reasons
+    assert [(line["went_short_way"], line["code_lines"]) for line in read_log(tmp_path)] == [(False, 302)]
+
+
+@pytest.mark.parametrize(
+    ("checks", "blocked_by"),
+    [
+        ([run("lint-and-test"), all_tests("skipped")], None),
+        ([all_tests("skipped")], "check"),
+        ([run("lint-and-test"), all_tests("failure")], "failure"),
+        ([run("lint-and-test"), all_tests("skipped", run_id=2), all_tests(None, run_id=3)], "in_progress"),
+    ],
+)
+def test_only_a_skipped_all_tests_is_as_if_it_were_not_there(checks, blocked_by):
+    """In a PR without the label, GitHub always skips it."""
+    gh = ShortWayGh()
+    gh.put(7, labels=[], checks=checks, reviews=[claudes(""), review("nn-codex", "APPROVED")])
+    result = merge(gh)
+    assert result.output_state == ("blocked" if blocked_by else "merged"), result.reasons
+    if blocked_by:
+        assert len(result.reasons) == 1 and blocked_by in result.reasons[0], result.reasons
+
+
+@pytest.mark.parametrize("repo", [REPO, "nedsnodes/wiki"])
+def test_a_batch_is_never_merged(repo):
+    """Its changes are on main already."""
+    fake = ShortWayGh()
+    fake.put(7, labels=["short_way_batch"], reviews=[claudes(""), review("nn-codex", "APPROVED")])
+
+    def gh(args, env):
+        return fake([arg.replace(repo, REPO) for arg in args], env).replace(REPO, repo)
+
+    result = merge_pull_request(repo, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and fake.merge_calls == [] and "short_way_batch" in " ".join(result.reasons), result
+
+
+@pytest.mark.parametrize("shows_merges", [False, True])
+@pytest.mark.parametrize(
+    ("unread", "second_approval", "merged"),
+    [
+        (many(8), False, [7, 8]),
+        (many(9), False, [7]),
+        (many(9), True, [7, 8]),  # then PR 7 doesn't go the short way, and doesn't count
+        ([*many(6, lines=30), merged_change(200, lines=15)], False, [7]),
+    ],
+)
+def test_the_limits_hold_before_each_merge_of_a_group(tmp_path, unread, second_approval, merged, shows_merges):
+    """GitHub may show a merge a moment late."""
+    gh = ShortWayGh(8, trial=unread)
+    gh.put(7, reviews=[claudes(), review("nn-codex", "APPROVED")] if second_approval else None)
+    gh.shows_merges = shows_merges
+    note = tmp_path / ".local/state/pull_request_merge/nedsnodes-NN.waiting/8.json"
+    note.parent.mkdir(parents=True)
+    about = {"number": 8, "head": head_of(8), "base": "main", "state": "waiting", "group": [], "merged_sha": None, "problem": ""}
+    note.write_text(json.dumps(about))
+    with note.open("a") as run_of_8:
+        fcntl.flock(run_of_8, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = merge(gh)
+    assert result.output_state == "merged" and result.group == [7, 8], result
+    assert gh.merged == gh.merge_calls == merged
+    assert json.loads(note.read_text())["state"] == ("merged" if 8 in merged else "waiting")
+
+
+def test_each_real_run_for_a_pr_with_the_label_leaves_a_log_line(tmp_path):
+    gh = ShortWayGh(7, 8)
+    merge(gh, dry_run=True)
+    gh.put(9, labels=[])
+    merge(gh, number=9)
+    assert read_log(tmp_path) == []
+    gh.put(7, checks=[run("lint-and-test")])
+    blocked = merge(gh)
+    gh.merge_errors[8] = [GhError("gh: Forbidden (HTTP 403)")]
+    refused = merge(gh, number=8)
+    gh.put(7)
+    merged = merge(gh)
+    lines = read_log(tmp_path)
+    assert [line["output_state"] for line in lines] == ["blocked", "error", "merged"]
+    for line, result in zip(lines, (blocked, refused, merged), strict=True):
+        assert all(line[name] == getattr(result, name) for name in ("repo", "number", "reasons", "merged_sha"))
+        assert line["head"] == head_of(result.number) and line["code_lines"] == 5
+        assert datetime.fromisoformat(line["time"]).utcoffset() is not None
+    last = lines[-1]
+    assert last["merged_sha"] == merged_sha_of(7) and last["approved_at"] == {BOT: "2026-12-08T10:00:00Z"}
+    fields = ("name", "conclusion", "started_at", "completed_at", "html_url")
+    expected = [{name: one[name] for name in fields} for one in (run("lint-and-test"), all_tests())]
+    assert sorted(last["checks"], key=lambda one: one["name"]) == sorted(expected, key=lambda one: one["name"])
+
+
+def test_a_log_that_cannot_be_written_is_only_a_warning(tmp_path):
+    (tmp_path / ".local/state/NN_logs/design_to_main/merge/short_way.jsonl").mkdir(parents=True)
+    result = merge(ShortWayGh(7))
+    assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
+    assert any("short_way.jsonl" in warning for warning in result.warnings), result.warnings
+
+
+def run_check(capsys, gh, *arguments):
+    code = short_way_check.main(list(arguments), gh=gh)
+    output = json.loads(capsys.readouterr().out)
+    assert gh.merge_calls == [] and not any(set(args) & {"PUT", "POST", "PATCH", "DELETE"} for args, _ in gh.calls)
+    may_go = {one["number"]: one["may_go_short_way"] for one in output["pull_requests"]}
+    return code, output, may_go
+
+
+def test_short_way_check_says_which_prs_may_go_the_short_way(capsys):
+    """Its author runs it before the reviews and all-tests."""
+    gh = ShortWayGh()
+    gh.put(7, reviews=[], checks=[])
+    gh.put(8, reviews=[], checks=[], files=[change(additions=29)])
+    gh.put(9, reviews=[], checks=[], labels=[])
+    code, output, may_go = run_check(capsys, gh, "7")
+    assert (code, output["output_state"], output["past"], output["reasons"], may_go) == (0, "all_may_go_short_way", False, [], {7: True})
+    code, output, may_go = run_check(capsys, gh, "7", "8", "9")
+    assert (code, output["output_state"], may_go) == (1, "not_all_may_go_short_way", {7: True, 8: False, 9: False})
+    assert [(one["code_lines"], bool(one["reasons"])) for one in output["pull_requests"]] == [(5, False), (31, True), (5, True)]
+    gh.trial = many(10)
+    code, output, may_go = run_check(capsys, gh, "7")
+    assert (code, may_go) == (1, {7: False}) and output["reasons"]
+    gh.trouble = {"trial": GhError("gh: Bad Gateway (HTTP 502)")}
+    code, output, may_go = run_check(capsys, gh, "7")
+    assert (code, output["output_state"], may_go) == (2, "error", {}) and output["reasons"]
+
+
+def test_short_way_check_past_looks_only_at_the_changed_files_of_merged_prs(capsys):
+    gh = ShortWayGh(trial=many(20))
+    reviews = [claudes(""), review("nn-codex", "APPROVED")]
+    for number, lines in ((7, 5), (8, 31), (9, 5)):
+        gh.put(number, labels=[], body=None, reviews=reviews, files=[change(additions=lines, deletions=0)])
+    gh.set_merged(7)
+    gh.set_merged(8)
+    code, output, may_go = run_check(capsys, gh, "7", "--past")
+    assert (code, output["past"], may_go) == (0, True, {7: True}), output
+    code, _, may_go = run_check(capsys, gh, "7", "8", "9", "--past")
+    assert (code, may_go) == (1, {7: True, 8: False, 9: False})
+
+
+def test_short_way_check_runs_as_a_module():
+    command = [sys.executable, "-m", "nn.design_to_main.merge.short_way_check", "--help"]
+    shown = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30, env=dict(os.environ))
+    assert shown.returncode == 0 and "--past" in shown.stdout
