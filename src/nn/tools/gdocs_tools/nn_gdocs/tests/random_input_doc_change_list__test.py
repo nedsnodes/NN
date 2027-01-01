@@ -938,6 +938,9 @@ def test_applied_is_never_said_of_a_change_that_is_not_there(google: Any, apply:
         if change.get("find") == change["text"] or not change["text"].strip():
             continue  # nothing to write, or only line breaks (the contract's exception) or a deletion
         lines = [re.sub(r"\[(.*?)\]\(.*?\)", r"\1", line)[len(m[0]) if (m := MARK.match(line)) else 0 :].strip() for line in change["text"].split("\n")]
+        if any(line and line in other.get("text", "") for line in lines for other in case.changes if other is not change):
+            event("another change writes the same words")
+            continue  # of two equal new texts side by side, nobody can tell which one is still there
         if any(line and units(line) in shown_units(original) for line in lines):
             event("a new line stands in the old doc too")
             continue  # known faults, left out: an older copy can count as the change

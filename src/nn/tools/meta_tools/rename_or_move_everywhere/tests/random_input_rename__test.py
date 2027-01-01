@@ -411,8 +411,10 @@ def test_apply_repo_changes_the_old_names_and_nothing_else(checkout: Checkout, t
         plan = json.loads(trial.plan_file.read_text())
 
         kept = {path for path in [*checkout.files, *checkout.links] if any(fnmatchcase(path, pattern) for pattern in checkout.keep)}
-        # Left out: behind a folder with a space or a quotation mark, a file whose path ends like that of a kept file keeps its name too.
-        assume(not any(path.endswith(f"/{one}") for path in [*checkout.files, *checkout.links] for one in kept))
+        # Left out: behind a folder with a space or a quotation mark, the path of a kept file or of its folder also keeps the old name when it is another one.
+        kept_folders = {"/".join(one.split("/")[:end]) for one in kept for end in range(1, one.count("/") + 2)}
+        odd = [path for path in [*checkout.files, *checkout.links] if re.search(r"[^A-Za-z0-9_./-]", path)]
+        assume(not any(f"/{one}/" in f"{path}/" for path in odd for one in kept_folders))
         patterns, must, may = {}, False, False
         for path in [*checkout.files, *checkout.links]:
             pattern, path_must, path_may = (re.escape(path), False, False) if path in kept else model.path(path)
