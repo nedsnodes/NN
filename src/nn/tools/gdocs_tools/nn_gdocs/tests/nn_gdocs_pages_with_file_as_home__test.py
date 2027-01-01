@@ -433,6 +433,9 @@ def test_a_value_of_a_page_kept_elsewhere_goes_only_to_drive(google, run_command
     path = keep_elsewhere(google_doc or "frozen")
     if not google_doc:
         path.write_text("not JSON")  # then any doc may be on it
+    page = Path(os.environ["HOME"], "NN-pages", f"{TITLE}.md")  # an approval of a frozen doc is one of this text
+    page.parent.mkdir()
+    page.write_text("(The first line.)\n\nFirst words.\n")
     words = doc.text()
     result = run_command(argv[0], google.doc_id, *argv[1:])
     assert result.state == "ok" and written in doc.drive["properties"] and doc.text() == words, result

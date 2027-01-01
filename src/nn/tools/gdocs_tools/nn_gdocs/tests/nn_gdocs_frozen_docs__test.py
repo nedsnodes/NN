@@ -116,6 +116,8 @@ def test_a_frozen_doc_is_read_as_its_file_stands_with_the_threads_of_the_google_
     page.write()
     out = run_command("read", google.doc_id).out
     assert out["text"].strip() == BODY.strip() and out["suggestions"] == [], out
+    header = out["header_before_first_hr"]
+    assert "Owner: page_manager" in header and "Newest" not in header and OLD not in header, out
     assert [thread["id"] for thread in out["threads_awaiting_agent"]] == ["comment.user"] and out["owner"] == "other_manager", out
     target = tmp_path / "out.md"
     assert run_command("export", google.doc_id, "-o", str(target)).state == "ok" and target.read_text(encoding="utf-8").strip() == BODY.strip()
@@ -196,13 +198,17 @@ def test_a_change_of_a_frozen_pages_file_makes_a_cold_read_due(google, run_comma
         assert out["cold_read"], out
 
 
-def test_a_review_of_a_frozen_doc_counts_until_the_file_changes(google, run_command, page) -> None:
+def test_a_review_and_an_approval_of_a_frozen_doc_count_until_the_file_changes(google, run_command, page) -> None:
     page.write()
     fingerprint = run_command("check_cold_read", google.doc_id).out["fingerprint"]
     assert run_command("doc_full_review_record", google.doc_id, "--fingerprint", fingerprint).state == "ok"
-    assert run_command("read", google.doc_id).out["last_full_review"]["text_changed"] is False
+    approval = ["--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z"]
+    assert run_command("doc_approval_record", google.doc_id, *approval).state == "ok"
+    out = run_command("read", google.doc_id).out
+    assert [out[name]["text_changed"] for name in ("last_full_review", "user_approval")] == [False, False], out
     page.write(BODY + "\nAnother rule.\n")
-    assert run_command("read", google.doc_id).out["last_full_review"]["text_changed"] is True
+    out = run_command("read", google.doc_id).out
+    assert [out[name]["text_changed"] for name in ("last_full_review", "user_approval")] == [True, True], out
     assert run_command("check_cold_read", google.doc_id).out["fingerprint"] != fingerprint
 
 
