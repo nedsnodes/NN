@@ -146,8 +146,8 @@ def test_claude_command_is_isolated_and_preapproves_only_setup_tools(tmp_path: P
     assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(cmd)
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # Keys and credentials stay unreadable even if --restricted's cwd fence changes: a reviewer reads PR text.
-    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**")
-    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**")
+    in_home = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**", "~/repos/**")
+    elsewhere = ("//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**", "//var/lib/nn-merge-gate/**")
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
     assert sorted(denied) == sorted(f"{tool}({path})" for tool in ("Read", "Grep") for path in in_home + elsewhere)
     no_tools = build_claude_command(read_mini_agent_setup(_setup(tmp_path, tools=[])), tmp_path / "p.txt")
