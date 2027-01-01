@@ -1,6 +1,8 @@
 """List all commands of nn-gdocs, and define those whose work has no file of its own.
 
 A command whose work has one is defined and run there, by an add_..._command that build_parser calls: see CommandList in print_cli_result__common.
+Not so: doc_change_list_apply, list-changes and check_cold_read are defined here, and doc_versions_list and doc_version_read in doc_old_versions;
+all five run in nn_gdocs__cli.
 """
 
 from __future__ import annotations
