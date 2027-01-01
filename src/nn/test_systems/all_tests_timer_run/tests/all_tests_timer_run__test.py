@@ -115,7 +115,11 @@ class World:
         name = str(file.relative_to(top))
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=top, check=True, capture_output=True, text=True).stdout.strip()
         right_folder = top / GDOCS if name.startswith(GDOCS) else top
-        if (Path(cwd), env["PYTEST_RANDOM_INPUT"], timeout, head) != (right_folder, "long", 7200, self.git("rev-parse", "main")) or not file.is_file():
+        if (
+            (Path(cwd), env["PYTEST_RANDOM_INPUT"], timeout, head) != (right_folder, "long", 7200, self.git("rev-parse", "main"))
+            or not file.is_file()
+            or "--tb=no" in command
+        ):
             self.surprises.append(f"{command} in {cwd} at {head}")
         self.long_runs.append(name)
         self.now += self.long_seconds.get(name, 600)

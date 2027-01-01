@@ -39,17 +39,16 @@ def test_a_failure_changes_nothing_for_the_next_ordinary_run(monkeypatch):
     monkeypatch.delenv("PYTEST_RANDOM_INPUT", raising=False)
     runs = []
     for _ in range(2):
-        tried = []
+        runs.append([])
 
         @random_input_settings()
         @given(st.integers())
-        def zoo(number, tried=tried):
-            tried.append(number)
+        def zoo(number):
+            runs[-1].append(number)
             assert number < 100
 
         with pytest.raises(AssertionError):
             zoo()
-        runs.append(tried)
     assert runs[0] == runs[1]
 
 
