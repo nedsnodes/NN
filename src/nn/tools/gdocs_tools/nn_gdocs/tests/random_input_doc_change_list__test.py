@@ -76,12 +76,15 @@ def shown_mark(tokens: list[dict], position: int) -> str:
 def matches(tokens: list[dict], find: str, *, suggests: bool) -> list[tuple[int, int]]:
     """Each place of the text in the visible text, as token positions, by the part Finding text of the contract."""
     visible = [i for i, t in enumerate(tokens) if t["kind"] == "char" and not t["deleted_by"] and (suggests or not t["inserted_by"])]
+    shown_places = set(visible)
     shown = "".join(tokens[i]["unit"] for i in visible)
     lines = units(find).split("\n")
 
     def starts_paragraph(p: int) -> bool:
-        before = tokens[visible[p] - 1]
-        return is_block(before) or is_break(before)
+        at = visible[p] - 1
+        while tokens[at]["kind"] == "char" and not is_break(tokens[at]) and at not in shown_places:
+            at -= 1  # the paragraph's first words can be pending, and then the text to find starts behind them
+        return is_block(tokens[at]) or is_break(tokens[at])
 
     def match_from(p: int) -> tuple[int, int] | None:
         start = p
@@ -342,7 +345,6 @@ class Case:
     by_tag: bool  # the mode comes from the doc's tag, not from --mode
     sure: set[int] = field(default_factory=set)  # the changes that must be made
     comments: list[tuple[int, int, str]] = field(default_factory=list)
-    interference: tuple | None = None
 
 
 def build(google: Any, case: Case) -> Any:
