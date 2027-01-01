@@ -18,6 +18,9 @@ from nn.agent_systems.tests.claude_terminals__common import (
     MENU_WITH_THE_SIGN,
     NEVER,
     NOW,
+    PLUGIN_DETAILS,
+    PLUGIN_SEARCH,
+    PLUGINS_MENU,
     QUESTION,
     QUESTION_IN_A_NARROW_WINDOW,
     QUESTION_TITLE,
@@ -32,6 +35,7 @@ from nn.agent_systems.tests.claude_terminals__common import (
     api_error,
     claude_terminals,
     notification,
+    queue_line,
     session_owner,
     type_line_to_go_on,
     user_wrote,
@@ -757,6 +761,69 @@ def test_the_session_record_gets_the_id_of_the_live_session():
         result = machine.check()
         assert_got(session, "reconnect", "rename")
         assert result["reconnected"] == result["renamed"] == result["session_ids_corrected"] == ["trial_manager"] and result["waiting"] == {}
+
+
+# --- a menu that somebody left open
+
+
+def leave_a_menu_open(terminal, seconds=601):
+    terminal.menu = PLUGINS_MENU
+    terminal.change(status="waiting", waitingFor="dialog open", statusUpdatedAt=terminal.trial.milliseconds(-seconds))
+
+
+def open_another_menu_during_the_run(terminal):
+    """The old menu is closed and a new one opened, so only the session's file tells the two apart."""
+    terminal.is_small = True
+    terminal.after_enlarging = lambda: leave_a_menu_open(terminal, 0)
+
+
+A_MESSAGE_WAITS = [answer(), queue_line("enqueue", ago(601))]
+MENU_STAYS_OPEN = {  # the records of its transcript, what else is different, and whether waiting names the session
+    "a permission prompt": (A_MESSAGE_WAITS, lambda each: each.change(waitingFor="permission prompt"), None),
+    "a question below the words of a menu": (A_MESSAGE_WAITS, lambda each: setattr(each, "menu", [*PLUGINS_MENU, *MENU]), True),
+    "the account question": (A_MESSAGE_WAITS, lambda each: setattr(each, "menu", QUESTION), True),
+    "a tmux mode": (A_MESSAGE_WAITS, lambda each: setattr(each, "in_mode", True), True),
+    "a menu opened less than 10 minutes ago": (A_MESSAGE_WAITS, lambda each: leave_a_menu_open(each, 599), None),
+    "another menu, opened while the program looks": (A_MESSAGE_WAITS, open_another_menu_during_the_run, None),
+    "no message": ([answer()], None, None),
+    "a message that came less than 10 minutes ago": ([answer(), queue_line("enqueue", ago(599))], None, None),
+    "a message that was taken out": ([*A_MESSAGE_WAITS, queue_line("dequeue", ago(600))], None, None),
+    "two messages, and a later line that took one out": ([*A_MESSAGE_WAITS, A_MESSAGE_WAITS[1], queue_line("dequeue", ago(600))], None, None),
+    "a message that was removed": ([*A_MESSAGE_WAITS, queue_line("remove", ago(600))], None, None),
+}
+
+
+def test_only_a_forgotten_menu_that_holds_up_a_message_is_closed():
+    """The fake terminal also fails the test on an Escape anywhere but in the menu."""
+    for name, menu, is_small in (
+        ("trial_manager", PLUGINS_MENU, False),
+        ("trial_manager", PLUGIN_DETAILS, False),
+        ("nn-leader", PLUGIN_SEARCH, False),
+        ("nn-leader", PLUGINS_MENU, True),
+    ):
+        with claude_terminals() as machine:
+            session = machine.add(name, *A_MESSAGE_WAITS, queue_line("enqueue", ago(5)), in_config=name != "nn-leader")
+            leave_a_menu_open(session)
+            session.menu, session.is_small = menu, is_small
+            planned = machine.check(dry_run=True)
+            assert (session.escapes, planned["menus_closed"], planned["output_state"]) == (0, [], "would_act") and any(
+                name in str(action) for action in planned["planned_actions"]
+            )
+            result = machine.check()
+            assert (session.escapes, session.typed, result["menus_closed"], result["output_state"]) == (1, [], [name], "acted")
+            escapes = 2 if menu is PLUGIN_DETAILS else 1  # the first one only goes back to the list, and the next run presses again
+            assert machine.check(1)["menus_closed"] == [name] * (escapes - 1) and session.escapes == escapes
+            assert machine.check(2)["menus_closed"] == [] and session.escapes == escapes and session.menu is None
+
+    for case, (records, prepare, is_named) in MENU_STAYS_OPEN.items():
+        with claude_terminals() as machine:
+            session = machine.add("trial_manager", *records)
+            leave_a_menu_open(session)
+            if prepare:
+                prepare(session)
+            result = machine.check()
+            assert (session.escapes, session.typed, result["menus_closed"], result["changed"]) == (0, [], [], False), case
+            assert not is_named or list(result["waiting"]) == ["trial_manager"], case
 
 
 # --- failures, a dry run, two runs at once, and the command
