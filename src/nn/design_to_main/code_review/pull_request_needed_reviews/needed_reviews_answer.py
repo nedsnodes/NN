@@ -212,5 +212,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
 
 
 if __name__ == "__main__":
-    print("needed_reviews_answer__common: a library module of run_reviews; there is nothing to run", file=sys.stderr)
+    sys.stderr.write(
+        "pull_request_needed_reviews: run it through the launcher instead: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER\n"
+    )
     sys.exit(2)

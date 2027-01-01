@@ -222,5 +222,7 @@ def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
 
 
 if __name__ == "__main__":
-    print("review_state__common: a library module of run_reviews; there is nothing to run", file=sys.stderr)
+    sys.stderr.write(
+        "pull_request_needed_reviews: run it through the launcher instead: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER\n"
+    )
     sys.exit(2)

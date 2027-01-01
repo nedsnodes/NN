@@ -80,7 +80,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
-from nn.design_to_main.code_review.pull_request_needed_reviews.needed_reviews_answer__common import (
+from nn.design_to_main.code_review.pull_request_needed_reviews.needed_reviews_answer import (
     MERGE_GATE_LAUNCHER,
     NeededReviewsResult,
     build_conflict_step,
