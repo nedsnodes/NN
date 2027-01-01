@@ -1,5 +1,8 @@
 """The settings of tests with random input: the last paragraph of section 5 of test_systems__contract."""
 
+import json
+import subprocess
+import sys
 import time
 
 import pytest
@@ -33,6 +36,45 @@ def test_an_ordinary_run_tries_the_same_inputs_each_time_and_a_long_one_new_ones
     assert len(long) == 500
     assert _inputs_tried() != long
     assert len(_inputs_tried(long_examples=70)) == 70
+
+
+# A program that imports the modules named in its arguments, and prints the inputs that one test tries.
+INPUTS_PROGRAM = """
+import importlib, json, sys
+
+for module in sys.argv[1:]:
+    importlib.import_module(module)
+
+from hypothesis import given, strategies as st
+from nn.test_systems.random_input_settings__common import random_input_settings
+
+tried = []
+
+@random_input_settings()
+@given(st.integers(), st.text())
+def zoo(number, text):
+    tried.append([number, text])
+
+zoo()
+print(json.dumps(tried))
+"""
+
+
+def test_an_ordinary_run_tries_the_same_inputs_whichever_modules_are_loaded(monkeypatch, tmp_path):
+    """By itself, Hypothesis also tries constants from the source of the loaded modules of NN."""
+    monkeypatch.delenv("PYTEST_RANDOM_INPUT", raising=False)
+    program = tmp_path / "inputs_program.py"
+    program.write_text(INPUTS_PROGRAM)
+    many_modules = [
+        "nn.agent_systems.named_agents.named_agent_start",
+        "nn.test_systems.plain_tester_timer_run.plain_tester_timer_run",
+    ]
+    alone, beside_others = (
+        json.loads(subprocess.run([sys.executable, program, *modules], cwd=tmp_path, check=True, stdout=subprocess.PIPE).stdout)
+        for modules in ([], many_modules)
+    )
+    assert len(alone) == 50
+    assert beside_others == alone
 
 
 def test_a_failure_changes_nothing_for_the_next_ordinary_run(monkeypatch):
