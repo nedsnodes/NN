@@ -37,6 +37,8 @@ LINE = 'Short way: "Please fix the typo in the message"'
 BODY = f"Fixes a typo.\n\n{LINE}\n\nPages: none"
 PROGRAM = "src/nn/tools/line_count/line_count.py"
 OLD_HEAD = "d" * 40
+RUN_REVIEWS = f"nn-merge-gate run_reviews 7 --repo {REPO}"
+OWN_TEMPORARY_FILES = "temporary.unlink()\nPath(temporary.name).unlink()\nos.unlink(tmp_name)\n"
 
 
 @pytest.fixture(autouse=True)
@@ -189,8 +191,8 @@ def merge(gh, number=7, dry_run=False):
 def assert_needs_the_second_approval(gh, result, more_reasons=1):
     """An error of the run would be wrong too: with a second approval, the PR merges all the same."""
     assert (result.output_state, result.changed) == ("blocked", False) and gh.merge_calls == [], result
-    missing = [reason for reason in result.reasons if f"nn-merge-gate run_reviews 7 --repo {REPO}" in reason]
-    assert len(missing) == 1 and "nn-agy" in missing[0] and "nn-codex" in missing[0], result.reasons
+    missing = [reason for reason in result.reasons if "nn-agy" in reason and "nn-codex" in reason]
+    assert len(missing) == 1 and RUN_REVIEWS in missing[0], result.reasons
     assert len(result.reasons) == 1 + more_reasons, result.reasons
 
 
@@ -212,6 +214,7 @@ GOOD = {
     "a new program": {"files": [change(status="added", deletions=0)]},
     "a program that goes": {"files": [change(), change("src/nn/tools/line_count/old_count.py", status="removed", additions=0)]},
     "a renamed program": {"files": [change(status="renamed", previous="src/nn/tools/line_count/count.py")]},
+    "a program that deletes its own temporary files": {"files": [change(before=OWN_TEMPORARY_FILES, after=OWN_TEMPORARY_FILES)]},
     "curly quotes, upper case": {
         "body": "SHORT WAY: \u201cfix the typo\u201d",
         "reviews": [claudes("SHORT WAY: \u201cfix the typo\u201d")],
@@ -230,15 +233,17 @@ def test_a_small_exact_change_merges_with_claudes_approval_alone(tmp_path, why):
     assert line["went_short_way"] is True and line["code_lines"] == (30 if why == "30 lines in two programs" else line["code_lines"])
 
 
-NOT_GOOD = {
-    "no line with a quote": {"body": "Fixes a typo."},
-    "no description": {"body": None},
-    "nothing in the quote": {"body": 'Short way: "..."', "reviews": [claudes('Short way: "..."')]},
-    "not at the start of a line": {"body": f"It goes the {LINE}"},
+WITHOUT_THE_LINE = {  # Claude's review didn't see the quote
     "approved before it was asked for": {"reviews": [claudes("")]},
     "another quote since the approval": {"reviews": [claudes(LINE.replace("typo", "bug"))]},
     "the line only in a review of an older commit": {"reviews": [claudes(head=OLD_HEAD, at="2026-12-08T09:00:00Z"), claudes("")]},
     "the line only in someone else's review": {"reviews": [claudes(""), review("mac-claude", "COMMENTED", body=LINE)]},
+}
+NOT_GOOD = WITHOUT_THE_LINE | {
+    "no line with a quote": {"body": "Fixes a typo."},
+    "no description": {"body": None},
+    "nothing in the quote": {"body": 'Short way: "..."', "reviews": [claudes('Short way: "..."')]},
+    "not at the start of a line": {"body": f"It goes the {LINE}"},
     "codex commented on an older commit": {"reviews": [claudes(), review("nn-codex", "COMMENTED", commit=OLD_HEAD)]},
     "agy's request was dismissed": {"reviews": [claudes(), review("nn-agy", "DISMISSED")]},
     "31 lines": {"files": [change(additions=16, deletions=15)]},
@@ -254,6 +259,8 @@ NOT_GOOD = {
     "a text for agents": {"files": [change(), change("AGENTS.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
     "a risky call goes": {"files": [change(before="path.unlink()\n")]},
+    "it deletes its own temporary file and another": {"files": [change(after=f"{OWN_TEMPORARY_FILES}path.unlink()\n")]},
+    "it deletes a file whose name only begins like a temporary one's": {"files": [change(after="template.unlink()\n")]},
     "all-tests is missing": {"checks": [run("lint-and-test")]},
     "all-tests was skipped": {"checks": [run("lint-and-test"), all_tests("skipped")]},
     "all-tests was skipped after it passed": {"checks": [run("lint-and-test"), all_tests(run_id=2), all_tests("skipped", run_id=3)]},
@@ -266,7 +273,10 @@ NOT_GOOD = {
 def test_any_other_change_needs_the_second_approval(why):
     gh = ShortWayGh()
     gh.put(7, **NOT_GOOD[why])
-    assert_needs_the_second_approval(gh, merge(gh), more_reasons=2 if why in ("all-tests failed", "all-tests still runs") else 1)
+    result = merge(gh)
+    assert_needs_the_second_approval(gh, result, more_reasons=2 if why in ("all-tests failed", "all-tests still runs") else 1)
+    if why in WITHOUT_THE_LINE:  # a new review is enough, and its reader must know how to get it
+        assert any(LINE in reason and RUN_REVIEWS in reason for reason in result.reasons), result.reasons
 
 
 @pytest.mark.parametrize("unreadable", ["trial", "the program's text", "more PRs", "more files"])
