@@ -24,6 +24,7 @@ REPO = "nedsnodes/NN"
 NUMBER = 7
 HEAD = "a" * 40
 OTHER_SHA = "b" * 40
+BASE_SHA = "d" * 40
 REVIEW_URL = f"https://github.com/{REPO}/pull/{NUMBER}#pullrequestreview-1"
 DIFF_LIMIT_BYTES = 200_000
 SMALL_DIFF = b"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x = 0\n+x = 1\n"
@@ -228,6 +229,32 @@ def tarball(files: dict[str, str | bytes], links: dict[str, str] | None = None) 
 DESCRIPTION = "Sets x to 1.\n\nPages: none, because no page names x."  # with the line that a first review needs
 
 
+# The short way, a trial in which a small, exact change of NN merges with claude's approval alone
+
+SHORT_WAY_REQUEST = 'Short way: "Set x to 1 in x.py."'
+
+
+def short_way_pr(request: str | None = SHORT_WAY_REQUEST, label: str = "short_way") -> dict:
+    """The fields of a FakeGitHub whose pull request asks for the short way, with a mark around the line that quotes the request."""
+    return {"labels": (label,), "body": DESCRIPTION if request is None else f"{DESCRIPTION}\n\n- **{request}**"}
+
+
+NN_WORDS_PATH = "src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md"
+
+
+def files_with_nns_words() -> dict[str, str]:
+    """The settings of a project that has NN's own words for the reviewers' prompts."""
+    words = (Path(__file__).parents[1] / Path(NN_WORDS_PATH).name).read_text()
+    return files_on_the_default_branch(review_brief_parts=NN_WORDS_PATH) | {NN_WORDS_PATH: words}
+
+
+def read_short_way_words(section: str) -> str:
+    """What this section of NN's own words tells a reviewer."""
+    words = re.search(rf"^## {section}\n(.*?)(?=^## |\Z)", files_with_nns_words()[NN_WORDS_PATH], re.MULTILINE | re.DOTALL)[1].strip()
+    assert len(words) > 100
+    return words
+
+
 @dataclass
 class FakeGitHub:
     """One pull request on GitHub. Call it as a gh: arguments without the word gh, stdout as bytes."""
@@ -259,6 +286,8 @@ class FakeGitHub:
     post_problem: str | None = None  # "refused", or "saved" when GitHub saves the review and then fails
     calls: list[list[str]] = field(default_factory=list)
     posts: list[dict[str, str]] = field(default_factory=list)
+    labels: tuple[str, ...] = ()
+    trial: list[dict] = field(default_factory=list)  # the pull requests of the short way's trial, as GitHub's GraphQL gives them
 
     def __call__(self, args: list[str]) -> bytes:
         self.calls.append(list(args))
@@ -266,11 +295,13 @@ class FakeGitHub:
             raise PullRequestReviewError("gh failed: HTTP 502")
         if args[:2] == ["api", "user"]:
             return f"{self.login}\n".encode()
+        if args[:2] == ["api", "graphql"]:
+            return json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": self.trial}}}}).encode()
         path = next(arg for arg in args if arg.startswith("repos/")).split("?")[0]
         if "POST" in args:
             return self.save_review(path, args)
         if contents := re.fullmatch(r"repos/[^/]+/[^/]+/contents/(.+)", path):
-            return self.read_default_file(posixpath.normpath(unquote(contents[1])), args)
+            return self.read_file(posixpath.normpath(unquote(contents[1])), args)
         if re.fullmatch(rf"repos/[^/]+/[^/]+/tarball/{self.head}", path):
             return tarball(self.tree, self.links)
         compared = re.fullmatch(rf"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\.\.\.{self.head}", path)
@@ -285,7 +316,7 @@ class FakeGitHub:
             raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
         if rest[1]:
             assert "--paginate" in args and "--slurp" in args
-            items = self.reviews if rest[1] == "/reviews" else self.files
+            items = self.reviews if rest[1] == "/reviews" else [{"status": "modified"} | file for file in self.files]
             return json.dumps([items[i : i + self.page_size] for i in range(0, len(items), self.page_size)] or [[]]).encode()
         if any("application/vnd.github.diff" in arg for arg in args):
             return self.diff
@@ -294,16 +325,20 @@ class FakeGitHub:
         pr |= {"merged": self.merged, "merged_at": "2026-12-20T11:00:00Z" if self.merged else None}
         pr["user"] = {"login": self.opened_by, "type": "User"}
         pr |= {"changed_files": len(self.files)} | {name: sum(file[name] for file in self.files) for name in ("additions", "deletions")}
-        base = {"ref": self.base, "repo": {"default_branch": self.default_branch, "private": self.private}}
+        pr["labels"] = [{"name": name} for name in self.labels]
+        base = {"ref": self.base, "sha": BASE_SHA, "repo": {"default_branch": self.default_branch, "private": self.private}}
         return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": base}).encode()
 
-    def read_default_file(self, name: str, args: list[str]) -> bytes:
-        """A file as GitHub's contents API gives it, only from the default branch, and only if the address is encoded."""
+    def read_file(self, name: str, args: list[str]) -> bytes:
+        """A file as GitHub's contents API gives it, only from the default branch, the head or the base's commit, and only if the address is encoded."""
         address = next(arg for arg in args if arg.startswith("repos/"))
         assert re.fullmatch(r"[\w./%~=?-]+", address) and any("application/vnd.github.raw+json" in arg for arg in args), args
-        if parse_qs(urlsplit(address).query) != {"ref": [self.default_branch]} or name not in self.default_files:
+        ref = parse_qs(urlsplit(address).query).get("ref", [self.default_branch])
+        files = {self.default_branch: self.default_files, self.head: self.tree, BASE_SHA: self.tree}.get(ref[0], {})
+        if name not in files:
             raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
-        return self.default_files[name].encode()
+        text = files[name]
+        return text.encode() if isinstance(text, str) else text
 
     def save_review(self, path: str, args: list[str]) -> bytes:
         assert re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}/reviews", path)
@@ -319,7 +354,10 @@ class FakeGitHub:
 
     def assert_only_read(self) -> None:
         for call in self.calls:
-            assert not {"POST", "PUT", "PATCH", "DELETE", "-f", "-F", "--input"} & set(call), call
+            if call[:2] == ["api", "graphql"]:  # a query reads, and a mutation writes
+                assert any(arg.startswith("query=query(") for arg in call) and "mutation" not in " ".join(call), call
+            else:
+                assert not {"POST", "PUT", "PATCH", "DELETE", "-f", "-F", "--input"} & set(call), call
 
 
 def github_review(login: str, user_type: str, state: str, body: str, submitted_at: str = "2026-12-11T10:00:00Z") -> dict:

@@ -47,6 +47,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_stands_in_a_block,
     codex_login_copy,
     files_on_the_default_branch,
+    files_with_nns_words,
     files_with_own_words,
     find_reviewer,
     finding,
@@ -54,6 +55,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     once_codex_has_high_effort,
     read_fake_codex_version,
     read_run_lines,
+    read_short_way_words,
     values_after,
 )
 
@@ -299,6 +301,30 @@ def test_only_in_a_private_repo_the_request_says_that_the_projects_own_name_and_
         (added,), (replaced,) = in_private - in_public, in_public - in_private  # the one line that gets more words, so nothing that counts is left out
         assert added.startswith(replaced)
         assert all(words in added.removeprefix(replaced).lower() for words in ("private", "own name", "everything else", "still"))
+
+
+def test_only_for_a_batch_of_the_short_way_the_brief_of_both_runs_ends_with_what_to_look_for_in_it(setting, family):
+    words = read_short_way_words("short_way_batch")
+
+    def requests(repo: str = REPO, labels: tuple[str, ...] = ("short_way_batch",)) -> list[str]:
+        reviewers = FakeReviewers(**{family: answer("approve", finding(summary="A small suspicion."))})
+        given = {
+            "gh": FakeGitHub(labels=labels, default_files=files_with_nns_words()),
+            "runner": reviewers,
+            "environ": setting.environ,
+            "log_path": setting.log,
+            "now": once_codex_has_high_effort,
+        }
+        chosen = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family)
+        review_pull_request(repo, NUMBER, reviewers=chosen, read_codex_version=read_fake_codex_version, **given)
+        return [call.request.replace(str(call.cwd.parent), "FOLDER") for call in reviewers.calls]
+
+    first, second = requests()
+    assert words in first and words in second
+    assert "A small suspicion." in second.partition(words)[2] and "A small suspicion." not in second.partition(words)[0]
+    for asked, ordinary in zip((first, second), requests(labels=("short_way",)), strict=True):
+        assert "".join(asked.replace(words, "").split()) == "".join(ordinary.split())  # only these words are added
+    assert all(words not in asked for asked in requests(repo="someone/zebra"))
 
 
 def test_nns_own_settings_and_the_files_that_they_name_can_be_read(setting, family):

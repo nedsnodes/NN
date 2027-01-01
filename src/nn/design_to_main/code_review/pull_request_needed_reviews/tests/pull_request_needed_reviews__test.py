@@ -29,12 +29,14 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     REPO,
     RULES_PATH,
     SETTINGS_PATH,
+    SHORT_WAY_REQUEST,
     UNUSABLE_SETTINGS,
     FakeGitHub,
     FakeReviewers,
     answer,
     assert_reasons_say,
     files_on_the_default_branch,
+    files_with_nns_words,
     files_with_own_words,
     finding,
     github_review,
@@ -44,14 +46,17 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     once_codex_is_not_spared,
     read_fake_codex_version,
     run_command,
+    short_way_pr,
     while_agy_is_spared,
     while_codex_is_spared,
 )
+from nn.design_to_main.merge.short_way_check.short_way__common import find_request
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken
 
 LAUNCHER = "/usr/local/bin/nn-merge-gate"
 COMMANDS = {"claude_review": "claude", "codex_review": "codex", "agy_review": "agy"}
 ACCOUNTS = {"claude": ("nn-review1[bot]", "Bot"), "codex": ("nn-codex", "User"), "agy": ("nn-agy", "User")}
+SECOND_ACCOUNTS = ("nn-codex", "nn-agy")
 MARKERS = {
     "claude": "<!-- pull_request_mini_agent_review sha={} base={} verdict={} -->",
     "codex": "<!-- pull_request_codex_review sha={} base={} verdict={} model=gpt-6.3-astra -->",
@@ -76,16 +81,26 @@ LATE = "late"  # only if the command waits for it
 
 
 def posted(
-    reviewer: str, verdict: str, sha: str = HEAD, *, base: str = "main", account: str | None = None, state: str | None = None, read: str | None = TODAYS
+    reviewer: str,
+    verdict: str,
+    sha: str = HEAD,
+    *,
+    base: str = "main",
+    account: str | None = None,
+    state: str | None = None,
+    read: str | None = TODAYS,
+    request: str | None = None,
 ) -> dict:
     """A review on GitHub as reviewer's tool posts it. account is the reviewer whose account it is posted by, if another, or a user's name.
 
     read is the description that the reviewer read, or None for an older review, which has no line about it.
+    request is the line on the short way that claude's review repeats.
     """
     refused = "CHANGES_REQUESTED" if reviewer == "claude" else "COMMENTED"
     state = state or ("APPROVED" if verdict == YES else refused)
     login, user_type = ACCOUNTS.get(account or reviewer, (account, "User"))
     line = "" if read is None else f"{TODAYS if read == TODAYS else build_description_line(read)}\n"
+    line = f"{request}\n\n{line}" if request else line
     review = github_review(login, user_type, state, f"Text.\n\n{line}{MARKERS[reviewer].format(sha, base, verdict)}")
     return review | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#{reviewer}-{sha[0]}"}
 
@@ -202,7 +217,12 @@ class FakeLauncher:
         result |= {"summary": None, "findings": [], "review_url": None, "body": None, "reasons": [], "dry_run": False}
         if does in (YES, NO, SILENT):
             verdict = NO if does == NO else YES
-            review = posted(reviewer, verdict, head, base=base)
+            asked = (
+                reviewer == "claude"
+                and "short_way" in self.github.labels
+                and not any(given["user"]["login"] in SECOND_ACCOUNTS for given in self.github.reviews)
+            )
+            review = posted(reviewer, verdict, head, base=base, request=find_request({"body": self.github.body}) if asked else None)
             if does != SILENT:
                 self.post(review)
             found = [finding("important", summary=f"Found by {reviewer}.")] if does == NO else []
@@ -260,6 +280,8 @@ def run(capsys, not_awaited_log, tmp_path):
         }
         code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *(() if repo == REPO else ("--repo", repo)), *argv], capsys, **fakes)
         github.assert_only_read()
+        if "short_way" not in github.labels:
+            assert not any("graphql" in call for call in github.calls)  # nothing of the short way's trial is read
         if "tell nobody" not in (result.get("next_step") or "").lower():  # nn-leader hears of Claude's usage limit, whatever the project
             assert "nn-leader" not in json.dumps(result)  # the project's own manager decides
         return code, result, launcher
@@ -1570,7 +1592,7 @@ def test_the_next_step_names_the_page_on_merging_for_that_repo(run, case):
     assert_says(run(*reviews, **does)[1], "merge as the merge skill says")
     result = run(*reviews, repo="nedsnodes/zebra", **does)[1]
     assert_says(result, "hand the PR over to whoever may merge it in this project, as external_projects__AA (in ~/NN-pages) says".lower())
-    assert "merge skill" not in json.dumps(result).lower()
+    assert not says(result, "merge skill")
 
 
 LOST_TIE_BREAK = "agy, in the tie-break after codex repeated its request"
@@ -1803,6 +1825,67 @@ def test_only_a_project_whose_settings_say_so_needs_a_pages_line(run, pages_line
     assert run(github=github)[1]["output_state"] == state
 
 
+# The short way, a trial in NN: Claude's approval alone is enough
+
+
+MERGED_TWO_DAYS_AGO = {  # no other company has read it yet, so the short way is closed
+    "number": 5,
+    "state": "MERGED",
+    "mergedAt": "2027-01-04T01:48:00Z",
+    "body": SHORT_WAY_REQUEST,
+    "headRefOid": OLD,
+    "labels": {"nodes": [{"name": "short_way"}]},
+    "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "y.py", "additions": 1, "deletions": 1}]},
+    "reviews": {"nodes": []},
+}
+# The reviews before the run, what claude does, the state, and how often claude runs
+THE_SHORT_WAY = {
+    "first round": ([], YES, YES, 1),
+    "claude requests changes": ([], NO, NO, 1),
+    "claude fails": ([], FAILS, "incomplete", 2),
+    "a new commit after claude's request": ([posted("claude", NO, OLD, request=SHORT_WAY_REQUEST)], YES, YES, 1),
+    "claude has approved the change for this request": ([posted("claude", YES, request=SHORT_WAY_REQUEST)], YES, YES, 0),
+    "the same, and then other words of the description changed": ([posted("claude", YES, read=BEFORE, request=SHORT_WAY_REQUEST)], YES, YES, 0),
+    "claude has approved the change, but not for a request": ([posted("claude", YES)], YES, YES, 1),
+    "claude has approved the change for another request": ([posted("claude", YES, read=BEFORE, request='Short way: "Set x to 2."')], YES, YES, 1),
+}
+
+
+@pytest.mark.parametrize("case", THE_SHORT_WAY)
+def test_on_the_short_way_only_claude_reviews_and_for_the_request_as_it_is_now(run, case):
+    reviews, does, state, runs = THE_SHORT_WAY[case]
+    _, result, _ = run(*reviews, github=FakeGitHub(**short_way_pr()), argv=("--dry-run",))
+    assert (result["output_state"], result["planned"]) == ("planned", ["claude"] if runs else [])
+    _, result, launcher = run(*reviews, github=FakeGitHub(**short_way_pr()), claude=does)
+    assert (result["output_state"], launcher.ran) == (state, ["claude"] * runs)
+    assert "the short way isn't open to it" not in " ".join(result["reasons"])
+
+
+# A pull request with the label, the reviews before the run, and words of the reason. Each differs in one thing from a pull request that may go the short way
+NOT_THE_SHORT_WAY = {
+    "its description quotes no request": (short_way_pr(None), [], "QUOTE"),
+    "31 lines of code": ({"files": [{"filename": "x.py", "additions": 31, "deletions": 0}]}, [], "31 lines"),
+    "codex has reviewed it": ({}, [posted("codex", YES, OLD)], "nn-codex"),
+    "a change that nobody has read waits too long": ({"trial": [MERGED_TWO_DAYS_AGO]}, [], "external_benchmarks_manager"),
+    "GitHub doesn't show the trial": ({"refuse": "graphql"}, [], ""),
+}
+
+
+@pytest.mark.parametrize("case", NOT_THE_SHORT_WAY)
+def test_a_pr_to_which_the_short_way_is_not_open_gets_the_ordinary_reviews(run, case):
+    pr, reviews, words = NOT_THE_SHORT_WAY[case]
+    code, result, launcher = run(*reviews, github=FakeGitHub(**short_way_pr() | pr))
+    assert (code, result["output_state"]) == (0, YES) and {"codex", "claude"} <= set(launcher.ran)
+    assert_reasons_say(result, "the short way isn't open to it", words)
+
+
+@pytest.mark.parametrize("more", [{"labels": ()}, {"repo": "nedsnodes/zebra"}], ids=["no label", "another repo"])
+def test_without_the_label_or_outside_nn_claude_is_not_enough(run, more):
+    fields = short_way_pr() | {name: value for name, value in more.items() if name == "labels"}
+    _, result, launcher = run(github=FakeGitHub(**fields), repo=more.get("repo", REPO))
+    assert sorted(launcher.ran) == ["agy", "claude", "codex"] and result["output_state"] == YES
+
+
 # With the real review tools
 
 
@@ -1837,6 +1920,16 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
         "agy": (NO, "Sets x to 1."),
     }
     assert result["findings"] == [finding("important") | {"reviewer": "agy"}]
+
+
+def test_it_finds_the_request_of_the_short_way_in_the_real_review(run, tmp_path, capsys):
+    world = World(tmp_path, capsys)
+    world.commit(files_with_nns_words(), "NN's own words")
+    for name, value in short_way_pr().items():
+        setattr(world.github, name, value)
+    assert world.run()[0] == 0
+    code, result, launcher = run(*world.github.reviews, github=FakeGitHub(head=world.head, **short_way_pr()))
+    assert (code, result["output_state"], launcher.ran) == (0, YES, [])
 
 
 def test_it_reads_github_with_a_token_for_that_repo_alone_that_can_only_read_and_is_renewed_after_45_minutes():
