@@ -356,6 +356,23 @@ def find_message(session_id: str, word: str) -> tuple[dict, str] | None:
     return None
 
 
+def came_during_a_turn(session_id: str, word: str) -> bool:
+    """Whether the message with this word came while a turn ran: the turn took it up, or its answer stands between the queueing and the arrival."""
+    was_queued = was_answered_since = False
+    for record in read_transcript(session_id):
+        kind = record.get("type")
+        if kind == "assistant":
+            was_answered_since = was_queued
+        elif word in json.dumps(record):
+            if kind == "queue-operation":
+                was_queued = True
+            elif kind == "user":
+                return was_answered_since
+            elif (record.get("attachment") or {}).get("type") == "queued_command":
+                return True
+    return False
+
+
 def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_another_session() -> None:
     """The tool runs in this process, never in a child of the session, whose messages Claude Code would take whatever the settings say."""
 
@@ -411,6 +428,6 @@ def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_anothe
         start_long_turn(session)
         during_a_turn, word = write_text("Which city is the capital of Italy?")
         send(during_a_turn)
-        if not happens(lambda: has_status("busy"), 2):
-            raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
         check_arrival(during_a_turn, word)
+        if not came_during_a_turn(session.session_id, word):
+            raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
