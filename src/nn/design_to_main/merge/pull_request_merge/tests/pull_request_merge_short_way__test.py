@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
@@ -29,6 +30,8 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     review,
 )
 from nn.design_to_main.merge.short_way_check import short_way_check
+from nn.design_to_main.merge.short_way_check.short_way__common import ChangedFile, find_change_disqualifications
+from nn.tools.changed_files_check.rule_sets import RULE_SETS
 
 pytestmark = pytest.mark.usefixtures("combined_tests")
 
@@ -248,6 +251,7 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
     "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
     "code that the merge program imports": {"files": [change("src/nn/common/project_settings__common.py")]},
+    "code that several programs use": {"files": [change("src/nn/pinfo/doc_header__common.py")]},
     "rules that the merge gate loads by name": {"files": [change("src/nn/pinfo/directory_structure/path_rules/path_rules.py")]},
     "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
@@ -274,6 +278,45 @@ def test_any_other_change_needs_the_second_approval(why):
     assert_needs_the_second_approval(gh, result, more_reasons=2 if why in ("all-tests failed", "all-tests still runs") else 1)
     if why in WITHOUT_THE_LINE:  # a new review is enough, and its reader must know how to get it
         assert any(LINE in reason and RUN_REVIEWS in reason for reason in result.reasons), result.reasons
+
+
+# Imports these modules, and every module of those that are packages, and prints which files of NN that loaded: LOAD MODULE ...
+LOAD = """
+import contextlib, importlib, io, pkgutil, sys
+names, sys.argv = sys.argv[1:], ["program", "--help"]
+files = set()
+with contextlib.redirect_stdout(io.StringIO()):
+    for name in names:
+        package = importlib.import_module(name)
+        for module in pkgutil.iter_modules(getattr(package, "__path__", []), name + "."):
+            if not module.ispkg:
+                with contextlib.suppress(SystemExit):  # a __main__ that runs even when it is only imported shows its help
+                    importlib.import_module(module.name)
+for name, module in list(sys.modules.items()):
+    if name.split(".")[0] == "nn" and getattr(module, "__file__", None):
+        print(module.__file__)
+"""
+
+
+def test_no_file_that_the_merge_gate_loads_can_go_the_short_way():
+    """Otherwise Claude's approval alone could change what decides about the next merge."""
+    root = Path(blockers.__file__).parents[5]
+    launcher = (root / "src/nn/design_to_main/merge/merge_gate/merge_gate_launch.py").read_text()
+    tools = set(re.findall(r"""["'](nn(?:\.\w+)+)["']""", launcher))
+    settings = json.loads((root / "project_settings.json").read_text())
+    commands = [command for _, command in (*settings["checks"], *settings["tests"])]
+    checks = {module for command in commands for module in re.findall(r"-m (nn(?:\.\w+)+)", command)}
+    rules = {rule_set.module for rule_set in RULE_SETS if "merge" in rule_set.callers}  # loaded by name, only when they run
+    assert {"nn.design_to_main.merge.pull_request_merge", "nn.design_to_main.code_review.pull_request_needed_reviews"} <= tools
+    # These full names also make affected_tests_run choose this test when one of the three changes.
+    assert {"nn.tools.changed_files_check", "nn.test_systems.affected_tests_run", "nn.pinfo.docs_system.docs_export"} <= checks and rules
+    command = [sys.executable, "-c", LOAD, *sorted(tools | checks | rules)]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=60, cwd=root)
+    assert run.returncode == 0, run.stderr[-500:]
+    loaded = {str(Path(file).relative_to(root)) for file in run.stdout.split()}
+    assert {"src/nn/pinfo/doc_header__common.py", "src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py"} <= loaded
+    may_go = sorted(path for path in loaded if not find_change_disqualifications((ChangedFile(path, 1),)))
+    assert may_go == [], f"add these files to RISKY_PLACES in short_way__common, because the merge gate loads them: {may_go}"
 
 
 @pytest.mark.parametrize("unreadable", ["trial", "the program's text", "more PRs", "more files"])
@@ -452,14 +495,16 @@ def test_each_real_run_for_a_pr_with_the_label_leaves_a_log_line(tmp_path):
     assert read_log(tmp_path) == []
     gh.put(7, checks=[run("lint-and-test")])
     blocked = merge(gh)
-    gh.merge_errors[8] = [GhError("gh: Forbidden (HTTP 403)")]
+    gh.merge_errors[8] = [GhError(f"gh: Forbidden {'x' * 300} (HTTP 403)")]
     refused = merge(gh, number=8)
+    assert max(len(reason) for reason in refused.reasons) > 300
     gh.put(7)
     merged = merge(gh)
     lines = read_log(tmp_path)
     assert [line["output_state"] for line in lines] == ["blocked", "error", "merged"]
     for line, result in zip(lines, (blocked, refused, merged), strict=True):
-        assert all(line[name] == getattr(result, name) for name in ("repo", "number", "reasons", "merged_sha"))
+        assert all(line[name] == getattr(result, name) for name in ("repo", "number", "merged_sha"))
+        assert line["reasons"] == [reason[:300] for reason in result.reasons]
         assert line["head"] == head_of(result.number) and line["code_lines"] == 5
         assert datetime.fromisoformat(line["time"]).utcoffset() is not None
     last = lines[-1]
