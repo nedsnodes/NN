@@ -419,7 +419,7 @@ def main(
             )
         output = run_affected_tests(
             root,
-            options.base or DEFAULT_BASE,
+            DEFAULT_BASE if options.base is None else options.base,
             pytest_options,
             run,
             turn,
