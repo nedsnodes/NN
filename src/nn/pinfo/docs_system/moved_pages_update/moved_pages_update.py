@@ -189,7 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
         tool_name=TOOL_NAME,
         description="Copy each change of the pages whose home is the page server into their files in ~/NN-pages and ~/NN-closed-pages, as a commit under its author's name. Runs until it is "
         "stopped, and prints one JSON object for each round that copied something or met a new problem. Exit 0 if it was stopped, or if with --once every file has the newest text; 1 if with "
-        "--once one hasn't; 2 if it couldn't do its work.",
+        "--once one hasn't; 2 if it couldn't do its work. It starts google_docs_from_files_update after a copy, which can go on for some minutes after this program has ended.",
     )
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     parser.add_argument("--moved_pages_list", type=Path, default=find_moved_pages_list(), help="The list of these pages (default: %(default)s).")

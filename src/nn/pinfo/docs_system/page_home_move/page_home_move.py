@@ -48,12 +48,13 @@ from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     read_pages_with_file_as_home,
 )
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, is_home_file, read_server_version, remove_copy_notice
-from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import RunGdocs
+from nn.pinfo.docs_system.pages_folder_update.pages_folder_update import RunGdocs, find_closed_kind
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import run_git, send_to_named_agent
 
 TOOL_NAME = "page_home_move"
 TOLD_OF_PROBLEMS = "docs_manager"
 EXIT_CODES = {"moved": 0, "blocked": 1}
+MAX_SHOWN_CHARACTERS = 6000
 FIRST_TITLE, GONE_TITLE = "Moved here", "Moved back to its file"
 
 Json = dict[str, Any]
@@ -153,8 +154,8 @@ class PageHomeMove:
             self._warnings.append("only the move itself looks whether the Google Doc is up to date with the file, because that look can write the doc")
         elif problem := self._update_docs(self._title):
             causes.append(f"its Google Doc isn't up to date with the file: {problem}")
-        doc = self._run_gdocs(["read", self._doc_id, "--pending_suggestions", "mark"])
-        if doc.get("suggestions"):  # not suggestion_threads: the thread of a withdrawn suggestion can say OPEN forever
+        doc = self._run_gdocs(["read", self._doc_id, "--pending_suggestions", "apply"])
+        if doc.get("applied_suggestion_ids"):  # also one that changes only the format. Not suggestion_threads: a withdrawn one can stay open there
             causes.append("its Google Doc has an open suggestion")
         if doc.get("comments"):
             causes.append("its Google Doc has an open comment; it has to be settled first, and nobody should close it only for the move")
@@ -200,7 +201,7 @@ class PageHomeMove:
             raise MoveBlocked(f"{self._title} isn't in pages_with_file_as_home.json, so nothing would be its home")
         on_server = self._server.read_page(page.server_page)
         if read_server_version(self._folders.read(self._title)) is None:
-            if on_server is None or on_server["text"] != build_gone_notice(self._title):
+            if on_server is None or build_gone_notice(self._title) not in on_server["text"]:
                 raise MoveBlocked(
                     f"the way of {self._title} to the page server was stopped. Finish it first, with --to_server {page.server_page}, and then bring the page back"
                 )
@@ -208,7 +209,7 @@ class PageHomeMove:
         if on_server is None:
             raise MoveBlocked(f"the page server has no page {page.server_page}")
         causes = []
-        if on_server["text"] == build_gone_notice(self._title):  # the way back was stopped
+        if build_gone_notice(self._title) in on_server["text"]:  # the way back was stopped
             return page
         if on_server.get("suggestions"):
             causes.append("a suggestion waits on the page server")
@@ -221,61 +222,59 @@ class PageHomeMove:
         return page
 
     def _is_gone(self, page: MovedPage) -> bool:
+        """Whether the notice has taken the page's place on the server. Somebody can have added words before or behind it."""
         on_server = self._server.read_page(page.server_page)
-        return on_server is not None and on_server["text"] == build_gone_notice(self._title)
+        return on_server is not None and build_gone_notice(self._title) in on_server["text"]
 
     def _may_be_gone(self, page: MovedPage) -> bool:
-        """Whether the notice is on the server, also among other words, or nobody can say. Then moved_pages_update mustn't go on, because it would copy the notice."""
+        """After a failure: also if nobody can say. Then moved_pages_update mustn't go on, because it would copy the notice."""
         try:
-            on_server = self._server.read_page(page.server_page)
-            return on_server is not None and build_gone_notice(self._title) in on_server["text"]
+            return self._is_gone(page)
         except PageServerError:
             return True
 
-    def _take_from_server(self, page: MovedPage) -> int:
-        """Bring the last changes into the file, and put the notice in the page's place on the server. Returns the version that the file has."""
-        self._keep_added_words(page)  # a run can have been stopped before it did this
+    def _take_from_server(self, page: MovedPage) -> None:
+        """Bring the last changes into the file, and put the notice in the page's place on the server."""
         if self._is_gone(page):  # a run that was stopped did it
-            return compare_with_server(self._title, page, self._folders, self._server)
+            compare_with_server(self._title, page, self._folders, self._server)
+            return
         version = copy_new_versions(self._title, page, self._moved, self._folders, self._server, [])
         text = self._read_body()
         self._server.change_page(page.server_page, version, replace_words(text, text, build_gone_notice(self._title)), GONE_TITLE)
-        self._keep_added_words(page)
-        return version
-
-    def _keep_added_words(self, page: MovedPage) -> None:
-        """If somebody added words before or behind the page just when the notice took its place, put the page's text, which the file has, back beside them."""
-        on_server, notice = self._server.read_page(page.server_page), build_gone_notice(self._title)
-        if on_server is not None and on_server["text"] != notice and notice in on_server["text"]:
-            self._server.change_page(page.server_page, on_server["version"], replace_words(on_server["text"], notice, self._read_body()), "Put back")
-            raise TextMayBeLost("somebody changed it there meanwhile")
 
     def go_back(self, page: MovedPage) -> int | None:
-        """Returns the version that the file has, None if a run that was stopped had done all but take it off the list."""
+        """Returns the version that the file has, None if a run that was stopped had done all but take the page off the list."""
         moving = replace(page, state=MOVING)
         self._write_list(moving)
-        if read_server_version(self._folders.read(self._title)) is None:
-            self._write_list(None)
-            return None
-        try:
-            version = self._take_from_server(moving)
-        except Exception as error:
-            if self._may_be_gone(page):
-                raise self._describe_still_moving(error) from error
-            self._write_list(replace(page, state=MOVED))
-            raise MoveBlocked(f"{self._title} stays on the page server: {error}") from error
-        self._commit_first_line(build_home_notice(self._title, describe_readers(self._title)))
+        version = read_server_version(self._folders.read(self._title))
+        if version is not None:
+            try:
+                self._take_from_server(moving)
+            except Exception as error:
+                if self._may_be_gone(page):
+                    raise self._describe_still_moving(error) from error
+                self._write_list(replace(page, state=MOVED))
+                raise MoveBlocked(f"{self._title} stays on the page server: {error}") from error
+            version = read_server_version(self._folders.read(self._title))
+            self._commit_first_line(build_home_notice(self._title, describe_readers(self._title)))
         self._write_list(None)
         return version
 
-    def look_once_more(self, page: MovedPage, version: int) -> None:
-        """After everything else, because the update of the Google Doc can take a minute."""
+    def look_once_more(self, page: MovedPage) -> None:
+        """Tell docs_manager what somebody added on the server while the page came back. After everything else, because the update of the Google Doc can take a minute."""
+        notice = build_gone_notice(self._title)
         try:
-            if self._is_gone(page):
+            on_server = self._server.read_page(page.server_page)
+            if on_server is not None and on_server["text"] == notice:
                 return
-            problem = f"{self._title} has its file as its home again, with version {version}, but {page.server_page} on the page server has changed since. Carry that change into the file with page_change"
+            added = on_server["text"].replace(notice, "\n[...]\n") if on_server is not None else "(the page is missing there)"
+            what = "its words are left out here, because not everybody may read this page" if find_closed_kind(self._title) else added[:MAX_SHOWN_CHARACTERS]
+            problem = (
+                f"{self._title} has its file as its home again, but somebody wrote in {page.server_page} on the page server while it came back. Carry that into the file with page_change. "
+                f"What stands there besides the notice: {what}"
+            )
         except PageServerError as error:
-            problem = f"{self._title} has its file as its home again, with version {version}, but the page server couldn't be asked whether anything came in at the last moment: {error}"
+            problem = f"{self._title} has its file as its home again, but the page server couldn't be asked whether anything came into {page.server_page} meanwhile, so look there: {error}"
         self._warnings.append(problem)
         try:
             self._send_message(TOLD_OF_PROBLEMS, f"{TOOL_NAME}: {problem}", False)
@@ -371,8 +370,8 @@ def main(
             return {**output, "output_state": "blocked", "reasons": [str(error)]}
         if args.back and (problem := update_docs(title)):
             output["warnings"].append(f"the page has moved, but its Google Doc may not be up to date yet; a timer goes on trying: {problem}")
-        if args.back and output["version"] is not None:
-            mover.look_once_more(page, output["version"])
+        if args.back:
+            mover.look_once_more(page)
         return {**output, "output_state": "moved", "changed": True, "home": target}
 
     return run_and_print_tool_output(TOOL_NAME, move, EXIT_CODES, error_fields=output)

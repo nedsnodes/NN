@@ -19,7 +19,7 @@ HOME_NOTICE = (
 )
 SERVER_NOTICE = (
     "(The home of the page {title} is the page server. This file is a copy of its version {version}, and gets each change within seconds. Never edit it: "
-    "change the page with {change_command}. After your last change, wait a minute before you start a cold read{readers})"
+    "change the page with {change_command}. A cold read still reads the Google Doc, which gets each change up to some minutes later: look there before you start one{readers})"
 )
 _SERVER_VERSION_RE = re.compile(r"\(The home of the page .* is the page server\. This file is a copy of its version (\d+), ")
 # Read from left to right, so that each part is taken for what it is: a backslash before a backtick starts no code, and one in code is no escape.
