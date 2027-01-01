@@ -21,6 +21,8 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     HEAD,
     NUMBER,
     OTHER_SHA,
+    OWN_RULE,
+    PRIVATE_NOTE_OF_ITS_OWN,
     REPO,
     RULES,
     SETTINGS_PATH,
@@ -32,6 +34,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_reasons_say,
     failure,
     files_on_the_default_branch,
+    files_with_own_words,
     finding,
     git,
     github_review,
@@ -168,12 +171,13 @@ def seen(call: ClaudeCall) -> tuple:
 # case
 
 
-def test_a_case_holds_what_the_reviewer_could_know(world):
-    world.github.title = "Today's title"
+@pytest.mark.parametrize("private", [False, True])
+def test_a_case_holds_what_the_reviewer_could_know(world, private):
+    world.github.title, world.github.private = "Today's title", private
     code, result = world.build_case()
     assert (code, result["output_state"]) == (0, "built")
     wanted = {"repo": REPO, "number": NUMBER, "title": "Today's title", "body": DESCRIPTION, "branch": "some_agent/a-task", "base_ref": "main"}
-    assert result["case"] == wanted | {"is_private": False, "head_sha": world.head}
+    assert result["case"] == wanted | {"is_private": private, "head_sha": world.head}
 
 
 @pytest.mark.parametrize(
@@ -244,21 +248,31 @@ def test_a_case_whose_base_branch_is_gone_is_an_error_that_says_what_to_do(world
 # run: the same review as the real one
 
 
-@pytest.mark.parametrize("private", [False, True])
-def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world, private):
+def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     """The description was changed since, so today's would give another request."""
-    if private:
-        world.reviews, world.github.private = [], True
-        world.run()
-        assert [seen(call)[0] for call in world.reviews] != [seen(call)[0] for call in world.real_calls]
-        world.real_calls, world.github.reviews, world.github.calls = world.reviews, [], []
-        world.write_log(world.line)
     world.github.edits = [(world.began - timedelta(hours=1), DESCRIPTION), (world.began + timedelta(hours=1), "Now it tells the answer.")]
     world.github.body = "Now it tells the answer."
     _, case = world.build_case()
     code, result = world.replay_case(case)
     assert (code, result["output_state"], len(world.reviews)) == (0, "replayed", 2)
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
+
+
+def test_a_replay_of_a_private_case_says_what_is_private_there_and_no_project_can_replace_that(world):
+    """The real review refuses a private repo, so only a replay shows these words."""
+
+    def given(private: bool, words: str) -> list[tuple[set[str], str]]:
+        world.commit(files_with_own_words(f"## project_rules\n\n{OWN_RULE}\n\n{words}"), "Its own words")
+        git(world.clone, "fetch", "--quiet")
+        assert world.replay_case(case_of(world, is_private=private))[0] == 0
+        assert len(world.reviews) == 2
+        return [(set(seen(call)[0].splitlines()), call.rules) for call in world.reviews]
+
+    in_private, in_public = given(True, ""), given(False, "")
+    assert given(True, PRIVATE_NOTE_OF_ITS_OWN) == in_private
+    assert OWN_RULE in "".join(in_private[1][0]) + in_private[1][1]  # so the project's own file was read
+    for (private, private_rules), (public, public_rules) in zip(in_private, in_public, strict=True):
+        assert private_rules == public_rules and "project's own name" in " ".join(private - public)
 
 
 def test_a_replay_of_the_review_of_agent_texts_beside_code_gives_claude_what_the_real_one_gave_it(world):
