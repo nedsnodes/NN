@@ -19,6 +19,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review.pull_reques
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     DESCRIPTION,
     HEAD,
+    MANAGER,
     NUMBER,
     OTHER_SHA,
     REPO,
@@ -31,6 +32,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     files_on_the_default_branch,
     finding,
     github_review,
+    let_companies_read,
     make_codex_environ,
     once_agy_is_not_spared,
     once_codex_is_not_spared,
@@ -48,6 +50,7 @@ MARKERS = {
     "codex": "<!-- pull_request_codex_review sha={} base={} verdict={} model=gpt-6.3-astra -->",
     "agy": "<!-- pull_request_agy_review sha={} base={} verdict={} model=gemini-4-neon-high -->",
 }
+BOTH_COMPANIES = ["openai", "google"]  # codex's and agy's
 OLD, OLDER = OTHER_SHA, "c" * 40
 YES, NO = "approve", "request_changes"
 TODAYS = "the line of the PR's description, as it is when the review is posted"
@@ -216,7 +219,7 @@ def not_awaited_log(tmp_path) -> Path:
 
 
 @pytest.fixture
-def run(capsys, not_awaited_log):
+def run(capsys, not_awaited_log, tmp_path):
     """Runs the command, and returns its exit code, its result and the fake launcher."""
 
     def run_it(
@@ -227,15 +230,30 @@ def run(capsys, not_awaited_log):
         github: FakeGitHub | None = None,
         sleep=lambda _: None,
         now=once_codex_is_not_spared,
+        companies: list[str] | None = BOTH_COMPANIES,  # None: the file is missing
         **does,
     ):
         github = github or FakeGitHub()
         github.reviews = []
         add_reviews(github, *reviews)
         launcher = FakeLauncher(github, during, agy_works, **does)
-        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep, "now": now}
+        read_by = let_companies_read(tmp_path / "installation_settings.json", {REPO: companies, "someone/else": BOTH_COMPANIES})
+        if companies is None:
+            read_by.unlink()
+        build_gh = {REPO: github}.__getitem__  # the command names the repo that it wants to read
+        fakes = {
+            "build_gh": build_gh,
+            "installation_settings": read_by,
+            "run": launcher,
+            "start": launcher.start,
+            "not_awaited_log": not_awaited_log,
+            "sleep": sleep,
+            "now": now,
+        }
         code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
         github.assert_only_read()
+        if "tell nobody" not in (result.get("next_step") or "").lower():  # nn-leader hears of Claude's usage limit, whatever the project
+            assert "nn-leader" not in json.dumps(result)  # the project's own manager decides
         return code, result, launcher
 
     return run_it
@@ -882,7 +900,7 @@ def test_an_agy_that_had_to_review_anyway_does_not_replace_a_codex_that_fails_tw
         code, result, launcher = run(*earlier, *on_head, codex=FAILS)
         assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == [*ran, "codex", "codex"]
         assert [failed["reviewer"] for failed in result["couldnt_review"]] == ["codex"]
-        assert_says(result, "nn-leader")
+        assert_says(result, MANAGER)
 
 
 def test_when_both_codex_and_agy_fail_the_result_is_incomplete(run):
@@ -1013,20 +1031,17 @@ def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run
     assert not not_awaited_log.exists()
 
 
-def let_both_companies_read(tmp_path: Path) -> Path:
-    """The file that says which companies may read which repo."""
-    path = tmp_path / "installation_settings.json"
-    path.write_text(json.dumps({"repos": {REPO: {"companies": ["openai", "google"]}}}))
-    return path
-
-
 def run_real_agy_tool_on_a_reviewed_head(tmp_path, capsys, review: dict) -> tuple[int, dict]:
     """The exit code and the result of agy's tool when this review of the head stands already. It starts no reviewer."""
     token_file, github = tmp_path / "github-token", FakeGitHub(login="nn-agy")
     token_file.write_text("github_pat_made_up\n")
     add_reviews(github, review)
     argv = [str(NUMBER), "--reviewer", "agy", "--token-file", str(token_file)]
-    fakes = {"review": None, "build_gh": lambda _: github, "installation_settings": let_both_companies_read(tmp_path)}
+    fakes = {
+        "review": None,
+        "build_gh": lambda _: github,
+        "installation_settings": let_companies_read(tmp_path / "installation_settings.json", {REPO: BOTH_COMPANIES}),
+    }
     code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, **fakes)
     assert (code, result["output_state"]) == (1, "already_reviewed")
     return code, result
@@ -1115,7 +1130,7 @@ AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES = {
 def test_a_repeated_request_by_agy_alone_stays_open_and_the_author_settles_it(run, case):
     reviews, does = AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES[case]
     code, result, _ = run(*reviews, **does)
-    assert (code, result["output_state"]) == (1, NO) and not says(result, "nn-leader")
+    assert (code, result["output_state"]) == (1, NO) and not says(result, MANAGER)
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
 
 
@@ -1134,14 +1149,14 @@ def test_only_the_reviewer_that_requested_changes_looks_again_and_can_approve(ru
     assert launcher.started == [] and not result["not_awaited"] and not not_awaited_log.exists()
 
 
-@pytest.mark.parametrize(("asks", "decides"), [("claude", "nn-leader"), ("codex", "agy"), ("agy", "codex")])
+@pytest.mark.parametrize(("asks", "decides"), [("claude", MANAGER), ("codex", "agy"), ("agy", "codex")])
 def test_a_request_that_is_repeated_on_the_same_head_stays_open_and_the_next_step_names_who_decides(run, asks, decides):
     code, result, launcher = run(*first_round(asks), **{asks: NO})
     assert (code, result["output_state"], result["round"], launcher.ran) == (1, NO, 1, [asks])
     assert_says(result, "push nothing", "run this command again", decides)
-    if decides != "nn-leader":
+    if decides != MANAGER:
         assert_says(result, "leave the description as it is")
-        assert not says(result, "nn-leader")
+        assert not says(result, MANAGER)
 
 
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
@@ -1155,14 +1170,14 @@ def test_agy_decides_when_codex_repeated_its_request_on_the_same_head(run, verdi
 
 def test_codex_looks_again_when_agy_repeated_its_request_on_the_same_head_and_the_author_settles_it(run):
     code, result, launcher = run(*first_round("agy"), posted("agy", NO))
-    assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex"]) and not says(result, "nn-leader")
+    assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex"]) and not says(result, MANAGER)
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
 
 
-def test_when_codex_cannot_decide_on_the_request_that_agy_repeated_nn_leader_does(run):
+def test_when_codex_cannot_decide_on_the_request_that_agy_repeated_the_manager_does(run):
     code, result, launcher = run(*first_round("agy"), posted("agy", NO), codex=FAILS)
     assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex", "codex"])
-    assert_says(result, "push nothing", "nn-leader", "couldn't review", "codex")
+    assert_says(result, "push nothing", MANAGER, "couldn't review", "codex")
     assert not says(result, "codex has approved")
 
 
@@ -1178,7 +1193,7 @@ def test_it_waits_for_agys_second_look_when_codex_looks_again_too(run, not_await
 def test_codex_does_not_decide_on_agys_repeated_request_beside_one_by_claude(run):
     code, result, launcher = run(was("codex", YES), was("claude", NO), was("agy", NO), claude=NO, agy=NO)
     assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["agy", "claude"]
-    assert_says(result, "push nothing", "nn-leader")
+    assert_says(result, "push nothing", MANAGER)
     assert not says(result, "leave the description as it is") and not says(result, "codex has approved")  # as when codex can decide
     repeated = [was("codex", YES), was("claude", NO), was("agy", NO), posted("claude", NO), posted("agy", NO)]
     code, result, launcher = run(*repeated)
@@ -1289,7 +1304,7 @@ def test_when_a_second_look_fails_only_an_approval_from_after_the_request_settle
     failed = {reviewer for reviewer, what in does.items() if what == FAILS}
     assert {each["reviewer"] for each in result["couldnt_review"]} == failed
     if state == "incomplete" and "claude" not in failed:
-        assert_says(result, "nn-leader", *failed)
+        assert_says(result, MANAGER, *failed)
 
 
 def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[str], None]:
@@ -1325,7 +1340,7 @@ def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, 
     assert (code, result["output_state"], launcher.ran) == (1, NO, [looks_again])
     assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: verdict, had_approved: YES, "agy": NO}
     assert_says(result, "push", "decline", "description", "run this command again")  # the author answers agy first, also if codex repeats its request
-    assert not says(result, "leave the description as it is") and not says(result, "nn-leader")
+    assert not says(result, "leave the description as it is") and not says(result, MANAGER)
     assert says(result, AGY_AGREES) == (verdict == NO and read == TODAYS)  # only then has agy read why the author declined what codex repeats
 
 
@@ -1396,7 +1411,7 @@ def test_an_approval_by_an_agy_that_had_to_review_anyway_does_not_close_codexs_r
     earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)]
     code, result, launcher = run(*earlier, agy_works=agy_works, codex=NO)
     assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["agy", "codex"]
-    assert_says(result, "push nothing", "nn-leader")
+    assert_says(result, "push nothing", MANAGER)
     assert CLAUDES_REVIEW_ALONE in result["next_step"]
     on_head = [posted("claude", YES), *(posted(reviewer, NO if reviewer == "codex" else YES) for reviewer in in_turn)]
     code, result, launcher = run(*earlier, *on_head)
@@ -1551,10 +1566,10 @@ FIRST_REQUESTS = {
 
 
 @pytest.mark.parametrize("case", FIRST_REQUESTS)
-def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, case):
+def test_after_a_first_request_the_next_step_is_a_push_without_the_manager(run, case):
     earlier, does = FIRST_REQUESTS[case]
     _, result, _ = run(*earlier, **does)
-    assert result["output_state"] == NO and not says(result, "nn-leader") and not says(result, "codex has approved")
+    assert result["output_state"] == NO and not says(result, MANAGER) and not says(result, "codex has approved")
     assert_says(result, "push", "run this command again", "decline", "description")
     assert not says(result, "empty commit")
     assert says(result, AGY_AGREES) == (case == LOST_TIE_BREAK), result["next_step"]
@@ -1601,43 +1616,43 @@ def test_after_a_repeated_request_the_next_step_names_who_decides(run, repeats, 
         assert (code, result["output_state"], result["round"]) == (1, NO, 5)
         assert_says(result, "push nothing", "run this command again", "agy", "round 6 decision by", *THE_DECISIONS, "manager")
     by_the_other = FakeGitHub(branch=f"{other}/a-task")
-    assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", "nn-leader")
+    assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", MANAGER)
 
 
-def test_after_claude_repeats_its_request_nn_leader_decides_and_codexs_still_has_a_tie_breaker(run):
+def test_after_claude_repeats_its_request_the_manager_decides_and_codexs_still_has_a_tie_breaker(run):
     earlier = [posted("claude", NO, OLD), posted("codex", YES, OLD)]
-    assert_says(run(*earlier, claude=NO)[1], "push nothing", "run this command again", "nn-leader")
+    assert_says(run(*earlier, claude=NO)[1], "push nothing", "run this command again", MANAGER)
     earlier = [posted("claude", NO, OLD), posted("codex", NO, OLD), posted("claude", NO)]
     code, result, launcher = run(*earlier, codex=NO)
     assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex"])
-    assert_says(result, "push nothing", "run this command again", "nn-leader", "agy")
+    assert_says(result, "push nothing", "run this command again", MANAGER, "agy")
 
 
 @pytest.mark.parametrize(("repeats", "other", "does"), [("codex", "agy", FAILS), ("agy", "codex", NO), ("agy", "codex", FAILS)])
-def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_decides(run, repeats, other, does):
+def test_when_the_other_does_not_approve_after_a_repeated_request_the_manager_decides(run, repeats, other, does):
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
-    assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
+    assert_says(result, "push nothing", MANAGER, *(["couldn't review", other] if does == FAILS else []))
 
 
-def test_when_codex_and_agy_both_repeat_their_requests_after_a_tie_break_nn_leader_decides(run):
+def test_when_codex_and_agy_both_repeat_their_requests_after_a_tie_break_the_manager_decides(run):
     code, result, _ = run(posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", NO), codex=NO, agy=NO)
     assert (code, result["output_state"]) == (1, NO)
-    assert_says(result, "push nothing", "nn-leader")
+    assert_says(result, "push nothing", MANAGER)
     assert not says(result, AGY_AGREES)
 
 
 def test_an_approval_that_agy_gave_in_codexs_place_does_not_close_the_request_that_codex_then_repeats(run):
     code, result, _ = run(posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", YES), codex=NO)
     assert (code, result["output_state"]) == (1, NO)
-    assert_says(result, "push nothing", "nn-leader")
+    assert_says(result, "push nothing", MANAGER)
     assert CLAUDES_REVIEW_ALONE in result["next_step"]
 
 
 def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
     assert_says(run(claude=FAILS)[1], "code_review_system_manager")
     _, result, _ = run(github=FakeGitHub(branch="codex/a-task"), claude=FAILS, agy=NO)  # so claude doesn't wait for the answer to agy
-    assert result["output_state"] == NO and not says(result, "nn-leader")
+    assert result["output_state"] == NO and not says(result, MANAGER)
     assert_says(result, "push", "run this command again", "code_review_system_manager")
 
 
@@ -1652,13 +1667,13 @@ REQUEST_BESIDE_A_FAILURE = {
 def test_beside_a_first_request_the_next_step_names_who_could_not_review(run, case):
     earlier, does, failed = REQUEST_BESIDE_A_FAILURE[case]
     _, result, launcher = run(*earlier, **does)
-    assert result["output_state"] == NO and not says(result, "nn-leader") and "claude" in launcher.ran
+    assert result["output_state"] == NO and not says(result, MANAGER) and "claude" in launcher.ran
     assert_says(result, "push", "run this command again", "couldn't review", *failed)
 
 
 def test_beside_a_request_on_codexs_pr_the_next_step_names_an_agy_that_could_not_review(run):
     _, result, _ = run(github=FakeGitHub(branch="codex/a-task"), claude=NO, agy=FAILS)
-    assert result["output_state"] == NO and not says(result, "nn-leader")
+    assert result["output_state"] == NO and not says(result, MANAGER)
     assert_says(result, "push", "run this command again", "couldn't review", "agy")
 
 
@@ -1672,11 +1687,89 @@ NEITHER_CODEX_NOR_AGY = {
 
 
 @pytest.mark.parametrize("case", NEITHER_CODEX_NOR_AGY)
-def test_when_neither_codex_nor_agy_can_review_the_pr_stays_open_and_nn_leader_decides(run, case):
+def test_when_neither_codex_nor_agy_can_review_the_pr_stays_open_and_the_manager_decides(run, case):
     earlier, branch = NEITHER_CODEX_NOR_AGY[case]
     _, result, _ = run(*earlier, github=FakeGitHub(branch=branch), codex=FAILS, agy=FAILS)
     assert result["output_state"] == "incomplete" and not says(result, "merge skill")
-    assert_says(result, "nn-leader", "leave the pull request open")
+    assert_says(result, MANAGER, "leave the pull request open")
+
+
+# In any project: its settings say whose approval a merge needs and who decides, and the computer's say which companies may read it
+
+
+CLAUDE_ALONE = {"default_files": files_on_the_default_branch(reviewers=["claude"], pages_line=False, trials=False)}
+ALL_REVIEWERS = {"default_files": files_on_the_default_branch(pages_line=False, trials=False)}
+
+
+@pytest.mark.parametrize("companies", [BOTH_COMPANIES, [], None], ids=["both companies", "no company", "no file"])
+@pytest.mark.parametrize(("claude", "code", "state", "runs"), [(YES, 0, YES, 1), (NO, 1, NO, 1), (FAILS, 1, "incomplete", 2)])
+def test_where_only_claude_reviews_its_review_alone_decides(run, claude, code, state, runs, companies):
+    github = FakeGitHub(body=NO_PAGES, **CLAUDE_ALONE)
+    _, result, _ = run(github=github, argv=("--dry-run",), companies=companies)
+    assert (result["output_state"], result["planned"]) == ("planned", ["claude"])
+    assert not {"codex", "agy"} & set(" ".join(result["reasons"]).lower().split())
+    exit_code, result, launcher = run(github=github, companies=companies, claude=claude)
+    assert (exit_code, result["output_state"], launcher.ran) == (code, state, ["claude"] * runs)
+
+
+# The reviews before the run, the PR, the state, and whether claude runs
+ONLY_CLAUDE_REVIEWS = {
+    "a new commit after its request": ([posted("claude", NO, OLD)], {}, YES, True),
+    "a second look": ([was("claude", NO)], {}, YES, True),
+    "it has approved": ([posted("claude", YES)], {}, YES, False),
+    "codex wrote it": ([], {"branch": "codex/a-task"}, YES, True),
+    "plain pages": ([], {"files": [{"filename": "docs/a.md", "additions": 1, "deletions": 1}]}, YES, True),
+    "a first request": ([posted("claude", NO)], {}, NO, False),
+}
+
+
+@pytest.mark.parametrize("case", ONLY_CLAUDE_REVIEWS)
+def test_where_only_claude_reviews_no_other_review_is_missing_later_either(run, case):
+    reviews, pr, state, runs = ONLY_CLAUDE_REVIEWS[case]
+    _, result, launcher = run(*reviews, github=FakeGitHub(**CLAUDE_ALONE, **pr), now=while_agy_is_spared)
+    assert (result["output_state"], launcher.ran) == (state, ["claude"] if runs else [])
+
+
+# The companies that may read the repo, the reviews before the run, the PR, what the reviewers do, the state, and who ran
+ONE_COMPANY = {
+    "codex's": (["openai"], [], {}, {}, YES, ["codex", "claude"]),
+    "codex's, and codex fails twice": (["openai"], [], {}, {"codex": FAILS}, "incomplete", ["codex", "codex", "claude"]),
+    "codex's, and codex repeats its request": (["openai"], [posted("codex", NO, OLD), posted("codex", NO)], {}, {}, NO, []),
+    "codex's, and codex wrote it": (["openai"], [], {"branch": "codex/a-task"}, {}, "incomplete", ["claude"]),
+    "agy's": (["google"], [], {}, {}, YES, ["claude", "agy"]),
+    "agy's, and agy fails twice": (["google"], [], {}, {"agy": FAILS}, "incomplete", ["claude", "agy", "agy"]),
+}
+
+
+@pytest.mark.parametrize("case", ONE_COMPANY)
+def test_a_reviewer_whose_company_may_not_read_the_repo_never_starts_and_the_other_is_enough(run, case):
+    companies, reviews, pr, does, state, ran = ONE_COMPANY[case]
+    _, result, launcher = run(*reviews, github=FakeGitHub(**ALL_REVIEWERS, **pr), companies=companies, **does)
+    assert (result["output_state"], sorted(launcher.ran)) == (state, sorted(ran))
+    if state != YES:
+        assert_says(result, MANAGER, *(["leave the pull request open"] if state == "incomplete" else []))
+
+
+@pytest.mark.parametrize("companies", [[], None], ids=["no company", "no file"])
+def test_where_neither_codex_nor_agy_may_read_the_repo_nobody_reviews(run, companies):
+    for argv in ((), ("--dry-run",)):
+        code, result, launcher = run(github=FakeGitHub(**ALL_REVIEWERS), companies=companies, argv=argv)
+        assert (code, launcher.ran) == (2, [])
+        assert_reasons_say(result, "lets neither read it", MANAGER)
+    code, result, _ = run(github=FakeGitHub(state="closed", **ALL_REVIEWERS), companies=companies)
+    assert (code, result["output_state"]) == (1, "not_open")
+
+
+def test_where_only_claude_reviews_the_manager_decides_on_a_request_that_it_repeats(run):
+    code, result, launcher = run(posted("claude", NO, OLD), posted("claude", NO), github=FakeGitHub(**CLAUDE_ALONE))
+    assert (code, result["output_state"], launcher.ran) == (1, NO, [])
+    assert_says(result, "push nothing", MANAGER)
+
+
+@pytest.mark.parametrize(("pages_line", "state"), [(True, "pages_line_needed"), (False, YES)])
+def test_only_a_project_whose_settings_say_so_needs_a_pages_line(run, pages_line, state):
+    github = FakeGitHub(body=NO_PAGES, default_files=files_on_the_default_branch(pages_line=pages_line))
+    assert run(github=github)[1]["output_state"] == state
 
 
 # With the real review tools
@@ -1686,7 +1779,7 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     """Each tool runs by itself first, with a fake reviewer. The launcher then gives back what it printed and posted."""
     world = World(tmp_path, capsys)
     does = {"claude": (*world.run(), *world.github.reviews)}
-    environ, installation_settings = make_codex_environ(tmp_path), let_both_companies_read(tmp_path)
+    environ, installation_settings = make_codex_environ(tmp_path), let_companies_read(tmp_path / "installation_settings.json", {REPO: BOTH_COMPANIES})
     token_file = tmp_path / "github-token"
     token_file.write_text("github_pat_made_up\n")
     reviewers = FakeReviewers(gemini=answer(NO, finding("important")))

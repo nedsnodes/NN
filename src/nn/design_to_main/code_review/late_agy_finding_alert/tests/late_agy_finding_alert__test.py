@@ -23,6 +23,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     Raw,
     answer,
     finding,
+    let_companies_read,
     make_codex_environ,
     once_agy_is_not_spared,
     read_fake_codex_version,
@@ -60,6 +61,7 @@ class Setting:
         self.agents_file.write_text(json.dumps({"agents": {agent: {} for agent in AGENTS}}))
         self.sent: list[tuple[str, str]] = []  # who got a message, and its text
         self.unreachable: set[str] = set()
+        self.installation_settings = let_companies_read(tmp_path / "installation_settings.json", {REPO: ["openai", "google"]})
 
     def answer_without_agy(self, head: str = HEAD, branch: str = "some_agent/a-task") -> None:
         """pull_request_needed_reviews answers while agy still reviews."""
@@ -70,8 +72,8 @@ class Setting:
         def start(argv, **_):
             return SimpleNamespace(poll=lambda: None, wait=lambda timeout=None: 0)
 
-        fakes = {"build_gh": lambda: FakeGitHub(head=head, branch=branch), "run": approve, "start": start, "not_awaited_log": self.not_awaited_log}
-        fakes["now"] = once_agy_is_not_spared
+        fakes = {"build_gh": lambda _: FakeGitHub(head=head, branch=branch), "run": approve, "start": start, "not_awaited_log": self.not_awaited_log}
+        fakes |= {"now": once_agy_is_not_spared, "installation_settings": self.installation_settings}
         assert run_command(run_pull_request_needed_reviews_cli, [str(NUMBER)], self.capsys, **fakes)[1]["not_awaited"] == ["agy"]
 
     def review(self, given: dict | Raw, head: str = HEAD, family: str = "gemini") -> None:

@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -333,6 +335,13 @@ def test_the_changed_files_decide_the_focus_and_docs_without_private_data_are_ap
     assert len(world.reviews) == (1 if focus == "private_data" else 2)
     beside = case == "an agent text and code"  # the only case in which the agent texts get a review of their own, of one run if it finds nothing
     assert (len(world.text_reviews), "text_beside_code" in line) == (int(beside), beside)
+
+
+def test_where_only_claude_reviews_plain_pages_get_the_focus_code(world):
+    world.commit(files_on_the_default_branch(reviewers=["claude"]), "Only claude reviews")
+    world.replace_pr(DOC)
+    assert world.run()[0] == 0
+    assert (world.logged()[0]["focus"], len(world.reviews)) == ("code", 2)
 
 
 def test_private_data_found_in_a_doc_is_checked_by_the_second_run_and_posted(world):
@@ -935,6 +944,91 @@ def test_the_token_is_for_one_repo_and_may_only_read_code_and_write_reviews(worl
     world.run()
     assert world.minted == [("nn-review1", ["NN"], {"contents": "read", "pull_requests": "write"})]
     assert all(kwargs["env"]["GH_TOKEN"] == APP_TOKEN for cmd, kwargs in world.calls if cmd[0] == "gh")
+
+
+# The clone
+
+
+@pytest.fixture
+def new_project(world, tmp_path, monkeypatch) -> World:
+    """A world whose DIR is still an empty folder. git finds the repo on github.com in world's origin."""
+    world.clone = tmp_path / "new-clone"
+    world.clone.mkdir()
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "{world.origin}"]\n\tinsteadOf = https://github.com/{REPO}.git\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    return world
+
+
+def test_in_an_empty_folder_the_tool_makes_the_clone_first(new_project):
+    assert new_project.run()[0] == 0 and len(new_project.github.posts) == 1
+    assert git(new_project.clone, "remote", "get-url", "origin") == str(new_project.origin)  # the address of github.com, as insteadOf changes it
+    new_project.push_to_pr({"x.py": "x = 2\n"})
+    assert new_project.run()[0] == 0 and len(new_project.github.posts) == 2
+
+
+def test_a_clone_whose_first_fetch_failed_is_completed_by_the_next_run(new_project):
+    origin = new_project.origin.rename(new_project.folder / "away")
+    assert new_project.run()[0] == 2
+    origin.rename(new_project.origin)
+    assert new_project.run()[0] == 0
+
+
+@pytest.mark.parametrize("case", ["a folder with a file", "a clone of another repo", "no folder"])
+def test_a_folder_that_is_no_clone_of_the_repo_is_an_error(world, tmp_path, case):
+    world.clone = tmp_path / "other"
+    if case != "no folder":
+        world.clone.mkdir()
+        (world.clone / "a.txt").write_text("A.\n")
+    if case == "a clone of another repo":
+        (tmp_path / "another").mkdir()
+        other = World(tmp_path / "another", None)
+        other.push_to_pr({"y.py": "y = 1\n"})  # its own pull request of the same number
+        world.clone = other.clone
+    assert world.run()[0] == 2
+    world.assert_nothing_ran_or_was_posted()
+
+
+def read_git_login(cmd: list[str], env: dict[str, str]) -> dict[str, str]:
+    """The name and password with which this git command would sign in to GitHub."""
+    options = cmd[: cmd.index("fetch")]
+    asked = subprocess.run([*options, "credential", "fill"], env=env, input="protocol=https\nhost=github.com\n\n", check=True, capture_output=True, text=True)
+    return dict(line.split("=", 1) for line in asked.stdout.splitlines())
+
+
+def test_it_fetches_with_the_apps_token_which_is_in_no_command_and_no_file(new_project):
+    with Path(os.environ["GIT_CONFIG_GLOBAL"]).open("a") as config:  # the login of whoever runs the tool
+        config.write('[credential]\n\thelper = "!f() { echo username=someone; echo password=the-callers-own; }; f"\n')
+    assert new_project.run()[0] == 0
+    (cmd, options), *_ = [call for call in new_project.calls if "fetch" in call[0] and str(new_project.clone) in call[0]]
+    assert read_git_login(cmd, options["env"])["password"] == APP_TOKEN
+    assert not [cmd for cmd, _ in new_project.calls if APP_TOKEN in " ".join(map(str, cmd))]
+    assert APP_TOKEN not in (new_project.clone / ".git/config").read_text()
+
+
+@pytest.mark.parametrize("is_new", [False, True], ids=["a clone", "an empty folder"])
+def test_two_runs_that_share_a_clone_fetch_one_after_the_other(new_project, is_new):
+    world, fetching, most = new_project, [], []
+    if not is_new:
+        world.clone = world.folder / "clone"
+
+    def runner(cmd, **options):
+        if "fetch" not in cmd or str(world.clone) not in cmd:
+            return world(cmd, **options)
+        fetching.append(cmd)
+        most.append(len(fetching))
+        time.sleep(0.3)  # time for the other run to begin its fetch, if it doesn't wait
+        try:
+            return world(cmd, **options)
+        finally:
+            fetching.remove(cmd)
+
+    def dry_run() -> int:
+        return run_pull_request_mini_agent_review_cli(world.argv("--dry-run"), **world.fakes() | {"runner": runner})
+
+    with ThreadPoolExecutor(2) as pool:
+        codes = [run.result(timeout=30) for run in [pool.submit(dry_run), pool.submit(dry_run)]]
+    assert (codes, most) == ([0, 0], [1, 1])
 
 
 # Replays

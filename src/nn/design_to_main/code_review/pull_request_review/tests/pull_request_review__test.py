@@ -435,7 +435,7 @@ def test_codexs_effort_is_medium_in_both_runs_until_the_promised_minute(setting,
     setting.run("gpt", reviewers, now=now)
     assert len(reviewers.calls) == 2
     for call in reviewers.calls:
-        assert [value for value in values_after(call.argv, "-c") if "effort" in value] == [f"model_reasoning_effort={effort}"]
+        assert values_after(call.argv, "--effort") == [effort] and "model_reasoning_effort" not in " ".join(call.argv)
     (run,) = read_run_lines(setting.log)
     assert run["readers"][0]["effort"] == effort
 
@@ -455,7 +455,7 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert len(values_after(bwrap, "--bind", 2)) == 1 and not call.cwd.is_relative_to(codex_login_copy(call).parent)
     assert codex[1] == "exec" and codex[-1] == "-" and {"--ignore-user-config", "--ephemeral", "--json"} <= set(codex)
     assert values_after(codex, "-m") == [FIND_MODELS["gpt"]] and len(values_after(codex, "--output-schema")) == 1
-    assert {"model_reasoning_effort=high", "project_doc_max_bytes=0"} <= set(values_after(codex, "-c"))
+    assert values_after(codex, "--effort") == ["high"] and "project_doc_max_bytes=0" in values_after(codex, "-c")
     disabled = set(values_after(codex, "--disable"))
     assert {"apps", "plugins"} <= disabled  # the ChatGPT account's connectors, such as Gmail
     assert {"fast_mode", "ultrafast_mode"} <= disabled

@@ -70,10 +70,20 @@ def while_agy_is_spared() -> datetime:
 # The project's settings, which stand with the rules on the default branch of the PR's repo
 
 
+MANAGER = "the_projects_manager"
+SETTINGS = {"manager": MANAGER, "reviewers": ["claude", "codex_or_agy"], "pages_line": True, "trials": True}
+
+
 def files_on_the_default_branch(rules: dict[str, str] | None = None, **settings) -> dict[str, str]:
-    """project_settings.json and the rules that it names. NN's trials hold unless settings says otherwise."""
+    """project_settings.json and the rules that it names. All three reviewers review, and NN's trials hold, unless settings says otherwise."""
     rules = {RULES_PATH: RULES} if rules is None else rules
-    return {SETTINGS_PATH: json.dumps({"review_rules": list(rules), "trials": True, **settings}), **rules}
+    return {SETTINGS_PATH: json.dumps(SETTINGS | {"review_rules": list(rules), **settings}), **rules}
+
+
+def let_companies_read(path: Path, companies: dict[str, list[str]]) -> Path:
+    """Write the file that says which companies may read which repo."""
+    path.write_text(json.dumps({"repos": {repo: {"companies": names} for repo, names in companies.items()}}))
+    return path
 
 
 OWN_RULE = "In this project every number is written in words."
@@ -88,7 +98,7 @@ def files_with_own_words(words: str) -> dict[str, str]:
 # The settings and rules with which nobody may review
 UNUSABLE_SETTINGS: dict[str, dict[str, str]] = {
     "no settings": {RULES_PATH: RULES},
-    "settings without review_rules": {SETTINGS_PATH: '{"trials": true}', RULES_PATH: RULES},
+    "settings without review_rules": {SETTINGS_PATH: json.dumps(SETTINGS), RULES_PATH: RULES},
     "a rules path with two dots": files_on_the_default_branch(review_rules=[f"docs/../{RULES_PATH}"]),
     "a missing rules file": files_on_the_default_branch(review_rules=[RULES_PATH, "missing.md"]),
     "a missing file with the project's words": files_on_the_default_branch(review_brief_parts="missing.md"),
