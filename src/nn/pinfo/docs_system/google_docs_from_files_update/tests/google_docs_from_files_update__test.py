@@ -1138,6 +1138,45 @@ def test_the_owner_hears_of_the_new_title_of_a_page_that_the_file_names_without_
 
 
 @pytest.mark.parametrize(
+    "why_late, meanwhile",
+    [("a new title", "nothing"), ("a new page", "the file changes"), ("a new title", "somebody types")],
+)
+def test_a_bare_title_that_becomes_known_only_after_the_write_does_not_count_as_typed(world: World, why_late: str, meanwhile: str) -> None:
+    address = world.add_linked("b__AA" if why_late == "a new title" else "c__AA")
+    doc_id = address.split("/")[-2]
+    world.add_moved()
+    if why_late == "a new page":
+        del world.linked[doc_id]
+    shown = f"See [c__AA]({address})."
+    world.shown_as = {"See c__AA.": shown}
+    world.edit("Middle.", "See c__AA.")
+    for _ in range(2):
+        assert world.run()[0] == 0 and shown in world.doc()
+
+    world.linked[doc_id] = "c__AA"  # pages_folder_update catches up
+    if meanwhile == "somebody types":
+        world.type(shown, f"Always {shown}")
+        typed = world.doc()
+        for _ in range(2):
+            assert world.run(minutes_later=11)[0] == 1
+        ((recipient, message),) = world.messages
+        assert recipient == "a_manager" and "Always" in message and world.doc() == typed
+        return
+    if meanwhile == "the file changes":
+        world.edit("Last rule.", "The very last rule.")
+    for _ in range(3):
+        assert world.run(minutes_later=11)[0] == 0
+    assert shown in world.doc() and ("The very last rule." in world.doc()) == (meanwhile == "the file changes") and world.messages == []
+    world.calls.clear()
+    assert world.run()[0] == 0 and world.calls == []
+
+    world.linked[doc_id] = "d__AA"  # a title that the file doesn't name
+    for _ in range(2):
+        assert world.run(minutes_later=11)[0] == 1
+    assert world.told() == ["a_manager"] and "d__AA" in world.messages[0][1]
+
+
+@pytest.mark.parametrize(
     "stopped_by",
     [
         NnGdocsError("timed out", exit_code=2, output={"output_state": "error", "reasons": ["timed out"]}),
@@ -1280,9 +1319,12 @@ def test_when_the_command_cannot_do_its_work_it_writes_nothing(world: World, why
     assert {title: (world.doc(title), world.path(title).read_text(encoding="utf-8")) for title in world.titles} == before
 
 
-def test_a_run_waits_for_the_end_of_another_one(world: World) -> None:
-    world.add_moved()
-    world.edit("Middle.", "Center.")
+def test_a_run_waits_for_the_end_of_another_one_and_then_reads_the_list_of_pages(world: World) -> None:
+    leaves = "b__contract"
+    for title in (PAGE, leaves):
+        world.add_moved(title)
+        world.edit("Middle.", "Center.", title)
+    before = world.doc(leaves)
     codes: list[int] = []
     seen: list[tuple[int, list[int], int]] = []
     second = threading.Thread(target=lambda: codes.append(world.main(state_lock_wait_s=60)))
@@ -1294,12 +1336,18 @@ def test_a_run_waits_for_the_end_of_another_one(world: World) -> None:
         second.start()
         time.sleep(0.3)
         seen.append((without_time_to_wait, list(codes), len(world.calls) - calls))
+        world.list.write_text(json.dumps({PAGE: world.titles[PAGE]}))
+
+    def fail_for_the_page_that_leaves(arguments: list[str], *_more: Any, **_options: Any) -> dict[str, Any]:
+        if world.titles[leaves] in arguments:
+            raise NnGdocsError("HTTP 503", exit_code=2, output={"output_state": "error", "reasons": ["HTTP 503"]})
+        return world.run_gdocs(arguments)
 
     world.step = start_two_more
-    assert world.main() == 0
+    assert world.main(run_gdocs=fail_for_the_page_that_leaves) == 1  # so this page's change is left for the run that waits
     second.join(timeout=60)
     assert seen == [(2, [], 0)]  # neither has asked Google while the first one was at work
-    assert codes == [0] and world.is_up_to_date() and world.messages == []
+    assert codes == [0] and world.is_up_to_date() and world.messages == [] and world.doc(leaves) == before
 
 
 def test_without_pages_it_does_nothing(world: World) -> None:

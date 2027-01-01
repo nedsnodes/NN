@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -99,6 +100,7 @@ class ExportConfig:
     hand_exported_files: frozenset[str] = field(default_factory=lambda: frozenset({"AGENTS.md"}))
     never_overwrite_files: frozenset[str] = field(default_factory=lambda: frozenset({"README.md"}))
     forbidden_substrings: tuple[str, ...] = ()
+    held_back_files: frozenset[str] = frozenset()  # their copies in the repo stay as they are, until somebody takes them off this list
     manifesto_doc_id: str = ""  # What is NedsNodes (NN): not exported, and doc_header_sweep leaves it out
 
 
@@ -130,6 +132,7 @@ def load_export_config(path: Path) -> ExportConfig:
         hand_exported_files=frozenset(raw.get("hand_exported_files", ("AGENTS.md",))),
         never_overwrite_files=frozenset(raw.get("never_overwrite_files", ("README.md",))),
         forbidden_substrings=tuple(forbidden_substrings),
+        held_back_files=frozenset(raw.get("held_back_files", ())),
         manifesto_doc_id=raw.get("manifesto_doc_id", ""),
     )
 
@@ -309,6 +312,10 @@ def export_docs(
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
         if repo_rel in config.never_overwrite_files or repo_rel in config.hand_exported_files:
             continue
+        if repo_rel in config.held_back_files:
+            if repo_rel in previous_manifest:
+                applied_by_file[repo_rel] = previous_manifest[repo_rel]
+            continue
         if doc_id not in closed_ids:
             without_suggestions.append(repo_rel)
         res = runner(["export", doc_id, "--pending-suggestions", "apply" if doc_id in closed_ids else "exclude"])
@@ -381,11 +388,43 @@ def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str
         if any(m.group().casefold() not in ALLOWED_EMAILS for m in EMAIL_RE.finditer(line)):
             errors.append(f"PRIVACY LEAK in {location} (email address)")
     if forbidden:
-        folded = text.casefold()
+        folded = _fold(text)
         for needle in forbidden:
             numbers = sorted({_line_number(folded, found.start()) for found in re.finditer(re.escape(needle), folded)})
             errors.extend(f"FORBIDDEN SUBSTRING in {rel}:{number}" for number in numbers)
     return errors
+
+
+def _fold(text: str) -> str:
+    """As forbidden texts are compared: an export writes a_b as a\\_b."""
+    return text.casefold().replace("\\", "")
+
+
+def _commit_errors(repo_root: Path, forbidden: tuple[str, ...]) -> tuple[int, list[str]]:
+    """Forbidden texts in the message or the added lines of each commit that main doesn't have; of a merge, the lines that differ from Git's own merge. A push makes them all public, also what a later commit takes out."""
+
+    def run_git(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", "-C", str(repo_root), *arguments], capture_output=True, text=True, errors="replace", check=False)
+
+    if not forbidden or run_git("rev-parse", "--verify", "--quiet", "origin/main").returncode:
+        return 0, []
+    listed = run_git("rev-list", "origin/main..HEAD")
+    if listed.returncode:
+        raise DocsExportError(f"Git couldn't list the commits that main doesn't have: {listed.stderr.strip()}")
+    errors = []
+    commits = listed.stdout.split()
+    for commit in commits:
+        shown = run_git("show", "--remerge-diff", "--unified=0", "--no-color", "--no-ext-diff", "--format=%B", commit)
+        if shown.returncode:
+            raise DocsExportError(f"Git couldn't show commit {commit}: {shown.stderr.strip()}")
+        message, *files = re.split(r"^diff --git .*$", shown.stdout, flags=re.MULTILINE)
+        added = [line for file in files for line in file.splitlines() if line.startswith("+")]
+        folded = _fold("\n".join([message, *added]))
+        if any(needle in folded for needle in forbidden):
+            errors.append(
+                f"FORBIDDEN SUBSTRING in commit {commit[:9]}: a push makes it public, also if a later commit takes the text out. If it isn't pushed yet, make the branch again without it. If it is, do what the git-and-github skill says about private data in a pushed commit"
+            )
+    return len(commits), errors
 
 
 def find_exports_on_disk(repo_root: Path) -> set[str]:
@@ -422,7 +461,7 @@ def verify_export_gate(
     if agents_md.exists():
         files.insert(0, agents_md)
     link_count = 0
-    forbidden = tuple(needle.casefold() for needle in config.forbidden_substrings) if config is not None else ()
+    forbidden = tuple(_fold(needle) for needle in config.forbidden_substrings) if config is not None else ()
 
     for path in files:
         rel = path.relative_to(repo_root).as_posix()
@@ -453,10 +492,14 @@ def verify_export_gate(
     errors.extend(f"MANIFEST ORPHAN ENTRY (file missing on disk): {rel}" for rel in sorted(manifest_files - on_disk))
     errors.extend(f"DOC MISSING FROM MANIFEST: {rel}" for rel in sorted(on_disk - manifest_files))
 
+    commits_checked, commit_errors = _commit_errors(repo_root, forbidden)
+    errors.extend(commit_errors)
+
     return {
         "ok": len(errors) == 0,
         "files_checked": len(files),
         "relative_links_checked": link_count,
+        "commits_checked": commits_checked,
         "errors": errors,
     }
 
