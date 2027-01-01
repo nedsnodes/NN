@@ -9,7 +9,7 @@ description: Rename something in NN, or move a file or repo folder, everywhere a
 - TOOL below is `uv run python -m nn.tools.meta_tools.rename_or_move_everywhere`, run from your worktree. `TOOL --help` has the options, and section 13 of tools__contract (Google Doc) every detail.
 - GDOCS below is `~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account ACCOUNT`, where ACCOUNT is claude, codex or agy, your model family's.
 - Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME_DATE/, never in a checkout. Make a new folder for each rename, also when you finish an earlier one that left old names behind: undo takes back everything in the journal. Write their whole paths in the commands, which are shortened here. The journal is what undo needs.
-- Exit 2 always means that a command couldn't finish. Do what its reason says and run it again: it goes on from there. After a rate limit, wait 20 seconds before you run it again, and 40 seconds before a second and last try. If that fails too, stop and report it.
+- Exit 2 means that a command couldn't finish. Do what its reason says and run it again: it goes on from there. Exception: if check says not_all_searched, look by hand at what its reasons name. After a rate limit, wait 20 seconds before you run it again, and 40 seconds before a second and last try. If that fails too, stop and report it.
 
 The tool renames Google Docs and Drive folders, but doesn't move them into another Drive folder: that is a separate step in Drive.
 
