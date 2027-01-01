@@ -159,7 +159,7 @@ Agents load these files and follow them as instructions, so they are code (secti
 
 ### Prompts and skills
 
-plain\_text\_masters\_export copies the text of each Google Doc master below its header, exactly, with its pending suggestions as if they were accepted. So keep the master's header, and write the master itself as the rules below say, with plain paths instead of links. If you changed a master, run the tool in your own worktree (uv run --project \~/NN python -m nn.pinfo.docs\_system.plain\_text\_masters\_export), read the diff for private content, commit only the files of the masters that you changed, and open the PR. The tool leaves out a file whose master has text that no cold read has covered, and gives the command for the read. If the master is yours, or you changed it, make that read, deal with its findings, and export again.
+plain\_text\_masters\_export copies the text of each Google Doc master below its header, exactly, with its pending suggestions as if they were accepted. So keep the master's header, and write the master itself as the rules below say, with plain paths instead of links. If you changed a master, run the tool in your own worktree (uv run --project \~/NN python -m nn.pinfo.docs\_system.plain\_text\_masters\_export), read the diff for private content, commit only the files of the masters that you changed, and open the PR. The tool leaves out a file whose master has text that no cold read has covered, and gives the command for the read. If it can't tell whether the master was read, it writes the file and warns: then make sure of the read before you commit that file. If the master is yours, or you changed it, make that read, deal with its findings, and export again.
 
 ### AGENTS.md
 

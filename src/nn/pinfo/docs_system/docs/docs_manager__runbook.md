@@ -79,7 +79,7 @@ This is for the pages in src/nn/pinfo/docs\_system/page\_change/pages\_with\_fil
 
 1. On ned-box: systemctl --user stop nn-pages-folder-update.service.
 2. Find a repository that still has the page, with its history. FOLDER is NN-pages or, for test plans and lists of risky cases, NN-closed-pages: the Mac's \~/FOLDER, also in its branches kept/TIME/BRANCH, or an archive ([file\_restore\_\_runbook](../../../operations/maintenance/docs/file_restore__runbook.md), section 11). Look with git -C COPY log --all --oneline -- PATH.
-3. If ned-box has lost its whole folder, put that copy in its place: mkdir -m 700 \~/FOLDER, because the test plans in \~/NN-closed-pages are closed to other accounts, then git clone COPY \~/FOLDER, and git -C \~/FOLDER log --oneline must show the old commits. Pages whose home is Google are written afresh by step 5.
+3. If ned-box has lost its whole folder, put that copy in its place. If the program has already made a new \~/FOLDER, move that aside first. Then mkdir -m 700 \~/FOLDER, because the test plans in \~/NN-closed-pages are closed to other accounts, then git clone COPY \~/FOLDER, and git -C \~/FOLDER log --oneline must show the old commits, and the folder the missing page. If step 2 found the page only in another branch of the copy, bring it back by step 4. Pages whose home is Google are written afresh by step 5.
 4. If only this page is missing, bring back its text: git -C COPY show COMMIT:PATH \> \~/FOLDER/PATH, then git -C \~/FOLDER add PATH and git -C \~/FOLDER commit -m "Brought back: TITLE".
 5. systemctl --user start nn-pages-folder-update.service. After its first round, "is missing" must be gone from journalctl --user -u nn-pages-folder-update.service.
 
