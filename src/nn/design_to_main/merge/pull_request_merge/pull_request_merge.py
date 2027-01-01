@@ -12,6 +12,7 @@ nn-merge, with a token minted for this run), once a PR is ready:
     collaborators count: on a public repo anyone can leave a review.
   - if the project's reviewers include codex_or_agy, an agent of another model family than
     nn-review1's (OTHER_FAMILY_APPROVERS) has approved the head commit too.
+    A PR that asks for the short way (short_way_check), a trial, needs that approval only if the check of the short way refuses it.
     nn-agy's counts only when pull_request_second_family_review posted it: its marker names the head,
     the base and one of agy's models (AGY_MODELS in agy_medium_trial__common);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
@@ -60,11 +61,14 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.json_file__common import append_json_line
 from nn.design_to_main.merge.pull_request_merge.commits_past_merge_gate import find_commits_past_merge_gate
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import (
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers__common import (
+    MERGED_IN_THIS_RUN,
     OTHER_FAMILY_APPROVERS,
     REVIEW_APPROVER_LOGIN,
     GhError,
     GhRunner,
+    read_all_pages,
+    read_check_runs,
     read_pull_request_blockers,
     run_gh,
 )
@@ -76,6 +80,7 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes
     is_waiting_note_held,
     read_waiting_note,
 )
+from nn.design_to_main.merge.short_way_check.short_way__common import SECOND_REVIEWERS, ChangedFile, asks_for_short_way, count_code_lines
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -93,6 +98,7 @@ PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S = 240
 # GitHub can refuse a merge that comes seconds after another one, until it has caught up with the new base.
 PULL_REQUEST_MERGE_BASE_MODIFIED = "Base branch was modified"
 PULL_REQUEST_MERGE_TRIES = 5
+SHORT_WAY_LOG_REASON_LENGTH = 300  # characters; a reason can hold the whole request that a PR's description quotes
 # With more PRs in it, a group fails more often, and each of them is then tested alone. A replay of ten times the merges of
 # 2026-12-26 went best with 8.
 PULL_REQUEST_MERGE_GROUP_LIMIT = 8
@@ -107,8 +113,8 @@ class MergeUnknownError(GhError):
     """The merge call got no clear answer, so the PR may have merged."""
 
 
-class MergeStoppedError(Exception):
-    """SIGTERM stopped the run before it merged anything. Not a GhError, which some callers take for GitHub's failure and go on."""
+class MergeStoppedError(BaseException):
+    """SIGTERM stopped the run before it merged anything. Not an Exception, which some callers take for a failure and go on."""
 
 
 class MergeStop:
@@ -180,6 +186,7 @@ def merge_pull_request(
         result.main_branch = pr["base"]["repo"]["default_branch"]
         if result.reasons:
             result.output_state = "blocked"
+            log_short_way_run(result, pr, env, gh)
             return result
         if dry_run:
             with hold_merge_lock(repo, number, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
@@ -190,6 +197,7 @@ def merge_pull_request(
             return result
         merge_in_turn(result, pr, env, gh)
         log_merge_run(result)
+        log_short_way_run(result, pr, env, gh)
     except MergeStoppedError:
         report_stopped_merge(result)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
@@ -359,6 +367,42 @@ def log_merge_run(result: PullRequestMergeResult) -> None:
         )
 
 
+def log_short_way_run(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> None:
+    """For a PR that asks for the short way, add a line to short_way.jsonl, from which external_benchmarks_manager counts the trial."""
+    if result.dry_run or not asks_for_short_way(pr):
+        return
+    repo, number, head = result.repo, result.number, pr["head"]["sha"]
+    try:
+        approvals = {}
+        for review in read_all_pages(f"repos/{repo}/pulls/{number}/reviews", env, gh):
+            if review["user"] and review["state"] == "APPROVED" and review["commit_id"] == head:
+                approvals[review["user"]["login"]] = review["submitted_at"]
+        files = read_all_pages(f"repos/{repo}/pulls/{number}/files", env, gh)
+        line = {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            **{name: getattr(result, name) for name in ("repo", "number", "output_state", "merged_sha")},
+            "reasons": [reason[:SHORT_WAY_LOG_REASON_LENGTH] for reason in result.reasons],
+            "head": head,
+            "went_short_way": result.output_state == "merged" and not approvals.keys() & set(SECOND_REVIEWERS),
+            "code_lines": count_code_lines(ChangedFile(file["filename"], file["additions"] + file["deletions"]) for file in files),
+            "approved_at": approvals,
+            "checks": [
+                {name: check.get(name) for name in ("name", "conclusion", "started_at", "completed_at", "html_url")}
+                for check in read_check_runs(repo, head, env, gh)
+            ],
+        }
+        append_json_line(Path.home() / ".local/state/NN_logs/design_to_main/merge/short_way.jsonl", line)
+        if line["went_short_way"]:
+            result.warnings.append(
+                f"this PR merged by the short way. Tell external_benchmarks_manager now, with SendMessage: PR {number} of {repo} merged by the short way. "
+                "It has the change read by codex or agy"
+            )
+    except (GhError, OSError, KeyError, ValueError) as exc:
+        result.warnings.append(
+            f"this run's line in short_way.jsonl is missing ({exc}). output_state and reasons are right, so go by them. Send this warning to external_benchmarks_manager"
+        )
+
+
 @contextmanager
 def hold_merge_lock(repo: str, number: int, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
     """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need.
@@ -468,6 +512,7 @@ def merge_and_check_base(result: PullRequestMergeResult, number: int, head: str,
     except MergeUnknownError:
         check_base(None)
         raise
+    MERGED_IN_THIS_RUN.add(number)
     check_base(merged_sha)
     return merged_sha
 
