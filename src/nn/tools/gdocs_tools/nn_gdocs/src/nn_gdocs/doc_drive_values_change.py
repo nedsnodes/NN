@@ -447,7 +447,7 @@ def add_drive_values_commands(sub: CommandList) -> None:
         help="Record that the user approved a doc, or that they no longer do.",
         description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
         f"a fingerprint of the text (without pending suggestions) in Drive. For a page whose text comes from its file, the fingerprint covers the whole file, with changes on which the user hasn't decided: "
-        f"if the user didn't approve all of that text, give --time, which records no fingerprint. #last_user_approval {old_field}. {how_values_end}",
+        f"if the user didn't approve all of that text, first tag the parts that they didn't approve #not_user_approved in the page, and then give --time, which records no fingerprint. #last_user_approval {old_field}. {how_values_end}",
     )
     da.add_argument("doc", help=DOC_HELP)
     da_what = da.add_mutually_exclusive_group(required=True)

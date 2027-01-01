@@ -32,7 +32,8 @@ UNDECIDED_TEXT_IN_FILE = (
 )
 UNDECIDED_TEXT_IN_FINGERPRINT = (
     "The fingerprint covers the whole text of the page's file, which can hold changes by agents on which the user hasn't decided. If the user didn't approve all of "
-    "that text, take this record back with --withdraw, and record the approval with --time, which records no fingerprint."
+    "that text, tag the parts that they didn't approve #not_user_approved in the page, and record the approval with --time instead, which records no fingerprint. "
+    "If this record is already written (not in a dry run), take it back first with --withdraw."
 )
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
 
