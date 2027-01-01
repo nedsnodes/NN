@@ -275,15 +275,16 @@ def test_a_section_of_the_projects_own_words_replaces_only_the_general_one_of_th
     assert own.replace(OWN_RULE, "") == without != general
 
 
-def test_only_in_a_private_repo_the_request_says_that_names_of_private_projects_are_no_private_data(setting, family):
+def test_only_in_a_private_repo_the_request_says_that_the_projects_own_name_and_nothing_else_is_no_private_data(setting, family):
     requests = {}
     for private in (True, False):
         reviewers = FakeReviewers(**{family: answer("approve", finding())})
         setting.run(family, reviewers, FakeGitHub(private=private))
         requests[private] = [set(call.request.replace(str(call.cwd.parent), "FOLDER").splitlines()) for call in reviewers.calls]
     for in_private, in_public in zip(requests[True], requests[False], strict=True):
-        only_in_private = " ".join(in_private - in_public).lower()
-        assert all(words in only_in_private for words in ("private", "home path", "secret", "personal"))  # the last two still count
+        (added,), (replaced,) = in_private - in_public, in_public - in_private  # the one line that gets more words, so nothing that counts is left out
+        assert added.startswith(replaced)
+        assert all(words in added.removeprefix(replaced).lower() for words in ("private", "own name", "everything else", "still"))
 
 
 def test_nns_own_settings_and_the_files_that_they_name_can_be_read(setting, family):

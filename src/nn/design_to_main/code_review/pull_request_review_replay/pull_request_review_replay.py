@@ -12,9 +12,11 @@ the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sh
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review_replay
 instead tests main's code with the gate's own sign-in.
-  --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files.
-  --review_rules_commit REF    the commit whose project_settings.json and rules the second pass gets, instead of origin/main. In NN, its setup file also
-                      sets the model, effort, tools and time limit of both passes.
+  --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files. The project's own words for their {slots} (review_brief_parts)
+                      don't come from there, but from the commit of --review_rules_commit: to test a change to them, commit it locally and name that commit.
+  --review_rules_commit REF    the commit that the project's words for both passes, and the rules for the second, come from, with the
+                      project_settings.json that names them, instead of origin/main. In NN, its setup file also sets the model, effort, tools
+                      and time limit of both passes.
   --find_only         only the first pass.
   --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
 
