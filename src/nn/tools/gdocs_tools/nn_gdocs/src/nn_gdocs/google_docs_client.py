@@ -91,6 +91,7 @@ from nn_gdocs.nn_gdocs_errors import (
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
 from nn_gdocs.pages_kept_elsewhere import (
+    UNDECIDED_TEXT_IN_FILE,
     kept_elsewhere_warnings,
     page_file_of,
     read_frozen_page,
@@ -866,8 +867,10 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         out["cold_read"] = cold_read_line(raw)
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
-        if of_list := page_list_warnings():
-            out["warnings"] = [*out.get("warnings", []), *of_list]
+        # A caller that asks for the marks wants to know what the user has decided on.
+        of_file = [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions == "mark" else []
+        if more_warnings := [*of_file, *page_list_warnings()]:
+            out["warnings"] = [*out.get("warnings", []), *more_warnings]
         return {**out, **values}
 
     def get_drive_values(self, doc_id: str) -> DriveValues:

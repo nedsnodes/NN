@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nn_gdocs import log_unusual_event
 from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links
@@ -25,6 +26,10 @@ from nn_gdocs.nn_gdocs_errors import FileHomeRefusedError
 PAGES_KEPT_ELSEWHERE = Path.home() / ".config" / "nn-agents" / "pages_kept_elsewhere.json"
 _PAGE_FILE, _HAS_WORDS_OF_FILE = "page_file", "has_words_of_file"  # in a documents.get result
 PAGE_FOLDERS = (Path.home() / "NN-pages", Path.home() / "NN-closed-pages")
+UNDECIDED_TEXT_IN_FILE = (
+    "This is the text of the page's file. It can hold changes by agents on which the user hasn't decided, and doesn't mark them. Before you go by it on what "
+    "needs the user's yes, ask the page's owner for an NN_citation of the user's words."
+)
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
 
 
@@ -46,7 +51,7 @@ class PageKeptElsewhere:
     def why_doc_stays(self) -> str:
         return (
             f"the page {self.title!r} is kept by another program than Google Docs, so a change or a comment made in this Google Doc would not reach it. "
-            f"What its #edit or #suggest tag allows still holds. Change the page with this command: {self.change_command}"
+            f"What its #edit or #suggest tag allows still holds. Change the page with this command, whose --help says how to suggest: {self.change_command}"
         )
 
 
@@ -134,6 +139,10 @@ def _frozen_pages() -> dict[str, PageKeptElsewhere]:
         return {}
 
 
+def is_frozen(doc_id: str) -> bool:
+    return doc_id in _frozen_pages()
+
+
 def read_frozen_page(doc_id: str) -> FrozenPage | None:
     """The page's file, if the doc is frozen. Without the file, that is an error: the old text in Google is never given in its place."""
     page = _frozen_pages().get(doc_id)
@@ -171,7 +180,8 @@ def with_page_file_if_there(raw: dict[str, Any]) -> dict[str, Any]:
     """The same for what doesn't need the page's text, such as a reply."""
     try:
         return with_page_file(raw)
-    except PageFileError:
+    except PageFileError as error:
+        log_unusual_event("b69f6a561b084f47b942574f4e9a1168", "file_unusable", "The file with the text of a frozen page isn't there", error)
         return raw
 
 
@@ -179,6 +189,14 @@ def revision_of(raw: dict[str, Any]) -> str | None:
     """The revision ID that a caller gets to see and gives back. Of a frozen doc, it changes with the file and with the threads in Google. Only Google's own goes into a write."""
     page = None if _HAS_WORDS_OF_FILE in raw else page_file_of(with_page_file_if_there(raw))
     return page.revision_id(raw.get("revisionId")) if page else raw.get("revisionId")
+
+
+def find_titles_in_frozen_page(doc_id: str, titles: Collection[str]) -> list[tuple[FrozenPage, str, int]] | None:
+    """Where the page's file links to pages with these titles: the file, the title and its place in the text. None if the doc isn't frozen."""
+    page = read_frozen_page(doc_id)
+    if not page:
+        return None
+    return [(page, title, found.start() + 2) for title in titles for found in re.finditer(re.escape(f"[[{title}]]"), page.markdown)]
 
 
 def refuse_if_frozen(doc_id: str) -> None:

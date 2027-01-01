@@ -34,6 +34,7 @@ def _why_home_is_file(title: str) -> str:
     """Why the text of this page's doc isn't changed here, and what to do instead."""
     return (
         f"the home of the page {title!r} is a file, and a program writes this Google Doc from it, so a change made only here would not reach the page. "
+        "What its #edit or #suggest tag allows still holds, and page_change can't suggest: propose what you may not change directly in a comment on the Google Doc. "
         "Change the page with the command below. Its FILE is a JSON list of changes with the op replace, insert_after, insert_before or append, "
         "and only the fields op, find and text; find is text of the page's file that stands there exactly once, and append has none. "
         f"The command: uv run --project ~/NN python -m nn.pinfo.docs_system.page_change {shlex.quote(title)} --changes FILE"
