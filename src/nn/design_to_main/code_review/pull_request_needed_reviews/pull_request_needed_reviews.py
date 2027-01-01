@@ -540,7 +540,7 @@ def build_decision_step(review_round: int, number: int, settings: ReviewSettings
     return (
         f"{'' if has_open_findings else build_root_cause_step(number, settings)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
         "1. Send it the PR's link, your lines 'Common part after round ...', what you propose, and, if there is a common part, the simplest promise that it could keep with the input it gets, also if you propose something else. A coder or test_coder asks its manager. "
-        f"A manager asks the manager one level up in the list at the top of agents_roster, or {settings.manager} if it is at the top level itself. An author without a manager asks {settings.manager}. {settings.manager} itself asks the manager that it works for, or decides itself if it works for none.\n"
+        f"A manager asks the manager one level up in the list at the top of agents_roster, or {settings.manager} if it is at the top level itself. An author without a manager asks {settings.manager}. {settings.manager} itself asks the manager that it works for or, if it works for none, a manager who didn't work on this PR.\n"
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. "
         "(take out: the part that draws the findings leaves this PR. split: the PR is divided into several. simpler promise: the contract or the description promises less there, and the code follows it. "
         "count: count in the logs or files how often the rare cases occur, and handle only those that do.) "
@@ -588,7 +588,7 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
             if name == "codex" and state.is_claude_waiting and "agy" in state.on_head and state.on_head["agy"].verdict == "approve":
                 then = f"Then only Claude's approval is missing. This command would ask codex first, so start Claude's review alone: {claude_command}"
             steps.append(
-                f"{only_declined} and ask {manager} to decide (if you are {manager} yourself, ask the manager that you work for, or decide yourself if you work for none). If it agrees with you, put its decision in the description. {then}"
+                f"{only_declined} and ask {manager} to decide (if you are {manager} yourself, ask the manager that you work for or, if you work for none, a manager who didn't work on this PR). If it agrees with you, put its decision in the description. {then}"
             )
     return steps
 
@@ -646,7 +646,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if "claude" in state.on_head and "codex_or_agy" in settings.reviewers and all(n in failed for n in state.seconds):
         return f"No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell {settings.manager}."
     if stuck := [n for n in state.undecided if n in failed]:
-        return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask {settings.manager} to decide (if you are {settings.manager} yourself, ask the manager that you work for, or decide yourself if you work for none)."
+        return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask {settings.manager} to decide (if you are {settings.manager} yourself, ask the manager that you work for or, if you work for none, a manager who didn't work on this PR)."
     return "Do what the reasons say, then run this command again."
 
 

@@ -14,7 +14,7 @@ a rule of the project
 
 ## part_of_the_project
 
-a part or an agent of this project, and isn't plainly one of the public project NN either, whose agents work on this one (an agent whose name seems to hold another project's name is not plainly NN's)
+a part or an agent of this project, or of the public project NN, whose agents work on it (an agent whose name seems to hold another project's name doesn't count)
 
 ## names_left_to_other_reviewers
 
