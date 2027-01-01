@@ -22,6 +22,8 @@ except the review itself:
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
      If the PR changes texts for agents together with code, a second review of those texts, also of two passes, runs beside
      it (TEXT_BESIDE_CODE_FOCUS), unless an earlier one passed the same changes to them. Both must approve.
+     If the PR asks for the short way, the second pass also judges whether the quoted request is exact and the change does just that,
+     and the posted review repeats the line with the quote.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
      or REQUEST_CHANGES. pull_request_merge merges no PR without nn-review1[bot]'s approval of the head commit (the user,
      2026-12-10). Its body's last line is a marker naming the
@@ -102,6 +104,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
 )
 from nn.design_to_main.code_review.reviewer_jail__common import jail_claude
 from nn.design_to_main.git_and_github.fetch_with_token__common import GitFetchError, fetch_with_token
+from nn.design_to_main.merge.short_way_check.short_way__common import SECOND_REVIEWERS, SHORT_WAY_REPO, asks_for_short_way, find_request
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
     GitHubTokenMintError,
@@ -191,6 +194,13 @@ def check_pull_request_mini_agent_review_source_is_main(
             f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER, "
             "keeping your other options"
         )
+
+
+def find_request_to_judge(repo: str, pr: dict, reviews: list[dict]) -> str | None:
+    """The line that quotes the request, if the PR may merge with Claude's approval alone (short_way__common). A PR that codex or agy has reviewed may not."""
+    if repo != SHORT_WAY_REPO or not asks_for_short_way(pr) or any((review.get("user") or {}).get("login") in SECOND_REVIEWERS for review in reviews):
+        return None
+    return find_request(pr)
 
 
 def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> str | None:
@@ -302,6 +312,9 @@ def review_pull_request_with_mini_agent(
             project_commit=f"origin/{default_branch}",
             use_small_pack=number % 2 == 0 and not past_commit,
         )
+        request = find_request_to_judge(repo, pr, reviews)
+        if request:
+            job = replace(job, brief=f"{job.brief}\n\n{job.project.prompts.parts['short_way_request']}")
         setup, project, pack, brief, head_dir = job.setup, job.project, job.project.pack, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
@@ -465,6 +478,7 @@ def review_pull_request_with_mini_agent(
             model=setup.model,
             scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())],
             passed_agent_texts=passed_agent_texts,
+            request=request,
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review

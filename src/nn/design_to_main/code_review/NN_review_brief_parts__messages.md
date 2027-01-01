@@ -43,3 +43,10 @@ an NN rule
 ## part_of_the_project
 
 a part or an agent of NN
+
+## short_way_request
+
+This pull request asks for the short way: it may merge with your approval alone, without codex's or agy's review, a contract or a separate tester. That is only for a small change that was asked for exactly. Its description has a line that begins with "Short way:" and quotes the request. So also judge two things yourself, whether or not the first reviewer named them:
+1. Is the request exact? It is if the quoted words, with the description, leave no choice that somebody who uses the change would notice: what goes in, what comes out, and what happens on an error. Choices inside the code, such as names of variables, don't count.
+2. Does the change do just that: all of it, and nothing that the request doesn't ask for? Its tests, and pages that it makes wrong, belong to it.
+If either answer is no, report one finding of severity "important" and kind "failure", with "description" as evidence_file and the quoted request, copied exactly, as evidence_quote. Name the choice that is left open, or the part that is missing or wasn't asked for. Give as the fix: change the code to what was asked, or take the label short_way and the line "Short way:" off and run run_reviews again, without a new commit, for the ordinary reviews.

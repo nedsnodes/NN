@@ -36,6 +36,9 @@ review the PR or the PR changes something in RISKY_PATHS there. It still stands 
 it also starts only once Claude has approved the commit, except if codex repeats a request for changes, because a request by Claude brings a new commit, which agy would have to review again.
 The run waits for an agy that it starts after Claude's approval, so that nobody merges before its answer.
 
+A PR that asks for the short way (short_way__common), a trial, is reviewed as if Claude were the only reviewer, unless the check of the short way
+refuses it. If Claude approved the head before the description had the line that quotes the request as it is now, it reviews the head again.
+
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
@@ -104,6 +107,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     build_second_family_review_gh,
 )
 from nn.design_to_main.git_and_github.pages_line__common import build_pages_line_step, has_pages_line
+from nn.design_to_main.merge.short_way_check.short_way__common import asks_for_short_way, find_request, find_short_way_refusals
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
@@ -227,6 +231,20 @@ def find_second_reviewers(repo: str, settings: ReviewSettings, installation_sett
     return allowed
 
 
+def find_refusals(gh: GhRunner, repo: str, pr: dict, reviews: list[dict], now: datetime) -> list[str]:
+    """Why a PR that asks for the short way gets the ordinary reviews; an empty list means that only Claude reviews it."""
+    try:
+        return find_short_way_refusals(lambda arguments: gh(arguments).decode(), repo, pr, reviews, now)
+    except Exception as exc:  # noqa: BLE001 - whatever goes wrong here, the PR can still get the ordinary reviews
+        return [f"couldn't find out whether it may go the short way ({type(exc).__name__}: {exc})"]
+
+
+def has_claude_read_request(pr: dict, reviews: list[dict], state: ReviewState) -> bool:
+    """Whether Claude's review of the head repeats the line that quotes the request. The merge program asks for that."""
+    request, url = find_request(pr), state.on_head["claude"].url
+    return any(review.get("html_url") == url and request in (review.get("body") or "") for review in reviews)
+
+
 def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[dict]]:
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
@@ -282,6 +300,14 @@ def run_needed_reviews(
     started_at = now()
     settings = read_review_settings(gh, repo, pr)
     second_reviewers = find_second_reviewers(repo, settings, installation_settings)
+    goes_short_way = False
+    if asks_for_short_way(pr):
+        refusals = find_refusals(gh, repo, pr, reviews, started_at)
+        goes_short_way = not refusals
+        if goes_short_way:
+            second_reviewers = ()
+        else:
+            result.reasons.append(f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}")
     is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     options = {
@@ -323,6 +349,8 @@ def run_needed_reviews(
         )
         return
     needed = find_missing_reviewers(state)
+    if goes_short_way and "claude" in state.on_head and not has_claude_read_request(pr, reviews, state):
+        needed.append("claude")
     # Claude waits for codex. So if codex repeats its request, agy, which may then settle it, can't wait for Claude.
     is_agy_held = is_agy_short and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
     # A risky program gets one review by agy, which a request for changes may have put off in the first round.
