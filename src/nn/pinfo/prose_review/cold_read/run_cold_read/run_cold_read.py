@@ -121,13 +121,11 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_job_in_empty_folder,
 )
-from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.review_results_log__common import ReviewTarget
 from nn.pinfo.prose_review.cold_read.any_reader_run import run_any_reader
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START
-from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
-from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_run_log import log_cold_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_record import ColdReadPlaces, FinishedColdRead, record_cold_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_target_read import (
     RunColdReadError,
     Runner,
@@ -157,7 +155,6 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     ColdReadTarget,
     ReaderFindings,
     build_doc_change_list,
-    build_found_by,
     note_repeated,
     place_findings,
 )
@@ -173,9 +170,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common impo
 from nn.pinfo.prose_review.cold_read.run_cold_read.reader_jobs import (
     ReaderJob,
     add_up,
-    build_cold_read_report,
     cold_read_brief_file,
-    cold_read_log_file,
     cold_read_report_file,
     describe_failures,
     found_by_file,
@@ -190,7 +185,6 @@ from nn.pinfo.prose_review.glossary_read__common import (
     read_all_glossaries,
     warn_of_unknown_owner,
 )
-from nn.pinfo.prose_review.review_results.cold_read_run_line__common import log_without_fail
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 PROMISES_UNCHECKED = "changed_promises_unchecked"
@@ -454,108 +448,55 @@ def _run(
     is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
     listed = [note_repeated(finding, [] if is_unedited else last_findings) for finding in joined.findings]
     changes, unplaced, listed = build_doc_change_list(listed, target, zero_context=args.zero_context)
-    if jobs:
-        kind = "reader_choice" if args.reader or args.model or args.zero_context else "full" if args.full else "fast"
-        read = ReviewTarget(
-            type="google_doc" if target.doc else "file",
-            id=target.doc_id or target.doc or str(args.file.resolve()),
-            title=target.title,
-            tab_id=target.tab_id,
-            version=target.revision_id,
-            words=sum({job.section: len(job.target.text.split()) for job in jobs}.values()),
-        )
-        # Without a fingerprint or a revision_id, the cold_read_snapshot can be of a later revision than the one that the readers got.
-        has_same_text = cold_read_snapshot and cold_read_snapshot["fingerprint"] and target.revision_id
-        text, header = (cold_read_snapshot["text"], None) if has_same_text else (target.text, about.header)
-        logged["review_run_id"] = log_without_fail(
-            lambda: log_cold_read(records, given, listed, joined.cost_usd, kind, read, text=text, header=header, home=home)
-        )
-    reader_rows, dropped = [], []
-    for job, findings in given.items():
-        record, failure = records[job], why_reader_failed(records[job])
-        brief_file, report_file = cold_read_brief_file(args.doc_change_list_file, job), cold_read_report_file(args.doc_change_list_file, job)
-        row = {
-            "reader": job.reader,
-            **({"section": job.section.name} if job.section else {}),
-            "model": job.setup.model,
-            "output_state": failure[0] if failure else "answered",
-            "findings": None if findings is None else len(findings),
-            "cost_usd": record["cost_usd"],
-            "wall_s": record["wall_s"],
-            "brief_file": str(brief_file),
-        }
-        write_file_atomically(brief_file, f"{job.pack.text.rstrip()}\n\n{job.brief}", 0o600)
-        reply, log_file = record.get("result"), cold_read_log_file(cold_read_snapshots_dir, read_at, job.target.title, f"{job.file_label}.md")
-        if isinstance(reply, str) and reply.strip():
-            report = build_cold_read_report(job, reply)
-            write_file_atomically(report_file, report, 0o600)
-            if cold_read_snapshots_dir.is_dir():
-                write_file_atomically(log_file, report, 0o600)
-            row["report_file"] = str(report_file)
-        reader_rows.append(row)
-        if findings is not None and (blank := len(record["answer"]["findings"]) - len(findings)):
-            # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
-            lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
-            dropped.append(
-                f"{job.description} gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
-                f"look for them in its report, {report_file}{lasting_copy}."
-            )
-    write_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
-    found_by = json.dumps(build_found_by(listed), indent=1, ensure_ascii=False) + "\n"
-    write_file_atomically(found_by_file(args.doc_change_list_file), found_by, 0o600)
-    if cold_read_snapshots_dir.is_dir():
-        write_file_atomically(cold_read_log_file(cold_read_snapshots_dir, read_at, target.title, "found_by.json"), found_by, 0o600)
+    places = ColdReadPlaces(
+        doc_change_list_file=args.doc_change_list_file,
+        cold_read_snapshots_dir=cold_read_snapshots_dir,
+        home=home,
+        cold_read_snapshot_file=None if reasons else cold_read_snapshot_file,  # a read whose findings are lost doesn't count as one
+        rounds_log=rounds_log if counts_rounds else None,
+        file=args.file,
+    )
+    read = FinishedColdRead(
+        target=target,
+        header=about.header,
+        kind="reader_choice" if args.reader or args.model or args.zero_context else "full" if args.full else "fast",
+        read_at=read_at,
+        records=records,
+        answers=given,
+        listed=listed,
+        changes=changes,
+        judge_cost_usd=joined.cost_usd,
+        current=cold_read_snapshot,
+    )
+    new_findings = [{"anchor": f.get("anchor"), "problem": f["problem"]} for answer in answers for f in answer.findings]
+    snapshot_fields = {
+        **(build_full_read_fields(cold_read_snapshot, session_id) if args.full and cold_read_snapshot else find_last_full_read(last_snapshot)),
+        "session_id": session_id,
+        "readers": list(dict.fromkeys(answer.reader for answer in answers)),
+        "models": sorted({job.setup.model for job, record in records.items() if why_reader_failed(record) is None}),
+        "context": base["context"],
+        "findings": [*(last_findings if is_unedited else []), *new_findings],
+    }
+    recorded = record_cold_read(read, places, snapshot_fields=snapshot_fields, agent=agent, session_id=session_id, logged=logged)
+    warnings += recorded.warnings
+    output_state = "findings_listed" if changes or unplaced else "clean"
     result = {
         **base,
-        "readers": reader_rows,
+        "readers": recorded.reader_rows,
         "changes": len(changes),
         "unplaced": unplaced,
         "doc_change_list_file": str(args.doc_change_list_file.resolve()),
         "found_by_file": str(found_by_file(args.doc_change_list_file)),
         "repeats_judge_cost_usd": joined.cost_usd,
+        **({"cold_read_snapshot_file": str(places.cold_read_snapshot_file)} if places.cold_read_snapshot_file else {}),
     }
-    output_state = "findings_listed" if changes or unplaced else "clean"
-    names_root_cause = False
-    if cold_read_snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
-        new_findings = [{"anchor": f.get("anchor"), "problem": f["problem"]} for answer in answers for f in answer.findings]
-        saved = {
-            **cold_read_snapshot,
-            **(build_full_read_fields(cold_read_snapshot, session_id) if args.full else find_last_full_read(last_snapshot)),
-            "session_id": session_id,
-            "readers": list(dict.fromkeys(answer.reader for answer in answers)),
-            "models": sorted({job.setup.model for job, record in records.items() if why_reader_failed(record) is None}),
-            "context": base["context"],
-            "findings": [*(last_findings if is_unedited else []), *new_findings],
-        }
-        write_file_atomically(cold_read_snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n", 0o600)
-        result["cold_read_snapshot_file"] = str(cold_read_snapshot_file)
-        if counts_rounds:
-            try:
-                names_root_cause = add_cold_read_round(
-                    rounds_log,
-                    agent=agent,
-                    session_id=session_id,
-                    doc_id=cold_read_snapshot["doc_id"],
-                    tab_id=target.tab_id,
-                    title=target.title,
-                    revision_id=target.revision_id,
-                    text="".join(
-                        target.text[section.start : section.end] if section else target.text for section in due
-                    ).rstrip(),  # as the briefs show it. A suggested deletion of the last paragraph leaves a line break at the end
-                    found_problems=output_state == "findings_listed",
-                ).root_cause_named
-            except OSError as error:
-                warnings.append(
-                    f"the log of rounds, {rounds_log}, couldn't be read or written: {error.strerror or error}. So this read isn't counted among your reads in a row of this doc. "
-                    "The read itself counts, so don't run it again for this.\nTell prose_review_system_manager what failed, with SendMessage."
-                )
     # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
     it_counts = "" if reasons else " The read counts, so don't run it again for this."
     if excused_failures:
         warnings += [failure + it_counts for failure in excused_failures]
         print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(f'{" ".join(excused_failures)}{it_counts}'.split())}", file=sys.stderr)
     warnings += [f"{failure} The read needs only the other readers.{it_counts}" for failure in describe_failures(failed_extras, records)]
-    warnings += [warning + it_counts for warning in [*joined.warnings, *dropped]]
+    warnings += [warning + it_counts for warning in [*joined.warnings, *recorded.dropped]]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "" if due else "A reader has already seen every message as it is now, so no reader ran. "
@@ -592,7 +533,7 @@ def _run(
             f"{sources}Check every replacement against the text that it replaces, as the end of step 2 of the skill says. Then make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
             "If the file is exported from a Google Doc, change that doc instead."
         )
-    pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
+    pointer = f"{ROOT_CAUSE_POINTER} " if recorded.names_root_cause else ""
     repeated = sum(finding.is_repeated for finding in listed)
     about_repeated = (
         f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the problem in one was left as it is on purpose, drop it without weighing it again. "
