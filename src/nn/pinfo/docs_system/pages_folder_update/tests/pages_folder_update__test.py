@@ -2072,6 +2072,7 @@ def test_a_page_on_the_page_server_never_changes_with_google_and_is_put_back(pag
     pages.run(once=True)
     pages.during_export = lambda: move_to_server(pages)
     text = pages.read("a__AA.md")
+    pages.later(minutes=1)
     pages.put("A", text="New words in Google.\n")
     pages.run(lambda: pages.put("A", text="More words in Google.\n"), lambda: pages.trash("A"), nothing)
     assert pages.read("a__AA.md") == text and pages.messages == []
@@ -2087,6 +2088,7 @@ def test_while_the_list_of_pages_on_the_page_server_is_damaged_no_page_is_writte
     pages.run(once=True)
     text = pages.read("a__AA.md")
     pages.moved.write_text(damaged)
+    pages.later(minutes=1)
     pages.put("A", text="New words.\n")
     seen: list[str] = []
 
@@ -2094,5 +2096,5 @@ def test_while_the_list_of_pages_on_the_page_server_is_damaged_no_page_is_writte
         seen.append(pages.read("a__AA.md"))
         pages.moved.unlink()
 
-    _, outputs = pages.run(nothing, repair, nothing)
+    _, outputs = pages.run(nothing, repair, lambda: pages.later(minutes=1), nothing)
     assert seen == [text] and outputs[0]["reasons"] and "New words." in pages.read("a__AA.md")

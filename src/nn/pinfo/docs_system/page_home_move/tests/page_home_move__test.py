@@ -31,10 +31,11 @@ class World(MovedPages):
         self.capsys, self.asks_without_lock = capsys, False
         self.in_doc: dict[str, list[dict[str, str]]] = {"suggestions": [], "suggestion_threads": [], "comments": []}
         self.google_fails = False
+        self.doc_ids = {f"ID_{title}" for title in (PAGE, OTHER, PLAN)}
         self.list.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": CHANGE_COMMAND, "pages": {}}))
 
     def run_gdocs(self, arguments: list[str], *_more: Any, **_options: Any) -> dict[str, Any]:
-        assert list(arguments) == ["read", f"ID_{PAGE}", "--pending_suggestions", "mark"]
+        assert arguments[0] == "read" and arguments[1] in self.doc_ids and list(arguments[2:]) == ["--pending_suggestions", "mark"]
 
         def answer() -> dict[str, Any]:
             if self.google_fails:
@@ -50,11 +51,12 @@ class World(MovedPages):
 
     def move(self, *arguments: str, title: str = PAGE) -> tuple[int, dict[str, Any]]:
         given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "run_gdocs": self.run_gdocs, "update_docs": self.update_docs}
-        given |= {"send_message": self.send, "pause": self.pass_time, "lock_wait_s": 0}
+        given |= {"send_message": self.send, "lock_wait_s": 0}
         code = program.main([title, *arguments, *self.folders(), "--pages_with_file_as_home", str(self.home_files)], **given)
         output = json.loads(self.capsys.readouterr().out)
         assert (code, output["output_state"]) in ((0, "moved"), (1, "blocked"), (2, "error"))
-        assert output["title"] == title and output["dry_run"] == ("--dry_run" in arguments) and bool(output["reasons"]) == (code != 0), output
+        assert output.get("title") == title, output
+        assert output["dry_run"] == ("--dry_run" in arguments) and bool(output["reasons"]) == (code != 0), output
         return code, output
 
     def moved(self, *arguments: str, title: str = PAGE) -> dict[str, Any]:
@@ -82,13 +84,13 @@ class World(MovedPages):
         self.capsys.readouterr()
         return code
 
-    def change(self, text: str) -> int:
+    def change(self, text: str, *options: str) -> int:
         """An agent changes the page with page_change."""
         changes = self.place / "changes.json"
         changes.write_text(json.dumps([{"op": "append", "text": text}]))
         given: dict[str, Any] = {"pages_folder": self.folder, "closed_folder": self.closed, "pages_with_file_as_home": self.home_files}
         given |= {"moved_pages_list": self.list, "environment": os.environ | {"NN_AGENT_NAME": "b_manager"}, "machine": "ned-box", "lock_wait_s": 0}
-        code = page_change.main([PAGE, "--changes", str(changes)], **given, send_message=self.send)
+        code = page_change.main([PAGE, "--changes", str(changes), *options], **given, send_message=self.send)
         self.capsys.readouterr()
         return code
 
@@ -141,7 +143,9 @@ def test_there_and_back(world: World, title: str, text: str) -> None:
     world.updated_docs.clear()
     output = world.moved("--back", title=title)
     assert (output["home"], output["changed"]) == ("file", True) and world.listed() == others
-    assert world.head_text(title) == world.server.text("a_page") and world.head(title).split("\n")[0] == build_home_notice(title)
+    first = world.head(title).split("\n")[0]
+    assert world.head_text(title) == world.server.text("a_page") and first.startswith(build_home_notice(title)[:-1])
+    assert ("test_manager" in first) == (title == PLAN)
     assert [(author, text) for author, _, text in world.history(title)][-3:] == [
         (author, f"{text}\nChange {number}") for number, author in enumerate(("a_writer", "b_writer", "outside"))
     ]
@@ -293,7 +297,7 @@ def test_to_the_server_killed_after_any_step_goes_on_when_it_is_run_again(make_w
         assert world.head_text() == ODD_TEXT
         state = world.state_of()
         if state != "moved":
-            assert (world.change("") == 0) == (state == "")
+            assert (world.change("More.", "--dry_run") == 0) == (state == "")
             code, output = world.move(*TO_SERVER)
             assert code == 0, (step, state, output)
         assert (world.state_of(), world.server.text("a_page"), world.head_text()) == ("moved", ODD_TEXT, ODD_TEXT)

@@ -34,6 +34,7 @@ class World(MovedPages):
         self.shown = self.capsys.readouterr()
         output = json.loads(self.shown.out)
         assert (code, output["output_state"]) in ((0, "up_to_date"), (1, "incomplete"), (2, "error"))
+        assert code != 2, output
         assert bool(output["reasons"]) == (code != 0) and output["changed"] == bool(output["copied"]), output
         return code, output
 
@@ -161,8 +162,10 @@ def test_an_emptied_or_missing_page_keeps_its_file_until_it_has_text_again(world
         del world.server.pages[PAGE]
     else:
         world.server.write(PAGE, "")
+    world.add_moved(OTHER)
+    world.server.write(OTHER, "New.\n")
     before = world.head()
-    assert [world.once()[0], world.once()[0]] == [1, 1]
+    assert [world.once()[0], world.once()[0]] == [1, 1] and world.head_text(OTHER) == "New.\n"
     assert world.head() == before and world.path().read_text() == before
     ((recipient, text),) = world.messages
     assert recipient == "docs_manager" and PAGE in text
