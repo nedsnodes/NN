@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -37,7 +38,7 @@ class MovedPages:
 
     def describe_change(self, title: str) -> str:
         """The command that changes the page."""
-        return self.change_command.replace("TITLE", title)
+        return self.change_command.replace("TITLE", shlex.quote(title))
 
 
 def find_moved_pages_list() -> Path:

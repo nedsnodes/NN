@@ -146,7 +146,7 @@ class PageHomeMove:
         elif problem := self._update_docs(self._title):
             causes.append(f"its Google Doc isn't up to date with the file: {problem}")
         doc = self._run_gdocs(["read", self._doc_id, "--pending_suggestions", "mark"])
-        if doc.get("suggestions") or doc.get("suggestion_threads"):
+        if doc.get("suggestions"):  # not suggestion_threads: the thread of a withdrawn suggestion can say OPEN forever
             causes.append("its Google Doc has an open suggestion")
         if doc.get("comments"):
             causes.append("its Google Doc has an open comment; it has to be settled first, and nobody should close it only for the move")
