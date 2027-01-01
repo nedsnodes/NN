@@ -161,6 +161,9 @@ def test_a_write_beside_the_text_takes_the_revision_id_of_a_read_of_a_frozen_doc
     revision = run_command("read", google.doc_id).out["revision_id"]
     page.write()
     assert [remove().state, reply("Answered: no.").state] == ["conflict", "conflict"]
+    revision = run_command("read", google.doc_id).out["revision_id"]
+    page.doc.someone_replies("comment.user", "One more question.")  # only the Google Doc changes now
+    assert [remove().state, reply("Answered: no.").state] == ["conflict", "conflict"]
     read = run_command("read", google.doc_id).out
     assert read["notified_agents"] == ["tools_manager"] and len(read["threads_awaiting_agent"]) == 1, read
     revision = read["revision_id"]
@@ -172,7 +175,7 @@ def test_a_write_beside_the_text_takes_the_revision_id_of_a_read_of_a_frozen_doc
     revision = first.out["revision_id"]
     second = reply("Answered: and soon.")
     assert (second.state, second.exit_code) == ("applied", 0), second
-    assert [posted["content"] for posted in page.doc.comments[0]["replies"]] == ["Answered: yes.", "Answered: and soon."]
+    assert [posted["content"] for posted in page.doc.comments[0]["replies"]] == ["One more question.", "Answered: yes.", "Answered: and soon."]
 
 
 def test_a_draft_of_a_frozen_doc_is_refused_with_the_command_for_the_page(google, run_command, tmp_path, page) -> None:
