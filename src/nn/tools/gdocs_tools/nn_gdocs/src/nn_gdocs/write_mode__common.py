@@ -8,6 +8,7 @@ from typing import Any, Literal
 from nn_gdocs.doc_header_edit import notified_agents
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
+from nn_gdocs.pages_kept_elsewhere import is_kept_elsewhere
 from nn_gdocs.pages_with_file_as_home import why_home_is_file_if_listed
 
 WriteMode = Literal["EDIT", "SUGGEST"]
@@ -45,7 +46,9 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     before_other_changes = (
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
     )
-    if why := why_home_is_file_if_listed(str(raw.get("documentId"))):
+    if why := why_home_is_file_if_listed(doc_id := str(raw.get("documentId"))):
+        if is_kept_elsewhere(doc_id):
+            return f"Kept elsewhere: {why}\nOpen threads here can still be answered and settled, but never resolve the user's threads."
         return (
             f"Written from a file: {why}\nComment and reply here as in any doc. In every thread you act on, reply, starting with Done, Question, Deferred or Answered. "
             f"Never resolve the user's threads. {before_other_changes}"
