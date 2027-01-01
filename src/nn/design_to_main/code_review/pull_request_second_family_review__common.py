@@ -239,7 +239,9 @@ def review_pull_request_with_second_family(
 ) -> SecondFamilyReviewResult:
     result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
     if tool.company not in read_allowed_companies(repo, installation_settings):
-        raise SecondFamilyReviewError(f"{tool.agent} may not read {repo}: {installation_settings} doesn't name {tool.company} for it, so nothing was sent")
+        raise SecondFamilyReviewError(
+            f"{tool.agent} may not read {repo}: {installation_settings} doesn't name {tool.company} for it, so nothing was sent. Only the user decides which companies may read a repo: don't change that file, tell nn-leader"
+        )
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     head = result.head_sha = pr["head"]["sha"]
     base = result.base_ref = pr["base"]["ref"]

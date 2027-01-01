@@ -459,7 +459,7 @@ def review_pull_request(
         workspace = Path(folder)
         try:
             project = read_project_review(lambda path: read_project_file(gh, repo, pr, path), repo, pr, workspace / "project")
-            focuses = [choose_review_focus(diff, reviewer.family, project.settings.review_rules) for reviewer in reviewers]
+            focuses = [choose_review_focus(diff, reviewer.family, project.settings.reviewer_texts) for reviewer in reviewers]
             briefs = [build_review_briefs(repo, pr, head, diff, diff_stat, focus, project.prompts) for focus in focuses]
         except PullRequestMiniAgentReviewError as exc:
             raise PullRequestReviewError(str(exc)) from exc
