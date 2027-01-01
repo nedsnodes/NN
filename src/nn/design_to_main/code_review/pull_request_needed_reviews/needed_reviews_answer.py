@@ -70,9 +70,9 @@ def is_decision_missing(description: str | None, review_round: int) -> bool:
 
 
 def build_merge_words(repo: str) -> str:
-    """What the author does once nothing holds up the merge. The merge skill is for NN only, and in another project the author may not be the one who merges."""
+    """What the author does once nothing holds up the merge. The merge skill is for NN only. Another project may need no checks on GitHub, and the author may not be the one who merges there."""
     if repo == NN_REPO:
-        return "merge as the merge skill says"
+        return "once CI is green, merge as the merge skill says"
     return "hand the PR over to whoever may merge it in this project, as external_projects__AA (in ~/NN-pages) says"
 
 
@@ -150,7 +150,7 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
         elif name == "agy" and state.is_approved_by_codex and state.repeats(name) and not decider:
             steps.append(
                 f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
-                f"Once Claude has approved it too and CI is green, {merge_words}."
+                f"Once Claude has approved it too: {merge_words}."
             )
         elif state.repeats(name):
             then = "Then run this command again only if this commit still lacks an approval that it needs."
@@ -201,7 +201,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
-            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, and once CI is green, {build_merge_words(result.repo)}. "
+            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, then {build_merge_words(result.repo)}. "
             "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
