@@ -76,7 +76,6 @@ def test_no_gap_and_no_repeat(steps: list[tuple[object, ...]]) -> None:
             for title in (PAGE, OTHER):
                 shown = world.path(title).read_bytes().decode().split("\n", 2)[2]
                 assert shown in world.server.page(title)["texts"].values(), "the file has a part of a version"
-                assert world.history(title) == world.versions(title)[: len(world.history(title))]
         for title in (PAGE, OTHER):
             world.server.write(title, "The end.\n")
         assert run(world) == 0

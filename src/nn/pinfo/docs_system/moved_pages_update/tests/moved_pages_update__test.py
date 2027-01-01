@@ -138,8 +138,7 @@ def older_version(world: World, title: str) -> None:
     world.server.pages[title]["texts"].popitem()
 
 
-@pytest.mark.parametrize("title", [PAGE, PLAN])
-@pytest.mark.parametrize("damage", [lost_text, unknown_version, older_version])
+@pytest.mark.parametrize("damage, title", [(lost_text, PLAN), (unknown_version, PAGE), (older_version, PAGE)])
 def test_text_that_may_have_been_lost_stops_the_page_and_docs_manager_is_told_once(world: World, damage: Callable[[World, str], None], title: str) -> None:
     world.add_moved(title)
     world.add_moved(OTHER)

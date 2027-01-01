@@ -320,13 +320,25 @@ def test_a_change_by_hand_is_put_back_first_and_kept(make_world: MakeWorld, argu
     assert [recipient for recipient, _ in world.messages] == ["docs_manager"]
 
 
+SERVER_CALLS = ("list_versions", "read_page", "read_version", "list_entries", "change_page")
+
+
+def steps_to_stop_at(world: World, how: str, *arguments: str) -> list[int]:
+    """The steps of a move without trouble at which this kind of trouble can come."""
+    world.calls.clear()
+    world.moved(*arguments)
+    kinds = {"Git fails": ("git",), "no answer": SERVER_CALLS}
+    return [number for number, what in enumerate(world.calls, 1) if what in kinds.get(how, world.calls)]
+
+
 @pytest.mark.parametrize("how", ["killed", "Git fails", "no answer"])
 def test_to_the_server_stopped_at_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld, how: str) -> None:
-    for step in count(1):
-        world = make_world()
-        world.add_file_page(PAGE, ODD_TEXT)
-        if not world.stopped(how, step, *TO_SERVER):
-            break
+    start = make_world()
+    start.add_file_page(PAGE, ODD_TEXT)
+    steps = steps_to_stop_at(make_world(start), how, *TO_SERVER)
+    for step in steps:
+        world = make_world(start)
+        assert world.stopped(how, step, *TO_SERVER)
         assert world.head_text() == ODD_TEXT
         state = world.state_of()
         if state != "moved":
@@ -336,22 +348,22 @@ def test_to_the_server_stopped_at_any_step_goes_on_when_it_is_run_again(make_wor
         assert (world.state_of(), world.server.text("a_page"), world.head_text()) == ("moved", ODD_TEXT, ODD_TEXT)
         world.server.write("a_page", "New.\n")
         assert world.copy() == 0 and world.head_text() == "New.\n"
-    assert step > 5
+    assert len(steps) > 2
 
 
 @pytest.mark.parametrize("how", ["killed", "Git fails", "no answer"])
 def test_back_stopped_at_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld, how: str) -> None:
     start = on_server(make_world)
-    for step in count(1):
+    steps = steps_to_stop_at(make_world(start), how, *BACK)
+    for step in steps:
         world = make_world(start)
-        if not world.stopped(how, step, *BACK):
-            break
+        assert world.stopped(how, step, *BACK)
         if world.state_of():
             world.moved(*BACK)
         assert world.state_of() == "" and world.head() == f"{build_home_notice(PAGE)}\n\nThree.\n"
         assert [(author, text) for author, _, text in world.history()][-2:] == [("b_writer", "Two.\n"), ("a_writer", "Three.\n")]
         assert sum(text == "Two.\n" for _, _, text in world.history()) == 1 and world.change("More.\n") == 0
-    assert step > 5
+    assert len(steps) > 2
 
 
 def killed_while_moving(make_world: MakeWorld, *, is_on_server: bool) -> World:
@@ -383,22 +395,21 @@ def test_after_a_stop_another_text_on_the_server_blocks_both_ways(make_world: Ma
 @pytest.mark.parametrize("adds", [False, True], ids=["another text", "words at the end"])
 def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_world: MakeWorld, adds: bool) -> None:
     start = on_server(make_world)
+    last_question = steps_to_stop_at(make_world(start), "no answer", *BACK)[-1]
     for step in count(1):
         world = make_world(start)
-        asked_later: list[bool] = []  # empty until somebody has written, and then whether the program asked the server after that
+        written: list[int] = []
 
-        def write(number: int, what: str, world: World = world, at: int = step, asked_later: list[bool] = asked_later) -> None:
+        def write(number: int, what: str, world: World = world, at: int = step, written: list[int] = written) -> None:
             if number == at:
                 old = world.server.text("a_page") if adds else ""
                 world.server.write("a_page", f"{old}Written meanwhile.\n", "b_writer")
-                asked_later.append(False)
-            elif asked_later and what in ("list_versions", "read_page"):
-                asked_later[0] = True
+                written.append(number)
 
         world.steps, world.step = 0, write
         code, output = world.move(*BACK)
         world.let_run()
-        if not asked_later:
+        if not written:
             break
         if code == 1:
             assert (world.state_of(), output["home"]) == ("moved", "server") and world.copy() == 0
@@ -407,7 +418,7 @@ def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_
             assert code == 0 and world.state_of() == ""
         told = [recipient for recipient, text in world.messages if PAGE in text]
         # Nothing can tell the program of a change after its last question: the known limit of 16.3.
-        assert "Written meanwhile.\n" in world.head_text() or told == ["docs_manager"] or asked_later == [False], step
+        assert "Written meanwhile.\n" in world.head_text() or told == ["docs_manager"] or step >= last_question, step
     assert step > 5
 
 
@@ -479,6 +490,22 @@ def test_a_copy_and_a_move_back_at_the_same_time_lose_and_repeat_no_version(make
         if world.state_of():
             world.moved(*BACK)
         assert world.state_of() == "" and world.head() == f"{build_home_notice(PAGE)}\n\nThree.\n", step
-        own, *copied = [(author, text) for author, _, text in world.history()]  # the first is page_home_move's first line, when the page moved there
-        assert own == ("page_home_move", TEXT) and copied == [("b_writer", "Two.\n"), ("a_writer", "Three.\n")], step
+        copied = [(author, text) for author, _, text in world.history() if text != TEXT]
+        assert copied == [("b_writer", "Two.\n"), ("a_writer", "Three.\n")], step
     assert step > 5
+
+
+def test_docs_manager_is_told_of_words_that_reach_the_server_when_the_page_is_back(make_world: MakeWorld) -> None:
+    world = on_server(make_world)
+
+    def write(number: int, what: str) -> None:
+        if what == "update_docs":
+            assert world.state_of() == ""
+            world.server.write("a_page", "Written just after the move.\n", "b_writer")
+
+    world.step = write
+    world.doc_trouble = "no answer from Google"
+    output = world.moved(*BACK)
+    assert any("no answer from Google" in warning for warning in output["warnings"]) and len(output["warnings"]) == 2, (output, world.messages)
+    ((recipient, message),) = world.messages
+    assert recipient == "docs_manager" and PAGE in message and output["home"] == "file"

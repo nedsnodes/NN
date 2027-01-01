@@ -2096,5 +2096,5 @@ def test_while_the_list_of_pages_on_the_page_server_is_damaged_no_page_is_writte
         seen.append(pages.read("a__AA.md"))
         pages.moved.unlink()
 
-    _, outputs = pages.run(nothing, repair, lambda: pages.later(minutes=1), nothing)
+    _, outputs = pages.run(nothing, repair, nothing)
     assert seen == [text] and outputs[0]["reasons"] and "New words." in pages.read("a__AA.md")

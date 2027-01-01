@@ -78,6 +78,7 @@ def test_a_change_that_is_applied(answers: Answers) -> None:
     assert client(answers).change_page("a_page", 7, EDITS, "A title") == 10
     ((path, sent),) = answers.posted
     assert path == "/lists/a_page" and {name: sent[name] for name in ("version", "title", "edits")} == {"version": 7, "title": "A title", "edits": EDITS}
+    assert "docs_manager" in json.dumps(sent["by"])
 
 
 def test_a_change_that_waits_because_a_person_has_the_lock_is_taken_back(answers: Answers) -> None:

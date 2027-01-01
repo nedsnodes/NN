@@ -137,6 +137,7 @@ class MovedPages:
         self.doc_trouble = ""  # why the Google Doc isn't up to date
         self.step: Callable[[int, str], None] = lambda number, what: None  # called after each call of an outside program
         self.steps = 0
+        self.calls: list[str] = []  # what each step was
         self.failing_git_call = 0  # the number of the step
         self.asks_without_lock = True
         if place.exists():
@@ -235,6 +236,7 @@ class MovedPages:
 
     def around(self, what: str, call: Callable[[], Any]) -> Any:
         self.steps += 1
+        self.calls.append(what)
         number = self.steps
         if what != "git" and self.asks_without_lock:
             for folder in (self.folder, self.closed):
