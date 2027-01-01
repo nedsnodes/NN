@@ -120,7 +120,7 @@ class WorldWithAScript(World):
                 code, out, err = None, "", ""
             beside.join()
             written = ["the PR's files"] if (cwd / "planted").exists() else []
-            self.jailed = Jailed(code, out, err, [cwd, self.rules_file, Path.home() / ".claude"], written)
+            self.jailed = Jailed(code, out, err, [cwd, self.rules_file, self.program, Path.home() / ".claude"], written)
         return super().run_claude(cmd, kwargs)
 
 
