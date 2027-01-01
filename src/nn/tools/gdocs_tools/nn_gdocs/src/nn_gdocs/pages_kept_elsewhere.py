@@ -155,7 +155,11 @@ def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     frozen = _frozen_pages()
     titles = [file["name"] for file in files if file["id"] in frozen]
     left_out = (
-        [f"Left out, because their text is in files and the Google Docs are out of date: {', '.join(titles)}. Search {PAGE_FOLDERS[0]} too."] if titles else []
+        [
+            f"Left out, because their text is in files and the Google Docs are out of date: {', '.join(titles)}. Their files are in {' and '.join(map(str, PAGE_FOLDERS))}."
+        ]
+        if titles
+        else []
     )
     return [file for file in files if file["id"] not in frozen], [*left_out, *kept_elsewhere_warnings()]
 
