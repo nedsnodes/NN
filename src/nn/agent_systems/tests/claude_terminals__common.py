@@ -34,6 +34,7 @@ FIELDS = {
     "asked_to_park",
     "continued",
     "session_ids_corrected",
+    "menus_closed",
     "waiting",
     "reasons",
     "warnings",
@@ -48,6 +49,18 @@ REDRAWN_AFTER = 0.4  # seconds from a change of the window's size
 MENU = ["● May I run this command?", "", "  1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_WITH_THE_SIGN = [*SCREEN_ABOVE, "May I run this command?", "", "❯ 1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_BELOW_WHAT_READS_LIKE_A_PROMPT = ["● An older answer.", f"{DEFAULT_COLOR}{SIGN}", "", *MENU]
+PLUGINS_MENU = [
+    *SCREEN_ABOVE,
+    "  Plugins  Discover  Installed  Marketplaces",
+    "",
+    "  ❯ a_plugin",
+    "    Installed",
+    "",
+    "  enter to select · esc to close",
+    "",
+    "",
+    "",
+]
 
 # What Claude Code asks in a session from before the user signed in to another account
 QUESTION_TITLE = "This session belongs to another account"
@@ -106,6 +119,12 @@ def agent_wrote(moment: datetime) -> dict:
     return {**user_wrote(moment, f"Another Claude session sent a message:\n{message}"), "origin": origin, "isMeta": True}
 
 
+def queue_line(operation: str, moment: datetime) -> dict:
+    """What Claude Code writes when a message comes into a session's queue (enqueue) or leaves it (dequeue or remove)."""
+    content = {} if operation == "dequeue" else {"content": "Please review."}
+    return {"type": "queue-operation", "operation": operation, "timestamp": write_timestamp(moment), **content}
+
+
 def write_timestamp(moment: datetime) -> str:
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -161,6 +180,7 @@ class Terminal:
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
         self.after_first_look: Callable[[], object] | None = None  # happens a second after the program first looks at the screen
         self.typed: list[str] = []
+        self.escapes = 0  # how often the program pressed Escape, which closes the menu
         self.sent: list[tuple[float, str]] = []
 
     def change(self, **fields) -> None:
@@ -223,6 +243,13 @@ class Terminal:
 
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
+        if keys == ["Escape"]:
+            assert self.menu is PLUGINS_MENU and self.has_room() and not self.in_mode, f"Escape in {self.name}, which shows no such menu"
+            self.escapes += 1
+            self.menu = None
+            self.change(status="idle", waitingFor=...)
+            self.write(queue_line("dequeue", NOW + timedelta(seconds=self.trial.clock)))
+            return
         commands = (RECONNECT, f"{RENAME} {self.name}")  # Claude Code carries these out at once, also while it is busy
         text = keys[1] if keys[0] == "-l" else self.prompt
         takes_text = self.record["status"] in ("idle", "shell") or (self.record["status"] == "busy" and (not text or text in commands))
@@ -459,12 +486,12 @@ class ClaudeTerminals:
             self.sleep(minute * MINUTE - self.clock)
         self.claude_json = self.read_claude_json()  # as it is unless the user signs in during the run
         session_records = self.session_records()
-        typed_before = sum(len(terminal.typed) for terminal in self.terminals)
+        typed_before = sum(len(terminal.typed) + terminal.escapes for terminal in self.terminals)
         result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
         assert self.violations == []
         assert self.claude_json == self.read_claude_json()
         assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
-        typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
+        typed = sum(len(terminal.typed) + terminal.escapes for terminal in self.terminals) > typed_before
         now = self.session_records()
         corrected = {name for name in session_records.keys() | now.keys() if session_records.get(name) != now.get(name)}
         assert corrected == set(result["session_ids_corrected"]) and not (dry_run and corrected), result
