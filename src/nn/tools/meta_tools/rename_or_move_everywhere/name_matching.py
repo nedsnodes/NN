@@ -8,6 +8,7 @@ a sentence, whose grammar may change with them.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -31,6 +32,7 @@ _ID_MIN_CHARS = 24  # letters of both kinds and digits in one piece, such as the
 _ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
 _GOES_ON = re.compile(r"[A-Za-z0-9]|\\?_(?!\\?_)")  # two underscores start a subtype
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
+_PATH = re.compile(r"""[^\s"'`()<>\[\]{}|,;:#?*=]+""")
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,27 @@ class Hit:
     is_agent: bool = False  # exactly a named agent's old name
 
 
+@dataclass(frozen=True)
+class CheckoutFiles:
+    """The files that Git tracks, and those of them that keep their old names, so that their paths must stay as they are in every text."""
+
+    tracked: frozenset[str] = frozenset()
+    kept: frozenset[str] = frozenset()
+
+    def kept_path_spans(self, path: str, text: str) -> list[tuple[int, int]]:
+        """Where the text of the file at this path names a kept file."""
+        return [match.span() for match in _PATH.finditer(text) if self._file_named(path, match[0]) in self.kept] if self.kept else []
+
+    def _file_named(self, path: str, piece: str) -> str | None:
+        """The file that this piece of text means, seen from the file it stands in, or from the top, as in main/old/red_car.txt."""
+        named = piece.replace("\\_", "_").rstrip(".")
+        if "/" not in named and "." not in named:  # a word, not a path
+            return None
+        parts = named.split("/")
+        ways = [os.path.normpath(os.path.join(os.path.dirname(path), named)), *("/".join(parts[at:]) for at in range(len(parts)))]
+        return next((way for way in ways if way in self.tracked), None)
+
+
 def _escaped(name: str) -> str:
     """The name as prose of exported Markdown writes it."""
     return name.replace("_", r"\_")
@@ -61,7 +84,8 @@ def _words(name: str) -> tuple[str, ...]:
 
 
 class NameMatcher:
-    def __init__(self, renames: Sequence[Rename]) -> None:
+    def __init__(self, renames: Sequence[Rename], files: CheckoutFiles = CheckoutFiles()) -> None:
+        self.files = files
         self._by_words: dict[tuple[str, ...], list[Rename]] = {}
         for rename in renames:
             self._by_words.setdefault(_words(rename.old), []).append(rename)
