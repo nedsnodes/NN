@@ -6,6 +6,7 @@ keeps its own new commit in a file, and at the next merge it asks GitHub what ca
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -44,3 +45,8 @@ def find_commits_past_merge_gate(newest_commits_file: Path, repo: str, base: str
             f"{count} commit(s) came to {base} without the merge gate since its last merge there, so nobody may have reviewed or tested them: {named}{more}"
         )
     return f"{'. Also, '.join(found)}. This merge itself is fine. Tell the project's manager, who has them reviewed or reverted" if found else None
+
+
+if __name__ == "__main__":
+    sys.stderr.write("commits_past_merge_gate: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
+    sys.exit(2)
