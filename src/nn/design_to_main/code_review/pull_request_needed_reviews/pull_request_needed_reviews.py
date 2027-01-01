@@ -637,8 +637,8 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
         return claude_step
-    if "claude" in state.on_head and state.seconds and all(n in failed for n in state.seconds):
-        return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
+    if "claude" in state.on_head and "codex_or_agy" in settings.reviewers and all(n in failed for n in state.seconds):
+        return f"No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell {settings.manager}."
     if stuck := [n for n in state.undecided if n in failed]:
         return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask {settings.manager} to decide."
     return "Do what the reasons say, then run this command again."
