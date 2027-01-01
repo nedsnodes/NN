@@ -98,6 +98,7 @@ PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S = 240
 # GitHub can refuse a merge that comes seconds after another one, until it has caught up with the new base.
 PULL_REQUEST_MERGE_BASE_MODIFIED = "Base branch was modified"
 PULL_REQUEST_MERGE_TRIES = 5
+SHORT_WAY_LOG_REASON_LENGTH = 300  # characters; a reason can hold the whole request that a PR's description quotes
 # With more PRs in it, a group fails more often, and each of them is then tested alone. A replay of ten times the merges of
 # 2026-12-26 went best with 8.
 PULL_REQUEST_MERGE_GROUP_LIMIT = 8
@@ -379,7 +380,8 @@ def log_short_way_run(result: PullRequestMergeResult, pr: dict, env: dict[str, s
         files = read_all_pages(f"repos/{repo}/pulls/{number}/files", env, gh)
         line = {
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
-            **{name: getattr(result, name) for name in ("repo", "number", "output_state", "reasons", "merged_sha")},
+            **{name: getattr(result, name) for name in ("repo", "number", "output_state", "merged_sha")},
+            "reasons": [reason[:SHORT_WAY_LOG_REASON_LENGTH] for reason in result.reasons],
             "head": head,
             "went_short_way": result.output_state == "merged" and not approvals.keys() & set(SECOND_REVIEWERS),
             "code_lines": count_code_lines(ChangedFile(file["filename"], file["additions"] + file["deletions"]) for file in files),
