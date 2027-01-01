@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import nn
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import has_required_test, parse_merge_settings, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
@@ -71,6 +72,8 @@ def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github
         result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert (machine.spec["sync"], machine.spec["commands"]) == ([["", "true"]], [["", PYTEST]])
+    private = machine.spec["private_folders"]
+    assert private == [str(folder) for folder in PRIVATE_PROJECTS_FOLDERS] and {"/etc/nn", "/var/lib/nn-merge-gate"} <= set(private)
     with_token = []
     for cmd, options in machine.calls:
         asks_github = machine.url in cmd or "fetch" in cmd
@@ -126,19 +129,35 @@ def test_nn_is_tested_with_the_commands_ci_runs():
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
-    jail = run_node.build_jail_command(tmp_path, "", "true")
+    jail = run_node.build_jail_command(tmp_path, "", "true", [])
     assert ["--tmpfs", "/home"] == jail[jail.index("/home") - 1 : jail.index("/home") + 1]
     assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(jail)
     assert jail.index("/home") < jail.index("--bind")
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
 
 
-def test_the_jail_hides_the_merge_gates_logs_where_there_are_any(tmp_path):
-    """They quote private projects. The folder is there on ned-box and in the gate's own jail, but not on a Mac or in CI."""
-    jail, logs = run_node.build_jail_command(tmp_path, "", "true"), "/var/lib/nn-merge-gate"
+def test_the_jail_hides_each_folder_with_private_projects_data_that_exists(tmp_path):
+    """Two ordinary folders stand in for them, because most machines have none. bwrap fails on a folder that doesn't exist."""
+    jail = run_node.build_jail_command(tmp_path, "", "true", ["/usr/share", "/no/such/folder", "/usr/lib"])
     hidden = [jail[i + 1] for i, part in enumerate(jail) if part == "--tmpfs"]
-    assert (logs in hidden) is Path(logs).exists()
-    assert logs not in jail or jail.index("/") < jail.index(logs)  # what is mounted later lies on top
+    assert {"/usr/share", "/usr/lib"} <= set(hidden) and "/no/such/folder" not in jail
+    assert jail.index("/") < min(jail.index("/usr/share"), jail.index("/usr/lib"))  # what is mounted later lies on top
+
+
+@needs_timeout
+def test_every_command_runs_in_a_jail_without_the_folders_it_was_given(origin, tmp_path):
+    class WithAnotherList(StandInMachine):
+        def __call__(self, cmd, **options):
+            if cmd[0] == "sudo":
+                cmd = [*cmd[:-1], json.dumps(json.loads(cmd[-1]) | {"private_folders": ["/usr/share"]})]
+            return super().__call__(cmd, **options)
+
+    machine = WithAnotherList(origin, tmp_path)
+    result = run_own(origin, tmp_path, [["", PYTEST]], machine=machine)
+    assert result.output_state == "passed", result.reasons
+    jails = [json.loads(line) for line in (machine.bin / "bwrap_arguments").read_text().splitlines()]
+    assert [jail[-1] for jail in jails] == ["true", PYTEST]
+    assert all(["--tmpfs", "/usr/share"] in [jail[i : i + 2] for i in range(len(jail))] for jail in jails)
 
 
 def commit_settings(origin, text, branch="topic"):
