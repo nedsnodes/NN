@@ -142,6 +142,7 @@ def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str 
         return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "notified_agents": None, "drive_values_error": error}
 
     notified = all_notified_agents(raw, drive)
+    owner = drive.owner or doc_owner(with_text_of_file(raw, for_owner=True))
     raw = with_text_of_file(raw)
 
     def shown(in_drive: DatedValue | None, name: str) -> dict[str, Any] | None:
@@ -152,7 +153,6 @@ def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str 
         text_changed = text_fingerprint(raw, suggestions_accepted=name == FULL_REVIEW) != value.fingerprint if is_known else None
         return {"time": value.time, "text_changed": text_changed, "from": "drive" if value is in_drive else "header"}
 
-    owner = drive.owner or doc_owner(raw)
     return {
         "owner": owner,
         "owner_from": "drive" if drive.owner else "header" if owner else None,

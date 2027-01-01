@@ -149,7 +149,7 @@ def _with_header_of_file(raw: dict[str, Any], command: str) -> dict[str, Any]:
         raw = with_page_file_if_there(raw)
         if command == "notified_agents_change" or not page_file_of(raw):
             return raw
-    return with_text_of_file(raw)
+    return with_text_of_file(raw, for_owner=command == "doc_owner_set")
 
 
 def _change(
@@ -260,6 +260,8 @@ def set_doc_owner(
         in_header = doc_owner(raw)
 
         def find_header_edits() -> list[HeaderEdit]:
+            if in_header and in_header != agent and page_file_of(raw):  # nothing is written there, so the line needn't be one that can be edited
+                raise HeaderEntryError(f"Owner in the page's file is {in_header!r}, not {agent!r}")
             return [plan_header_value(raw, "Owner", OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
 
         return replace(old, owner=agent, owner_is_chosen=bool(owner)), find_header_edits
