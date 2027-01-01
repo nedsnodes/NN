@@ -121,7 +121,7 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
             raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; {repair}")
         return run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S).decode("utf-8", "replace")
 
-    base_repair = f"no PR can merge until that is right on {base} itself, so tell the project's manager, who repairs it there without this tool"
+    base_repair = f"no PR can merge until that is right on {base} itself, so tell the project's manager, who asks the user to have it repaired there"
     base_text = read_text(base_sha, base, base_repair)
     try:
         base_settings = parse_project_settings(base_text)
@@ -138,7 +138,7 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
     if settings.main_branch != base_settings.main_branch:
         raise CombinedTestNotRunError(
             f"the PR changes main_branch in {PROJECT_SETTINGS_FILE_NAME}, and then no PR could merge until GitHub's default branch is changed too, "
-            f"so the project's manager does both without this tool; take that change out of the PR"
+            f"which only the user can do; take that change out of the PR, and tell the project's manager"
         )
     wanted = list(review_settings.reviewer_texts)
     if missing := sorted(set(wanted) - set(find_files(tree_sha, wanted, "look for the reviewers' files")) if wanted else []):

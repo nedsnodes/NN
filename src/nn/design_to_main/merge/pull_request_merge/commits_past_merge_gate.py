@@ -44,7 +44,11 @@ def find_commits_past_merge_gate(newest_commits_file: Path, repo: str, base: str
         found.append(
             f"{count} commit(s) came to {base} without the merge gate since its last merge there, so nobody may have reviewed or tested them: {named}{more}"
         )
-    return f"{'. Also, '.join(found)}. This merge itself is fine. Tell the project's manager, who has them reviewed or reverted" if found else None
+    return (
+        f"{'. Also, '.join(found)}. This merge itself is fine. Tell the project's manager, who finds out whose they are and has them reviewed"
+        if found
+        else None
+    )
 
 
 if __name__ == "__main__":
