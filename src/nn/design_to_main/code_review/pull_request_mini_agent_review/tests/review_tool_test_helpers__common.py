@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import run_pull_request_mini_agent_review_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
@@ -18,6 +21,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     Raw,
     answer,
     files_on_the_default_branch,
+    find_reviewer,
     git,
     make_nn_checkout,
     read_run_lines,
@@ -55,7 +59,8 @@ class ClaudeError:
 
 @dataclass
 class ClaudeCall:
-    argv: list[str]
+    jail: list[str]  # bwrap and its arguments
+    argv: list[str]  # claude and its own
     request: str
     rules: str  # what --system-prompt-file held
     env: dict[str, str]
@@ -99,6 +104,11 @@ class World:
         self.reviews: list[ClaudeCall] = []
         self.text_reviews: list[ClaudeCall] = []  # the runs of the review of the agent texts beside code; the others are in reviews
         self.minted: list[tuple] = []
+        self.program = self.folder / "bin" / "claude"  # the tool looks for it on PATH, and nothing runs it
+        self.program.parent.mkdir(exist_ok=True)
+        self.program.write_text("a made-up claude\n")
+        self.program.chmod(0o755)
+        (Path.home() / ".claude").mkdir(parents=True, exist_ok=True)  # the jail shows it, so it must be there
 
     def make_repositories(self) -> None:
         self.origin.mkdir()
@@ -175,10 +185,13 @@ class World:
             except PullRequestReviewError as problem:
                 return self.done(cmd, kwargs, 1, b"", str(problem).encode())
         if name == "claude":
+            assert cmd[1:] == ["--version"], "every other claude runs in bwrap"
+            return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
+        if name == "bwrap":
             return self.run_claude(cmd, kwargs)
         if name == "pkill":  # after a SIGTERM: stops the children of the review tool's own process
             return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
-        raise AssertionError(f"the review tool runs only git, gh, claude and pkill, not {cmd}")
+        raise AssertionError(f"the review tool runs only git, gh, claude, bwrap and pkill, not {cmd}")
 
     @staticmethod
     def done(cmd, kwargs, code: int, out: bytes, err: bytes = b"") -> subprocess.CompletedProcess:
@@ -187,13 +200,13 @@ class World:
         return subprocess.CompletedProcess(cmd, code, *((out.decode(), err.decode()) if kwargs.get("text") else (out, err)))
 
     def run_claude(self, cmd, kwargs) -> subprocess.CompletedProcess:
-        if "--version" in cmd:
-            return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
+        family, start = find_reviewer(cmd)
+        assert family == "claude"
         cwd, request = Path(kwargs["cwd"]), kwargs["input"]
         files = {str(path.relative_to(cwd)): path.read_bytes() for path in cwd.rglob("*") if path.is_file()}
         rules = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text()
         request = request if isinstance(request, str) else request.decode()
-        call = ClaudeCall(list(cmd), request, rules, dict(kwargs["env"]), cwd, kwargs["timeout"], files)
+        call = ClaudeCall(list(cmd[:start]), list(cmd[start:]), request, rules, dict(kwargs["env"]), cwd, kwargs["timeout"], files)
         runs = self.text_reviews if call.is_text_review else self.reviews
         runs.append(call)
         if self.during:
@@ -215,9 +228,15 @@ class World:
         now = datetime(2026, 12, 20, tzinfo=UTC)
         return {"runner": self, "mint_token": self.mint, "log_path": self.log, "pack_dir": self.pack_dir, "nn_dir": self.nn_dir, "now": lambda: now}
 
+    @contextmanager
+    def claude_on_path(self) -> Iterator[None]:
+        with patch.dict(os.environ, {"PATH": f"{self.program.parent}:{os.environ['PATH']}"}):
+            yield
+
     def run(self, *more: str) -> tuple[int, dict]:
         """Run the command, and check that its output has only promised fields, and none that is null or empty except changed."""
-        code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more), self.capsys, **self.fakes())
+        with self.claude_on_path():
+            code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more), self.capsys, **self.fakes())
         assert "changed" in result and set(result) <= FIELDS | (DRY_RUN_FIELDS if "--dry-run" in more else set())
         assert all(value is not None and value != [] for key, value in result.items() if key != "changed")
         return code, result

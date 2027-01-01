@@ -39,6 +39,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     git,
     github_review,
     run_command,
+    values_after,
 )
 
 PROMPTS = Path(__file__).parents[2] / "pull_request_mini_agent_review"
@@ -129,7 +130,8 @@ class ReplayWorld(World):
         self.calls, self.reviews, self.text_reviews, self.minted = [], [], [], []
         log = self.log.read_text()
         fakes = {"runner": self, "nn_dir": self.nn_dir, "pack_dir": self.pack_dir, "log_path": self.log}
-        code, result = run_command(run_pull_request_review_replay_cli, list(argv), self.capsys, **fakes)
+        with self.claude_on_path():
+            code, result = run_command(run_pull_request_review_replay_cli, list(argv), self.capsys, **fakes)
         self.github.assert_only_read()
         assert self.log.read_text() == log and self.minted == []
         return code, result
@@ -162,10 +164,16 @@ def case_of(world: World, **more) -> dict:
 
 
 def seen(call: ClaudeCall) -> tuple:
-    """What claude is given, without the names of the temporary folders."""
-    argv = list(call.argv)
-    argv[argv.index("--system-prompt-file") + 1] = "FILE"
-    return call.request.replace(str(call.cwd), "FOLDER"), [arg.replace(str(call.cwd), "FOLDER") for arg in argv], call.rules, call.files, call.timeout_s
+    """What claude is given, its jail included, without the names of the temporary folders."""
+    names = {call.value("--system-prompt-file"): "FILE", str(call.cwd): "FOLDER"}
+
+    def without_names(text: str) -> str:
+        for name, word in names.items():
+            text = text.replace(name, word)
+        return text
+
+    argv = [without_names(arg) for arg in (*call.jail, *call.argv)]
+    return without_names(call.request), argv, call.rules, call.files, call.timeout_s
 
 
 # case
@@ -364,11 +372,13 @@ def test_claude_gets_only_the_promised_environment_variables(world, monkeypatch)
     monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.delenv("LOGNAME", raising=False)
     world.replay_case(case_of(world))
-    runs = [(cmd, options["env"]) for cmd, options in world.calls if Path(cmd[0]).name == "claude"]
-    assert len(runs) == 3  # claude --version and the two passes
-    for cmd, env in runs:
-        assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and env["LANG"] == "C.UTF-8"
-        assert "--version" in cmd or env["CLAUDE_CODE_PROMPT_CACHE_TTL"] in {"5m", "1h"}
+    (env,) = [options["env"] for cmd, options in world.calls if Path(cmd[0]).name == "claude"]  # claude --version
+    assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and env["LANG"] == "C.UTF-8"
+    assert len(world.reviews) == 2
+    for call in world.reviews:
+        given = dict(values_after(call.jail, "--setenv", 2))
+        assert "--clearenv" in call.jail and set(call.env) == {"PATH"} and set(given) == {"PATH", "HOME", "CLAUDE_CODE_PROMPT_CACHE_TTL"}
+        assert given["CLAUDE_CODE_PROMPT_CACHE_TTL"] in {"5m", "1h"} and "the-callers" not in " ".join(call.jail)
 
 
 # run: one pass, and other input

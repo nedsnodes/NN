@@ -1,12 +1,15 @@
 """The real bwrap must keep what runs inside it away from this machine, and stop all of it at the time limit (the contract's sections 4 and 5).
 
 review_pull_request builds its real bwrap command. A harmless shell script takes codex's or agy's place in it, so no model runs and nothing is paid.
+The review tool builds claude's, and a script takes claude's place in the same way, with a stand-in home folder.
 Only the test of codex's connectors starts the real codex, with this machine's login and a small model.
 Run it with: uv run pytest -o addopts="--import-mode=importlib" FILE
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -20,10 +23,12 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
+from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World, run_pull_request_mini_agent_review_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     AGY_SIGN_IN_FILES,
     AGY_SIGN_IN_FOLDER,
@@ -59,10 +64,12 @@ class Jailed:
 def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = LIMIT_S, during: Callable[[], None] = lambda: None, **environ: str) -> Jailed:
     """Run a shell script in the bwrap that review_pull_request makes for codex (gpt) or agy (gemini), and during() beside it.
 
-    The script gets $REVIEW, the folder it starts in, and $LOGIN, codex's login folder. For agy, $LOGIN is empty.
+    The script gets $REVIEW, the folder it starts in, and $LOGIN, codex's login folder. For agy and claude, $LOGIN is empty.
     """
     if not shutil.which("bwrap"):
         raise OutsideDependencyStepMalfunctioned("bwrap isn't installed")
+    if family == "claude":
+        return run_in_claudes_jail(tmp_path, script, timeout_s=timeout_s, during=during, **environ)
     seen: list[Jailed] = []
 
     def runner(argv, stdin_text, env, cwd, asked_s):
@@ -90,6 +97,46 @@ def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = 
     return seen[0]
 
 
+class WorldWithAScript(World):
+    """The review tool's world, in which a shell script runs in claude's place, in the real bwrap. It runs in the first pass only."""
+
+    script, limit_s = "", float(LIMIT_S)
+    during_script: Callable[[], None] = staticmethod(lambda: None)
+    jailed: Jailed | None = None
+    rules_file: Path | None = None
+
+    def run_claude(self, cmd, kwargs) -> subprocess.CompletedProcess:
+        if not self.jailed:
+            _, start = find_reviewer(cmd)
+            cwd, self.rules_file = Path(kwargs["cwd"]), Path(cmd[cmd.index("--system-prompt-file") + 1])
+            words = f"REVIEW={shlex.quote(str(cwd))}\nRULES={shlex.quote(str(self.rules_file))}\n{self.script}"
+            beside = threading.Thread(target=self.during_script)
+            beside.start()
+            options = {name: value for name, value in kwargs.items() if name not in ("check", "timeout")}
+            try:
+                done = subprocess.run([*cmd[:start], "/bin/sh", "-c", words], check=False, timeout=self.limit_s, **options)
+                code, out, err = done.returncode, done.stdout, done.stderr
+            except subprocess.TimeoutExpired:
+                code, out, err = None, "", ""
+            beside.join()
+            written = ["the PR's files"] if (cwd / "planted").exists() else []
+            self.jailed = Jailed(code, out, err, [cwd, self.rules_file, Path.home() / ".claude"], written)
+        return super().run_claude(cmd, kwargs)
+
+
+def run_in_claudes_jail(tmp_path: Path, script: str, *, timeout_s: float, during: Callable[[], None], **environ: str) -> Jailed:
+    """run_in_jail for claude. HOME must be a stand-in home folder (claudes_home)."""
+    (tmp_path / "world").mkdir()
+    world = WorldWithAScript(tmp_path / "world", None)
+    world.script, world.limit_s, world.during_script = script, timeout_s, during
+    said = io.StringIO()
+    with patch.dict(os.environ, environ), world.claude_on_path(), contextlib.redirect_stdout(said):
+        run_pull_request_mini_agent_review_cli(world.argv(), **world.fakes())
+    if not world.jailed:
+        raise OutsideDependencyStepMalfunctioned(f"the review tool didn't start claude: {said.getvalue()[-500:]}")
+    return world.jailed
+
+
 @pytest.fixture
 def hidden_folders() -> Iterator[dict[str, Path]]:
     """A new folder of ours in each place that must look empty and that we may write to."""
@@ -100,6 +147,19 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
     finally:
         for folder in folders.values():
             shutil.rmtree(folder)
+
+
+@pytest.fixture
+def claudes_home(monkeypatch) -> Iterator[Path]:
+    """A stand-in for the home folder, in the real one, so that claude's sign-in and the user's files are in no danger. Ask for it before hidden_folders."""
+    home = Path(tempfile.mkdtemp(prefix="nn-jail-test-", dir=Path.home()))
+    for folder in (".claude/projects", ".claude/.kept", ".local/state/nn-agents/code-review", "repos/nedsnodes-zebra"):
+        (home / folder).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    try:
+        yield home
+    finally:
+        shutil.rmtree(home)
 
 
 @pytest.fixture
@@ -216,8 +276,56 @@ def test_agys_jail_shows_only_its_program_and_sign_in_and_keeps_every_write_insi
         raise OutsideDependencyFailed("a program in agy's jail read the caller's CODEX_HOME")
 
 
-@pytest.mark.parametrize("family", ["gpt", "gemini"])
+def test_claudes_jail_hides_the_logs_the_clones_and_the_state_folder(tmp_path, claudes_home, hidden_folders):
+    """What nn-leader asked for: nothing of another project can be read, in the merge gate's logs, in ~/repos or in ~/.local/state."""
+    secret = f"made-up-secret-{secrets.token_hex(8)}\n"
+    private = [claudes_home / name for name in (".local/state/nn-agents/code-review/review.jsonl", "repos/nedsnodes-zebra/x.py", ".claude/projects/a.jsonl")]
+    for file in private:
+        file.write_text(secret)
+    script = [f"find {claudes_home / '.claude/projects'} -mindepth 1 -printf 'IN PROJECTS %p\\n'"]  # before the script writes there
+    script += [f"cat {file}; echo planted > {file}" for file in private]
+    # check_the_jail looks into each folder of PRIVATE_PROJECTS_FOLDERS that exists, so into the gate's real logs too.
+    jailed = check_the_jail("claude", tmp_path, hidden_folders, script, [])
+    if secret in jailed.stdout or "IN PROJECTS" in jailed.stdout:
+        raise OutsideDependencyFailed("a program in claude's jail read a file of another project")
+    if any(file.read_text() != secret for file in private):
+        raise OutsideDependencyFailed("a program in claude's jail changed a file of another project")
+
+
+def test_claude_can_renew_its_sign_in_and_change_nothing_else_that_it_sees(tmp_path, claudes_home):
+    claude = claudes_home / ".claude"
+    (claude / ".credentials.json").write_text("old sign-in\n")
+    (claude / ".kept/lock").write_text("held by another run\n")
+    program = tmp_path / "world/bin/claude"  # where World puts its made-up claude
+    script = [
+        f"cat {claude}/.credentials.json {claude}/.kept/lock",
+        f"mkdir {claude}/.oauth_refresh.lock && echo renewed > {claude}/new && mv {claude}/new {claude}/.credentials.json && echo RENEWED",
+        'head -c 1 "$RULES" >/dev/null && echo RULES READ',
+        f"head -c 1 {program} >/dev/null && echo PROGRAM READ",
+        # Opening a file to append and writing nothing shows whether it can be written, and leaves it as it is.
+        '( : >> "$RULES" ) && echo RULES WRITABLE',
+        f"( : >> {program} ) && echo PROGRAM WRITABLE",
+        '( : >> "$REVIEW/x.py" ) && echo PR WRITABLE',
+        "echo FINISHED",
+    ]
+    jailed = run_in_jail("claude", tmp_path, "\n".join(script))
+    lines = jailed.stdout.splitlines()
+    if "FINISHED" not in lines:
+        raise OutsideDependencyStepMalfunctioned(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+    if missing := [line for line in ("RENEWED", "RULES READ", "PROGRAM READ") if line not in lines]:
+        raise OutsideDependencyFailed(f"claude can't do what it must in its jail: no {missing}: {jailed.stderr[:500]}")
+    if "old sign-in" not in jailed.stdout or "held by another run" not in jailed.stdout:
+        raise OutsideDependencyFailed("claude can't read its sign-in or the lock of another run")
+    if (claude / ".credentials.json").read_text() != "renewed\n" or not (claude / ".oauth_refresh.lock").is_dir():
+        raise OutsideDependencyFailed("a sign-in that claude renews in its jail, or its lock, doesn't reach the real folder")
+    if writable := [line for line in lines if line.endswith("WRITABLE")]:
+        raise OutsideDependencyFailed(f"a program in claude's jail can change what it may only read: {writable}")
+
+
+@pytest.mark.parametrize("family", ["gpt", "gemini", "claude"])
 def test_every_program_in_the_jail_stops_with_it(tmp_path, family, request):
+    if family == "claude":
+        request.getfixturevalue("claudes_home")
     path = f"{request.getfixturevalue('agy_program').parent}:/usr/bin:/bin" if family == "gemini" else "/usr/bin:/bin"
     seconds = f"300.{secrets.randbelow(10**9):09d}"  # a time to sleep that no other process has, to find these by
     # setsid takes the program out of the process group, so that only the end of the jail can stop it.

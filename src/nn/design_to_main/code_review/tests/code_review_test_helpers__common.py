@@ -351,12 +351,18 @@ class ReviewerCall:
     files: set[str]  # the files in the folder it starts in, and below
 
 
+def values_after(argv: list[str], option: str, count: int = 1) -> list:
+    """The value or values after each use of option."""
+    found = [argv[i + 1 : i + 1 + count] for i, arg in enumerate(argv) if arg == option]
+    return [value[0] for value in found] if count == 1 else found
+
+
 def find_reviewer(argv: list[str]) -> tuple[str, int]:
     """The family that argv runs, and where its own command starts: after bwrap's arguments, if it runs in bwrap.
 
     bwrap's arguments can name a reviewer's program too, so the argument that follows it counts as well.
     """
-    commands = {("codex", "exec"): "gpt", ("agy", "-p"): "gemini"}
+    commands = {("codex", "exec"): "gpt", ("agy", "-p"): "gemini", ("claude", "-p"): "claude"}
     return next((commands[command], i) for i, (arg, following) in enumerate(pairwise(argv)) if (command := (Path(arg).name, following)) in commands)
 
 

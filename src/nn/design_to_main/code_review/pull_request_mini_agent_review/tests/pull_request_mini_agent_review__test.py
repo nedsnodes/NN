@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -56,6 +57,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     git,
     github_review,
     read_run_lines,
+    values_after,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
 
@@ -869,8 +871,9 @@ runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review",
     temporary = tmp_path / "temporary"
     temporary.mkdir()
     (tmp_path / "world").mkdir()
+    path = f"{tmp_path / 'world/bin'}:{os.environ['PATH']}"  # where the World puts its made-up claude
     argv = [sys.executable, "-P", "-c", program, str(tmp_path), *reviews]
-    done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=40, env={**os.environ, "TMPDIR": str(temporary)})
+    done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=40, env={**os.environ, "TMPDIR": str(temporary), "PATH": path})
     assert done.returncode == 2, done.stdout
     result = json.loads(done.stdout)
     assert (result["output_state"], result["changed"]) == ("error", None) and result["reasons"]
@@ -944,7 +947,8 @@ sys.exit(run_pull_request_mini_agent_review_cli(world.argv(), **fakes))
     (tmp_path / "world").mkdir()
     home.mkdir()
     argv = [sys.executable, "-P", "-c", program, str(tmp_path / "world")]
-    done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60, cwd=home, env={**os.environ, "HOME": str(home)})
+    environ = {**os.environ, "HOME": str(home), "PATH": f"{tmp_path / 'world/bin'}:{os.environ['PATH']}"}
+    done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60, cwd=home, env=environ)
     assert done.returncode == 0, done.stdout
     state = home / ".local/state/nn-agents"
     log = state / "code-review/pull_request_mini_agent_review.jsonl"
@@ -966,6 +970,43 @@ def test_the_reviewer_can_only_read_and_starts_in_the_heads_files(mixed):
         paths += ["//root/**", "//etc/**", "//proc/**", "//mnt/**", "//media/**", "//var/tmp/**", *(f"/{folder}/**" for folder in PRIVATE_PROJECTS_FOLDERS)]
         assert {f"{tool}({path})" for tool in ("Read", "Grep", "Glob") for path in paths} <= set(call.value("--disallowedTools").split(","))
         assert call.files == {"x.py": b"x = 1\n", "docs/a.md": b"A.\n", SKILL: b"Do it.\n"} and not call.cwd.is_relative_to(mixed.clone)
+
+
+def test_every_run_of_claude_is_in_a_bwrap_that_shows_only_what_it_needs(mixed, tmp_path, monkeypatch):
+    home, caller = tmp_path / "home", {"MADE_UP_KEY": "a-made-up-key", "ANTHROPIC_API_KEY": "another-key"}
+    for folder in ("projects", ".lock"):
+        (home / ".claude" / folder).mkdir(parents=True)
+    for name, value in {"HOME": str(home), **caller}.items():
+        monkeypatch.setenv(name, value)
+    mixed.text_claude = answer("approve", TEXT_FINDINGS["minor"])
+    mixed.run()
+    assert (len(mixed.reviews), len(mixed.text_reviews)) == (2, 2)
+    for call in (*mixed.reviews, *mixed.text_reviews):
+        assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(call.jail)
+        hidden = values_after(call.jail, "--tmpfs")
+        assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home), str(home / ".claude/projects")} <= set(hidden)
+        assert {str(folder) for folder in PRIVATE_PROJECTS_FOLDERS if folder.exists()} <= set(hidden) and str(home / ".claude/.lock") not in hidden
+        # Only ~/.claude can be written to. It is the folder itself, because claude renews its sign-in there under a lock.
+        assert values_after(call.jail, "--bind", 2) == [[str(home / ".claude")] * 2]
+        shown = [Path(source) for source, _ in values_after(call.jail, "--ro-bind", 2)]
+        needed = {call.cwd, mixed.program, Path(call.value("--system-prompt-file"))}
+        assert {path for path in shown if path != Path("/") and not path.is_relative_to("/run")} == needed
+        assert call.argv[0] == str(mixed.program)
+        assert set(call.env) == {"PATH"}
+        given = dict(values_after(call.jail, "--setenv", 2))
+        assert set(given) == {"PATH", "HOME", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and given["HOME"] == str(home)
+        assert not any(value in arg for value in caller.values() for arg in (*call.jail, *call.argv))
+
+
+def test_without_claude_on_path_the_result_is_an_error_that_says_so(world, tmp_path, monkeypatch):
+    (tmp_path / "only-git").mkdir()
+    (tmp_path / "only-git/git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(tmp_path / "only-git"))
+    world.program.unlink()
+    code, result = world.run()
+    assert (code, result["output_state"], result["changed"]) == (2, "error", False)
+    assert_reasons_say(result, "claude", "PATH")
+    assert (world.reviews, world.github.posts) == ([], [])
 
 
 def test_the_setup_decides_the_tools_effort_and_time_limit(tmp_path, capsys):
