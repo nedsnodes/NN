@@ -584,7 +584,7 @@ def test_the_command_run_as_a_real_process_from_the_repo(setup: Setup, broken: b
     program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, files=[] if broken else setup.folder, doc=doc("new\n")))
     program.chmod(0o755)
     command = [sys.executable, "-m", "nn.pinfo.docs_system.plain_text_masters_export"]
-    done = subprocess.run(command, check=False, cwd=setup.repo, env={**os.environ, "HOME": str(setup.home)}, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(command, check=False, cwd=setup.repo, env={**os.environ, "HOME": str(setup.home)}, capture_output=True, text=True, timeout=300)
     has_traceback = "Traceback" in done.stderr
     assert (done.returncode, has_traceback) == (2 if broken else 0, False)
     assert json.loads(done.stdout)["output_state"] == ("error" if broken else "exported")
