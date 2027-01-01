@@ -29,7 +29,8 @@ def name_random_input_day(started: float) -> str:
 
 
 def choose_random_input_files(files: Iterable[str]) -> list[str]:
-    return sorted(file for file in files if PurePosixPath(file).match("random_input_*__test.py"))
+    """Not the ordinary test of random_input_settings__common.py, whose name begins the same way."""
+    return sorted(file for file in files if PurePosixPath(file).match("random_input_*__test.py") and not file.endswith("__common__test.py"))
 
 
 def run_random_input_file(checkout: Path, file: str, seconds: float, output_file: Path, run: Callable, clock: Callable[[], float]) -> dict:
