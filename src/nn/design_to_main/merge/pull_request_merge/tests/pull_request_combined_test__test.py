@@ -40,11 +40,15 @@ def run(origin, machine, head=None):
     return node.run_pull_request_combined_test(REPO, 7, head or origin.head, "main", 200, TOKEN, runner=machine)
 
 
-def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github_get_the_token(origin, monkeypatch):
+@pytest.mark.parametrize("in_group", [False, True])
+def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github_get_the_token(origin, monkeypatch, in_group):
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
         monkeypatch.setenv(name, "inherited")
     machine = FakeMachine(origin)
-    result = run(origin, machine)
+    if in_group:
+        result = node.run_pull_request_group_combined_test(REPO, {7: origin.head}, "main", 200, TOKEN, runner=machine)
+    else:
+        result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert (machine.spec["sync"], machine.spec["commands"]) == ([["", "true"]], [["", PYTEST]])
     with_token = []
