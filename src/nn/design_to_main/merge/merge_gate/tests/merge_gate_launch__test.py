@@ -364,30 +364,25 @@ class GitWithoutGitHub(RealGit):
         return super().__call__(cmd, **kwargs)
 
 
-def test_the_claude_review_of_another_repo_gets_that_repos_own_clone_which_stays(tmp_path):
-    clone, git = tmp_path / "repos" / "nedsnodes-wiki", ["git", "-C", str(tmp_path / "repos" / "nedsnodes-wiki")]
+def test_the_claude_review_of_another_repo_gets_that_repos_own_folder_which_stays(tmp_path):
+    clone, found = tmp_path / "repos" / "nedsnodes-wiki", []
 
-    class FetchingTool(GitWithoutGitHub):
-        """Looks at the clone as the review tool finds it, and leaves a commit there, as a fetch would."""
-
-        commits_found: str | None = None
+    class CloningTool(GitWithoutGitHub):
+        """Notes what the review tool finds in the folder, and leaves a file there, as the tool leaves its clone."""
 
         def __call__(self, cmd, **kwargs):
             if "-m" in cmd:
-                folder = subprocess.run([*git, "rev-parse", "--absolute-git-dir"], check=True, capture_output=True, text=True).stdout.strip()
-                assert Path(folder) in (clone, clone / ".git")
-                assert "nedsnodes/wiki" in subprocess.run([*git, "remote", "-v"], check=True, capture_output=True, text=True).stdout
-                self.commits_found = subprocess.run([*git, "for-each-ref"], check=True, capture_output=True, text=True).stdout
-                subprocess.run([*git, "fetch", "--quiet", str(tmp_path / "origin"), "main:refs/heads/fetched"], check=True)
+                found.append([path.name for path in clone.iterdir()])
+                (clone / "left_by_the_tool").touch()
             return super().__call__(cmd, **kwargs)
 
     for argv in (ARGV["claude_review"], ARGV["review_replay"]):
-        runner = FetchingTool(tmp_path)
+        runner = CloningTool(tmp_path)
         assert run(tmp_path, [*argv, "--repo", "nedsnodes/wiki"], runner) == 0
         arguments = tool_args(runner)
         assert arguments[arguments.index("--repo") + 1] == "nedsnodes/wiki" and arguments[arguments.index("--repo-dir") + 1] == str(clone)
-        assert ("refs/heads/fetched" in runner.commits_found) is (argv[0] == "review_replay")  # which came second
         assert_checkout_deleted(runner)  # NN's, whose tool it runs
+    assert found == [[], ["left_by_the_tool"]]  # the tool makes its clone only in an empty folder
 
 
 @pytest.mark.parametrize("subcommand", ["merge", "codex_review", "agy_review", "run_reviews"])
