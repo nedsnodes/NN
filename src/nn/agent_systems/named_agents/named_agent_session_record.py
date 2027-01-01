@@ -175,6 +175,14 @@ def read_recorded_session(record: Path, claude_projects_folder: Path) -> Recorde
     return RecordedSession(session_id, resumed_at, was_parked, transcript, status.st_mtime)
 
 
+def read_recorded_session_id(record: Path) -> str | None:
+    """The ID of the session that the record names, or None if the record is missing or can't be used."""
+    try:
+        return str(uuid.UUID(json.loads(record.read_text(encoding="utf-8"))["session_id"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def write_session_record(record: Path, plan: SessionPlan, clock: Callable[[], float] = time.time) -> None:
     resumed_at = clock() if plan.is_resume and not plan.is_without_prompt else None
     replace_session_record(record, {"session_id": plan.session_id, "resumed_at": resumed_at})

@@ -110,7 +110,6 @@ def user_writes_while_claude_answers(terminal):
 
 
 OBSTACLES = {  # what keeps the program from typing, and how it goes away
-    "busy": (lambda each: each.change(status="busy"), lambda each: each.change(status="idle")),
     "waiting": (lambda each: each.change(status="waiting"), lambda each: each.change(status="idle")),
     "a tmux mode": (lambda each: setattr(each, "in_mode", True), lambda each: setattr(each, "in_mode", False)),
     "a text": (lambda each: setattr(each, "prompt", "Please"), lambda each: setattr(each, "prompt", "")),
@@ -155,6 +154,18 @@ def test_a_background_command_and_grey_text_are_no_obstacle(trial):
         assert_got(terminal, "reconnect")
     for terminal in stopped:
         assert_got(terminal, "go_on")
+
+
+def test_a_busy_session_gets_the_two_commands_but_no_line(trial):
+    lost, halted = trial.add("lost", name="Nice title", status="busy", **DISCONNECTED), trial.add("halted", api_error(), status="busy", **DISCONNECTED)
+    result = trial.check()
+    assert_got(lost, "reconnect", "rename")
+    assert_got(halted, "reconnect")
+    assert (sorted(result["reconnected"]), result["renamed"], result["continued"], list(result["waiting"])) == (["halted", "lost"], ["lost"], [], ["halted"])
+    assert trial.claude_runs() == 0
+    halted.change(status="idle")
+    trial.check(11)
+    assert_got(halted, "reconnect", "go_on")
 
 
 def test_a_session_that_just_started_or_connects_by_itself_is_not_reconnected(trial):
@@ -621,6 +632,7 @@ NOT_ASKED = {  # NAME, the records of its transcript, what else is different, an
     "a test_coder": ("trial_test_coder", AN_HOUR_QUIET, None, ["reconnect"]),
     "a second coder": ("trial_coder_2", AN_HOUR_QUIET, None, ["reconnect"]),
     "a background command": ("trial_manager", AN_HOUR_QUIET, lambda each: each.change(status="shell"), ["reconnect"]),
+    "a turn that goes on": ("trial_manager", AN_HOUR_QUIET, lambda each: each.change(status="busy"), ["reconnect"]),
     "the usage limit": ("trial_manager", [*AN_HOUR_QUIET[:-1], api_error()], None, ["reconnect", "go_on"]),
     "it closes": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-park"), ["reconnect"]),
     "it waits to park": ("trial_manager", AN_HOUR_QUIET, lambda each: each.trial.parks.add("trial_manager-quiet-park"), ["reconnect"]),
@@ -685,10 +697,66 @@ def test_an_idle_agent_is_asked_to_park_after_a_reconnect():
             assert result["reconnected"] == ([name] if case not in ("the reconnect fails", "it was connected") else []), case
             assert result["continued"] == ([name] if case == "the usage limit" else []), case
             assert session.prompt == ("Please" if case == "the user writes" else ""), case
-            if case in ("a background command", "the user writes"):
+            if case in ("a background command", "a turn that goes on", "the user writes"):
                 session.prompt = ""
                 session.change(status="idle")
                 assert machine.check(11)["asked_to_park"] == [] and len(session.sent) == len(gets), case
+
+
+# --- a session whose ID isn't the one in its agent's session record
+
+OLD_RECORD = {"session_id": "11111111-2222-4333-8444-555555555555", "resumed_at": 1_795_000_000.0}
+CORRECTED = {  # NAME, and what else is different
+    "an idle session": ("trial_manager", None),
+    "a busy one": ("trial_manager", lambda each: each.change(status="busy")),
+    "one that asks something": ("trial_manager", lambda each: (each.change(status="waiting"), setattr(each, "menu", MENU))),
+    "one in which the user is writing": ("trial_manager", lambda each: setattr(each, "prompt", "Please")),
+    "one that started two minutes ago": ("trial_manager", lambda each: each.change(startedAt=each.trial.milliseconds(-121))),
+    "nn-leader": ("nn-leader", None),
+    "a coder that had parked": ("trial_coder", lambda each: each.write_session_record(**OLD_RECORD, parked=True)),
+    "one that waits to park": ("trial_manager", lambda each: each.trial.parks.add("trial_manager-quiet-park")),
+    "one that parks by itself": ("trial_coder", lambda each: each.trial.parks.add("trial_coder-automatic-park")),
+}
+LEFT_ALONE = {
+    "the same ID": lambda each: each.write_session_record(session_id=each.session_id, resumed_at=1_795_000_000.0),
+    "no record": lambda each: each.session_record.unlink(),
+    "a record that isn't JSON": lambda each: each.session_record.write_text("{"),
+    "a young session": lambda each: each.change(startedAt=each.trial.milliseconds(-119)),
+    "a headless session": lambda each: each.change(entrypoint="sdk-cli"),
+    "a session outside tmux": lambda each: each.change(tmux=...),
+    "it closes": lambda each: each.trial.parks.add("trial_manager-park"),
+    "tmux can't say whether it closes": lambda each: setattr(each.trial, "park_look_up_error", subprocess.TimeoutExpired("tmux", 10)),
+}
+
+
+def test_the_session_record_gets_the_id_of_the_live_session():
+    for case, (name, prepare) in CORRECTED.items():
+        with claude_terminals() as machine:
+            session = machine.add(name, in_config=name != "nn-leader")
+            session.write_session_record(**OLD_RECORD)
+            if prepare:
+                prepare(session)
+            planned = machine.check(dry_run=True)
+            assert (planned["output_state"], planned["changed"]) == ("would_act", True) and any(name in str(each) for each in planned["planned_actions"]), case
+            result = machine.check()
+            assert (result["session_ids_corrected"], result["output_state"]) == ([name], "acted"), case
+            assert json.loads(session.session_record.read_text()) == {"session_id": session.session_id, "resumed_at": None}, case
+            assert session.typed == [] and machine.check(1)["session_ids_corrected"] == [], case
+
+    for case, prepare in LEFT_ALONE.items():
+        with claude_terminals() as machine:
+            session = machine.add("trial_manager")
+            session.write_session_record(**OLD_RECORD)
+            prepare(session)
+            result = machine.check()  # it also sees that no record has changed
+            assert (result["session_ids_corrected"], result["changed"], session.typed) == ([], False, []), case
+
+    with claude_terminals() as machine:  # as on 2026-12-31: the user went on in a copy of the session, which then was busy for hours
+        session = machine.add("trial_manager", name="Nice title", status="busy", **DISCONNECTED)
+        session.write_session_record(**OLD_RECORD)
+        result = machine.check()
+        assert_got(session, "reconnect", "rename")
+        assert result["reconnected"] == result["renamed"] == result["session_ids_corrected"] == ["trial_manager"] and result["waiting"] == {}
 
 
 # --- failures, a dry run, two runs at once, and the command
@@ -765,7 +833,7 @@ def run(command, **options):
     return subprocess.CompletedProcess(command, 0, screen, "")
 
 now, *paths = sys.argv[1:]
-fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder"), map(Path, paths)))
+fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder", "agents_state_folder"), map(Path, paths)))
 result = program.run_named_agents_reconnect_and_continue(
     program.NamedAgentsReconnectAndContinuePaths(**fields), datetime.fromisoformat(now), run=run, sleep=lambda seconds: None
 )
@@ -779,7 +847,7 @@ def test_a_second_run_at_the_same_time_does_nothing(trial):
     second = []
 
     def run_again():
-        fields = ("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder")
+        fields = ("config", "sessions_folder", "claude_projects_folder", "worktrees_folder", "claude_json", "state_folder", "agents_state_folder")
         paths = [getattr(trial.paths, field) for field in fields]
         arguments = [sys.executable, "-c", A_SECOND_RUN, NOW.isoformat(), *map(str, paths)]
         second.append(subprocess.run(arguments, capture_output=True, text=True, timeout=60, check=False))
