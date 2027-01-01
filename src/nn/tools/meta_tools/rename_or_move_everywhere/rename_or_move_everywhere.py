@@ -180,14 +180,20 @@ def without_tokens(text: str) -> str:
     return _TOKEN.sub(lambda token: "*" * len(token[0]), text)
 
 
-def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
+def hits_to_change(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> list[Hit]:
     hits = matcher.hits(text, is_code=is_code)
     retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
     leave = [retired.span()] if retired else []
-    leave += matcher.files.kept_path_spans(path, text)
+    leave += [span for span in matcher.files.kept_path_spans(path, text) if not _is_reworded(path, text, span, decisions)]
     leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
     hits = [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
     return [replace(hit, longer_name=without_tokens(hit.longer_name)) for hit in hits]
+
+
+def _is_reworded(path: str, text: str, span: tuple[int, int], decisions: Sequence[Decision]) -> bool:
+    """Whether a decision gives this whole piece of text a new wording."""
+    finds = [decision.find for decision in decisions if decision.new is not None and fnmatch(path, decision.path)]
+    return any(text.find(find, max(0, span[1] - len(find)), span[0] + len(find)) >= 0 for find in finds if len(find) >= span[1] - span[0])
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -229,7 +235,7 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
     """What the rename changes in this text, in order and without overlaps, and the hits that still need a decision."""
     names, sentences, kept, open_hits = [], set(), [], []
     kept_finds = []  # the whole text of each decision that keeps a hit
-    hits = hits_to_change(path, text, matcher, is_code=is_code)
+    hits = hits_to_change(path, text, matcher, decisions, is_code=is_code)
     for hit in hits:
         found = decision_for(path, text, hit, decisions)
         if not found and not hit.unsure:
@@ -272,7 +278,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
     text = without_tokens(text)  # none may get into the plan file with the words around a hit
     found = []
-    for hit in hits_to_change(path, text, matcher, is_code=is_code):
+    for hit in hits_to_change(path, text, matcher, decisions, is_code=is_code):
         line, context = _line_of(text, hit.start)
         new, decided = _decide(path, text, hit, decisions)
         found.append(Place(group, path, line, hit.text, new, hit.unsure, hit.longer_name, context, decided))
@@ -317,11 +323,15 @@ def with_checkout_files(job: Job, repo: Path) -> Job:
         if of_checkout is None:
             return job
         raise ValueError(f"keep has {of_checkout}, a pattern for files of the checkout, but {repo} is in no checkout; name the checkout with --repo") from error
-    tracked, matcher = frozenset(tracked_files(top)), NameMatcher(job.renames)
-    exported, _ = exported_files(top, sorted(tracked), matcher, job.decisions)
-    named_old = [path for path in tracked if matcher.hits(path, is_code=True) and _why_file_kept(path, exported, job)]
-    kept = frozenset(path for path in named_old if _new_name(path, matcher, job.decisions) not in tracked - {path})
-    return replace(job, files=CheckoutFiles(tracked, kept))
+    tracked, matcher = tracked_files(top), NameMatcher(job.renames)
+    exported, _ = exported_files(top, tracked, matcher, job.decisions)
+    why = {path: _why_file_kept(path, exported, job) for path in tracked}
+    # A folder stays where it is if all its files do.
+    emptied_or_mixed = {str(folder) for path in tracked if not why[path] for folder in Path(path).parents}
+    folders = {str(folder) for path in tracked for folder in Path(path).parents} - {"."}
+    paths = frozenset(tracked) | folders
+    stays = [path for path in paths if (why.get(path) or path in folders - emptied_or_mixed) and matcher.hits(path, is_code=True)]
+    return replace(job, files=CheckoutFiles(paths, frozenset(path for path in stays if _new_name(path, matcher, job.decisions) not in paths - {path})))
 
 
 def why_kept(path: str, job: Job) -> str | None:
