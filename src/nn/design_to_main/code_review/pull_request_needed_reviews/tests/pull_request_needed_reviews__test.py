@@ -1569,7 +1569,7 @@ def test_the_next_step_names_the_page_on_merging_for_that_repo(run, case):
     reviews, does = AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES.get(case, ([], {}))
     assert_says(run(*reviews, **does)[1], "merge as the merge skill says")
     result = run(*reviews, repo="nedsnodes/zebra", **does)[1]
-    assert_says(result, "merge as external_projects__AA (in ~/NN-pages) says".lower())
+    assert_says(result, "hand the PR over to whoever may merge it in this project, as external_projects__AA (in ~/NN-pages) says".lower())
     assert "merge skill" not in json.dumps(result).lower()
 
 
@@ -1728,10 +1728,14 @@ CLAUDE_ALONE = {"default_files": files_on_the_default_branch(reviewers=["claude"
 ALL_REVIEWERS = {"default_files": files_on_the_default_branch(pages_line=False, trials=False)}
 
 
-@pytest.mark.parametrize("companies", [BOTH_COMPANIES, [], None], ids=["both companies", "no company", "no file"])
+@pytest.mark.parametrize(
+    ("companies", "private"),
+    [(BOTH_COMPANIES, False), ([], False), (None, False), ([], True)],
+    ids=["both companies", "no company", "no file", "a private repo, no company"],
+)
 @pytest.mark.parametrize(("claude", "code", "state", "runs"), [(YES, 0, YES, 1), (NO, 1, NO, 1), (FAILS, 1, "incomplete", 2)])
-def test_where_only_claude_reviews_its_review_alone_decides(run, claude, code, state, runs, companies):
-    github = FakeGitHub(body=NO_PAGES, **CLAUDE_ALONE)
+def test_where_only_claude_reviews_its_review_alone_decides(run, claude, code, state, runs, companies, private):
+    github = FakeGitHub(body=NO_PAGES, private=private, **CLAUDE_ALONE)
     _, result, _ = run(github=github, argv=("--dry-run",), companies=companies)
     assert (result["output_state"], result["planned"]) == ("planned", ["claude"])
     assert not {"codex", "agy"} & set(" ".join(result["reasons"]).lower().split())
