@@ -52,3 +52,8 @@ def run_project_tests(root: Path, tests: tuple[FolderCommand, ...], run_command:
     found = {entry["result"] for entry in results}
     state = next(state for state in ("error", "failed", "passed") if state in found)
     return {"output_state": state, "dry_run": False, "reasons": reasons, "results": results, "warnings": []}
+
+
+if __name__ == "__main__":
+    print("project_tests_run: run uv run python -m nn.test_systems.affected_tests_run instead", file=sys.stderr)
+    sys.exit(2)
