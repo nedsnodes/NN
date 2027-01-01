@@ -134,7 +134,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 _say_that_lines_are_plain_text(args)
                 _print_notes_on_text(result)
                 if args.format == "json":
-                    of_doc = {key: result[key] for key in ("document_id", "title", "tab_id", "text_from") if key in result}
+                    of_doc = {key: result[key] for key in ("document_id", "title", "tab_id", "text_from", "warnings") if key in result}
                     section = {"section": args.section} if args.section else {}
                     _print_json({"output_state": "ok", **of_doc, **section, "lines": found, "text": "\n".join(shown)})
                 else:
