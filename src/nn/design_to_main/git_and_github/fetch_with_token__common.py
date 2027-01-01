@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from nn.common.command_run__common import Runner, run_command
@@ -27,18 +26,12 @@ def fetch_with_token(runner: Runner, folder: Path, repo: str, refs: Sequence[str
     def git(*arguments: str) -> str:
         return run_command(["git", "-C", str(folder), *arguments], runner, timeout=FETCH_TIMEOUT_S, error=GitFetchError, **options).stdout.strip()
 
-    @contextmanager
-    def wait_for_lock(lock_file: Path) -> Iterator[None]:
-        with hold_lock(lock_file, wait_s=FETCH_TIMEOUT_S) as is_held:
-            if not is_held:
-                raise GitFetchError(f"another run has been busy with the clone in {folder} for {FETCH_TIMEOUT_S} seconds; run this again")
-            yield
-
-    if all(entry.name == ".git" for entry in folder.iterdir()):
-        with wait_for_lock(folder.with_name(f"{folder.name}.lock")):
-            git("init", "--quiet")  # does no harm if another run has just done it
-            if "origin" not in git("remote").split():
-                git("remote", "add", "origin", f"https://github.com/{repo}.git")
+    if not any(folder.iterdir()):
+        git("init", "--quiet")
+        git("remote", "add", "origin", f"https://github.com/{repo}.git")
     # Not a lock on folder itself: the merge gate's launcher holds that one while a review runs.
-    with wait_for_lock(Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "nn_fetch.lock"):
+    lock_file = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "nn_fetch.lock"
+    with hold_lock(lock_file, wait_s=FETCH_TIMEOUT_S) as is_held:
+        if not is_held:
+            raise GitFetchError(f"another run has been fetching into the clone in {folder} for {FETCH_TIMEOUT_S} seconds; run this again")
         git("-c", "credential.helper=", "-c", f"credential.helper={CREDENTIAL_HELPER}", "fetch", "--quiet", "origin", *refs)
