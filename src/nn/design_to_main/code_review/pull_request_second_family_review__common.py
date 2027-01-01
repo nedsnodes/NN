@@ -4,9 +4,10 @@ pull_request_second_family_review calls review_pull_request_with_second_family w
 a gh that acts as its login. It:
   1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch, with
      the description as it is now (so a rerun after a failed post doesn't post twice, and a PR with another base or description is reviewed again).
-  2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
-  3. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
-  4. Reads the PR again, and posts nothing if it closed or its head or base changed. But it does post a request for
+  2. Refuses the repo if installation_settings.json doesn't let the reviewer's company read it.
+  3. Runs that one reviewer of pull_request_review on the head commit, with the same brief and rules as nn-review1.
+  4. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
+  5. Reads the PR again, and posts nothing if it closed or its head or base changed. But it does post a request for
      changes if the PR only got a new commit or was merged, since its author can still act on the findings. It posts APPROVE,
      or COMMENT when the verdict is request_changes, pinned to the reviewed head, with a marker line naming that
      head, the base, the verdict and the model. A merge never gates on these reviewers' verdicts, so they never post
@@ -27,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import print_tool_output
+from nn.common.installation_settings__common import INSTALLATION_SETTINGS_PATH, read_allowed_companies
 from nn.design_to_main.code_review.agy_medium_trial__common import choose_agy_model
 from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, build_short_repeat_line, find_short_repeat, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
@@ -43,14 +45,12 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
     PullRequestReviewError,
     PullRequestReviewResult,
     Reviewer,
+    read_review_settings,
     review_pull_request,
 )
 
 SECOND_FAMILY_REVIEW_TIMEOUT_S = 1800
 GH_TIMEOUT_S = 120
-# The NN checkout this file is in (src/nn/design_to_main/code_review/ is four folders below it), which must be at main, so the
-# reviewer's context pack is main's.
-SECOND_FAMILY_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
 # request_changes posts as COMMENT, never REQUEST_CHANGES, so pull_request_merge never gates on this verdict.
 SECOND_FAMILY_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes": "COMMENT"}
 # The review states that stop a rerun; CHANGES_REQUESTED covers reviews posted before codex switched to COMMENT.
@@ -70,12 +70,13 @@ class SecondFamilyReviewTool:
     name: str  # starts its marker line, so it stays although no program has this name any more: pull_request_merge finds standing reviews by it
     github_login: str  # the GitHub user it posts as
     agent: str  # the reviewer's name in the posted text: codex or agy
+    company: str  # its name in installation_settings.json: the one that gets what the reviewer reads
     reviewer: Reviewer
 
 
 SECOND_FAMILY_REVIEW_TOOLS = {
-    "codex": SecondFamilyReviewTool("pull_request_codex_review", "nn-codex", "codex", next(r for r in REVIEWERS if r.family == "gpt")),
-    "agy": SecondFamilyReviewTool("pull_request_agy_review", "nn-agy", "agy", next(r for r in REVIEWERS if r.family == "gemini")),
+    "codex": SecondFamilyReviewTool("pull_request_codex_review", "nn-codex", "codex", "openai", next(r for r in REVIEWERS if r.family == "gpt")),
+    "agy": SecondFamilyReviewTool("pull_request_agy_review", "nn-agy", "agy", "google", next(r for r in REVIEWERS if r.family == "gemini")),
 }
 
 
@@ -232,13 +233,15 @@ def review_pull_request_with_second_family(
     *,
     dry_run: bool = False,
     review: Review = review_pull_request,
-    nn_dir: Path = SECOND_FAMILY_REVIEW_NN_DIR,
     timeout_s: float = SECOND_FAMILY_REVIEW_TIMEOUT_S,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    installation_settings: Path = INSTALLATION_SETTINGS_PATH,
 ) -> SecondFamilyReviewResult:
     result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
-    if tool.agent == "agy":
-        tool = replace(tool, reviewer=replace(tool.reviewer, model=choose_agy_model(number, now())))
+    if tool.company not in read_allowed_companies(repo, installation_settings):
+        raise SecondFamilyReviewError(
+            f"{tool.agent} may not read {repo}: {installation_settings} doesn't name {tool.company} for it, so nothing was sent. Only the user decides which companies may read a repo: don't change that file, tell nn-leader"
+        )
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     head = result.head_sha = pr["head"]["sha"]
     base = result.base_ref = pr["base"]["ref"]
@@ -246,6 +249,9 @@ def review_pull_request_with_second_family(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so it wasn't reviewed")
         return result
+    has_trials = read_review_settings(gh, repo, pr).trials
+    if tool.agent == "agy" and has_trials:
+        tool = replace(tool, reviewer=replace(tool.reviewer, model=choose_agy_model(number, now())))
     reviews = [item for page in json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])) for item in page]
     standing = find_second_family_review_verdict(tool, reviews, head, base, pr.get("body"))
     if standing:
@@ -255,9 +261,9 @@ def review_pull_request_with_second_family(
         )
         return result
 
-    short_repeat = find_codex_short_repeat(reviews, gh, repo, head, base) if tool.agent == "codex" and is_codex_spared(now()) else None
+    short_repeat = find_codex_short_repeat(reviews, gh, repo, head, base) if tool.agent == "codex" and has_trials and is_codex_spared(now()) else None
     more = {"short_repeat": short_repeat} if short_repeat else {}
-    observed = review(repo, number, reviewers=(tool.reviewer,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh, **more)
+    observed = review(repo, number, reviewers=(tool.reviewer,), timeout_s=timeout_s, gh=gh, **more)
     if observed.output_state == "too_large":
         result.output_state = "too_large"
         result.reasons += observed.reasons
@@ -319,13 +325,16 @@ def run_second_family_review_cli(
     build_gh: Callable[[], GhRunner],
     review: Review = review_pull_request,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    installation_settings: Path = INSTALLATION_SETTINGS_PATH,
 ) -> int:
     """Review args.number in args.repo and print the result as JSON. build_gh returns a gh that acts as the tool's login, or raises."""
     result = SecondFamilyReviewResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
         if args.number <= 0:
             raise SecondFamilyReviewError(f"PR number {args.number} is not a positive number")
-        result = review_pull_request_with_second_family(tool, args.repo, args.number, build_gh(), dry_run=args.dry_run, review=review, now=now)
+        result = review_pull_request_with_second_family(
+            tool, args.repo, args.number, build_gh(), dry_run=args.dry_run, review=review, now=now, installation_settings=installation_settings
+        )
     except SecondFamilyReviewError as exc:
         result.reasons.append(str(exc))
         result.changed = None if "may have saved it" in str(exc) else False

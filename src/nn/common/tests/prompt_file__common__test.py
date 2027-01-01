@@ -19,6 +19,20 @@ from nn.pinfo.prose_review.cold_read.run_cold_read import cold_readers
 from nn.tools.browser_use import browser_use_runbook_hook
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+# What the prompts of the code reviews are filled with: the project's name, and the sections of its words for them
+REVIEW_SECTIONS = (
+    "project_rules",
+    "a_project_rule",
+    "tests_worth_asking_for",
+    "missing_test_kind",
+    "kinds_of_broken_rules",
+    "git_docs_rule",
+    "cheap_failures",
+    "guard_rule",
+    "git_docs_to_find",
+    "git_docs_to_find_beside_agent_texts",
+)
+REVIEW_FIELDS = {"project": "NN"} | {name: f"Words of {name}." for name in REVIEW_SECTIONS}
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
 REAL_PROMPT_FILES = {
     named_agent_start_inputs.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
@@ -61,10 +75,10 @@ REAL_PROMPT_FILES = {
         REPO_ROOT / "src/nn/design_to_main/code_review/pull_request_mini_agent_review" / name: fields
         for focus in (review_focus__common.CODE_FOCUS, review_focus__common.AGENT_TEXT_FOCUS, review_focus__common.PRIVATE_DATA_FOCUS)
         for name, fields in {
-            focus.find_prompt: {},
-            focus.check_prompt: {"candidates": "[]", "role": "Check."},
-            focus.check_role_prompt: {},
-            focus.rules_prompt: {},
+            focus.find_prompt: REVIEW_FIELDS,
+            focus.check_prompt: REVIEW_FIELDS | {"candidates": "[]", "role": "Check."},
+            focus.check_role_prompt: REVIEW_FIELDS,
+            focus.rules_prompt: REVIEW_FIELDS,
         }.items()
         if name
     },

@@ -8,13 +8,15 @@ Usage, from a clone of the PR's repository:
 case reads GitHub and the review tool's log once, and prints what the reviewer knew when it reviewed that commit, with the
 description as it was then. Only the title is today's. It also fetches the PR's commits.
 run needs only that file and the local commits, so many can run at once. For a made-up PR, commit it locally and write
-the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha}}.
+the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha}}, with is_private: true as well if the repository is private.
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review_replay
 instead tests main's code with the gate's own sign-in.
-  --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files.
-  --review_rules_commit REF    the commit whose rules the second pass gets, instead of origin/main. Its setup file also sets the model,
-                      effort, tools and time limit of both passes.
+  --prompts FOLDER    holds all pull_request_mini_agent_review*__prompt.md files. The project's own words for their {slots} (review_brief_parts)
+                      don't come from there, but from the commit of --review_rules_commit: to test a change to them, commit it locally and name that commit.
+  --review_rules_commit REF    the commit that the project's words for both passes, and the rules for the second, come from, with the
+                      project_settings.json that names them, instead of origin/main. In NN, its setup file also sets the model, effort, tools
+                      and time limit of both passes, so for another project REF must be in the NN checkout too, such as a branch of the same name.
   --find_only         only the first pass.
   --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
 
@@ -61,7 +63,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     build_check_brief,
     build_review_job,
     read_pull_request_diff,
-    read_pull_request_mini_agent_review_prompt,
     run_check_pass,
     run_command,
     run_find_pass,
@@ -124,6 +125,7 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
         "body": read_description_at(runner, repo, number, start),
         "branch": pr["head"]["ref"],
         "base_ref": base_ref,
+        "is_private": pr["base"]["repo"]["private"],
         "head_sha": head_sha,
     }
 
@@ -150,10 +152,6 @@ def replay_review(
         result["output_state"] = "too_large"
         result["reasons"].append(f"the diff is {size} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES} that a real review takes")
         return
-    if text_beside_code and not read_agent_texts_beside_code(diff):
-        raise PullRequestMiniAgentReviewError(
-            "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
-        )
     numstat = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--numstat", f"{base}...{head_sha}"]).stdout.splitlines()
     added, deleted = ([int(line.split("\t")[i]) for line in numstat if not line.startswith("-")] for i in (0, 1))
     pr = {
@@ -161,7 +159,7 @@ def replay_review(
         "title": case["title"],
         "body": case["body"],
         "head": {"ref": case["branch"]},
-        "base": {"ref": case["base_ref"]},
+        "base": {"ref": case["base_ref"], "repo": {"private": case.get("is_private", False)}},
         "changed_files": len(numstat),
         "additions": sum(added),
         "deletions": sum(deleted),
@@ -182,10 +180,15 @@ def replay_review(
             folder=Path(folder),
             repo_dir=repo_dir,
             nn_dir=nn_dir,
-            rules_commit=rules_commit,
-            prompts=prompts,
+            project_commit=rules_commit,
+            setup_commit=rules_commit,
+            prompt_folder=prompts,
             focus=TEXT_BESIDE_CODE_FOCUS if text_beside_code else None,
         )
+        if text_beside_code and not read_agent_texts_beside_code(diff, job.project.settings.reviewer_texts):
+            raise PullRequestMiniAgentReviewError(
+                "the case doesn't change agent texts and code together, so it has no such second review: leave out --text_beside_code"
+            )
         setup = replace(job.setup, effort=effort or job.setup.effort)
         result |= {"model": setup.model, "effort": setup.effort, "focus": job.focus.name, "claude_version": read_claude_version(run_claude)}
 
@@ -193,18 +196,18 @@ def replay_review(
             return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=run_claude)
 
         if not find_only:  # so that a fault in these prompts shows before the first pass is paid for
-            role = read_pull_request_mini_agent_review_prompt(prompts / job.focus.check_role_prompt)
-            build_check_brief(job.brief, [], role, job.focus, prompts)
+            role = job.project.prompts.read(job.focus.check_role_prompt)
+            build_check_brief(job.brief, [], role, job.focus, job.project.prompts)
         if candidates is None:
-            last = result["find"] = run_find_pass(run_pass, job.find_brief, prompts)
+            last = result["find"] = run_find_pass(run_pass, job.find_brief, job.project.prompts)
         found = candidates if candidates is not None else last["answer"]["findings"] if last["output_state"] == "answered" else None
         if not find_only and found is not None and (found or candidates is not None or not job.focus.ends_if_nothing_found):
-            last = result["check"] = run_check_pass(run_pass, job.pack, job.brief, found, job.focus, prompts)
+            last = result["check"] = run_check_pass(run_pass, job.project, job.brief, found, job.focus)
         answered = last["output_state"] == "answered"
         result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
         if "check" in result and not result["reasons"]:
             result["dropped"] = drop_findings_without_evidence(
-                last["answer"], head_dir=job.head_dir, pack_text=job.pack.text, description=case["body"], failure_label=job.focus.failure_quote_label
+                last["answer"], head_dir=job.head_dir, pack_text=job.project.pack.text, description=case["body"], failure_label=job.focus.failure_quote_label
             )
     result["output_state"] = "error" if result["reasons"] else "replayed"
 

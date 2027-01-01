@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser
+from nn.common.installation_settings__common import INSTALLATION_SETTINGS_PATH
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_TOOLS,
@@ -60,6 +61,7 @@ def run_pull_request_second_family_review_cli(
     review: Review = review_pull_request,
     build_gh: Callable[[str], GhRunner] = build_second_family_review_gh,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    installation_settings: Path = INSTALLATION_SETTINGS_PATH,
 ) -> int:
     parser = ToolArgumentParser(
         tool_name="pull_request_second_family_review",
@@ -73,9 +75,11 @@ def run_pull_request_second_family_review_cli(
     parser.add_argument("--dry-run", action="store_true", help="review, but print the body instead of posting it")
     args = parser.parse_args(argv)
     tool = SECOND_FAMILY_REVIEW_TOOLS[args.reviewer]
-    return run_second_family_review_cli(
-        tool, args, lambda: check_second_family_review_login(tool, build_gh(read_second_family_review_token(tool, args.token_file))), review, now
-    )
+
+    def build_checked_gh() -> GhRunner:
+        return check_second_family_review_login(tool, build_gh(read_second_family_review_token(tool, args.token_file)))
+
+    return run_second_family_review_cli(tool, args, build_checked_gh, review, now, installation_settings)
 
 
 if __name__ == "__main__":

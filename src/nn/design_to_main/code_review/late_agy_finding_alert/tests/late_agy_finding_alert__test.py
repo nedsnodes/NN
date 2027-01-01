@@ -27,7 +27,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     once_agy_is_not_spared,
     read_fake_codex_version,
     run_command,
-    write_nn_files,
 )
 
 IMPORTANT = finding("important", "docs/a.md", 41, "The wrong day.")
@@ -55,7 +54,7 @@ class Setting:
     """The two logs, the state file, the list of agents and the messages that they get."""
 
     def __init__(self, tmp_path: Path, capsys) -> None:
-        self.capsys, self.nn_dir, self.environ = capsys, write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
+        self.capsys, self.environ = capsys, make_codex_environ(tmp_path)
         self.not_awaited_log, self.review_log = tmp_path / "logs" / "not_awaited.jsonl", tmp_path / "logs" / "review.jsonl"
         self.state_file, self.agents_file = tmp_path / "state" / "alert.json", tmp_path / "nn-agents.json"
         self.agents_file.write_text(json.dumps({"agents": {agent: {} for agent in AGENTS}}))
@@ -79,7 +78,7 @@ class Setting:
         """agy, or codex with family gpt, reviews the head and gives this answer."""
         reviewers = [next(reviewer for reviewer in REVIEWERS if reviewer.family == family)]
         fakes = {"gh": FakeGitHub(head=head), "runner": FakeReviewers(**{family: given}), "environ": self.environ, "log_path": self.review_log}
-        review_pull_request(REPO, NUMBER, reviewers=reviewers, nn_dir=self.nn_dir, timeout_s=60, read_codex_version=read_fake_codex_version, **fakes)
+        review_pull_request(REPO, NUMBER, reviewers=reviewers, timeout_s=60, read_codex_version=read_fake_codex_version, **fakes)
 
     def send(self, command: list[str], **options) -> subprocess.CompletedProcess[str]:
         """Stands in for the send_named_agent_message command."""

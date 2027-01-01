@@ -36,7 +36,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     FakeGitHub,
     find_reviewer,
     make_codex_environ,
-    write_nn_files,
 )
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyStepMalfunctioned
 
@@ -82,7 +81,6 @@ def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = 
         REPO,
         NUMBER,
         reviewers=tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family),
-        nn_dir=write_nn_files(tmp_path / "NN"),
         gh=FakeGitHub(),
         runner=runner,
         environ={**os.environ, **make_codex_environ(tmp_path), "HOME": str(Path.home()), **environ},
@@ -123,7 +121,7 @@ def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path],
     # List before anything is written, since what the script writes shows too. head stops a jail that hides nothing from listing a whole disk.
     script = [
         f"ls -A {place} >/dev/null || exit 1; find {place} -mindepth 1 -printf 'LISTED %p\\n' | head -n 1000"
-        for place in ("/run", "/tmp", "/var/tmp", "/mnt", "/media", Path.home())
+        for place in ("/run", "/tmp", "/var/tmp", "/mnt", "/media", Path.home(), *(["/etc/nn"] if Path("/etc/nn").exists() else []))
     ]
     script += [
         'cat "$REVIEW/x.py" "$REVIEW/tree/x.py"',
@@ -183,8 +181,8 @@ def test_codex_is_offered_no_connector_of_the_chatgpt_account(tmp_path):
     if not (Path.home() / ".codex" / "auth.json").exists():
         raise OutsideDependencyStepMalfunctioned("codex isn't signed in on this machine")
     codex = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == "gpt")
-    nn_dir, log = write_nn_files(tmp_path / "NN"), tmp_path / "log.jsonl"
-    done = review_pull_request(REPO, NUMBER, reviewers=codex, nn_dir=nn_dir, gh=FakeGitHub(), runner=runner, environ=dict(os.environ), log_path=log)
+    log = tmp_path / "log.jsonl"
+    done = review_pull_request(REPO, NUMBER, reviewers=codex, gh=FakeGitHub(), runner=runner, environ=dict(os.environ), log_path=log)
     if problems or not offered:
         raise OutsideDependencyStepMalfunctioned("; ".join(problems) or f"codex didn't run: {done.reviewers[0].problems}")
     if names := offered[0]:

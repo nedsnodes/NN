@@ -21,12 +21,17 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     HEAD,
     NUMBER,
     OTHER_SHA,
+    OWN_WORDS_PATH,
     REPO,
-    SETUP_PATH,
+    RULES_PATH,
+    SETTINGS_PATH,
+    UNUSABLE_SETTINGS,
     FakeGitHub,
     FakeReviewers,
     answer,
     assert_reasons_say,
+    files_on_the_default_branch,
+    files_with_own_words,
     finding,
     github_review,
     make_codex_environ,
@@ -36,7 +41,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     run_command,
     while_agy_is_spared,
     while_codex_is_spared,
-    write_nn_files,
 )
 
 LAUNCHER = "/usr/local/bin/nn-merge-gate"
@@ -355,7 +359,6 @@ def test_codex_and_agy_never_review_their_own_pr(run, pr, author, other):
 
 
 # While codex is spared: files that the PR changes, old name first if there are two, and whether agy reviews them in codex's place
-LISTED = next(name for name in json.loads((Path(__file__).resolve().parents[6] / SETUP_PATH).read_text())["files"] if name.endswith("_rules.md"))
 EXPORT_LIST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "a page": (["docs/a.md"], True),
@@ -377,12 +380,15 @@ PLAIN_PAGES: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
             "docs/a__instructions.md",
             "docs/a__skills.md",
             "docs/a__path_scoped_rules.md",
-            LISTED,
+            RULES_PATH,
             "NN__AA.md",  # this one and the next: pages that agents get in their first prompt
             "src/nn/agent_systems/named_agents/agents_roster.md",
         )
     },
 }
+
+
+NO_TRIALS = {"default_files": files_on_the_default_branch(trials=False)}
 
 
 def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
@@ -395,8 +401,27 @@ def pr_that_changes(*names: str | tuple[str, str], **more) -> FakeGitHub:
 def test_while_codex_is_spared_agy_reviews_plain_pages_in_its_place(run, case):
     names, is_plain = PLAIN_PAGES[case]
     for now, spares in ((while_codex_is_spared, is_plain), (once_codex_is_not_spared, False)):
-        _, result, _ = run(github=pr_that_changes(*names), argv=("--dry-run",), now=now)
+        github = pr_that_changes(*names, base="release")  # the settings are still those of the default branch
+        _, result, _ = run(github=github, argv=("--dry-run",), now=now)
         assert sorted(result["planned"]) == (["agy", "claude"] if spares else ["agy", "codex"])
+
+
+def test_the_file_with_the_projects_own_words_is_no_plain_page(run):
+    github = pr_that_changes(OWN_WORDS_PATH, default_files=files_with_own_words("## project_rules\nBe brief.\n"))
+    _, result, _ = run(github=github, argv=("--dry-run",), now=while_codex_is_spared)
+    assert sorted(result["planned"]) == ["agy", "codex"]
+
+
+def test_without_nns_trials_neither_codex_nor_agy_is_spared(run):
+    for name in ("docs/a.md", "x.py"):
+        _, result, _ = run(github=pr_that_changes(name, **NO_TRIALS), argv=("--dry-run",), now=while_agy_is_spared)
+        assert sorted(result["planned"]) == ["agy", "codex"]
+
+
+@pytest.mark.parametrize("case", ["no settings", "settings without review_rules"])
+def test_unusable_settings_are_an_error_and_nobody_reviews(run, case):
+    code, _, launcher = run(github=FakeGitHub(default_files=UNUSABLE_SETTINGS[case]))
+    assert code == 2 and launcher.ran == []
 
 
 def test_plain_pages_merge_without_codex_after_a_new_commit_too(run):
@@ -458,6 +483,10 @@ RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "tests in a risky folder": (["src/nn/design_to_main/merge/a/tests/x__test.py"], False),
     "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
     "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
+    "NN's own words for the reviewers' prompts": (["src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md"], True),
+    "the project's settings, which name the reviewers' rules": ([SETTINGS_PATH], True),
+    "a file of that name in another folder": ([f"src/nn/operations/{SETTINGS_PATH}"], False),
+    "other messages in a risky folder": (["src/nn/design_to_main/code_review/a__messages.md"], False),
 }
 
 
@@ -708,14 +737,17 @@ def test_codex_and_agy_run_at_the_same_time_and_one_answer_holds_all_reviews(run
 
 
 @pytest.mark.parametrize(
-    ("earlier", "branch", "does"),
-    [([], "codex/a-task", {}), ([posted("codex", NO, OLD)], "some_agent/a-task", {"codex": FAILS})],
-    ids=["codex wrote it", "codex fails twice"],
+    ("earlier", "github", "does", "now"),
+    [
+        ([], FakeGitHub(branch="codex/a-task"), {}, once_agy_is_not_spared),
+        ([posted("codex", NO, OLD)], FakeGitHub(), {"codex": FAILS}, once_agy_is_not_spared),
+        ([posted("codex", NO, OLD)], FakeGitHub(**NO_TRIALS), {"codex": FAILS}, while_agy_is_spared),
+    ],
+    ids=["codex wrote it", "codex fails twice", "codex fails twice in a project without trials"],
 )
-def test_once_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, branch, does):
+def test_when_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, github, does, now):
     claude_and_agy = threading.Barrier(2, timeout=20)
-    fakes = {"during": lambda name: name == "codex" or claude_and_agy.wait(), "now": once_agy_is_not_spared}
-    code, result, launcher = run(*earlier, github=FakeGitHub(branch=branch), **fakes, **does)
+    code, result, launcher = run(*earlier, github=github, during=lambda name: name == "codex" or claude_and_agy.wait(), now=now, **does)
     assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == ["agy", "claude", *(["codex"] * 2 if does else [])]
 
 
@@ -759,9 +791,18 @@ def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_aw
     assert result["not_awaited"] == [] and not not_awaited_log.exists()
 
 
-@pytest.mark.parametrize("case", AGY_AFTER_CLAUDE)
+AGY_IS_WAITED_FOR = AGY_AFTER_CLAUDE | {
+    "a risky program that claude and codex had approved before the run": (
+        [posted("codex", YES), posted("claude", YES)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", AGY_IS_WAITED_FOR)
 def test_the_request_of_an_agy_that_started_after_claudes_approval_is_in_the_answer(run, case):
-    reviews, github, does = AGY_AFTER_CLAUDE[case]
+    reviews, github, does = AGY_IS_WAITED_FOR[case]
     code, result, _ = run(*reviews, github=github, now=while_agy_is_spared, agy_works=LATE, agy=NO, **does)
     assert (code, result["output_state"], result["not_awaited"]) == (1, NO, [])
     assert [found["reviewer"] for found in result["findings"]] == ["agy"]
@@ -985,13 +1026,21 @@ def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run
     assert not not_awaited_log.exists()
 
 
+def let_both_companies_read(tmp_path: Path) -> Path:
+    """The file that says which companies may read which repo."""
+    path = tmp_path / "installation_settings.json"
+    path.write_text(json.dumps({"repos": {REPO: {"companies": ["openai", "google"]}}}))
+    return path
+
+
 def run_real_agy_tool_on_a_reviewed_head(tmp_path, capsys, review: dict) -> tuple[int, dict]:
     """The exit code and the result of agy's tool when this review of the head stands already. It starts no reviewer."""
     token_file, github = tmp_path / "github-token", FakeGitHub(login="nn-agy")
     token_file.write_text("github_pat_made_up\n")
     add_reviews(github, review)
     argv = [str(NUMBER), "--reviewer", "agy", "--token-file", str(token_file)]
-    code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, review=None, build_gh=lambda _: github)
+    fakes = {"review": None, "build_gh": lambda _: github, "installation_settings": let_both_companies_read(tmp_path)}
+    code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, **fakes)
     assert (code, result["output_state"]) == (1, "already_reviewed")
     return code, result
 
@@ -1650,21 +1699,20 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     """Each tool runs by itself first, with a fake reviewer. The launcher then gives back what it printed and posted."""
     world = World(tmp_path, capsys)
     does = {"claude": (*world.run(), *world.github.reviews)}
-    nn_dir, environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
+    environ, installation_settings = make_codex_environ(tmp_path), let_both_companies_read(tmp_path)
     token_file = tmp_path / "github-token"
     token_file.write_text("github_pat_made_up\n")
     reviewers = FakeReviewers(gemini=answer(NO, finding("important")))
 
     def review(repo, number, **asked):
-        fakes = {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl", "now": once_codex_is_not_spared}
+        fakes = {"runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl", "now": once_codex_is_not_spared}
         return review_pull_request(repo, number, read_codex_version=read_fake_codex_version, **asked | fakes)
 
     for reviewer in ("codex", "agy"):
         github = FakeGitHub(login=ACCOUNTS[reviewer][0], head=world.head)
         argv = [str(NUMBER), "--reviewer", reviewer, "--token-file", str(token_file)]
-        code, result = run_command(
-            run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github, now=once_codex_is_not_spared
-        )
+        fakes = {"review": review, "build_gh": lambda _, github=github: github, "now": once_codex_is_not_spared}
+        code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, **fakes, installation_settings=installation_settings)
         does[reviewer] = (code, result, *github.reviews)
 
     code, result, _ = run(github=FakeGitHub(head=world.head), claude=does["claude"], codex=does["codex"])

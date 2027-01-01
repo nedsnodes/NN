@@ -14,6 +14,15 @@
   "tests": [["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ >/dev/null"]],
   "required_test": "uv run python -m nn.test_systems.affected_tests_run",
   "test_selection": "NN_tests_by_links",
+  "review_rules": [
+    "AGENTS.md",
+    "src/nn/design_to_main/code_review/docs/code_review__runbook.md",
+    "src/nn/test_systems/docs/tests_worth_writing_rules.md",
+    "src/nn/tools/tool_and_meta_tool_writing__AA.md",
+    "src/nn/pinfo/naming__AA.md",
+    "src/nn/tools/python_tooling/docs/python_tooling__HLD.md"
+  ],
+  "review_brief_parts": "src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md",
   "branch_owner_from_session_name": true,
   "pages_line": true,
   "trials": true

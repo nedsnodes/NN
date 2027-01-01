@@ -13,6 +13,7 @@ AGY_SPARED_UNTIL = datetime(2027, 1, 4, 21, 40, tzinfo=UTC)  # agy's weekly limi
 # What a path starts with. A choice of where agy's few reviews go, not all programs that touch a token: codex and Claude review those too.
 RISKY_PATHS = (
     ".github/",
+    "project_settings.json",  # the reviewers' rules and which trials hold
     "src/nn/agent_systems/named_agents/named_agent_git",  # the agents' GitHub sign-in
     "src/nn/design_to_main/code_review/",
     "src/nn/design_to_main/git_and_github/",
@@ -20,6 +21,7 @@ RISKY_PATHS = (
     "src/nn/identity_and_security/",
     "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/agent_oauth_tokens.py",
 )
+PROMPT_ENDINGS = ("__prompt.md", "_brief_parts__messages.md")  # the second: the words for the slots of the reviewers' prompts
 
 
 def is_agy_spared(now: datetime) -> bool:
@@ -28,7 +30,7 @@ def is_agy_spared(now: datetime) -> bool:
 
 def changes_risky_program(changed: list[str]) -> bool:
     """Whether a pull request with these changed paths changes a program, or a prompt of one, in RISKY_PATHS. Tests and other .md files don't count."""
-    return any(path.startswith(RISKY_PATHS) and "/tests/" not in path and (path.endswith("__prompt.md") or not path.endswith(".md")) for path in changed)
+    return any(path.startswith(RISKY_PATHS) and "/tests/" not in path and (path.endswith(PROMPT_ENDINGS) or not path.endswith(".md")) for path in changed)
 
 
 if __name__ == "__main__":

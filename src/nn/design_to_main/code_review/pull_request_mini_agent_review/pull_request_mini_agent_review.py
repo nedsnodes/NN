@@ -13,9 +13,8 @@ except the review itself:
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
      pull_request_merge needs this tool's approval.
   3. Export the head commit into a temporary folder, where the mini-agent runs and reads, and build its context pack
-     from the code_review setup's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
-     first), so a PR can't change its own reviewer's rules, PRs in other repos (nedsnodes/nn-gdocs) get NN's rules,
-     and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
+     from the files that review_rules in the repo's project_settings.json names, all on its default branch in --repo-dir (fetched
+     first), so a PR can't change its own reviewer's rules, and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
      refuses to run unless the NN code it runs from (src/nn) matches origin/main.
   4. Run the mini-agent (NN Mini-Agent__hld) twice, and check each answer against the answer shape before acting on it.
      The first pass gets no context pack, and the find prompt in place of the brief's reporting rules, so it reports
@@ -256,8 +255,9 @@ def review_pull_request_with_mini_agent(
         )
         return result
 
-    base = f"origin/{base_ref}"
-    run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", f"+refs/heads/{base_ref}:refs/remotes/{base}", f"refs/pull/{number}/head"])
+    base, default_branch = f"origin/{base_ref}", pr["base"]["repo"]["default_branch"]
+    branches = [f"+refs/heads/{branch}:refs/remotes/origin/{branch}" for branch in dict.fromkeys((base_ref, default_branch))]
+    run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", *branches, f"refs/pull/{number}/head"])
     try:
         run_command(runner, ["git", "-C", str(repo_dir), "cat-file", "-e", f"{head_sha}^{{commit}}"])
     except PullRequestMiniAgentReviewError as exc:
@@ -278,22 +278,33 @@ def review_pull_request_with_mini_agent(
         run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
     except PullRequestMiniAgentReviewError as exc:
         raise PullRequestMiniAgentReviewError(
-            f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
+            f"could not fetch NN's main into {nn_dir}, where the reviewer's model and effort come from ({exc}); nothing was run or posted. "
             "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
         ) from exc
     check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT)
 
-    small_pack = number % 2 == 0 and not past_commit
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
-        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir, small_pack=small_pack)
-        setup, pack, brief, head_dir = job.setup, job.pack, job.brief, job.head_dir
+        job = build_review_job(
+            runner,
+            repo,
+            pr,
+            head_sha,
+            diff,
+            diff_stat,
+            folder=Path(tmp),
+            repo_dir=repo_dir,
+            nn_dir=nn_dir,
+            project_commit=f"origin/{default_branch}",
+            use_small_pack=number % 2 == 0 and not past_commit,
+        )
+        setup, project, pack, brief, head_dir = job.setup, job.project, job.project.pack, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
 
-        agent_texts = read_agent_texts_beside_code(diff)
+        agent_texts = read_agent_texts_beside_code(diff, project.settings.reviewer_texts)
         text_job = None
         if agent_texts and not past_commit and not have_agent_texts_passed(reviews, agent_texts):
-            text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS)
+            text_find_brief, text_brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, TEXT_BESIDE_CODE_FOCUS, project.prompts)
             text_job = replace(job, focus=TEXT_BESIDE_CODE_FOCUS, find_brief=text_find_brief, brief=text_brief)
 
         def run_review(job: ReviewJob) -> tuple[dict, list[dict]]:
@@ -304,7 +315,7 @@ def review_pull_request_with_mini_agent(
                 pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner))
                 return pass_records[-1]
 
-            return run_two_pass_review(run_pass, job.pack, job.find_brief, job.brief, job.focus), pass_records
+            return run_two_pass_review(run_pass, job.project, job.find_brief, job.brief, job.focus), pass_records
 
         def log_run_line(job: ReviewJob, record: dict, pass_records: list[dict], findings: list[dict] | None) -> None:
             """findings: those that the review reports, or None if it gave no usable answer."""
@@ -315,6 +326,7 @@ def review_pull_request_with_mini_agent(
                 effort=setup.effort,
                 prompt_files=list_prompt_files(
                     job.focus,
+                    project.prompts,
                     find_opening=PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
                     check_role=PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / job.focus.check_role_prompt,
                 ),
@@ -374,7 +386,7 @@ def review_pull_request_with_mini_agent(
             "diff_bytes": diff_bytes,
             "model": record.get("model"),
             "effort": setup.effort,
-            "pack": "small" if small_pack else "full",
+            "pack": "small" if project.is_small_pack else "full",
             "focus": job.focus.name,
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": state,

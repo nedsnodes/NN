@@ -8,6 +8,9 @@ NN is one such project. Each setting that every project has:
   tests          the commands that test it; at least one
   required_test  the start of a command that tests must hold at the top of the repo, so that nobody drops the project's tests unseen
   test_selection how affected_tests_run chooses what to run. all: every command in tests; NN_tests_by_links: NN's tests that the changes can affect
+  review_rules   the files of the project that the reviewers get as its rules; may be empty
+One may be left out:
+  review_brief_parts  a file with the project's own words for the reviewers' prompts, as review_brief_parts__messages.md in code_review says
 Three more are true or false, and false if they are missing. Only NN's file has them:
   branch_owner_from_session_name  whether NN_AGENT_NAME says whose branch it is; otherwise the worktree's folder does
   pages_line                      whether a pull request's description needs the line "Pages: ..."
@@ -48,14 +51,21 @@ class ProjectSettings:
     trials: bool
 
 
+@dataclass(frozen=True)
+class ReviewSettings:
+    review_rules: tuple[str, ...]
+    review_brief_parts: str | None = None
+    trials: bool = False
+
+    @property
+    def reviewer_texts(self) -> tuple[str, ...]:
+        """The files that change what the reviewers do, so a change to one is reviewed as a text for agents, whatever its name."""
+        return (*self.review_rules, *([self.review_brief_parts] if self.review_brief_parts else []))
+
+
 def parse_project_settings(text: str) -> ProjectSettings:
-    """The settings in the text of a project_settings.json, or ProjectSettingsError."""
-    try:
-        settings = json.loads(text)
-    except ValueError as error:
-        raise ProjectSettingsError(f"{PROJECT_SETTINGS_FILE_NAME} isn't valid JSON ({error})") from None
-    if not isinstance(settings, dict):
-        raise ProjectSettingsError(f"{PROJECT_SETTINGS_FILE_NAME} must hold a JSON object")
+    """The settings in the text of a project_settings.json, or ProjectSettingsError. Those for reviews are left out: parse_review_settings reads them."""
+    settings = _parse_object(text)
     setup, checks, tests = (_parse_commands(settings, name) for name in ("setup", "checks", "tests"))
     if not tests:
         raise ProjectSettingsError(f"tests in {PROJECT_SETTINGS_FILE_NAME} must hold at least one command")
@@ -76,6 +86,17 @@ def parse_project_settings(text: str) -> ProjectSettings:
     )
 
 
+def parse_review_settings(text: str) -> ReviewSettings:
+    """The settings for reviews in the text of a project_settings.json, or ProjectSettingsError."""
+    settings = _parse_object(text)
+    rules, parts = settings.get("review_rules"), settings.get("review_brief_parts")
+    if not isinstance(rules, list) or not all(isinstance(path, str) for path in rules):
+        raise ProjectSettingsError(f"review_rules in {PROJECT_SETTINGS_FILE_NAME} must be a list of paths, or [] if the reviewers get no rules")
+    if not isinstance(parts, str | None):
+        raise ProjectSettingsError(f"review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} must be a path, or left out")
+    return ReviewSettings(tuple(rules), parts, _parse_switch(settings, "trials"))
+
+
 def has_required_test(tests: tuple[FolderCommand, ...], required_test: str) -> bool:
     """Whether one of the commands, at the top of the repo, is required_test, alone or with more arguments."""
     return any(folder == "" and f"{command} ".startswith(f"{required_test} ") for folder, command in tests)
@@ -89,6 +110,16 @@ def environment_without_nn_python(environ: Mapping[str, str]) -> dict[str, str]:
         programs = os.path.join(nn_python, "bin")
         environment["PATH"] = os.pathsep.join(folder for folder in environment["PATH"].split(os.pathsep) if folder != programs)
     return environment
+
+
+def _parse_object(text: str) -> dict:
+    try:
+        settings = json.loads(text)
+    except ValueError as error:
+        raise ProjectSettingsError(f"{PROJECT_SETTINGS_FILE_NAME} isn't valid JSON ({error})") from None
+    if not isinstance(settings, dict):
+        raise ProjectSettingsError(f"{PROJECT_SETTINGS_FILE_NAME} must hold a JSON object")
+    return settings
 
 
 def _parse_text(settings: dict, name: str, meaning: str) -> str:

@@ -79,7 +79,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import CLAUDE_USAGE_LIMIT_PATTERN
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
-from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, read_review_settings
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_STANDING_STATES,
     SECOND_FAMILY_REVIEW_TOOLS,
@@ -478,11 +478,11 @@ def read_changed_files(gh: GhRunner, repo: str, number: int) -> tuple[list[dict]
     return files, [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
 
 
-def can_spare_codex(changed: list[str]) -> bool:
+def can_spare_codex(changed: list[str], reviewer_texts: tuple[str, ...]) -> bool:
     """Whether the PR changes only plain pages of docs, and none that agents get in their first prompt."""
     kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
     start_files = {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
-    return changes_only_plain_pages(changed) and start_files.isdisjoint(changed)
+    return changes_only_plain_pages(changed, reviewer_texts) and start_files.isdisjoint(changed)
 
 
 def build_conflict_step(base: str) -> str:
@@ -641,10 +641,12 @@ def run_needed_reviews(
         return
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
     started_at = now()
-    changed = read_changed_files(gh, repo, number)[1] if is_codex_spared(started_at) or is_agy_spared(started_at) else []
+    settings = read_review_settings(gh, repo, pr)
+    is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
+    changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     spared = {
-        "without_codex": is_codex_spared(started_at) and can_spare_codex(changed),
-        "is_agy_left_out": is_agy_spared(started_at) and not changes_risky_program(changed),
+        "without_codex": is_codex_short and can_spare_codex(changed, settings.reviewer_texts),
+        "is_agy_left_out": is_agy_short and not changes_risky_program(changed),
     }
     without_codex = spared["without_codex"]
     state, known = build_review_state(pr, reviews, **spared), len(reviews)
@@ -681,7 +683,7 @@ def run_needed_reviews(
         return
     needed = find_missing_reviewers(state)
     # Claude waits for codex. So if codex repeats its request, agy, which may then settle it, can't wait for Claude.
-    is_agy_held = is_agy_spared(started_at) and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
+    is_agy_held = is_agy_short and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
     # A risky program gets one review by agy, which a request for changes may have put off in the first round.
     if is_agy_held and not state.is_agy_left_out and "agy" not in state.before and "agy" not in needed:
         needed.append("agy")
@@ -714,7 +716,7 @@ def run_needed_reviews(
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
         if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, **spared).is_claude_waiting):
             second_batch.append("claude")
-    if is_agy_spared(started_at) and agy is None and "agy" in second_batch:
+    if is_agy_short and agy is None and "agy" in second_batch:
         is_agy_held = True
         second_batch.remove("agy")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)

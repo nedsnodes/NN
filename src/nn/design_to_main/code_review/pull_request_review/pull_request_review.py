@@ -1,8 +1,8 @@
 """Run codex or agy on a pull request's head commit in a jail, and return what it found.
 
 pull_request_second_family_review calls review_pull_request with one of the two and posts the answer. This module posts nothing. codex (codex exec, effort: choose_codex_effort) runs the models in REVIEWERS: Sol suspects and Astra decides. agy runs Gemini
-Neon High, or the model that its caller puts in its Reviewer (agy_medium_trial__common). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
-setup's context pack), and both review in two passes. The first gets no context pack, and a prompt that asks for
+Neon High, or the model that its caller puts in its Reviewer (agy_medium_trial__common). Both get the same brief as pull_request_mini_agent_review (its prompt and the
+project's rules, from its default branch on GitHub), and both review in two passes. The first gets no context pack, and a prompt that asks for
 every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and
 trivial ones. Each run appends one JSON line per reviewer to ~/.local/state/nn-agents/code-review/pull_request_review.jsonl, and
 another to the log of all kinds of reviews, in the folder review_results beside it (review_run_line__common).
@@ -34,14 +34,11 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
-    MiniAgentStartError,
-    build_mini_agent_context_pack,
-    build_mini_agent_env,
-    parse_mini_agent_answer,
-    read_mini_agent_setup,
-)
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_env, parse_mini_agent_answer
+from nn.common.installation_settings__common import INSTALLATION_SETTINGS_PATH
+from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettingsError, ReviewSettings, parse_review_settings
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.agy_medium_trial__common import AGY_HIGH_MODEL
 from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat, is_codex_at_medium_effort
@@ -56,11 +53,12 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import ReviewFocus, choose_review_focus
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
-    PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PullRequestMiniAgentReviewError,
+    ReviewPrompts,
     build_candidates,
     build_check_brief,
     build_review_briefs,
+    read_project_review,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_line__common import (
     ReviewPass,
@@ -70,7 +68,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
-PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
 CODEX_EFFORT = "high"
 CODEX_LOWER_EFFORT = "medium"  # until CODEX_MEDIUM_EFFORT_UNTIL (codex_sparing__common)
@@ -114,6 +111,8 @@ SHORT_REPEAT_PROMPT_FILE = Path(__file__).with_name("pull_request_review_short_r
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
+# It names private projects, and the merge gate, as which the reviewers run, may read it.
+INSTALLATION_SETTINGS_FOLDER = INSTALLATION_SETTINGS_PATH.parent
 REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 # agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
 # exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
@@ -261,7 +260,8 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
     review_dir, and besides them only what mounts (bwrap arguments) adds. variables join PATH and HOME in its environment."""
     home = str(Path.home())
     jail = ["bwrap", "--ro-bind", "/", "/"]
-    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, home):
+    installation_settings = [str(INSTALLATION_SETTINGS_FOLDER)] if INSTALLATION_SETTINGS_FOLDER.is_dir() else []  # bwrap can't hide what isn't there
+    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, *installation_settings, home):
         jail += ["--tmpfs", folder]
     jail += ["--dev", "/dev", "--proc", "/proc"]
     if RESOLVER_FOLDER.is_dir():
@@ -272,6 +272,19 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
     # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts the reviewer
     # outside the group run_reviewer kills, and the reviewer dies with bwrap only when bwrap owns the process list.
     return [*jail, "--unshare-pid", "--die-with-parent", "--new-session"]
+
+
+def read_project_file(gh: GhRunner, repo: str, pr: dict, path: str) -> bytes:
+    """A file of the project as it is on the default branch now, whatever the PR changes."""
+    branch = quote(pr["base"]["repo"]["default_branch"], safe="")
+    return gh(["api", f"repos/{repo}/contents/{quote(path)}?ref={branch}", "-H", "Accept: application/vnd.github.raw+json"])
+
+
+def read_review_settings(gh: GhRunner, repo: str, pr: dict) -> ReviewSettings:
+    try:
+        return parse_review_settings(read_project_file(gh, repo, pr, PROJECT_SETTINGS_FILE_NAME).decode("utf-8"))
+    except (ProjectSettingsError, UnicodeDecodeError) as exc:
+        raise PullRequestReviewError(f"the review settings on the default branch of {repo} are unusable: {exc}") from exc
 
 
 def choose_codex_effort(now: datetime) -> str:
@@ -335,9 +348,9 @@ def build_reviewer_command(
     return argv, "", {"PATH": REVIEWER_JAIL_PATH}
 
 
-def build_reviewer_check_brief(brief: str, findings: list[dict], focus: ReviewFocus) -> str:
+def build_reviewer_check_brief(brief: str, findings: list[dict], focus: ReviewFocus, prompts: ReviewPrompts) -> str:
     """The second pass's brief: check the first pass's findings."""
-    return build_check_brief(brief, findings, read_reviewer_prompt(CHECK_ROLE_PROMPT_FILE), focus)
+    return build_check_brief(brief, findings, read_reviewer_prompt(CHECK_ROLE_PROMPT_FILE), focus, prompts)
 
 
 def build_codex_request(pack: str, brief: str) -> str:
@@ -421,7 +434,6 @@ def review_pull_request(
     *,
     reviewers: tuple[Reviewer, ...],
     gh: GhRunner,
-    nn_dir: Path = PULL_REQUEST_REVIEW_NN_DIR,
     timeout_s: float = PULL_REQUEST_REVIEW_TIMEOUT_S,
     runner: ReviewerRunner = run_reviewer,
     log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
@@ -443,24 +455,23 @@ def review_pull_request(
         return result
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"]))
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for page in pages for item in page)
-    focuses = [choose_review_focus(diff, reviewer.family) for reviewer in reviewers]
-    try:
-        briefs = [build_review_briefs(repo, pr, head, diff, diff_stat, focus) for focus in focuses]
-    except PullRequestMiniAgentReviewError as exc:
-        raise PullRequestReviewError(str(exc)) from exc
-    try:
-        pack = build_mini_agent_context_pack(read_mini_agent_setup(nn_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH), nn_dir)
-    except MiniAgentStartError as exc:
-        raise PullRequestReviewError(f"can't build the reviewers' context pack from {nn_dir}: {exc}") from exc
     with tempfile.TemporaryDirectory(prefix="nn-pull-request-review-") as folder:
         workspace = Path(folder)
+        try:
+            project = read_project_review(lambda path: read_project_file(gh, repo, pr, path), repo, pr, workspace / "project")
+            focuses = [choose_review_focus(diff, reviewer.family, project.settings.reviewer_texts) for reviewer in reviewers]
+            briefs = [build_review_briefs(repo, pr, head, diff, diff_stat, focus, project.prompts) for focus in focuses]
+        except PullRequestMiniAgentReviewError as exc:
+            raise PullRequestReviewError(str(exc)) from exc
+        pack = project.pack
         tarball = gh(["api", f"repos/{repo}/tarball/{head}"])
         started_at = datetime.now(UTC).isoformat(timespec="seconds")
-        codex_effort = choose_codex_effort(now())
+        codex_effort = choose_codex_effort(now()) if project.settings.trials else CODEX_EFFORT
         jobs = []
         for given_reviewer, (find_brief, brief) in zip(reviewers, briefs, strict=True):
             is_short = short_repeat is not None and given_reviewer.family == "gpt"
-            reviewer = replace(given_reviewer, find_model=None) if is_short else given_reviewer
+            has_one_model = is_short or not project.settings.trials  # a cheaper model for the first pass is a trial too
+            reviewer = replace(given_reviewer, find_model=None) if has_one_model else given_reviewer
             review_dir = workspace / reviewer.family
             (review_dir / "tree").mkdir(parents=True)
             extract_tarball(tarball, review_dir / "tree")
@@ -473,12 +484,13 @@ def review_pull_request(
             jobs.append((reviewer, review_dir, argv, stdin_text, env))
         # Before the reviews, because codex_update can switch codex to a new version while they run.
         versions = [read_codex_version() if reviewer.family == "gpt" else None for reviewer in reviewers]
-        outcomes = run_reviewers_in_parallel(jobs, focuses, runner, timeout_s, clock, pr.get("body"), short_repeat)
+        outcomes = run_reviewers_in_parallel(jobs, focuses, project.prompts, runner, timeout_s, clock, pr.get("body"), short_repeat)
         for outcome, focus in zip(outcomes, focuses, strict=True):
             log_run_line(
                 log_path.parent,
                 outcome,
                 focus,
+                project.prompts,
                 repo=repo,
                 pr=pr,
                 head_sha=head,
@@ -500,6 +512,7 @@ def review_pull_request(
 def run_reviewers_in_parallel(
     jobs: list[tuple],
     focuses: list[ReviewFocus],
+    prompts: ReviewPrompts,
     runner: ReviewerRunner,
     timeout_s: float,
     clock: Callable[[], float],
@@ -578,7 +591,7 @@ def run_reviewers_in_parallel(
         outcome.summary = None
         outcome.candidates = len(candidates)
         outcome.suspected = build_candidates(candidates)
-        check_brief = build_reviewer_check_brief(brief, candidates, focus)
+        check_brief = build_reviewer_check_brief(brief, candidates, focus, prompts)
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, pack, check_brief)
         else:
@@ -594,7 +607,17 @@ def run_reviewers_in_parallel(
 
 
 def log_run_line(
-    log_folder: Path, outcome: ReviewerOutcome, focus: ReviewFocus, *, repo: str, pr: dict, head_sha: str, diff: str, head_dir: Path, codex_effort: str
+    log_folder: Path,
+    outcome: ReviewerOutcome,
+    focus: ReviewFocus,
+    prompts: ReviewPrompts,
+    *,
+    repo: str,
+    pr: dict,
+    head_sha: str,
+    diff: str,
+    head_dir: Path,
+    codex_effort: str,
 ) -> None:
     """Write the outcome in the log of all kinds of reviews."""
     is_codex = outcome.family == "gpt"
@@ -605,7 +628,7 @@ def log_run_line(
     if has_second_pass:
         passes.append(ReviewPass(model=outcome.model, seconds=round(outcome.wall_s - (outcome.find_wall_s or 0), 1), findings=reported))
     opening = PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH if is_codex else AGY_BRIEF_PROMPT_FILE  # of both passes
-    prompt_files = list_prompt_files(focus, find_opening=opening, check_opening=opening, check_role=CHECK_ROLE_PROMPT_FILE)
+    prompt_files = list_prompt_files(focus, prompts, find_opening=opening, check_opening=opening, check_role=CHECK_ROLE_PROMPT_FILE)
     pass_names = ("find", "check")
     if outcome.short_repeat_since:
         # Its one pass gets the second pass's prompt, but for the last two files, which are about the suspicions.
