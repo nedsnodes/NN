@@ -32,6 +32,9 @@ In a linked worktree, as agents have, a test file that has passed is left out un
 
 With --then-others, every test runs once, but the affected ones first, so that a failure there shows early.
 
+All this is for NN itself, whose project_settings.json has the test_selection NN_tests_by_links. In a project where it is "all", the command
+chooses nothing and runs every test command of that file (project_tests_run.py). There it is started with --project ~/NN.
+
 Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
 reads that aren't Python, and would then silently select nothing.
 """
@@ -53,6 +56,7 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, ProjectSettings, ProjectSettingsError, parse_project_settings
 from nn.test_systems.affected_tests_run.passed_tests_memory import (
     PASSED_TESTS_FILE_NAME,
     read_passed_tests,
@@ -60,6 +64,7 @@ from nn.test_systems.affected_tests_run.passed_tests_memory import (
     record_test_run,
     runs_every_test,
 )
+from nn.test_systems.affected_tests_run.project_tests_run import CommandRunner, run_project_command, run_project_tests
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
@@ -68,6 +73,7 @@ AFFECTED_TESTS_MAX_PROCESSES = 6  # more gain little on ned-box, and agents need
 AFFECTED_TESTS_LIMIT_S = 1200
 AFFECTED_TESTS_SLOW_S = 120  # all of NN's and nn_gdocs' tests take about 60 to 80 seconds
 FAILED_TESTS_SHOWN_MAX = 20
+DEFAULT_BASE = "origin/main"
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
@@ -228,6 +234,13 @@ def find_memory_file(root: Path, run: Runner) -> Path | None:
     return None if own == shared else own / PASSED_TESTS_FILE_NAME
 
 
+def read_project_settings(root: Path) -> ProjectSettings:
+    try:
+        return parse_project_settings((root / PROJECT_SETTINGS_FILE_NAME).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ProjectSettingsError) as error:
+        raise AffectedTestsError(f"the settings of the project in {root} can't be used: {error}") from error
+
+
 def is_code_of(root: Path, code: Path) -> bool:
     """Whether code belongs to the checkout at root, and not to another one inside its folder."""
     return next((folder for folder in code.resolve().parents if (folder / ".git").exists()), None) == root
@@ -359,10 +372,12 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
             "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects. "
             "In a linked worktree, it leaves out the tests that have passed there if nothing that they depend on has changed since, "
             "and passed_before_count says how many test files that were. "
-            f"failed_tests names the failed tests, at most {FAILED_TESTS_SHOWN_MAX}, and failed_test_count says how many failed."
+            f"failed_tests names the failed tests, at most {FAILED_TESTS_SHOWN_MAX}, and failed_test_count says how many failed. "
+            f"In a project other than NN, start it with uv run --project ~/NN: it runs every test command in the project's {PROJECT_SETTINGS_FILE_NAME}, "
+            "and takes no option but --dry-run."
         ),
     )
-    parser.add_argument("--base", metavar="REF", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
+    parser.add_argument("--base", metavar="REF", help=f"count the changes since the branch left this commit (default: {DEFAULT_BASE})")
     parser.add_argument("--dry-run", action="store_true", help="say which test files would run, and run none")
     parser.add_argument(
         "--passed_too", action="store_true", help="also run the tests that passed before in this worktree and depend on nothing that changed since"
@@ -371,22 +386,46 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run, turn: Turn = nullcontext) -> int:
+def main(
+    arguments: Sequence[str],
+    folder: Path | None = None,
+    code: Path | None = None,
+    run: Runner = subprocess.run,
+    turn: Turn = nullcontext,
+    run_command: CommandRunner = run_project_command,
+) -> int:
     """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run.
-    turn() is a context manager in which the tests run; it may first wait (test_run_turn.py)."""
+    turn() is a context manager in which the tests run; it may first wait (test_run_turn.py). run_command runs a test command of another project."""
     arguments = list(arguments)
     split = arguments.index("--") if "--" in arguments else len(arguments)
     options = build_affected_tests_run_parser().parse_args(arguments[:split])  # a path here is refused: it would replace the tests to run
     pytest_options = arguments[split + 1 :]
     try:
         root = Path(git(folder or Path.cwd(), run, "rev-parse", "--show-toplevel")[0]).resolve()
+        settings = read_project_settings(root)
+        if settings.test_selection == "all":
+            if options.base is not None or options.passed_too or options.then_others or "--" in arguments:
+                raise AffectedTestsError(f"in {root}, only --dry-run is allowed: its test_selection is all, so every test command runs, and as it is written")
+            if options.dry_run:
+                commands = [{"folder": folder, "command": command} for folder, command in settings.tests]
+                output = {"output_state": "planned", "dry_run": True, "reasons": [], "would_run": commands}
+            else:
+                output = run_project_tests(root, settings.tests, run_command, turn)
+            return print_tool_output(AFFECTED_TESTS_TOOL_NAME, output, AFFECTED_TESTS_EXIT_CODES)
         if not is_code_of(root, code or Path(__file__)):
             raise AffectedTestsError(
                 f"this code isn't the one in {root}, so its tests would check another checkout. Run this instead: "
                 f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
             )
         output = run_affected_tests(
-            root, options.base, pytest_options, run, turn, dry_run=options.dry_run, passed_too=options.passed_too, then_others=options.then_others
+            root,
+            DEFAULT_BASE if options.base is None else options.base,
+            pytest_options,
+            run,
+            turn,
+            dry_run=options.dry_run,
+            passed_too=options.passed_too,
+            then_others=options.then_others,
         )
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}

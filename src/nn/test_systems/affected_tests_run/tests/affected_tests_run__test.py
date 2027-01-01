@@ -58,7 +58,17 @@ TEST_FILES = {
     START + "tests/other__test.py": "def test_x():\n    pass\n",
     "src/nn/zoo_den/tests/den__test.py": "def test_x():\n    pass\n",
 }
+
+
+def _settings(tests: list[list[str]], selection: str) -> str:
+    settings = {"main_branch": "main", "worktrees": "../zoo", "setup": [], "checks": [], "tests": tests, "required_test": tests[0][1]}
+    return json.dumps(settings | {"test_selection": selection})
+
+
+SETTINGS_FILE = "project_settings.json"
+NN_SETTINGS = _settings([["", "zoo test"]], "NN_tests_by_links")
 OTHER_FILES = {
+    SETTINGS_FILE: NN_SETTINGS,
     "pyproject.toml": "",
     "uv.lock": "",
     ".python-version": "3.12\n",
@@ -610,7 +620,8 @@ os.statvfs = lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12
 def _copy_own_code(repo: Repo) -> None:
     """Copy this command, the NN modules that are imported in this run, which include all that it needs, and both conftest.py files."""
     source = Path(nn.__file__).parents[1]
-    importlib.import_module("nn.test_systems.affected_tests_run.test_run_turn")  # only the command imports it, not main
+    for name in ("test_run_turn", "project_tests_run"):  # main may import these only when it needs them
+        importlib.import_module(f"nn.test_systems.affected_tests_run.{name}")
     imported = [Path(module.__file__) for name, module in list(sys.modules.items()) if name.split(".")[0] == "nn" and getattr(module, "__file__", None)]
     own = [source / "conftest.py", source / "nn" / "conftest.py", (source.parent / CODE).with_name("__main__.py")]
     for path in {*imported, *own}:
@@ -626,11 +637,15 @@ def _unix_user() -> str | None:
 
 
 class RealCommand:
-    """The real command and the real pytest, in a repository that holds a copy of the command's code. For the command, the merge gate always tests."""
+    """The real command and the real pytest, in a repository that holds a copy of the command's code. For the command, the merge gate always tests.
 
-    def __init__(self, folder: Path, **environment: str):
+    With settings of another project, the command runs that project's test commands in place of pytest.
+    """
+
+    def __init__(self, folder: Path, settings: str = NN_SETTINGS, **environment: str):
         self.repo, start, self.usual = Repo(folder / "repo"), folder / "start", folder / "usual"
         _copy_own_code(self.repo)
+        self.repo.write(SETTINGS_FILE, settings)
         self.repo.git("init", "--quiet", "--initial-branch=zoo_branch")
         self.repo.commit()
         self.repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -677,9 +692,49 @@ def test_sigterm_leaves_no_temporary_folder_and_exits_2_without_a_result(tmp_pat
         assert real.out.read_text() == ""
 
 
+def _is_running(process: int) -> bool:
+    """Whether the process still runs. One that has ended may stay as a zombie until its parent looks at it."""
+    done = subprocess.run(["ps", "-o", "stat=", "-p", str(process)], capture_output=True, text=True, check=False)
+    return bool(done.stdout.strip()) and not done.stdout.strip().startswith("Z")
+
+
+# The command writes its own process ID and that of a program that it started, and goes on.
+OTHER_PROJECT = _settings([["", f"cd {TESTS}; sleep 60 & echo $$ $! > part; mv part started; wait"]], "all")
+
+
+def _stop_many_times(run: subprocess.Popen) -> None:
+    """Send SIGTERM until the command has ended. Two signals, as from timeout 60 uv run ..., seldom meet the moment that did harm: many at once do."""
+    deadline = time.monotonic() + 5
+    while run.poll() is None and time.monotonic() < deadline:
+        for _ in range(200):
+            run.terminate()
+        time.sleep(0.0001)
+
+
+@pytest.mark.parametrize("stop", [subprocess.Popen.terminate, _stop_many_times], ids=["once", "many times"])
+def test_sigterm_ends_the_programs_of_another_project_and_exits_2_without_a_result(tmp_path, stop):
+    with RealCommand(tmp_path, OTHER_PROJECT, PYTEST_CURRENT_TEST="zoo") as real:
+        real.wait_until(real.test_started.exists)
+        processes = [int(number) for number in real.test_started.read_text().split()]
+        try:
+            assert all(_is_running(process) for process in processes)
+            stop(real.run)
+            assert real.run.wait(timeout=10) == 2
+            deadline = time.monotonic() + 5
+            while any(_is_running(process) for process in processes):
+                assert time.monotonic() < deadline, "a program of the project still runs"
+                time.sleep(0.05)
+            assert real.out.read_text() == ""
+        finally:
+            for process in processes:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(process, signal.SIGKILL)
+
+
 @pytest.mark.skipif(_unix_user() == "nn-merge-test", reason="the merge gate's own runs don't wait")
-def test_the_real_command_waits_for_the_merge_gate(tmp_path):
-    with RealCommand(tmp_path) as real:
+@pytest.mark.parametrize("settings", [NN_SETTINGS, OTHER_PROJECT], ids=["NN", "another project"])
+def test_the_real_command_waits_for_the_merge_gate(tmp_path, settings):
+    with RealCommand(tmp_path, settings) as real:
         real.wait_until(lambda: bool(real.err.read_text()))
         time.sleep(0.2)
         assert real.run.poll() is None and not real.test_started.exists(), real.err.read_text()[-300:]
@@ -1329,10 +1384,11 @@ def test_the_running_modules_own_file_is_the_default_code(repo, capsys):
     assert not fake.started
 
 
-def test_a_base_that_does_not_exist_gives_error(repo, start):
+@pytest.mark.parametrize("base", ["origin/zoo_missing", ""], ids=["missing", "empty"])
+def test_a_base_that_does_not_exist_gives_error(repo, start, base):
     repo.write(ZOO + "zoo_whole.py")
     fake = FakeRun()
-    assert start("--base", "origin/zoo_missing", fake=fake)[0] == 2
+    assert start("--base", base, fake=fake)[0] == 2
     assert not fake.started
 
 
@@ -1340,6 +1396,19 @@ def test_a_folder_outside_git_gives_error(start, tmp_path):
     fake = FakeRun()
     assert start(fake=fake, folder=tmp_path)[0] == 2
     assert not fake.started
+
+
+@pytest.mark.parametrize("text", [None, "{not json", _settings([["", "zoo test"]], "some")], ids=["missing", "no JSON", "a wrong setting"])
+def test_without_good_settings_no_test_runs(repo, start, text):
+    repo.write(ZOO + "zoo_whole.py")
+    (repo.top / SETTINGS_FILE).unlink()
+    if text is not None:
+        repo.write(SETTINGS_FILE, text)
+    fake = FakeRun()
+    _, out = start(fake=fake)
+    assert out["output_state"] == "error" and not fake.started
+    assert SETTINGS_FILE in str(out["reasons"])
+    assert ("test_selection" in str(out["reasons"])) == (text is not None and "some" in text)
 
 
 def test_git_missing_gives_error(repo, capsys):

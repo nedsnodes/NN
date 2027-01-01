@@ -277,7 +277,7 @@ def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_mai
         ".gitignore": "__pycache__/\n",  # as in NN: affected_tests_run counts new files that Git doesn't ignore as changes
         "src/nn/pr__test.py": f'def test_it():\n    {prs_test}, "from_pr.txt"\n',
         "src/nn/main__test.py": 'def test_it():\n    assert False, "from_main.txt"\n',
-        SETTINGS_FILE: settings([command], required_test=NN_SETTINGS["required_test"]),
+        SETTINGS_FILE: settings([command], required_test=NN_SETTINGS["required_test"], test_selection=NN_SETTINGS["test_selection"]),
     }
     for path, text in files.items():
         (origin.folder / path).parent.mkdir(parents=True, exist_ok=True)
