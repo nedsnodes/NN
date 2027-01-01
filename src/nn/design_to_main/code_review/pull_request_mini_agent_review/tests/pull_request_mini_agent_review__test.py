@@ -955,15 +955,16 @@ def test_the_reviewer_can_only_read_and_starts_in_the_heads_files(mixed):
         assert call.files == {"x.py": b"x = 1\n", "docs/a.md": b"A.\n", SKILL: b"Do it.\n"} and not call.cwd.is_relative_to(mixed.clone)
 
 
-def test_a_past_commit_is_reviewed_in_a_bwrap_that_shows_only_what_claude_needs(mixed, tmp_path, monkeypatch):
+def test_every_run_of_claude_is_in_a_bwrap_that_shows_only_what_it_needs(mixed, tmp_path, monkeypatch):
     home, caller = tmp_path / "home", {"MADE_UP_KEY": "a-made-up-key", "ANTHROPIC_API_KEY": "another-key"}
     for folder in ("projects", ".lock"):
         (home / ".claude" / folder).mkdir(parents=True)
     for name, value in {"HOME": str(home), **caller}.items():
         monkeypatch.setenv(name, value)
-    mixed.run("--review_past_commit", mixed.head)
-    assert len(mixed.reviews) == 2
-    for call in mixed.reviews:
+    mixed.text_claude = answer("approve", TEXT_FINDINGS["minor"])
+    mixed.run()
+    assert (len(mixed.reviews), len(mixed.text_reviews)) == (2, 2)
+    for call in (*mixed.reviews, *mixed.text_reviews):
         assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(call.jail)
         hidden = values_after(call.jail, "--tmpfs")
         assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home), str(home / ".claude/projects")} <= set(hidden)
@@ -985,7 +986,7 @@ def test_without_claude_on_path_the_result_is_an_error_that_says_so(world, tmp_p
     (tmp_path / "only-git/git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(tmp_path / "only-git"))
     world.program.unlink()
-    code, result = world.run("--review_past_commit", world.head)
+    code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (2, "error", False)
     assert_reasons_say(result, "claude", "PATH")
     assert (world.reviews, world.github.posts) == ([], [])
