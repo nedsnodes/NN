@@ -48,21 +48,22 @@ def may_park_early(name: str, session_id: str, claude_projects_folder: Path, cla
 
 def may_be_parking(name: str, run: Runner) -> bool:
     """Whether a park of the agent already waits or closes its session; also True if tmux can't tell."""
-    for suffix in (PARK_SESSION_SUFFIX, QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX):
-        try:
-            done = run(["tmux", "has-session", "-t", f"={name}{suffix}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            log_unusual_event(
-                "428f68fa349a488aa73c88d010220f65",
-                "program_failed",
-                "tmux can't say whether an agent is parking, so the agent isn't asked to park",
-                error,
-                agent=name,
-            )
-            return True
-        if done.returncode != 1:
-            return True
-    return False
+    return any(may_tmux_session_exist(f"{name}{suffix}", run) for suffix in (PARK_SESSION_SUFFIX, QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX))
+
+
+def may_tmux_session_exist(tmux_session: str, run: Runner) -> bool:
+    """Whether the session of a park helper exists; also True if tmux can't tell."""
+    try:
+        return run(["tmux", "has-session", "-t", f"={tmux_session}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S).returncode != 1
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log_unusual_event(
+            "428f68fa349a488aa73c88d010220f65",
+            "program_failed",
+            "tmux can't say whether an agent is parking, so it counts as parking",
+            error,
+            tmux_session=tmux_session,
+        )
+        return True
 
 
 if __name__ == "__main__":

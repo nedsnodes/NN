@@ -7,6 +7,7 @@ NN is one such project. Each setting that every project has:
   checks         the commands that check it without testing it, such as a linter; may be empty
   tests          the commands that test it; at least one
   required_test  the start of a command that tests must hold at the top of the repo, so that nobody drops the project's tests unseen
+  test_selection how affected_tests_run chooses what to run. all: every command in tests; NN_tests_by_links: NN's tests that the changes can affect
   manager        the agent that decides where the author of a pull request can't
   reviewers      whose approval a merge needs: ["claude"] or ["claude", "codex_or_agy"]
   review_rules   the files of the project that the reviewers get as its rules; may be empty
@@ -29,7 +30,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 PROJECT_SETTINGS_FILE_NAME = "project_settings.json"
-
+TEST_SELECTIONS = ("all", "NN_tests_by_links")
 REVIEWER_CHOICES = (["claude"], ["claude", "codex_or_agy"])
 
 FolderCommand = tuple[str, str]
@@ -47,6 +48,7 @@ class ProjectSettings:
     checks: tuple[FolderCommand, ...]
     tests: tuple[FolderCommand, ...]
     required_test: str
+    test_selection: str
     branch_owner_from_session_name: bool
     pages_line: bool
     trials: bool
@@ -68,6 +70,9 @@ def parse_project_settings(text: str) -> ProjectSettings:
     setup, checks, tests = (_parse_commands(settings, name) for name in ("setup", "checks", "tests"))
     if not tests:
         raise ProjectSettingsError(f"tests in {PROJECT_SETTINGS_FILE_NAME} must hold at least one command")
+    test_selection = settings.get("test_selection")
+    if test_selection not in TEST_SELECTIONS:
+        raise ProjectSettingsError(f"test_selection in {PROJECT_SETTINGS_FILE_NAME} must be one of these: {', '.join(TEST_SELECTIONS)}")
     return ProjectSettings(
         main_branch=_parse_text(settings, "main_branch", "the name of the branch that work is merged into"),
         worktrees=_parse_text(settings, "worktrees", "the folder of the worktrees, relative to the main checkout"),
@@ -75,6 +80,7 @@ def parse_project_settings(text: str) -> ProjectSettings:
         checks=checks,
         tests=tests,
         required_test=_parse_text(settings, "required_test", "the start of a command in tests"),
+        test_selection=test_selection,
         branch_owner_from_session_name=_parse_switch(settings, "branch_owner_from_session_name"),
         pages_line=_parse_switch(settings, "pages_line"),
         trials=_parse_switch(settings, "trials"),

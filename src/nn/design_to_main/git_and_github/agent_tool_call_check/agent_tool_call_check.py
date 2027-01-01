@@ -12,7 +12,9 @@ It runs ~/NN's copy, so a branch can't change its own check. It looks at shell c
     Claude Code refuses most of these itself, but only after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
     In Claude Code, the hook doesn't refuse such an rm if that is all that is wrong: it writes the :? into the command, lets it go on and
     says so. It never answers "allow", so Claude Code still checks the changed command itself. Codex changes a command only together with
-    "allow", so codex, like Antigravity, gets the refusal.
+    "allow", so codex, like Antigravity, gets the refusal;
+  - in any folder, a recursive rm of $TMPDIR itself or $TMPDIR/*, unless the same command sets TMPDIR first. A named agent's $TMPDIR holds the
+    socket through which messages reach its session, and a TMPDIR that an earlier call set is gone.
 Reading is always allowed, and so is every git command that keeps the Git hooks.
 
 shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
@@ -59,6 +61,7 @@ CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "rm", "rmdir", "tee", "touch"}
 CHANGES_LAST_PATH = {"cp", "ln", "rsync"}
 NAMED, NUMBERED, OTHER = "\0\1\2"  # in an rm path's shape: $VAR; $1 or $@; anything else that isn't unquoted text or a slash
 UNGUARDED_RM_PATH = re.compile(rf"[{NAMED}{NUMBERED}]/+(?:[*?\[]|\{{[^}}{NAMED}{NUMBERED}{OTHER}]*(?:,|\.\.)|{NAMED}(?:/|$))")  # $VAR/*, $VAR/{a,b}, $VAR/$NAME
+RECURSIVE = re.compile(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive")
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 
 TRANSCRIPT_SEARCH = 'uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "WORDS" --days 3 --agent NAME'
@@ -162,7 +165,7 @@ class ShellCheck:
         if not words:
             self.assign(node.get("Assigns"), state)
             return None
-        return self.call_refusal(words, state) or self.unguarded_rm_refusal(words, node["Args"])
+        return self.call_refusal(words, state) or self.tmpdir_rm_refusal(words, node["Args"], state) or self.unguarded_rm_refusal(words, node["Args"])
 
     def assign(self, assigns: list | None, state: dict) -> None:
         for assign in assigns or []:
@@ -232,6 +235,19 @@ class ShellCheck:
     @staticmethod
     def is_rm(name: str | None) -> bool:
         return os.path.basename(name or "") == "rm"
+
+    def tmpdir_rm_refusal(self, words: list, nodes: list, state: dict) -> str | None:
+        """Why this rm must not run, if it would delete the session's own $TMPDIR. words are the texts of nodes, the syntax tree's words."""
+        if not self.is_rm(words[0]) or "TMPDIR" in state["variables"] or not any(RECURSIVE.fullmatch(word or "") for word in words[1:]):
+            return None
+        return fill_message("rm_of_tmpdir") if any(self.is_whole_tmpdir(node["Parts"]) for node in nodes[1:]) else None
+
+    def is_whole_tmpdir(self, parts: list) -> bool:
+        """Whether a word is $TMPDIR, ${TMPDIR} or ${TMPDIR:?}, alone or with / or /* behind it, in quotes or not."""
+        first, *others = [inner for part in parts for inner in (part.get("Parts") or [] if part.get("Type") == "DblQuoted" else [part])] or [{}]
+        if not (self.is_variable(first) or self.is_guarded_variable(first)) or first["Param"]["Value"] != "TMPDIR":
+            return False
+        return all(part.get("Type") == "Lit" for part in others) and bool(re.fullmatch(r"(/+\*?)?", "".join(part["Value"] for part in others)))
 
     def unguarded_rm_refusal(self, words: list, nodes: list) -> str | None:
         """Why this rm must not run, if an empty variable would make it delete from /. words are the texts of nodes, the syntax tree's words.

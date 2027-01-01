@@ -470,7 +470,8 @@ def review_pull_request(
         jobs = []
         for given_reviewer, (find_brief, brief) in zip(reviewers, briefs, strict=True):
             is_short = short_repeat is not None and given_reviewer.family == "gpt"
-            reviewer = replace(given_reviewer, find_model=None) if is_short else given_reviewer
+            has_one_model = is_short or not project.settings.trials  # a cheaper model for the first pass is a trial too
+            reviewer = replace(given_reviewer, find_model=None) if has_one_model else given_reviewer
             review_dir = workspace / reviewer.family
             (review_dir / "tree").mkdir(parents=True)
             extract_tarball(tarball, review_dir / "tree")

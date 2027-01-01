@@ -26,6 +26,12 @@ Write {rewrite}, or write the folder's full path.
 
 "${{name}:?}"/"${{second_name}:?}" instead of ${name}/${second_name}, with any wildcard outside the quotes
 
+## rm_of_tmpdir
+
+this rm would delete your session's own scratch folder, $TMPDIR. In a named agent's session, it also holds the socket through which messages reach you, which only a restart makes again, and the output of your background commands.
+A variable that an earlier call set is gone in the next call, so $TMPDIR is your scratch folder again. To delete a folder that an earlier call made, write its full path.
+To tidy your scratch folder, name the files and folders in it that you made, such as "${TMPDIR:?}"/my_test.
+
 ## rm_corrected
 
 NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. The corrected command is the one that ran, although your call still shows your own text.
@@ -62,8 +68,8 @@ Send {owner} the change, as the call-agent skill says, or push it to your own br
 
 ## push_to_main_branch
 
-nobody pushes to {branch} or deletes it: a change reaches it only through a reviewed pull request.
-If the user has said that this project may be pushed, push the same commit to a branch of your own from your own worktree: git push {remote} {commit}:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder. Then open a pull request from it. Otherwise push nothing, and tell the project's manager.
+nobody pushes to {branch}, this project's main branch.
+Tell the project's manager. Or, only if the user has allowed agents to push branches of this project, push the same commit to a branch of your own from your own worktree: git push {remote} {commit}:refs/heads/OWNER/TASK, where OWNER is the name of the worktree's folder.
 
 ## deletion_of_main_branch
 
@@ -72,11 +78,11 @@ nobody deletes {branch}, the project's main branch.
 ## push_to_another_owners_branch_in_project
 
 the branch {branch} belongs to {owner}, and you are in the worktree {folder}. In this project, the worktree's folder says whose branch it is, not NN_AGENT_NAME, and only its own owner pushes to a branch.
-Tell the project's manager what should change there, or push your commit to a branch of your own: git push {remote} {commit}:refs/heads/{folder}/TASK
+Tell the project's manager what should change there. Or, only if the user has allowed agents to push branches of this project, push your commit to a branch of your own: git push {remote} {commit}:refs/heads/{folder}/TASK
 
 ## project_settings_unusable
 
-the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so nothing was pushed: {error}. Don't change it yourself: tell the project's manager, and push again once it is repaired.
+the project's settings file in {checkout}, which names the branch that nobody pushes to, can't be used, so every push from this repo is refused until it is right: {error}. Don't change it yourself: tell the project's manager. If the file is right, the hook has a fault: tell git_and_github_manager.
 
 ## branch_owner_not_checked
 
@@ -113,9 +119,17 @@ the search for secrets failed, so nothing was pushed: {error}. It needs git 2.36
 
 the search for text of the user's private projects failed ({error_type}), so nothing was pushed. Run the push again once. If it fails the same way, tell identity_and_security_manager.
 
+## project_settings_unusable_in_worktree
+
+{file} can't be used: {error}. If you changed it on this branch, put your change right. Otherwise don't write or change it: in a project other than NN, tell the project's manager, and in NN, git_and_github_manager.
+
 ## not_in_an_agents_worktree
 
 {worktree} is not an agent's worktree. Run this again from your own: cd {own_worktree}
+
+## not_in_a_projects_worktree
+
+{worktree} isn't one of this project's worktrees, which are directly in {worktrees}. Run this again from the worktree that you were given; its folder needn't have your agent's name. If you were given none there, ask the project's manager.
 
 ## in_another_agents_worktree
 
@@ -127,7 +141,7 @@ the search for text of the user's private projects failed ({error_type}), so not
 
 ## setup_left_to_do
 
-{error}. You are on {branch}, and only the setup commands are left: run this command again.
+{error}. You are on {branch}, and only the setup commands are left. Put right what failed, then run this command again.
 
 ## no_remote_to_start_from
 
@@ -135,7 +149,7 @@ this repo has no remote named origin, so the branch starts from the local {branc
 
 ## no_remote_for_pull_request
 
-this repo has no remote named origin, so no pull request can be opened. The project's manager adds the remote once the project has a repo on GitHub.
+this repo has no remote named origin, so no pull request can be opened. Tell the project's manager.
 
 ## branch_exists
 
@@ -178,7 +192,7 @@ task_to_pull_request {command} did its work, but a second log can't be written (
 
 ## wrong_github_account
 
-gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. Set GH_TOKEN to {author}'s own token for this command, and run it again.
+gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. If {author} is your own agent account, set GH_TOKEN to its token for this command, and run it again. Otherwise use neither its token nor the user's: tell nn-leader, or in a project other than NN the project's manager.
 
 ## pages_line_missing
 
@@ -236,7 +250,7 @@ get it reviewed, then merge it, as the merge skill says: PR {number}
 
 ## after_pull_request_opened_in_project
 
-PR {number} is open. The project's own rules, or its manager, say who reviews and merges it. NN's merge skill is only for NN.
+PR {number} is open. Tell the project's manager, and don't merge it yourself. NN's merge skill is only for NN.
 
 ## push_may_have_landed
 
@@ -244,12 +258,12 @@ PR {number} is open. The project's own rules, or its manager, say who reviews an
 
 ## no_project_settings_to_install_for
 
-{checkout} has no project_settings.json, which names the branch that the hook protects, so nothing was installed. Put the file on the project's main branch, push it, bring this checkout up to date, and run this again.
+{checkout} has no project_settings.json, which names the branch that the hook protects, so nothing was installed, and no hook protects this repo yet. Tell the project's manager, and go on with your work.
 
 ## hooks_path_is_set
 
-core.hooksPath is {path}, so git ignores .git/hooks. Find out who set it, and unset it before running this again.
+core.hooksPath is {path}, so git ignores .git/hooks. In NN, find out who set it, and unset it before running this again. In another project, leave it as it is, because the project's own hooks may run from there, and tell the project's manager.
 
 ## other_hooks_in_the_way
 
-another program's hooks are in the way, and nothing was written: {files}. Move them away if nothing needs them, then run this again.
+another program's hooks are in the way, and nothing was written: {files}. In NN, move them away if nothing needs them, then run this again. In another project, leave them, and tell the project's manager.

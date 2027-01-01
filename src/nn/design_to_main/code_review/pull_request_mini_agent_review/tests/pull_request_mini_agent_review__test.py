@@ -604,12 +604,12 @@ def test_a_section_of_the_projects_own_words_reaches_the_second_run(world):
 
 def test_a_pr_in_another_repo_is_reviewed_by_that_repos_rules_and_named_by_its_name(world):
     world.commit(files_on_the_default_branch({"rules.md": "Rule of the other project.\n"}, trials=False), "Its own rules")
-    code, result = world.run("--repo", "someone/else")
-    first, second = world.reviews
-    assert (code, result["repo"]) == (0, "someone/else") and "Rule of the other project." in second.rules and RULES.strip() not in second.rules
-    assert all(re.search(r"\belse\b", call.request + call.rules) for call in (first, second))
-    assert all("repos/someone/else/" in " ".join(call) for call in world.github.calls)
-    assert [repos for _, repos, _ in world.minted] == [["else"]]
+    code, result = world.run("--repo", "someone/zebra")
+    _, second = world.reviews
+    assert (code, result["repo"]) == (0, "someone/zebra") and "Rule of the other project." in second.rules and RULES.strip() not in second.rules
+    assert re.search(r"(?<!someone/)\bzebra\b", second.request)
+    assert all("repos/someone/zebra/" in " ".join(call) for call in world.github.calls)
+    assert [repos for _, repos, _ in world.minted] == [["zebra"]]
 
 
 def test_the_prs_text_reaches_both_runs_as_it_is(world):
