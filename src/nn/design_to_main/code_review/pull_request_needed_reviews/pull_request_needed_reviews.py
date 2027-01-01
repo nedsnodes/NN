@@ -28,7 +28,8 @@ in codex's place, as if codex had written the PR, and codex only if agy fails tw
 prompt (AGENT_START_FILES), and a PR that codex has already reviewed.
 
 Until agy's weekly limit starts anew (AGY_SPARED_UNTIL in agy_sparing__common), agy isn't among those who review in the first round, unless codex doesn't
-review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties.
+review the PR or the PR changes something in RISKY_PATHS there. It still stands in for codex and breaks ties. If Claude must review the
+same commit, agy then starts only once Claude has approved it, because a request by Claude brings a new commit, which agy would have to review again.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
@@ -129,6 +130,9 @@ EXIT_CODES = {
 CLAUDE_WAITS_REASON = (
     "claude's review of this commit is still missing: this command starts it once codex has approved the commit or a tie-break has settled codex's request, "
     "and once you have answered agy's first request for changes on it, if there is one"
+)
+AGY_AFTER_CLAUDE_REASON = (
+    f"agy hasn't reviewed this commit: until {AGY_SPARED_UNTIL:%Y-%m-%d %H:%M} UTC it is spared, and starts only once Claude has approved the commit"
 )
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or agy looks again at the same commit. So agy's review may still run, and post, after this command"
@@ -451,6 +455,12 @@ def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner, start
         return dict(zip(reviewers, pool.map(run_one, reviewers), strict=True))
 
 
+def run_reviews_agy_last(reviewers: list[str], repo: str, number: int, run: Runner) -> dict[str, dict]:
+    """Like run_reviews, but agy waits for Claude, and has no answer if Claude doesn't approve."""
+    answers = run_reviews([n for n in reviewers if n != "agy"], repo, number, run)
+    return answers | run_reviews(["agy"], repo, number, run) if answers["claude"]["output_state"] == "approve" else answers
+
+
 def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[dict]]:
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
@@ -686,10 +696,19 @@ def run_needed_reviews(
 
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
     awaited = [n for n in needed if n != "agy" or agy is None]
-    answers = run_reviews(awaited, repo, number, run)
+
+    def run_batch(reviewers: list[str]) -> dict[str, dict]:
+        if is_agy_spared(started_at) and agy is None and {"claude", "agy"} <= {*reviewers}:
+            found = run_reviews_agy_last(reviewers, repo, number, run)
+            if "agy" not in found:
+                result.reasons.append(AGY_AFTER_CLAUDE_REASON)
+            return found
+        return run_reviews(reviewers, repo, number, run, started=agy)
+
+    answers = run_batch(awaited)
     for name, answer in answers.items():
         result.add_answer(name, answer)
-    failed = [n for n in awaited if n in state.seconds and answers[n]["output_state"] == "error"]
+    failed = [n for n in awaited if n in state.seconds and n in answers and answers[n]["output_state"] == "error"]
     second_batch: list[str] = []
     if failed:
         second_batch = [
@@ -704,7 +723,7 @@ def run_needed_reviews(
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
         if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known, **spared).is_claude_waiting):
             second_batch.append("claude")
-    later_answers = run_reviews(second_batch, repo, number, run, started=agy)
+    later_answers = run_batch(second_batch)
     for name, answer in later_answers.items():
         result.add_answer(name, answer)
     answers |= later_answers
