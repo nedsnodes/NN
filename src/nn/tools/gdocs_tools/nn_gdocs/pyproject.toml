@@ -38,6 +38,7 @@ addopts = ["--import-mode=importlib", "-n", "4"]
 # Delete a test's tmp_path once it passes, as NN's own pyproject.toml does.
 tmp_path_retention_policy = "failed"
 testpaths = ["src", "tests"]
+pythonpath = ["tests"]  # so that a test can import random_input_settings__common
 python_files = ["*__test.py"]
 
 [tool.ruff]
