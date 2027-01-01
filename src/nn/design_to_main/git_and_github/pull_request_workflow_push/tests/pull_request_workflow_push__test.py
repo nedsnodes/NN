@@ -25,6 +25,7 @@ REPO, BRANCH, TOKEN = "nedsnodes/NN", "nn-claude/ci", "secret-token"
 MODULE = "nn.design_to_main.git_and_github.pull_request_workflow_push"
 SCRIPT = Path(__file__).parents[1] / "pull_request_workflow_push.py"
 STAGED, LIVE = ".github/workflows-staged", ".github/workflows"
+SETTINGS = {"main_branch": "main", "reviewers": ["claude", "codex_or_agy"], "github_checks": "required"}
 AUTHOR = "nn-claude <1+nn-claude@users.noreply.github.com>"
 FIELDS = {"output_state", "repo", "number", "dry_run", "changed", "reviewed_head", "pushed_head", "branch", "moved", "reasons"}
 
@@ -36,6 +37,7 @@ class PullRequest:
         self.work, self.bare, self.log = folder / "work", folder / "origin.git", folder / "log.jsonl"
         self.repo_of_branch, self.state = REPO, "open"
         self.checks = [{"name": "lint-and-test", "status": "completed", "conclusion": "success"}]
+        self.settings: str | None = json.dumps(SETTINGS)
         self.answered_head: str | None = None
         self.gh_failure: Exception | None = None
         self.on_gh = lambda path: None
@@ -99,6 +101,10 @@ class PullRequest:
         self.on_gh(path)
         if self.gh_failure:
             raise self.gh_failure
+        if path == f"repos/{REPO}/contents/project_settings.json?ref=main":
+            if self.settings is None:
+                raise GhError("gh: Not Found (HTTP 404)")
+            return self.settings
         head = self.answered_head or self.remote_head()
         pull = f"repos/{REPO}/pulls/7"
         review = {"state": "APPROVED", "commit_id": head, "submitted_at": "2026-01-01T00:00:00Z"}
@@ -111,7 +117,7 @@ class PullRequest:
                 "draft": False,
                 "user": {"login": "nn-claude"},
                 "changed_files": len(changed),
-                "base": {"sha": self.git("rev-parse", "main", cwd=self.bare), "ref": "main", "repo": {"full_name": REPO}},
+                "base": {"sha": self.git("rev-parse", "main", cwd=self.bare), "ref": "main", "repo": {"full_name": REPO, "default_branch": "main"}},
                 "head": {"sha": head, "ref": BRANCH, "repo": {"full_name": self.repo_of_branch}},
             },
             f"{pull}/reviews": [
@@ -294,17 +300,10 @@ def test_a_pull_request_closed_by_the_last_look_at_it_is_blocked(pr, dry_run):
     assert pr.state == "closed" and pr.remote_head() == pr.head
 
 
-def test_a_pull_request_on_which_no_check_ran_needs_no_checks_required(pr):
-    pr.checks = []
+@pytest.mark.parametrize("checks", [[], [{"status": "in_progress", "conclusion": None}], [{"status": "completed", "conclusion": "failure"}]])
+def test_a_missing_running_or_failed_check_blocks(pr, checks):
+    pr.checks = [{"name": "lint-and-test"} | check for check in checks]
     assert_stopped(pr, pr.move(), "blocked")
-    assert pr.move(checks_required=False)["changed"] is True
-
-
-@pytest.mark.parametrize("check", [{"status": "in_progress", "conclusion": None}, {"status": "completed", "conclusion": "failure"}])
-@pytest.mark.parametrize("checks_required", [True, False])
-def test_a_running_or_failed_check_blocks_with_or_without_no_checks_required(pr, check, checks_required):
-    pr.checks = [{"name": "lint-and-test"} | check]
-    assert_stopped(pr, pr.move(checks_required=checks_required), "blocked")
     assert pr.remote_head() == pr.head
 
 
@@ -321,6 +320,24 @@ def test_a_pull_request_whose_staged_files_cannot_be_moved_is_an_error(pr, fault
     pr.push()
     assert_stopped(pr, pr.move(), "error")
     assert pr.remote_head() == head
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        (None, ""),
+        (SETTINGS | {"github_checks": "sometimes"}, "github_checks"),
+        (SETTINGS | {"main_branch": "trunk"}, "main_branch"),
+    ],
+)
+def test_project_settings_that_cannot_be_used_are_an_error_even_if_the_pull_request_is_closed(pr, settings, named):
+    pr.settings = settings and json.dumps(settings)
+    for pr.state in ("open", "closed"):
+        result = pr.move()
+        assert_stopped(pr, result, "error")
+        reasons = " ".join(result["reasons"])
+        assert "project_settings.json" in reasons and named in reasons
+    assert pr.remote_head() == pr.head
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
@@ -448,11 +465,10 @@ def test_the_command_asks_for_a_token_for_one_repo_with_only_what_it_needs(pr, c
     assert permissions == {"contents": "write", "workflows": "write", "pull_requests": "read"}
 
 
-def test_the_command_exits_1_when_blocked_and_knows_no_checks_required(pr, capsys):
+def test_the_command_exits_1_when_blocked(pr, capsys):
     pr.checks = []
     code, result, _ = command(pr, capsys, "--dry-run")
     assert (code, result["output_state"], result["changed"]) == (1, "blocked", False)
-    assert command(pr, capsys, "--dry-run", "--no-checks-required")[0] == 0
 
 
 def test_a_token_that_cannot_be_made_is_an_error_before_the_pull_request_is_read(pr, capsys):

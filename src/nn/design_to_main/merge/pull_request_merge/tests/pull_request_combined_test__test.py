@@ -15,13 +15,14 @@ from pathlib import Path
 import pytest
 
 import nn
-from nn.common.project_settings__common import has_required_test, parse_project_settings
+from nn.common.project_settings__common import has_required_test, parse_merge_settings, parse_project_settings
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import (
     PYTEST,
     REPO,
     SETTINGS_FILE,
+    TOKEN,
     FakeMachine,
     StandInMachine,
     git,
@@ -36,16 +37,29 @@ NN_SETTINGS = json.loads((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
 
 
 def run(origin, machine, head=None):
-    return node.run_pull_request_combined_test(REPO, 7, head or origin.head, "main", 200, runner=machine)
+    return node.run_pull_request_combined_test(REPO, 7, head or origin.head, "main", 200, TOKEN, runner=machine)
 
 
-def test_the_repos_own_commands_run_without_the_callers_token(origin, monkeypatch):
-    monkeypatch.setenv("GH_TOKEN", "merge-token")
+@pytest.mark.parametrize("in_group", [False, True])
+def test_the_repos_own_commands_run_and_only_the_clone_and_the_fetch_from_github_get_the_token(origin, monkeypatch, in_group):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        monkeypatch.setenv(name, "inherited")
     machine = FakeMachine(origin)
-    result = run(origin, machine)
+    if in_group:
+        result = node.run_pull_request_group_combined_test(REPO, {7: origin.head}, "main", 200, TOKEN, runner=machine)
+    else:
+        result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert (machine.spec["sync"], machine.spec["commands"]) == ([["", "true"]], [["", PYTEST]])
-    assert all("GH_TOKEN" not in env for env in machine.envs)
+    with_token = []
+    for cmd, options in machine.calls:
+        asks_github = machine.url in cmd or "fetch" in cmd
+        env = dict(options["env"])
+        if asks_github:
+            with_token.append(env.pop("GH_TOKEN"))
+        elsewhere = [*(str(text).encode() for text in (*cmd, *env.values())), options.get("input") or b""]
+        assert not any(secret in text for secret in (TOKEN.encode(), b"inherited") for text in elsewhere), cmd
+    assert with_token == [TOKEN] * 2
 
 
 def test_tests_that_could_not_run_are_not_reported_as_failed(origin):
@@ -83,8 +97,12 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     # What only NN has. A setting that is missing counts as false.
     assert all(NN_SETTINGS[name] is True for name in ("branch_owner_from_session_name", "pages_line", "trials"))
     # The gate tests a PR with main's reader. If a PR's new reader refused NN's file, it would block every later merge, its repair too.
-    read = parse_project_settings((NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8"))
+    text = (NN_REPO / SETTINGS_FILE).read_text(encoding="utf-8")
+    read = parse_project_settings(text)
     assert has_required_test(read.tests, read.required_test)
+    # What a merge into NN needs besides claude's approval.
+    for_merges = parse_merge_settings(text)
+    assert (for_merges.main_branch, for_merges.reviewers, for_merges.github_checks) == ("main", ("claude", "codex_or_agy"), "required")
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
@@ -140,6 +158,7 @@ def assert_blames_the_settings(result, *named):
         ([["", PYTEST], ["", "exit 1"]], [], "failed"),
         ([["", PYTEST], ["", AFFECTED], ["", "exit 2"]], [], "failed"),
         ([["", PYTEST]], [["", "exit 1"]], "failed"),
+        ([["", PYTEST], ["no-such-folder", "true"]], [], "failed"),
     ],
 )
 def test_the_prs_own_settings_decide_what_runs_and_every_command_counts(origin, tmp_path, commands, checks, expected):
@@ -201,6 +220,51 @@ def test_settings_that_are_missing_or_wrong_stop_the_test_and_the_reason_says_wh
     assert result.output_state == "passed", result.reasons
 
 
+RULES, WORDS = "docs/the rules é.md", "docs/words.md"
+
+
+def leave_out(name):
+    return lambda its: its.pop(name)
+
+
+def change(**settings):
+    return lambda its: its.update(settings)
+
+
+@pytest.mark.parametrize(
+    ("change_settings", "deleted", "named"),
+    [
+        (leave_out("github_checks"), None, ["github_checks"]),
+        (change(github_checks="optional"), None, ["github_checks"]),
+        (change(reviewers=["codex"]), None, ["reviewers"]),
+        (leave_out("manager"), None, ["manager"]),
+        (change(main_branch="trunk"), None, ["main_branch"]),
+        (change(review_rules=[RULES, "docs/no.md", "docs/neither.md"]), None, ["docs/no.md", "docs/neither.md"]),
+        (change(review_brief_parts="docs/no.md"), None, ["docs/no.md"]),
+        (change(), RULES, [RULES]),  # the PR deletes a file that the settings still name
+        (change(), WORDS, [WORDS]),
+        (change(review_rules=[RULES, "from_pr.txt", "from_main.txt"]), None, None),
+        (change(review_rules=[]), RULES, None),
+    ],
+)
+def test_a_pr_whose_settings_would_stop_every_later_review_or_merge_does_not_pass(origin, change_settings, deleted, named):
+    """Reviews and merges read them on main, so not even the PR that repairs them could merge."""
+    good = json.loads(settings([["", PYTEST]], review_rules=[RULES], review_brief_parts=WORDS))
+    (origin.folder / "docs").mkdir()
+    for name in (RULES, WORDS):
+        (origin.folder / name).write_text("text\n")
+    commit_settings(origin, json.dumps(good), branch="main")
+    git(origin.folder, "switch", "--quiet", "topic")
+    if deleted:
+        (origin.folder / deleted).unlink()
+    change_settings(good)
+    result = run(origin, FakeMachine(origin), head=commit_settings(origin, json.dumps(good)))
+    if named:
+        assert_blames_the_settings(result, *named)
+    else:
+        assert result.output_state == "passed", result.reasons
+
+
 def without_command(result, command):
     """The reasons without the command they quote, which may hold the text that a test looks for."""
     reasons = " ".join(result.reasons)
@@ -211,7 +275,7 @@ def without_command(result, command):
 def run_own(origin, tmp_path, commands, sync=(("", "true"),), limit_s=200, machine=None):
     """Test a PR whose own list has these commands, which really run."""
     head = commit_settings(origin, settings(commands, setup=sync))
-    return node.run_pull_request_combined_test(REPO, 7, head, "main", limit_s, runner=machine or StandInMachine(origin, tmp_path))
+    return node.run_pull_request_combined_test(REPO, 7, head, "main", limit_s, TOKEN, runner=machine or StandInMachine(origin, tmp_path))
 
 
 @needs_timeout

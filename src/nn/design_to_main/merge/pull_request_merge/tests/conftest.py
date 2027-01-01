@@ -12,13 +12,15 @@ def combined_tests(monkeypatch, tmp_path):
     from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN
 
     calls = []
-    calls_and_results = {"calls": calls, "results": [], "group_calls": [], "group_results": []}
+    calls_and_results = {"calls": calls, "results": [], "group_calls": [], "group_results": [], "tokens": []}
 
-    def run(repo, number, head, base, limit_s):
+    def run(repo, number, head, base, limit_s, token):
+        calls_and_results["tokens"].append(token)
         calls.append((repo, number, head, base))
         return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN)
 
-    def run_group(repo, heads, base, limit_s):
+    def run_group(repo, heads, base, limit_s, token):
+        calls_and_results["tokens"].append(token)
         calls_and_results["group_calls"].append((repo, list(heads.items()), base, limit_s))
         return calls_and_results["group_results"].pop(0) if calls_and_results["group_results"] else CombinedTestResult("passed", MAIN)
 

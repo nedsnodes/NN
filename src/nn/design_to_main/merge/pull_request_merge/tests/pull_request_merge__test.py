@@ -23,6 +23,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     BOT,
     HEAD,
     MAIN,
+    MERGE_SETTINGS,
     NN_GDOCS_FILE,
     PULLS,
     REPO,
@@ -69,7 +70,7 @@ def test_approved_by_the_review_app_with_green_checks_is_ready():
 def test_the_review_apps_approval_must_name_the_head_and_current_base(body):
     """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
     [reason] = find_reasons(pr(), [review(BOT, "APPROVED", body=body), SECOND_APPROVAL], [check()])
-    assert all(named in reason for named in (BOT, HEAD[:7], "nn-merge-gate run_reviews 7")), reason
+    assert all(named in reason for named in (BOT, HEAD[:7], f"nn-merge-gate run_reviews 7 --repo {REPO}")), reason
 
 
 @pytest.mark.parametrize(
@@ -491,7 +492,7 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
 )
 def test_a_missing_review_app_approval_names_the_command_for_a_review_unless_it_asks_for_changes_to_the_head(app_reviews, is_new_review_needed):
     reasons = [reason for reason in find_reasons(pr(), [SECOND_APPROVAL, *app_reviews], [check()]) if BOT in reason and HEAD[:7] in reason]
-    assert reasons and any("nn-merge-gate run_reviews 7" in reason for reason in reasons) == is_new_review_needed, reasons
+    assert reasons and any(f"nn-merge-gate run_reviews 7 --repo {REPO}" in reason for reason in reasons) == is_new_review_needed, reasons
 
 
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
@@ -501,7 +502,7 @@ def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     assert find_reasons(pr(), reviews, [check()]) == []
 
 
-def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys, monkeypatch):
+def test_cli_app_mints_the_merge_token_and_passes_it_to_gh_and_the_combined_test(capsys, monkeypatch, combined_tests):
     for variable in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
         monkeypatch.setenv(variable, f"inherited-{variable}")  # an agent's own token must never reach the merge's gh
     minted = []
@@ -515,7 +516,7 @@ def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys, monkeypatch):
     assert (
         code == 0 and output["output_state"] == "merged" and minted == [("nn-merge", ["NN"], {"checks": "read", "contents": "write", "pull_requests": "write"})]
     )
-    assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"}
+    assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"} and combined_tests["tokens"] == ["token-of-nn-merge"]
     assert not [call_env for call_env in gh.envs if any("inherited" in value for value in call_env.values())]
     assert "token-of-nn-merge" not in json.dumps(output) + err + json.dumps([args for args, _ in gh.calls])
 
@@ -543,7 +544,7 @@ def test_the_command_runs_as_a_module():
 
 
 def assert_names_the_missing_second_approval(reasons):
-    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate run_reviews 7")  # the last is the command that gets the review
+    names = ("nn-agy", "nn-codex", HEAD[:7], f"nn-merge-gate run_reviews 7 --repo {REPO}")  # the last is the command that gets the review
     assert any(all(name in reason for name in names) for reason in reasons), reasons
 
 
@@ -796,6 +797,59 @@ def test_only_success_and_neutral_checks_pass(state, expected):
         assert_says_nothing_was_tested_and_how_to_start_a_new_run(reasons[0])
 
 
+ONLY_CLAUDE, NO_CHECKS = {"reviewers": ["claude"]}, {"github_checks": "none"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "reviews", "checks", "blocked_by"),
+    [
+        (ONLY_CLAUDE, [review(BOT, "APPROVED")], [check()], None),
+        (ONLY_CLAUDE, [SECOND_APPROVAL], [check()], BOT),
+        (ONLY_CLAUDE, [review(BOT, "APPROVED")], [], "no status checks ran"),
+        (ONLY_CLAUDE, [review(BOT, "APPROVED"), review("nn-codex", "CHANGES_REQUESTED")], [check()], "nn-codex"),
+        (NO_CHECKS, APPROVALS, [], None),
+        (NO_CHECKS, [review(BOT, "APPROVED")], [], "nn-agy"),
+        (NO_CHECKS, APPROVALS, [check(conclusion="failure")], "failure"),
+    ],
+)
+def test_a_projects_settings_say_whether_it_needs_a_second_reviewer_and_checks(settings, reviews, checks, blocked_by):
+    gh = FakeGh(pr(), reviews, checks)
+    gh.settings = json.dumps(MERGE_SETTINGS | settings)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert (result.output_state, is_merge_called(gh)) == (("blocked", False) if blocked_by else ("merged", True)), result.reasons
+    if blocked_by:
+        [reason] = result.reasons
+        assert blocked_by in reason
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        (None, "project_settings.json"),
+        ("{not json", "project_settings.json"),
+        (json.dumps(MERGE_SETTINGS | {"reviewers": ["codex_or_agy"]}), "reviewers"),
+        (json.dumps(MERGE_SETTINGS | {"github_checks": "optional"}), "github_checks"),
+        (json.dumps(MERGE_SETTINGS | {"main_branch": "trunk"}), "main_branch"),  # GitHub's default branch is main
+    ],
+)
+def test_without_usable_settings_on_the_default_branch_nothing_merges(capsys, combined_tests, settings, named, dry_run):
+    gh = ready_gh()
+    gh.settings = settings
+    code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge", *dry_run], gh=gh)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False)
+    assert "project_settings.json" in output["reasons"][0] and named in output["reasons"][0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_repo_in_other_letter_case_is_an_error_that_names_the_right_one(capsys, combined_tests):
+    """GitHub answers all the same, but the lock and the notes of such a run would be other files."""
+    gh = ready_gh()
+    code, output, _ = run_cli(capsys, ["NedsNodes/nn", "7", "--app", "nn-merge"], gh=gh)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and REPO in output["reasons"][0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
 def test_every_reason_is_listed_at_once():
     reviews = [review(BOT, "APPROVED", commit="b" * 40), review("mac-codex", "CHANGES_REQUESTED", commit="b" * 40)]
     checks = [check("unit", conclusion="failure"), check("lint", status="queued", conclusion=None)]
@@ -1041,7 +1095,7 @@ def test_a_run_that_waited_for_the_lock_goes_on_with_all_of_its_test_time(monkey
     set_wait_limit(monkeypatch)
     results, started, lock_held_until, second_test = [], threading.Event(), [], []
 
-    def test(_repo, _number, _head, _base, limit_s):
+    def test(_repo, _number, _head, _base, limit_s, token):
         if started.is_set():
             second_test.append((time.monotonic(), limit_s))
         else:
