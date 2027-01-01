@@ -81,6 +81,7 @@ from nn.design_to_main.code_review.agy_sparing__common import AGY_SPARED_UNTIL, 
 from nn.design_to_main.code_review.codex_sparing__common import CODEX_SPARED_UNTIL, is_codex_spared
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
+    parse_pull_request_mini_agent_review_marker,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import changes_only_plain_pages
 from nn.design_to_main.code_review.pull_request_needed_reviews.needed_reviews_answer import (
@@ -239,10 +240,15 @@ def find_refusals(gh: GhRunner, repo: str, pr: dict, reviews: list[dict], now: d
         return [f"couldn't find out whether it may go the short way ({type(exc).__name__}: {exc})"]
 
 
-def has_claude_read_request(pr: dict, reviews: list[dict], state: ReviewState) -> bool:
-    """Whether Claude's review of the head repeats the line that quotes the request. The merge program asks for that."""
-    request, url = find_request(pr), state.on_head["claude"].url
-    return any(review.get("html_url") == url and request in (review.get("body") or "") for review in reviews)
+def leave_out_reviews_without_request(pr: dict, reviews: list[dict]) -> list[dict]:
+    """Without Claude's reviews of the head that don't repeat the description's line with the request: on the short way, neither the review tool nor the merge program counts them."""
+    request, head = find_request(pr), pr["head"]["sha"]
+
+    def counts(review: dict) -> bool:
+        marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
+        return marker is None or marker[0] != head or (request is not None and request in review["body"])
+
+    return [review for review in reviews if counts(review)]
 
 
 def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[dict]]:
@@ -306,6 +312,7 @@ def run_needed_reviews(
         goes_short_way = not refusals
         if goes_short_way:
             second_reviewers = ()
+            reviews = leave_out_reviews_without_request(pr, reviews)
         else:
             result.reasons.append(f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}")
     is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
@@ -349,8 +356,6 @@ def run_needed_reviews(
         )
         return
     needed = find_missing_reviewers(state)
-    if goes_short_way and "claude" in state.on_head and not has_claude_read_request(pr, reviews, state):
-        needed.append("claude")
     # Claude waits for codex. So if codex repeats its request, agy, which may then settle it, can't wait for Claude.
     is_agy_held = is_agy_short and "agy" in state.seconds and "agy" not in state.on_head and not state.repeats("codex")
     # A risky program gets one review by agy, which a request for changes may have put off in the first round.
@@ -424,6 +429,12 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
+    if goes_short_way:
+        found, reviews = len(reviews), leave_out_reviews_without_request(pr, reviews)
+        if len(reviews) < found:
+            result.reasons.append(
+                "a review by Claude of this commit doesn't count, because it doesn't repeat the description's line with the request as it is now"
+            )
     state = build_review_state(pr, reviews, description, known, **options)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
