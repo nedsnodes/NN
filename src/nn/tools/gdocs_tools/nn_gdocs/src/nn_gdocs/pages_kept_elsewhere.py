@@ -30,6 +30,10 @@ UNDECIDED_TEXT_IN_FILE = (
     "This is the text of the page's file. It can hold changes by agents on which the user hasn't decided, and doesn't mark them. Before you go by it on what "
     "needs the user's yes, ask the page's owner for an NN_citation of the user's words."
 )
+UNDECIDED_TEXT_IN_FINGERPRINT = (
+    "The fingerprint covers the whole text of the page's file, which can hold changes by agents on which the user hasn't decided. If the user didn't approve all of "
+    "that text, take this record back with --withdraw, and record the approval with --time, which records no fingerprint."
+)
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
 
 
@@ -215,7 +219,7 @@ def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     ]
     warnings = (
         [
-            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, but ask test_systems_manager to search a test plan that you may not read."
+            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, but ask test_systems_manager to search a test plan or a list of risky cases that you may not read, or not yet."
         ]
         if left_out
         else []

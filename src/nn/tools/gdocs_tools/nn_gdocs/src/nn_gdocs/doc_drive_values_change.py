@@ -54,7 +54,7 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.pages_kept_elsewhere import page_file_of, revision_of, text_from, with_page_file_if_there, with_text_of_file
+from nn_gdocs.pages_kept_elsewhere import UNDECIDED_TEXT_IN_FINGERPRINT, page_file_of, revision_of, text_from, with_page_file_if_there, with_text_of_file
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
@@ -176,6 +176,9 @@ def _change(
         new, find_header_edits = plan(raw, old)
         header_is_left = why_text_stays(doc_id)
         warnings = page_list_warnings()
+        approval = new.user_approval
+        if command == "doc_approval_record" and page_file_of(raw) and approval and approval.fingerprint and approval != old.user_approval:
+            warnings.append(UNDECIDED_TEXT_IN_FINGERPRINT)
         try:
             edits = find_header_edits()
             check_header_edits(raw, edits, may_have_breaks=may_have_breaks)
@@ -443,7 +446,8 @@ def add_drive_values_commands(sub: CommandList) -> None:
         "doc_approval_record",
         help="Record that the user approved a doc, or that they no longer do.",
         description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
-        f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
+        f"a fingerprint of the text (without pending suggestions) in Drive. For a page whose text comes from its file, the fingerprint covers the whole file, with changes on which the user hasn't decided: "
+        f"if the user didn't approve all of that text, give --time, which records no fingerprint. #last_user_approval {old_field}. {how_values_end}",
     )
     da.add_argument("doc", help=DOC_HELP)
     da_what = da.add_mutually_exclusive_group(required=True)

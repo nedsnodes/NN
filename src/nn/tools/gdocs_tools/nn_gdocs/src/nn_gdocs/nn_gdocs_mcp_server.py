@@ -143,6 +143,7 @@ def gdocs_read(
     A doc that anyone with its link can open, or for which Drive doesn't say who can, comes without them ("exclude"). pending_suggestions_note says how
     many there are and which of the two it was. Before you change such a page, read it with pending_suggestions="mark", which shows them as
     [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. include_suggestions alone means "mark", and doesn't go with the other two.
+    If the result has text_from, the text comes from the page's file: it can hold changes on which the user hasn't decided, and no note counts them.
 
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on, unless a suggestion of yours answers it.
