@@ -225,9 +225,11 @@ def test_a_move_to_the_server_that_is_refused_changes_nothing(world: World, trou
     world.add_file_page()
     trouble(world)
     before = world.snapshot()
-    for options in (["--dry_run"], []):
-        code, output = world.move(*TO_SERVER, *options)
-        assert (code, output["changed"], world.snapshot()) == (1, False, before)
+    code, output = world.move(*TO_SERVER, "--dry_run")
+    # A dry run can't know whether the doc is up to date, because finding that out can write the doc.
+    assert code == (0 if trouble is doc_not_up_to_date else 1) and world.updated_docs == [] and world.snapshot() == before
+    code, output = world.move(*TO_SERVER)
+    assert (code, output["changed"], world.snapshot()) == (1, False, before)
 
 
 def test_every_cause_of_a_refusal_is_named(world: World) -> None:
@@ -274,7 +276,10 @@ def test_a_dry_run_changes_nothing_and_says_what_it_would_do(world: World) -> No
     world.add_file_page()
     for arguments in (TO_SERVER, BACK):
         before = world.snapshot()
-        assert world.moved(*arguments, "--dry_run")["planned_actions"] and world.snapshot() == before
+        world.updated_docs.clear()
+        output = world.moved(*arguments, "--dry_run")
+        assert output["planned_actions"] and world.snapshot() == before and world.updated_docs == []
+        assert output["warnings"] or arguments == BACK  # there, it says that it didn't look whether the doc is up to date
         world.moved(*arguments)
 
 

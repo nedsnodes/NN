@@ -1429,3 +1429,24 @@ def test_a_page_that_moves_to_the_page_server_at_any_moment_of_a_run_keeps_its_f
             break
         assert not taken or taken == [git(world.folder, "show", f"HEAD:{PAGE}.md")], number
     assert number > 3
+
+
+def test_the_message_on_a_doc_that_the_program_cannot_vouch_for_names_the_command_that_changes_a_page_on_the_page_server(world: World) -> None:
+    world.add_moved()
+    put_on_list(world)
+    shown = f"See [b__AA]({world.add_linked('b__AA')})."
+    world.shown_as = {"See b__AA.": shown}
+    copy_from_server(world, "Middle.", "See b__AA.")
+
+    def step(_number: int, when: str) -> None:
+        if (world.calls[-1:], when) == (["doc_draft_apply"], "after"):
+            world.step = lambda *_: None
+            raise NnGdocsError("no answer", exit_code=None)
+
+    world.step = step
+    world.run()
+    for _ in range(3):
+        world.run(minutes_later=11)
+    ((recipient, message),) = world.messages
+    assert recipient == "docs_manager" and shown in world.doc() and replacement_id(message)
+    assert f"change_it {PAGE} --now" in message and "page_change" not in message
