@@ -16,7 +16,7 @@ Work in your own worktree on your own branch and open a PR whose description has
 
 Start all the reviews that the PR needs with one command, nn-merge-gate run\_reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is pages\_line\_needed, it started no review: put in the line "Pages:", as section 3 says, and run it again.
 
-The PR needs two approvals of its head commit (its latest commit), so after each push it needs new reviews:
+The PR needs two approvals of its head commit (its latest commit), or one if it may go the short way ([merge\_\_HLD](../merge/docs/merge__HLD.md), section 2.6), so after each push it needs new reviews:
 
 - The Claude reviewer, pull\_request\_mini\_agent\_review, which approves or requests changes as the GitHub App `nn-review1`.
 - codex or agy, which post on GitHub as nn-codex and nn-agy. Neither can approve its own PR: if one of the two wrote it, the other approves. One of the two is enough: run\_reviews itself waits for agy if the PR needs it.
