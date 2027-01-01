@@ -12,6 +12,7 @@ from nn.design_to_main.code_review.pull_request_needed_reviews.review_state__com
 
 MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
 VERDICTS = ("approve", "request_changes")
+NN_REPO = "nedsnodes/NN"
 REWORK_ROUND = 4  # of 576 PRs merged from 2026-12-26 to 12-28, 70 got this far
 DECISION_ROUND = 6  # 27 of them got this far
 DECISION_HOLDS_ROUNDS = 3
@@ -66,6 +67,13 @@ def is_decision_missing(description: str | None, review_round: int) -> bool:
         return False
     due = review_round - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return not any(due <= int(decided) <= review_round for decided in DECISION_LINE.findall(description or ""))
+
+
+def build_merge_words(repo: str) -> str:
+    """What the author does once nothing holds up the merge. The merge skill is for NN only. Another project may need no checks on GitHub, and the author may not be the one who merges there."""
+    if repo == NN_REPO:
+        return "once CI is green, merge as the merge skill says"
+    return "hand the PR over to whoever may merge it in this project, as external_projects__AA (in ~/NN-pages) says"
 
 
 def build_review_command(reviewer: str, repo: str, number: int) -> list[str]:
@@ -127,7 +135,7 @@ def build_rework_step(review_round: int, number: int, settings: ReviewSettings) 
     )
 
 
-def list_steps_without_push(state: ReviewState, failed: list[str], claude_command: str, manager: str) -> list[str]:
+def list_steps_without_push(state: ReviewState, failed: list[str], claude_command: str, manager: str, merge_words: str) -> list[str]:
     """For each repeated request on the head, what the author does if it holds only findings that were declined before."""
     steps = []
     for name in state.open_requests:
@@ -142,7 +150,7 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
         elif name == "agy" and state.is_approved_by_codex and state.repeats(name) and not decider:
             steps.append(
                 f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
-                "Merge with the merge skill once Claude has approved it too and CI is green."
+                f"Once Claude has approved it too: {merge_words}."
             )
         elif state.repeats(name):
             then = "Then run this command again only if this commit still lacks an approval that it needs."
@@ -154,8 +162,10 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
     return steps
 
 
-def build_open_request_step(state: ReviewState, number: int, failed: list[str], description: str | None, claude_command: str, settings: ReviewSettings) -> str:
-    without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command, settings.manager)]
+def build_open_request_step(
+    state: ReviewState, number: int, failed: list[str], description: str | None, claude_command: str, settings: ReviewSettings, merge_words: str
+) -> str:
+    without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command, settings.manager, merge_words)]
     # agy has read the declines of what codex repeats, so where it agrees with codex, that is decided. If agy repeats its request too, nn-leader decides.
     both_ask = {"codex", "agy"} <= {*state.open_requests}
     lost_to_agy = both_ask and state.repeats("codex") and not state.repeats("agy") and "agy" in state.up_to_date
@@ -191,7 +201,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
-            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
+            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, then {build_merge_words(result.repo)}. "
             "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
@@ -200,7 +210,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
         claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
-        step = build_open_request_step(state, result.number, failed, description, claude_command, settings)
+        step = build_open_request_step(state, result.number, failed, description, claude_command, settings, build_merge_words(result.repo))
         return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
         return claude_step
