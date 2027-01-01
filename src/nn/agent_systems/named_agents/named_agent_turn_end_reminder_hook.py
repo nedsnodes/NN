@@ -115,13 +115,13 @@ def has_handed_over(calls: list[dict[str, Any]], lines: list[dict[str, Any]]) ->
 
 
 def brings_a_message(line: Mapping[str, Any]) -> bool:
-    """Whether something else than the results of tool calls reached the agent with this line."""
+    """Whether the line is a prompt, or a message that reached the agent during its turn."""
     if line.get("type") == "attachment":
         return line["attachment"].get("type") == "queued_command"
     if line.get("type") != "user":
         return False
     content = line["message"]["content"]
-    return isinstance(content, str) or any(part["type"] != "tool_result" for part in content)
+    return isinstance(content, str) or all(part["type"] != "tool_result" for part in content)
 
 
 def find_needless_closing_request(transcript: Path) -> list[dict[str, Any]] | None:
