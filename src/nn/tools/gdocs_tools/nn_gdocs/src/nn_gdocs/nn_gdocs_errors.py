@@ -99,6 +99,34 @@ class ExportTargetExistsError(FileExistsError):
     """Export target already exists and overwrite=False was requested (exit 1)."""
 
 
+# What the command line gives with exit 1 and the MCP server as a result, so that the agent reads why.
+_REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
+    ((TargetNotFoundError, ApiNotFoundError), "not_found"),
+    ((RevisionConflictError,), "conflict"),
+    (
+        (
+            AmbiguousTextError,
+            FileHomeRefusedError,
+            SoleEditorRefusedError,
+            HeaderLossRefusedError,
+            RenameRefusedError,
+            SuggestionAcceptRefusedError,
+            SuggestTagRefusedError,
+            PendingSuggestionRefusedError,
+            ReplyRefusedError,
+            ThreadSettleRefusedError,
+            ExportTargetExistsError,
+        ),
+        "refused",
+    ),
+)
+
+
+def refusal_state(exc: Exception) -> str | None:
+    """The output_state of a refusal: not_found, conflict or refused. None for any other error."""
+    return next((state for kinds, state in _REFUSALS if isinstance(exc, kinds)), None)
+
+
 if __name__ == "__main__":
     sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
     sys.exit(2)

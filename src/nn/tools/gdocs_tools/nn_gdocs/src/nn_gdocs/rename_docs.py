@@ -7,6 +7,7 @@ expect_title, finishes what is left.
 
 from __future__ import annotations
 
+import argparse
 import html
 import re
 import sys
@@ -25,6 +26,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
+from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _load_json_list, _print_json, _print_reasons
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -253,6 +255,48 @@ def rename_docs(client: GoogleDocsClient, renames: Any, *, titles_only: bool = F
         "reasons": [*failed, *unfinished],
         "warnings": warnings,
     }
+
+
+def add_rename_command(sub: CommandList) -> None:
+    rn = sub.add_parser(
+        "rename",
+        help="Rename a doc, and give the links to it in other NN docs the new title.",
+        description=(
+            "Rename one Drive file, or with --changes many. Then, in the other NN docs, change the words of each link to it that are exactly the old "
+            "title: everywhere in the text of #edit docs (not in footnotes, page headers or page footers), and in the header of #suggest docs. links_changed counts them; links_left lists those that stay, because "
+            "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
+            "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
+            "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
+            "with the doc's ID and --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
+            "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
+        ),
+    )
+    rn.add_argument("doc", nargs="?", help=f"{DOC_HELP} Leave it out with --changes.")
+    rn.add_argument("--title", metavar="NEW", help="The new title; required without --changes.")
+    rn.add_argument("--expect-title", metavar="OLD", help="The doc's exact current title; refuse if it differs.")
+    rn.add_argument(
+        "--changes",
+        metavar="FILE",
+        help='Rename many docs, looking through the NN docs only once: a JSON list of {"doc": ID, "title": NEW, "expect_title": OLD}, expect_title optional; - reads stdin.',
+    )
+    rn.add_argument("--titles_only", action="store_true", help="Leave the links in other docs as they are, and so write into no doc.")
+    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without changing anything.")
+    rn.set_defaults(run=_run_rename)
+
+
+def _run_rename(client: GoogleDocsClient, args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.changes is not None:
+        if args.doc or args.title is not None or args.expect_title is not None:
+            parser.error("--changes can't go with DOC, --title or --expect-title.")
+        report = rename_docs(client, _load_json_list(args.changes), titles_only=args.titles_only, dry_run=args.dry_run)
+    elif args.doc and args.title is not None:
+        report = rename_doc_and_links(client, args.doc, title=args.title, expect_title=args.expect_title, titles_only=args.titles_only, dry_run=args.dry_run)
+    else:
+        parser.error("rename needs DOC and --title NEW, or --changes FILE.")
+    _print_json(report)
+    if report["reasons"]:
+        _print_reasons(report)
+    return {"renamed": 0, "would_rename": 0, "error": 2}.get(report["output_state"], 1)
 
 
 if __name__ == "__main__":

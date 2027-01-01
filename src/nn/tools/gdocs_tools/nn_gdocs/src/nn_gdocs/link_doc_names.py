@@ -5,6 +5,7 @@ doc_name_links finds the names, as it does in new text; this module says which o
 
 from __future__ import annotations
 
+import argparse
 import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,7 @@ from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
 from nn_gdocs.nn_agents_config import nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 from nn_gdocs.pages_with_file_as_home import read_pages_by_doc, refuse_if_home_is_file, why_home_is_file
+from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -130,6 +132,39 @@ def link_doc_names(
         **({"link_state": "linked" if found else "nothing_to_link"} if unattended else {}),
         "warnings": names.warnings,
     }
+
+
+def add_link_doc_names_command(sub: CommandList) -> None:
+    ln = sub.add_parser(
+        "link_doc_names",
+        help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
+        description=(
+            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
+            "stay as they are. The result's links list says what was linked. "
+            "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
+        ),
+    )
+    ln.add_argument("doc", help=DOC_HELP)
+    ln.add_argument("--tab", help="Optional tab ID or title.")
+    ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
+    ln.add_argument(
+        "--unattended",
+        action="store_true",
+        help="For a program that runs this again and again: works on the first tab, also links a name again whose link someone took off, and gives a link_state: "
+        "linked, nothing_to_link, or left_alone (exit 1) for a #suggest doc, a website doc or one outside the NN folder.",
+    )
+    ln.set_defaults(run=_run_link_doc_names)
+
+
+def _run_link_doc_names(client: GoogleDocsClient, args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.unattended and args.tab is not None:
+        parser.error("--unattended works on the first tab, so it can't go with --tab.")
+    linked = link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run, unattended=args.unattended)
+    _print_json(linked)
+    if linked.get("link_state") != "left_alone":
+        return 0
+    _print_reasons(linked)
+    return 1
 
 
 if __name__ == "__main__":
