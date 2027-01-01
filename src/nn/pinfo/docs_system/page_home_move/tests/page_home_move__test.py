@@ -1,0 +1,409 @@
+"""Tests of page_home_move against 16.3 of docs_system__contract, with the real moved_pages_update and page_change where they meet it.
+
+Git is real, in temporary folders. The page server and Google are fakes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from itertools import count
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.common.nn_gdocs_run__common import NnGdocsError
+from nn.pinfo.docs_system.moved_pages_update import moved_pages_update
+from nn.pinfo.docs_system.page_change import page_change
+from nn.pinfo.docs_system.page_home_move import page_home_move as program
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
+from nn.pinfo.docs_system.tests.moved_pages_fakes__common import CHANGE_COMMAND, OTHER, PAGE, PLAN, TEXT, Killed, MovedPages, git
+
+ODD_TEXT = "Owner: a_manager\n\n\nTwo spaces  , a tab\t, für 5 €, \\_.  \r\nNo line break at the end"
+TO_SERVER, BACK = ("--to_server", "a_page"), ("--back",)
+
+
+class World(MovedPages):
+    def __init__(self, place: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        super().__init__(place)
+        self.capsys, self.asks_without_lock = capsys, False
+        self.in_doc: dict[str, list[dict[str, str]]] = {"suggestions": [], "suggestion_threads": [], "comments": []}
+        self.google_fails = False
+        self.list.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": CHANGE_COMMAND, "pages": {}}))
+
+    def run_gdocs(self, arguments: list[str], *_more: Any, **_options: Any) -> dict[str, Any]:
+        assert list(arguments) == ["read", f"ID_{PAGE}", "--pending_suggestions", "mark"]
+
+        def answer() -> dict[str, Any]:
+            if self.google_fails:
+                raise NnGdocsError("HTTP 503", exit_code=2)
+            return {"output_state": "ok", **self.in_doc}
+
+        found: dict[str, Any] = self.around("nn-gdocs", answer)
+        return found
+
+    def folders(self) -> list[str]:
+        paths = {"--moved_pages_list": self.list, "--pages_folder": self.folder, "--closed_folder": self.closed}
+        return [part for name, path in paths.items() for part in (name, str(path))]
+
+    def move(self, *arguments: str, title: str = PAGE) -> tuple[int, dict[str, Any]]:
+        given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "run_gdocs": self.run_gdocs, "update_docs": self.update_docs}
+        given |= {"send_message": self.send, "pause": self.pass_time, "lock_wait_s": 0}
+        code = program.main([title, *arguments, *self.folders(), "--pages_with_file_as_home", str(self.home_files)], **given)
+        output = json.loads(self.capsys.readouterr().out)
+        assert (code, output["output_state"]) in ((0, "moved"), (1, "blocked"), (2, "error"))
+        assert output["title"] == title and output["dry_run"] == ("--dry_run" in arguments) and bool(output["reasons"]) == (code != 0), output
+        return code, output
+
+    def moved(self, *arguments: str, title: str = PAGE) -> dict[str, Any]:
+        code, output = self.move(*arguments, title=title)
+        assert code == 0, output
+        return output
+
+    def killed(self, step: int, *arguments: str) -> bool:
+        """Whether the move was killed after this step, and not done before it."""
+        self.kill_after(step)
+        try:
+            self.move(*arguments)
+        except Killed:
+            self.capsys.readouterr()
+            return True
+        finally:
+            self.let_run()
+        return False
+
+    def copy(self) -> int:
+        """A round of moved_pages_update."""
+        given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "send_message": self.send, "update_docs": self.update_docs}
+        arguments = ["--once", *self.folders(), "--state", str(self.state)]
+        code = moved_pages_update.main(arguments, **given, now=lambda: self.now, pause=self.pass_time, lock_wait_s=0)
+        self.capsys.readouterr()
+        return code
+
+    def change(self, text: str) -> int:
+        """An agent changes the page with page_change."""
+        changes = self.place / "changes.json"
+        changes.write_text(json.dumps([{"op": "append", "text": text}]))
+        given: dict[str, Any] = {"pages_folder": self.folder, "closed_folder": self.closed, "pages_with_file_as_home": self.home_files}
+        given |= {"moved_pages_list": self.list, "environment": os.environ | {"NN_AGENT_NAME": "b_manager"}, "machine": "ned-box", "lock_wait_s": 0}
+        code = page_change.main([PAGE, "--changes", str(changes)], **given, send_message=self.send)
+        self.capsys.readouterr()
+        return code
+
+    def state_of(self, title: str = PAGE) -> str:
+        """The page's state in the list, or an empty text."""
+        return self.listed().get(title, {"state": ""})["state"]
+
+
+MakeWorld = Callable[[], World]
+
+
+@pytest.fixture
+def make_world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> MakeWorld:
+    numbers = count()
+    return lambda: World(tmp_path / f"world{next(numbers)}", capsys)
+
+
+@pytest.fixture
+def world(make_world: MakeWorld) -> World:
+    return make_world()
+
+
+def on_server(make_world: MakeWorld) -> World:
+    """The page is on the server, and two versions aren't copied yet."""
+    world = make_world()
+    world.add_file_page()
+    world.moved(*TO_SERVER)
+    world.server.write("a_page", "Two.\n", "b_writer")
+    world.server.write("a_page", "Three.\n", "a_writer")
+    return world
+
+
+@pytest.mark.parametrize("title, text", [(PAGE, ODD_TEXT), (PLAN, TEXT)])
+def test_there_and_back(world: World, title: str, text: str) -> None:
+    world.add_file_page(title, text)
+    world.add_moved(OTHER)
+    others = world.listed()
+    output = world.moved("--to_server", "a_page", title=title)
+    version = world.server.version("a_page")
+    assert (output["home"], output["version"], output["changed"], output["warnings"]) == ("server", version, True, [])
+    entry = {"doc_id": f"ID_{title}", "server_page": "a_page", "state": "moved", "google_doc": "kept_up_to_date"}
+    assert world.listed() == others | {title: entry}
+    assert world.server.text("a_page") == world.head_text(title) == text
+    assert [entry["by"]["name"] for entry in world.server.page("a_page")["entries"]] == ["docs_manager"]
+    first = world.head(title).split("\n")[0]
+    assert first.startswith(f"(The home of the page {title} ") and f"change_it {title} --now" in first and str(version) in first
+
+    for number, by in enumerate(("a_writer", "b_writer", None)):
+        world.server.write("a_page", f"{text}\nChange {number}", by)
+    world.updated_docs.clear()
+    output = world.moved("--back", title=title)
+    assert (output["home"], output["changed"]) == ("file", True) and world.listed() == others
+    assert world.head_text(title) == world.server.text("a_page") and world.head(title).split("\n")[0] == build_home_notice(title)
+    assert [(author, text) for author, _, text in world.history(title)][-3:] == [
+        (author, f"{text}\nChange {number}") for number, author in enumerate(("a_writer", "b_writer", "outside"))
+    ]
+    assert world.updated_docs == [title] and git(world.root(title), "status", "--porcelain") == ""
+    assert world.path(title).read_bytes().decode() == world.head(title)
+
+
+def doc_not_up_to_date(world: World) -> None:
+    world.doc_trouble = "typed text waits for the owner"
+
+
+def doc_suggestion(world: World) -> None:
+    world.in_doc["suggestions"] = [{"id": "s1"}]
+
+
+def doc_suggestion_thread(world: World) -> None:
+    world.in_doc["suggestion_threads"] = [{"id": "s1"}]
+
+
+def doc_comment(world: World) -> None:
+    world.in_doc["comments"] = [{"id": "c1"}]
+
+
+def page_on_server(world: World) -> None:
+    world.server.write("a_page", "Somebody else's page.\n")
+
+
+def server_down(world: World) -> None:
+    world.server.down = True
+
+
+def other_home(world: World) -> None:
+    world.home_files.write_text(json.dumps({OTHER: f"ID_{OTHER}"}))
+
+
+def on_the_list(world: World) -> None:
+    world.list_page(PAGE)
+
+
+TROUBLES = [doc_not_up_to_date, doc_suggestion, doc_suggestion_thread, doc_comment, page_on_server, server_down, other_home, on_the_list]
+
+
+@pytest.mark.parametrize("trouble", TROUBLES)
+def test_a_move_to_the_server_that_is_refused_changes_nothing(world: World, trouble: Callable[[World], None]) -> None:
+    world.add_file_page()
+    trouble(world)
+    before = world.snapshot()
+    for options in (["--dry_run"], []):
+        code, output = world.move(*TO_SERVER, *options)
+        assert (code, output["changed"], world.snapshot()) == (1, False, before)
+
+
+def test_every_cause_of_a_refusal_is_named(world: World) -> None:
+    world.add_file_page()
+    for trouble in (doc_not_up_to_date, doc_comment, page_on_server):
+        trouble(world)
+    reasons = " ".join(world.move(*TO_SERVER)[1]["reasons"])
+    assert "typed text waits for the owner" in reasons and "comment" in reasons and "a_page" in reasons
+
+
+def waiting_suggestion(world: World) -> None:
+    world.server.page("a_page")["suggestions"] = [{"id": "s1"}]
+
+
+def open_comment(world: World) -> None:
+    world.server.page("a_page")["comments"] = [{"id": "c1", "resolved": None}]
+
+
+def page_lock(world: World) -> None:
+    world.server.page("a_page")["lock"] = "ann"
+
+
+def not_on_the_list(world: World) -> None:
+    world.list.write_text(json.dumps(json.loads(world.list.read_text()) | {"pages": {}}))
+
+
+@pytest.mark.parametrize("trouble", [waiting_suggestion, open_comment, page_lock, server_down, not_on_the_list])
+def test_a_move_back_that_is_refused_changes_nothing(make_world: MakeWorld, trouble: Callable[[World], None]) -> None:
+    world = on_server(make_world)
+    trouble(world)
+    before = world.snapshot()
+    for options in (["--dry_run"], []):
+        code, output = world.move(*BACK, *options)
+        assert (code, output["changed"], world.snapshot()) == (1, False, before)
+
+
+def test_a_resolved_comment_does_not_hold_up_the_move_back(make_world: MakeWorld) -> None:
+    world = on_server(make_world)
+    world.server.page("a_page")["comments"] = [{"id": "c1", "resolved": {"by": "ann"}}]
+    world.moved(*BACK)
+
+
+def test_a_dry_run_changes_nothing_and_says_what_it_would_do(world: World) -> None:
+    world.add_file_page()
+    for arguments in (TO_SERVER, BACK):
+        before = world.snapshot()
+        assert world.moved(*arguments, "--dry_run")["planned_actions"] and world.snapshot() == before
+        world.moved(*arguments)
+
+
+@pytest.mark.parametrize("damaged", ["{", "[]", None], ids=["cut off", "another form", "missing"])
+def test_a_damaged_list_or_no_answer_from_google_is_an_error_that_changes_nothing(world: World, damaged: str | None) -> None:
+    world.add_file_page()
+    world.google_fails = True
+    before = world.snapshot()
+    assert world.move(*TO_SERVER)[0] == 2 and world.snapshot() == before
+    world.google_fails = False
+    if damaged is None:
+        world.list.unlink()
+    else:
+        world.list.write_text(damaged)
+    before = world.snapshot()
+    for arguments in (TO_SERVER, BACK):
+        assert world.move(*arguments)[0] == 2 and world.snapshot() == before
+
+
+@pytest.mark.parametrize("failure", ["another text", "answer lost"])
+def test_if_the_text_does_not_arrive_whole_the_file_stays_the_home(world: World, failure: str) -> None:
+    world.add_file_page(PAGE, ODD_TEXT)
+    if failure == "another text":
+        world.server.change_text = lambda text: text.replace("\r\n", "\n")
+    else:
+        world.server.answer_lost = True
+    code, output = world.move(*TO_SERVER)
+    assert code != 0 and output["home"] == "file" and "a_page" in " ".join(output["reasons"])
+    assert world.listed() == {} and world.head() == f"{build_home_notice(PAGE)}\n\n{ODD_TEXT}"
+    assert world.change("\nMore.\n") == 0
+
+
+@pytest.mark.parametrize("arguments", [TO_SERVER, BACK], ids=["to server", "back"])
+def test_a_change_by_hand_is_put_back_first_and_kept(make_world: MakeWorld, arguments: tuple[str, ...]) -> None:
+    world = make_world()
+    world.add_file_page()
+    if arguments == BACK:
+        world.moved(*TO_SERVER)
+    by_hand = world.head() + "Typed by hand.\n"
+    world.put(PAGE, by_hand)
+    world.moved(*arguments)
+    assert world.undone() == [by_hand] and world.server.text("a_page") == world.head_text() == TEXT
+    assert [recipient for recipient, _ in world.messages] == ["docs_manager"]
+
+
+def test_to_the_server_killed_after_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld) -> None:
+    for step in count(1):
+        world = make_world()
+        world.add_file_page(PAGE, ODD_TEXT)
+        if not world.killed(step, *TO_SERVER):
+            break
+        assert world.head_text() == ODD_TEXT
+        state = world.state_of()
+        if state != "moved":
+            assert (world.change("") == 0) == (state == "")
+            code, output = world.move(*TO_SERVER)
+            assert code == 0, (step, state, output)
+        assert (world.state_of(), world.server.text("a_page"), world.head_text()) == ("moved", ODD_TEXT, ODD_TEXT)
+        world.server.write("a_page", "New.\n")
+        assert world.copy() == 0 and world.head_text() == "New.\n"
+    assert step > 5
+
+
+def test_back_killed_after_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld) -> None:
+    for step in count(1):
+        world = on_server(make_world)
+        if not world.killed(step, *BACK):
+            break
+        if world.state_of():
+            world.moved(*BACK)
+        assert world.state_of() == "" and world.head() == f"{build_home_notice(PAGE)}\n\nThree.\n"
+        assert [(author, text) for author, _, text in world.history()][-2:] == [("b_writer", "Two.\n"), ("a_writer", "Three.\n")]
+        assert sum(text == "Two.\n" for _, _, text in world.history()) == 1 and world.change("More.\n") == 0
+    assert step > 5
+
+
+def killed_while_moving(make_world: MakeWorld, *, is_on_server: bool) -> World:
+    """The move to the server was killed when the page was on the list, before or after its text went to the server."""
+    for step in count(1):
+        world = make_world()
+        world.add_file_page()
+        assert world.killed(step, *TO_SERVER)
+        if world.state_of() == "moving" and bool(world.server.version("a_page")) == is_on_server:
+            return world
+    raise AssertionError
+
+
+@pytest.mark.parametrize("is_on_server", [False, True])
+def test_a_move_there_that_was_stopped_can_be_taken_back(make_world: MakeWorld, is_on_server: bool) -> None:
+    world = killed_while_moving(make_world, is_on_server=is_on_server)
+    world.moved(*BACK)
+    assert world.listed() == {} and world.head() == f"{build_home_notice(PAGE)}\n\n{TEXT}"
+
+
+@pytest.mark.parametrize("arguments", [TO_SERVER, BACK], ids=["to server", "back"])
+def test_after_a_stop_another_text_on_the_server_blocks_both_ways(make_world: MakeWorld, arguments: tuple[str, ...]) -> None:
+    world = killed_while_moving(make_world, is_on_server=True)
+    world.server.write("a_page", "Somebody else's words.\n")
+    assert world.move(*arguments)[0] == 1
+    assert (world.state_of(), world.head_text(), world.server.text("a_page")) == ("moving", TEXT, "Somebody else's words.\n")
+
+
+def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_world: MakeWorld) -> None:
+    for step in count(1):
+        world = on_server(make_world)
+        asked_later: list[bool] = []  # empty until somebody has written, and then whether the program asked the server after that
+
+        def write(number: int, what: str, world: World = world, at: int = step, asked_later: list[bool] = asked_later) -> None:
+            if number == at:
+                world.server.write("a_page", "Written meanwhile.\n", "b_writer")
+                asked_later.append(False)
+            elif asked_later and what in ("list_versions", "read_page"):
+                asked_later[0] = True
+
+        world.steps, world.step = 0, write
+        code, output = world.move(*BACK)
+        world.let_run()
+        if not asked_later:
+            break
+        if code == 1:
+            assert (world.state_of(), output["home"]) == ("moved", "server") and world.copy() == 0
+        else:
+            assert code == 0 and world.state_of() == ""
+        told = [recipient for recipient, text in world.messages if PAGE in text]
+        # Nothing can tell the program of a change after its last question: the known limit of 16.3.
+        assert world.head_text() == "Written meanwhile.\n" or told == ["docs_manager"] or asked_later == [False], step
+    assert step > 5
+
+
+def test_what_page_change_saved_before_the_move_is_on_the_server(make_world: MakeWorld) -> None:
+    for step in count(1):
+        world = make_world()
+        world.add_file_page()
+        codes: list[int] = []
+
+        def change(number: int, what: str, world: World = world, at: int = step, codes: list[int] = codes) -> None:
+            if number == at:
+                codes.append(world.change("Saved.\n"))
+
+        world.steps, world.step = 0, change
+        world.move(*TO_SERVER)
+        world.let_run()
+        if not codes:
+            break
+        assert ("Saved." in world.head_text()) == (codes == [0]), step
+        assert not world.server.version("a_page") or world.server.text("a_page") == world.head_text(), step
+    assert step > 5
+
+
+def test_two_moves_at_the_same_time_lose_no_entry(make_world: MakeWorld) -> None:
+    for step in count(1):
+        world = make_world()
+        world.add_file_page()
+        world.add_moved(OTHER)
+        codes: list[int] = []
+
+        def move_other(number: int, what: str, world: World = world, at: int = step, codes: list[int] = codes) -> None:
+            if number == at:
+                codes.append(world.move("--back", title=OTHER)[0])
+
+        world.steps, world.step = 0, move_other
+        code = world.move(*TO_SERVER)[0]
+        world.let_run()
+        if not codes:
+            break
+        assert (world.state_of(PAGE) == "moved") == (code == 0), step
+        assert (world.state_of(OTHER) == "") == (codes == [0]), step
+    assert step > 5

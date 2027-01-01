@@ -77,6 +77,7 @@ class Pages:
         tmp_path.mkdir(exist_ok=True)
         self.people.write_text(json.dumps({"human_permission_ids": [USER]}))
         self.home_files.write_text("{}")
+        self.moved = tmp_path / "moved.json"  # the list of pages on the page server
 
     # Google
 
@@ -257,6 +258,7 @@ class Pages:
             "--marks_folder": self.marks,
             "--people_config": self.people,
             "--pages_with_file_as_home": self.home_files,
+            "--moved_pages_list": self.moved,
         }
         arguments = [part for name, path in paths.items() for part in (name, str(path))]
         code = run_pages_folder_update_cli(
@@ -1865,6 +1867,7 @@ def change_page(pages: Pages, words: str) -> int:
         pages_folder=pages.folder,
         closed_folder=pages.closed,
         pages_with_file_as_home=pages.home_files,
+        moved_pages_list=pages.moved,
         environment={**os.environ, "NN_AGENT_NAME": "a_manager"},
         machine="ned-box",
         lock_wait_s=0,
@@ -2056,3 +2059,40 @@ def test_page_change_loses_nothing_at_any_moment_of_a_round(pages: Pages) -> Non
     assert [f"Change {number}.\n" in text for number in range(len(codes))] == [code == 0 for code in codes]
     assert text == git(pages.folder, "show", "HEAD:a__AA.md") and "An agent's words." in text and "Work by hand." not in text
     assert "Work by hand.\n" in undone(pages).values() and "New b." in pages.versions("b__AA.md")[0]
+
+
+def move_to_server(pages: Pages) -> None:
+    """The page a__AA is on the page server now. It is in no other list."""
+    entry = {"doc_id": "A", "server_page": "a_page", "state": "moved", "google_doc": "kept_up_to_date"}
+    pages.moved.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": "change_it TITLE", "pages": {"a__AA": entry}}))
+
+
+def test_a_page_on_the_page_server_never_changes_with_google_and_is_put_back(pages: Pages) -> None:
+    pages.put("A", "a__AA", "Old a.\n")
+    pages.run(once=True)
+    pages.during_export = lambda: move_to_server(pages)
+    text = pages.read("a__AA.md")
+    pages.put("A", text="New words in Google.\n")
+    pages.run(lambda: pages.put("A", text="More words in Google.\n"), lambda: pages.trash("A"), nothing)
+    assert pages.read("a__AA.md") == text and pages.messages == []
+    edit(pages, "Work by hand.\n")
+    pages.run(nothing)
+    assert pages.read("a__AA.md") == text == git(pages.folder, "show", "HEAD:a__AA.md") and "Work by hand.\n" in undone(pages).values()
+    assert [recipient for recipient, _ in pages.messages] == ["docs_manager"]
+
+
+@pytest.mark.parametrize("damaged", ["{", "[]"])
+def test_while_the_list_of_pages_on_the_page_server_is_damaged_no_page_is_written(pages: Pages, damaged: str) -> None:
+    pages.put("A", "a__AA", "Old a.\n")
+    pages.run(once=True)
+    text = pages.read("a__AA.md")
+    pages.moved.write_text(damaged)
+    pages.put("A", text="New words.\n")
+    seen: list[str] = []
+
+    def repair() -> None:
+        seen.append(pages.read("a__AA.md"))
+        pages.moved.unlink()
+
+    _, outputs = pages.run(nothing, repair, nothing)
+    assert seen == [text] and outputs[0]["reasons"] and "New words." in pages.read("a__AA.md")
