@@ -1,0 +1,19 @@
+name: all-tests
+# For a pull request that asks to merge with one approval (short_way_check). pull_request_merge names the job, and ignores it where it is skipped.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+jobs:
+  all-tests:
+    if: contains(github.event.pull_request.labels.*.name, 'short_way')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # a pull request is checked out merged into its base, which is then HEAD^
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv sync --frozen
+        working-directory: src/nn/tools/gdocs_tools/nn_gdocs
+      # First the tests that the change can affect, then all others. The output's results say which of the two failed.
+      - run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others
