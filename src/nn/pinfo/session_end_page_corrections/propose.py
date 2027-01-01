@@ -308,3 +308,5 @@ def add_prices_of_day(lines: list[dict[str, Any]], now: datetime) -> float:
 
 if __name__ == "__main__":
     refuse_direct_run()
+
+# A throwaway line for a test of the merge gate; this pull request is never merged.
