@@ -44,6 +44,7 @@ EXIT_CODES = {"up_to_date": 0, "incomplete": 1}
 LOOK_INTERVAL_S = 2.0
 COMPARE_EVERY = timedelta(hours=1)
 SERVER_MAY_BE_DOWN_FOR = timedelta(hours=1)
+RETRY_MESSAGE_AFTER = timedelta(hours=1)  # not each round, because each try can start an agent and cost money
 
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
 
@@ -83,6 +84,7 @@ class MovedPagesUpdate:
         # Both by title, and empty after a start, so that every page is compared then.
         self._copied_versions: dict[str, int] = {}
         self._compared_at: dict[str, datetime] = {}
+        self._failed_at: dict[str, datetime] = {}  # like _told: when the last message couldn't be delivered
 
     def _load(self) -> dict[str, Any]:
         """Empty without a usable file: then problems that were told are told once more."""
@@ -101,11 +103,12 @@ class MovedPagesUpdate:
 
     def _tell_once(self, about: str, text: str) -> None:
         digest = hashlib.sha256(text.encode()).hexdigest()
-        if self._told.get(about) == digest:
+        if self._told.get(about) == digest or self._now() - self._failed_at.get(about, datetime.min.replace(tzinfo=UTC)) < RETRY_MESSAGE_AFTER:
             return
         try:
             self._send_message(TOLD_OF_PROBLEMS, f"{TOOL_NAME}: {text}", False)
-        except RuntimeError as error:  # the next round tries again
+        except RuntimeError as error:
+            self._failed_at[about] = self._now()
             print(f"{TOOL_NAME}: {TOLD_OF_PROBLEMS} couldn't be told: {error}", file=sys.stderr, flush=True)
             return
         self._told[about] = digest
