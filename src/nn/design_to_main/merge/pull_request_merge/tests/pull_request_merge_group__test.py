@@ -676,6 +676,82 @@ def test_a_merge_without_a_clear_answer_is_never_tried_again(sleeps):
     assert result.output_state == "error" and result.changed is None and gh.merge_calls == [7] and sleeps == []
 
 
+def push_past_the_tool(gh, *numbers):
+    """Put commits on main that no run merged. Returns what a warning must name of each."""
+    commits = [(f"{number:d<40}", f"pushed {number}\n\nnot the first line") for number in numbers]
+    gh.commits["main"] += commits
+    return [text for sha, message in commits for text in (sha[:7], message.splitlines()[0])]
+
+
+def test_commits_that_came_to_main_without_the_tool_are_named_once_after_the_next_merge(state, wait):
+    gh = GroupGh(7, 8, 9, 10, 11)
+    push_past_the_tool(gh, 100000)
+    assert merge(gh).warnings == [] and gh.comparisons == []  # there is no earlier merge to compare with
+    named = push_past_the_tool(gh, 1000001, 1000002)
+    wait(9)
+    gh.after_merge[8] = lambda: named.extend(push_past_the_tool(gh, 1000003))
+    result = merge(gh, number=8)  # with 9 in its group
+    assert (result.output_state, result.changed, gh.merged) == ("merged", True, [7, 8, 9])
+    warnings = " ".join(result.warnings)
+    assert all(text in warnings for text in [*named, "manager"]), warnings
+    assert not any(text in warnings for text in ("not the first line", merged_sha_of(8)[:7], "(#"))
+    assert merge(gh, number=10).warnings == []
+    assert merge(gh, number=11).warnings == []
+
+
+def test_a_warning_says_how_many_commits_came_and_names_20(state):
+    gh = GroupGh(7, 8)
+    merge(gh)
+    push_past_the_tool(gh, *range(1000100, 1000123))
+    [warning] = merge(gh, number=8).warnings
+    assert len(re.findall(r"pushed \d+", warning)) == 20 and re.search(r"\b23\b|\b3 more\b", warning), warning
+
+
+def test_a_last_merge_that_is_gone_from_main_gives_a_warning(state):
+    gh = GroupGh(7, 8)
+    merge(gh)
+    gh.commits["main"] = [("e" * 40, "main was rewritten")]
+    result = merge(gh, number=8)
+    assert result.output_state == "merged" and len(result.warnings) == 1 and merged_sha_of(7)[:7] in result.warnings[0], result.warnings
+
+
+def test_a_failed_check_for_such_commits_is_only_a_warning_with_the_command_that_shows_them(state):
+    gh = GroupGh(7, 8, 9)
+    merge(gh)
+    push_past_the_tool(gh, 1000001)
+    gh.fail_on, gh.error = "/compare/", GhError("gh: Bad Gateway (HTTP 502)")
+    result = merge(gh, number=8)
+    assert (result.output_state, result.changed, result.branch_deleted) == ("merged", True, True)
+    [warning] = result.warnings
+    assert re.search(rf"gh api \S*repos/{REPO}/compare/{merged_sha_of(7)}\.\.\.{merged_sha_of(8)}", warning), warning
+    gh.fail_on = None
+    assert merge(gh, number=9).warnings == []
+
+
+def test_a_merge_call_without_a_clear_answer_is_never_named_as_somebody_elses(state):
+    """It may have merged, so the next merge compares with nothing, and the one after it compares again."""
+    gh = GroupGh(7, 8, 9, 10)
+    merge(gh)
+    gh.merge_errors[8] = [GhError("gh: Bad Gateway (HTTP 502)")]
+    assert merge(gh, number=8).changed is None
+    gh.commits["main"].append((merged_sha_of(8), "PR 8 (#8)"))  # it did merge
+    assert merge(gh, number=9).warnings == [] and gh.comparisons == []
+    named = push_past_the_tool(gh, 1000001)
+    [warning] = merge(gh, number=10).warnings
+    assert all(text in warning for text in named), warning
+
+
+def test_after_a_merge_into_another_branch_nothing_is_checked(state):
+    gh = GroupGh(7, 9)
+    gh.put(8, base="release")
+    merge(gh)
+    named = push_past_the_tool(gh, 1000001)
+    result = merge(gh, number=8)
+    assert result.output_state == "merged" and result.warnings == [] and gh.comparisons == []
+    [warning] = merge(gh, number=9).warnings
+    assert all(text in warning for text in named), warning
+
+
 @pytest.fixture
 def wait_for_lock(monkeypatch, state):
     """wait_for_lock(gh, during) runs the merge of PR 8 while another run holds the repo's lock to the end. during() is called once, as it waits."""

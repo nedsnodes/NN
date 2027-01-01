@@ -23,6 +23,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     BOT,
     HEAD,
     MAIN,
+    MERGE_SETTINGS,
     NN_GDOCS_FILE,
     PULLS,
     REPO,
@@ -794,6 +795,59 @@ def test_only_success_and_neutral_checks_pass(state, expected):
     assert expected or (len(reasons) == 1 and "the-other" in reasons[0] and state in reasons[0])
     if state == "skipped":
         assert_says_nothing_was_tested_and_how_to_start_a_new_run(reasons[0])
+
+
+ONLY_CLAUDE, NO_CHECKS = {"reviewers": ["claude"]}, {"github_checks": "none"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "reviews", "checks", "blocked_by"),
+    [
+        (ONLY_CLAUDE, [review(BOT, "APPROVED")], [check()], None),
+        (ONLY_CLAUDE, [SECOND_APPROVAL], [check()], BOT),
+        (ONLY_CLAUDE, [review(BOT, "APPROVED")], [], "no status checks ran"),
+        (ONLY_CLAUDE, [review(BOT, "APPROVED"), review("nn-codex", "CHANGES_REQUESTED")], [check()], "nn-codex"),
+        (NO_CHECKS, APPROVALS, [], None),
+        (NO_CHECKS, [review(BOT, "APPROVED")], [], "nn-agy"),
+        (NO_CHECKS, APPROVALS, [check(conclusion="failure")], "failure"),
+    ],
+)
+def test_a_projects_settings_say_whether_it_needs_a_second_reviewer_and_checks(settings, reviews, checks, blocked_by):
+    gh = FakeGh(pr(), reviews, checks)
+    gh.settings = json.dumps(MERGE_SETTINGS | settings)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert (result.output_state, is_merge_called(gh)) == (("blocked", False) if blocked_by else ("merged", True)), result.reasons
+    if blocked_by:
+        [reason] = result.reasons
+        assert blocked_by in reason
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        (None, "project_settings.json"),
+        ("{not json", "project_settings.json"),
+        (json.dumps(MERGE_SETTINGS | {"reviewers": ["codex_or_agy"]}), "reviewers"),
+        (json.dumps(MERGE_SETTINGS | {"github_checks": "optional"}), "github_checks"),
+        (json.dumps(MERGE_SETTINGS | {"main_branch": "trunk"}), "main_branch"),  # GitHub's default branch is main
+    ],
+)
+def test_without_usable_settings_on_the_default_branch_nothing_merges(capsys, combined_tests, settings, named, dry_run):
+    gh = ready_gh()
+    gh.settings = settings
+    code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge", *dry_run], gh=gh)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False)
+    assert "project_settings.json" in output["reasons"][0] and named in output["reasons"][0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_repo_in_other_letter_case_is_an_error_that_names_the_right_one(capsys, combined_tests):
+    """GitHub answers all the same, but the lock and the notes of such a run would be other files."""
+    gh = ready_gh()
+    code, output, _ = run_cli(capsys, ["NedsNodes/nn", "7", "--app", "nn-merge"], gh=gh)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and REPO in output["reasons"][0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
 
 
 def test_every_reason_is_listed_at_once():
