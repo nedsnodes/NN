@@ -129,7 +129,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     in_section = f"section {args.section!r} of " if args.section else ""
                     words = " or ".join(map(repr, args.lines_with))
                     raise TargetNotFoundError(
-                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {result.get('pending_suggestions_note', '')}".rstrip()
+                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {' '.join(filter(None, [result.get('pending_suggestions_note'), *result.get('warnings', ())]))}".rstrip()
                     )
                 _say_that_lines_are_plain_text(args)
                 _print_notes_on_text(result)

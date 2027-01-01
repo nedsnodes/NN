@@ -23,7 +23,7 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_gdocs_errors import FileHomeRefusedError
 
 PAGES_KEPT_ELSEWHERE = Path.home() / ".config" / "nn-agents" / "pages_kept_elsewhere.json"
-_PAGE_FILE = "page_file"  # in a documents.get result
+_PAGE_FILE, _HAS_WORDS_OF_FILE = "page_file", "has_words_of_file"  # in a documents.get result
 PAGE_FOLDERS = (Path.home() / "NN-pages", Path.home() / "NN-closed-pages")
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
 
@@ -113,10 +113,9 @@ class FrozenPage:
     def links(self) -> list[dict[str, str]]:
         return [{"text": link["words"], "url": link["address"]} for link in _LINK_RE.finditer(self.markdown)]
 
-    def revision_id(self, of_doc: str | None) -> str:
-        """Google's revision ID and the state of the file, in one. An ID that has both already stays."""
-        of_file = f"file_{hashlib.sha256(self.markdown.encode()).hexdigest()[:32]}"
-        return of_file if not of_doc else of_doc if of_doc.endswith(of_file) else f"{of_doc}_{of_file}"
+    def revision_id(self, of_doc: str | None) -> str | None:
+        """Google's revision ID and the state of the file, in one. Google gives none to an account that may not edit the doc, and then there is none here."""
+        return of_doc and f"{of_doc}_file_{hashlib.sha256(self.markdown.encode()).hexdigest()[:32]}"
 
 
 def _find_file(title: str) -> Path | None:
@@ -178,7 +177,7 @@ def with_page_file_if_there(raw: dict[str, Any]) -> dict[str, Any]:
 
 def revision_of(raw: dict[str, Any]) -> str | None:
     """The revision ID that a caller gets to see and gives back. Of a frozen doc, it changes with the file and with the threads in Google. Only Google's own goes into a write."""
-    page = page_file_of(with_page_file_if_there(raw))
+    page = None if _HAS_WORDS_OF_FILE in raw else page_file_of(with_page_file_if_there(raw))
     return page.revision_id(raw.get("revisionId")) if page else raw.get("revisionId")
 
 
@@ -220,16 +219,16 @@ def old_versions_warnings(doc_id: str) -> list[str]:
     """What the old versions in Google lack of a frozen doc."""
     if not (page := _frozen_pages().get(doc_id)):
         return []
-    path = _find_file(page.title) or PAGE_FOLDERS[0] / f"{page.title}.md"
-    return [f"Google has no later versions of the page {page.title!r}: they are in the Git history of {path.parent}, in the file {path.name}."]
+    path = _find_file(page.title)
+    where = f"of {path.parent}, in the file {path.name}" if path else f"of one of these folders: {', '.join(map(str, PAGE_FOLDERS))}"
+    return [f"Google has no later versions of the page {page.title!r}: they are in the Git history {where}."]
 
 
 def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
     """A documents.get result with the words of the page's file in one tab, if the doc is frozen. Only for reading: its indexes aren't those of the doc."""
     raw = with_page_file(raw)
     page = page_file_of(raw)
-    revision_id = page.revision_id(raw.get("revisionId")) if page else None
-    if not page or raw.get("revisionId") == revision_id:  # the words are in it already
+    if not page or _HAS_WORDS_OF_FILE in raw:
         return raw
     tabs = [tab["documentTab"] for tab in _flatten_tabs(raw.get("tabs") or [])]
     old_text = "\n".join(_build_char_index_map_with_links(tab.get("body", {}).get("content", []))[0] for tab in tabs)
@@ -242,7 +241,8 @@ def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
         content.append({"startIndex": index, "endIndex": end, "paragraph": paragraph})
         index = end
     about_tab = (raw.get("tabs") or [{}])[0].get("tabProperties", {})
-    return {**raw, "revisionId": revision_id, "tabs": [{"tabProperties": about_tab, "documentTab": {"body": {"content": content}}}]}
+    tab = {"tabProperties": about_tab, "documentTab": {"body": {"content": content}}}
+    return {**raw, "revisionId": page.revision_id(raw.get("revisionId")), "tabs": [tab], _HAS_WORDS_OF_FILE: True}
 
 
 _CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(?P<words>.+?)(?<!`)\1(?!`)")
@@ -260,14 +260,16 @@ _BAR_RE = re.compile(r"(?<!\\)\|")
 class _PlainText:
     """Takes the marks out of Markdown, so that it has the words that a Google Doc of it has in its text.
 
-    The file doesn't show whether a mark was typed, as in a prompt, or stands for a look, such as bold. The old text in Google does: marks that stand
-    there too, around the same words, were typed, and stay.
+    The file doesn't show whether a mark was typed, as in a prompt, or stands for a look, such as bold. The old text in Google does: a paragraph that is
+    the same but for its marks is taken from there, and in any other one, marks that stand in the old text too, around the same words, stay.
     """
 
     def __init__(self, old_text: str) -> None:
+        old_lines = [line for line in old_text.split("\n") if line.strip()]
         self._typed = {found[0] for mark in (_CODE_RE, *_MARKS_IN_LINE) for found in mark.finditer(old_text)}
-        self._old_lines = {line.strip() for line in old_text.split("\n")}
-        self._has_owner = any(line.startswith("Owner:") for line in self._old_lines)
+        # A line that has no marks at all goes before one that differs from it by a mark, such as a typed number.
+        self._old_lines = {self._bare(line): line for line in old_lines} | {line.strip(): line for line in old_lines}
+        self._has_owner = any(line.startswith("Owner:") for line in old_lines)
 
     def paragraphs(self, markdown: str) -> Iterator[tuple[str, str]]:
         """The style and the words of each paragraph. Each cell of a table has its own.
@@ -289,17 +291,19 @@ class _PlainText:
                 yield "rule", ""
             elif line.strip() and not in_table and not (n == 0 and line.startswith("Owner: ") and not self._has_owner):
                 mark = _LINE_MARK_RE.match(line)
-                words = self._words(line[mark.end() :] if mark else line)
-                is_typed = mark is not None and f"{mark[0]}{words}".strip() in self._old_lines
-                kind = f"HEADING_{len(mark['heading'])}" if mark and mark["heading"] and not is_typed else "NORMAL_TEXT"
-                yield kind, f"{mark[0]}{words}" if mark and is_typed else words
+                words = self._words(line, mark.end() if mark else 0)
+                is_heading = mark and mark["heading"] and not words.startswith(mark[0])
+                yield f"HEADING_{len(mark['heading'])}" if mark and is_heading else "NORMAL_TEXT", words
 
-    def _words(self, line: str) -> str:
-        """Without any marks, if the old text has this paragraph so, and else with the marks that were typed somewhere in it."""
+    def _words(self, line: str, start: int = 0) -> str:
+        """start: where the line's words start, behind its mark."""
         for form in (line, _TITLE_BESIDE_LINK_RE.sub("", line)):
-            if (words := self._without_marks(form, typed=frozenset())).strip() in self._old_lines:
-                return words
-        return self._without_marks(line, typed=self._typed)
+            if old := self._old_lines.get(self._bare(form)):
+                return old
+        return self._without_marks(line[start:], typed=self._typed)
+
+    def _bare(self, line: str) -> str:
+        return self._without_marks(_LINE_MARK_RE.sub("", line, count=1) if _LINE_MARK_RE.match(line) else line, typed=()).strip()
 
     @staticmethod
     def _without_marks(line: str, *, typed: Collection[str]) -> str:
