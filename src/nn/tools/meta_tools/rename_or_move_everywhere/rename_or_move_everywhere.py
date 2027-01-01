@@ -312,10 +312,11 @@ def with_checkout_files(job: Job, repo: Path) -> Job:
         return job
     try:
         top = top_of_checkout(repo)
-    except RuntimeError:
-        if all(pattern.startswith(("~/", "doc:")) for pattern in job.keep):  # a doc that is kept has a copy in the checkout only if there is one
+    except RuntimeError as error:
+        of_checkout = next((pattern for pattern in job.keep if not pattern.startswith(("~/", "doc:"))), None)
+        if of_checkout is None:
             return job
-        raise
+        raise ValueError(f"keep has {of_checkout}, a pattern for files of the checkout, but {repo} is in no checkout; name the checkout with --repo") from error
     tracked, matcher = frozenset(tracked_files(top)), NameMatcher(job.renames)
     exported, _ = exported_files(top, sorted(tracked), matcher, job.decisions)
     named_old = [path for path in tracked if matcher.hits(path, is_code=True) and _why_file_kept(path, exported, job)]

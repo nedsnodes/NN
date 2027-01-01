@@ -336,8 +336,8 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
     _check_arguments(parser, args)
     job = None
     try:
-        job = read_job(_read_file(args.names_file))
-        output = _run(args, with_checkout_files(job, args.repo))
+        job = with_checkout_files(read_job(_read_file(args.names_file)), args.repo)
+        output = _run(args, job)
     except Exception as error:  # noqa: BLE001
         may_have_changed = job is not None and not isinstance(error, DecisionsClashError) and args.action not in (PLAN, CHECK) and not args.dry_run
         reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on(args, job) if job is not None and may_have_changed else [])]
