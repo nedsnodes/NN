@@ -131,7 +131,8 @@ def run_in_claudes_jail(tmp_path: Path, script: str, *, timeout_s: float, during
     world.script, world.limit_s, world.during_script = script, timeout_s, during
     said = io.StringIO()
     with patch.dict(os.environ, environ), world.claude_on_path(), contextlib.redirect_stdout(said):
-        run_pull_request_mini_agent_review_cli(world.argv(), **world.fakes())
+        world.in_jail = True
+        run_pull_request_mini_agent_review_cli(world.argv("--review_past_commit", world.head), **world.fakes())
     if not world.jailed:
         raise OutsideDependencyStepMalfunctioned(f"the review tool didn't start claude: {said.getvalue()[-500:]}")
     return world.jailed

@@ -130,6 +130,7 @@ class ReplayWorld(World):
         self.calls, self.reviews, self.text_reviews, self.minted = [], [], [], []
         log = self.log.read_text()
         fakes = {"runner": self, "nn_dir": self.nn_dir, "pack_dir": self.pack_dir, "log_path": self.log}
+        self.in_jail = True
         with self.claude_on_path():
             code, result = run_command(run_pull_request_review_replay_cli, list(argv), self.capsys, **fakes)
         self.github.assert_only_read()
@@ -164,7 +165,7 @@ def case_of(world: World, **more) -> dict:
 
 
 def seen(call: ClaudeCall) -> tuple:
-    """What claude is given, its jail included, without the names of the temporary folders."""
+    """What claude is given, without its jail, which only a replay has, and without the names of the temporary folders."""
     names = {call.value("--system-prompt-file"): "FILE", str(call.cwd): "FOLDER"}
 
     def without_names(text: str) -> str:
@@ -172,7 +173,7 @@ def seen(call: ClaudeCall) -> tuple:
             text = text.replace(name, word)
         return text
 
-    argv = [without_names(arg) for arg in (*call.jail, *call.argv)]
+    argv = [without_names(arg) for arg in call.argv[1:]]
     return without_names(call.request), argv, call.rules, call.files, call.timeout_s
 
 
