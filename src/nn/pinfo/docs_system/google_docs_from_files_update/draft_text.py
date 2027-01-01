@@ -18,6 +18,7 @@ _NUMBER_RE = re.compile(r"^\d+[.)] ")
 _FENCE_RE = re.compile(r"\s*(`{3,})[^`]*$")  # a line that closes its own backticks opens no block
 _SEPARATOR_RE = re.compile(r"\|(?:\s*:?-+:?\s*\|)+\s*")
 _BOLD_RE = re.compile(r"(?P<code>(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))|\*\*(?P<bold>\S(?:.*?\S)?)\*\*")
+_TITLE_BRACKETS_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 
 
 class LinesDiffer(ValueError):
@@ -27,6 +28,11 @@ class LinesDiffer(ValueError):
 def is_same_text(doc_text: str, page: str) -> bool:
     """True is certain. False can also mean that nn-gdocs has given a line of the file another form, such as a link for a page's bare title."""
     return list_plain_lines(doc_text) == list_plain_lines(page)
+
+
+def is_same_but_for_title_brackets(doc_text: str, page: str) -> bool:
+    """A page's bare title, which nn-gdocs makes a link, gets the brackets of [[TITLE]] in the doc's text only once pages_folder_update knows the title."""
+    return is_same_text(_TITLE_BRACKETS_RE.sub(r"\1", doc_text), _TITLE_BRACKETS_RE.sub(r"\1", page))
 
 
 def list_plain_lines(text: str) -> list[str]:
