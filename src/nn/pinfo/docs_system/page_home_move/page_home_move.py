@@ -140,7 +140,7 @@ class PageHomeMove:
         if self._doc_id is None:
             raise MoveBlocked(f"the home of {self._title} isn't a file (pages_with_file_as_home.json), and so far only such pages can move")
         known = self._moved.pages.get(self._title)
-        if known and (known.state != MOVING or known.server_page != server_page or read_server_version(self._folders.read(self._title)) is not None):
+        if known and (known.state != MOVING or known.server_page != server_page):
             raise MoveBlocked(f"{self._title} is on the list of moved pages already, as {known.server_page}, in state {known.state}")
         causes = []
         if not is_home_file(self._folders.read(self._title)):
@@ -356,7 +356,7 @@ def main(
             output["warnings"].append(f"the page has moved, but its Google Doc may not be up to date yet; a timer goes on trying: {problem}")
         return {**output, "output_state": "moved", "changed": True, "home": target}
 
-    return run_and_print_tool_output(TOOL_NAME, move, EXIT_CODES, error_fields={"changed": False})
+    return run_and_print_tool_output(TOOL_NAME, move, EXIT_CODES, error_fields=output)
 
 
 if __name__ == "__main__":

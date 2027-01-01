@@ -137,7 +137,7 @@ class MovedPagesUpdate:
         for title, page in pages.items():
             try:
                 is_new = versions.get(page.server_page) != self._copied_versions.get(title)
-                if is_new or self._now() - self._compared_at[title] >= COMPARE_EVERY:
+                if is_new or title not in self._compared_at or self._now() - self._compared_at[title] >= COMPARE_EVERY:
                     self._copy_page(title, page, moved, server, done)
                 self._forget_told(title)
             except PageIsMoving:
