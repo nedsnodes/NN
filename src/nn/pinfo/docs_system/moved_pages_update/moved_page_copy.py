@@ -38,6 +38,12 @@ def name_author(entry: Json, server_page: str, server: PageServer) -> str:
     return (entry.get("by") or {}).get("name") or "outside"
 
 
+def list_editors(entry: Json, server_page: str, server: PageServer) -> list[str]:
+    """Who changed the suggestion before it went in."""
+    numbers = entry.get("edited_by") or []
+    return list(dict.fromkeys(name_author(server.list_entries(server_page, number - 1, number)[0], server_page, server) for number in numbers))
+
+
 @dataclass(frozen=True)
 class PagesFolders:
     """The two folders with the pages' files, and how to work in them."""
@@ -139,13 +145,15 @@ def copy_new_versions(title: str, page: MovedPage, moved: MovedPages, folders: P
         if text is None:
             raise PageServerError(f"the page server gave entry {number} of {title}, but not its text")
         author = name_author(entry, page.server_page, server)
+        editors = list_editors(entry, page.server_page, server)
+        more = f", version {number}" + (f", edited by {', '.join(editors)}" if editors else "")
         with hold_folder_lock(folder, folders.lock_wait_s):
             if read_moved_pages(folders.list_path).pages.get(title) != page:
                 raise PageIsMoving(title)
             folders.put_back(title)
             if read_server_version(folders.read(title)) != (copied[-1] if copied else version):
                 raise PageIsMoving(title)  # page_home_move was faster
-            save(path, folder, title, f"{build_first_line(title, number, moved)}\n\n{text['text']}", author, folders.run_git, f", version {number}")
+            save(path, folder, title, f"{build_first_line(title, number, moved)}\n\n{text['text']}", author, folders.run_git, more)
         copied.append(number)
     return newest["version"]
 

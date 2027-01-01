@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive
 from nn.common.file_lock__common import hold_lock
@@ -76,12 +77,24 @@ class MovedPagesUpdate:
     ) -> None:
         self._folders, self._state_path = folders, state_path
         self._server, self._send_message, self._update_docs, self._now = server, send_message, update_docs, now
-        state = read_JSON_file(state_path, dict, "delete it: then problems that were told are told once more") if state_path.exists() else {}
+        state = self._load()
         self._told: dict[str, str] = state.get("told", {})  # by title, or "" for the server: the digest of the last message, so that it is sent once
         self._down_since: str = state.get("down_since", "")
         # Both by title, and empty after a start, so that every page is compared then.
         self._copied_versions: dict[str, int] = {}
         self._compared_at: dict[str, datetime] = {}
+
+    def _load(self) -> dict[str, Any]:
+        """Empty without a usable file: then problems that were told are told once more."""
+        try:
+            return read_JSON_file(self._state_path, dict, "it is written anew")
+        except FileNotFoundError:
+            return {}
+        except (ValueError, TypeError) as error:
+            log_unusual_event(
+                "5c1c0c86b1f24c0c9f0a7c6a3f2ce7d1", "file_unusable", "The state file can't be used, so problems that were told are told once more", error
+            )
+            return {}
 
     def _save(self) -> None:
         write_state_file(self._state_path, {"told": self._told, "down_since": self._down_since})

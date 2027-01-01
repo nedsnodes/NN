@@ -99,6 +99,9 @@ class HttpPageServer:
     def change_page(self, name: str, version: int, edits: Sequence[Json], title: str) -> int:
         body = {"id": str(uuid.uuid4()), "by": AGENT, "version": version, "title": title, "edits": list(edits)}
         answer = self._ask(f"/lists/{quote(name)}", body)
+        if answer is not None and answer.get("result") == "suggested":  # a person has the page's lock: taken back, or it would go in by itself later
+            self._ask(f"/reject/{quote(name)}", {"id": str(uuid.uuid4()), "by": AGENT, "suggestion": answer["entry"]})
+            raise PageServerError(f"a person is editing {name} on the page server, so the change was taken back; try again later")
         if answer is None or answer.get("result") != "applied":
             raise PageServerError(f"the page server didn't put a change into {name}: {json.dumps(answer)[:300]}")
         return answer["entry"]
