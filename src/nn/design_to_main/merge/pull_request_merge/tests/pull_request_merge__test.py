@@ -13,11 +13,8 @@ import pytest
 
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
-    GhError,
-    GhTimeoutError,
-    merge_pull_request,
-)
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import merge_pull_request
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import GhError, GhTimeoutError
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
     APPROVALS,
     BOT,
@@ -446,7 +443,7 @@ def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypa
             raise subprocess.TimeoutExpired(command, 60)
         return subprocess.CompletedProcess(command, 0, gh(command[1:], {}), "")
 
-    monkeypatch.setattr(node.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     result = merge_pull_request(REPO, 7, "merge-token")
     assert result.output_state == "error" and result.changed is None
     assert "may have merged" in result.reasons[0]
@@ -493,6 +490,22 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
 def test_a_missing_review_app_approval_names_the_command_for_a_review_unless_it_asks_for_changes_to_the_head(app_reviews, is_new_review_needed):
     reasons = [reason for reason in find_reasons(pr(), [SECOND_APPROVAL, *app_reviews], [check()]) if BOT in reason and HEAD[:7] in reason]
     assert reasons and any(f"nn-merge-gate run_reviews 7 --repo {REPO}" in reason for reason in reasons) == is_new_review_needed, reasons
+
+
+@pytest.mark.parametrize(
+    ("repo", "named", "not_named"), [(REPO, "merge skill", "external_projects__AA"), ("nedsnodes/wiki", "external_projects__AA", "merge skill")]
+)
+def test_changes_that_the_review_app_asks_for_come_with_the_page_on_settling_them(repo, named, not_named):
+    """Agents of other projects don't have NN's merge skill."""
+    fake = FakeGh(pr(), [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED")], [check()])
+
+    def gh(args, env):
+        return fake([arg.replace(repo, REPO) for arg in args], env).replace(REPO, repo)
+
+    result = merge_pull_request(repo, 7, "merge-token", gh=gh, dry_run=True)
+    assert result.output_state == "blocked", result.reasons
+    reasons = " ".join(result.reasons)
+    assert named in reasons and not_named not in reasons, reasons
 
 
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():

@@ -18,7 +18,7 @@ from nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_wo
 )
 from nn.design_to_main.git_and_github.tests.missing_message__common import assert_no_message_missing
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import GhError
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 
 REPO, BRANCH, TOKEN = "nedsnodes/NN", "nn-claude/ci", "secret-token"
