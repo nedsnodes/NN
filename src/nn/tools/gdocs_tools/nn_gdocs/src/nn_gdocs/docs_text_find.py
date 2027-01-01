@@ -249,7 +249,7 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
             return None, {**_about(file), "why": " ".join(str(exc).split()) or type(exc).__name__}
 
     try:
-        files, warnings = leave_out_frozen(docs_to_search(client, folder))
+        files, left_out, warnings = leave_out_frozen(docs_to_search(client, folder))
     except ApiNotFoundError as exc:  # not as it is: a 404 would read as if no doc held the text
         raise RuntimeError(f"Nothing was searched, because the NN docs couldn't be listed: {exc}") from exc
     with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
@@ -262,6 +262,7 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         "output_state": "error" if failed else "found" if docs else "not_found",
         "docs": docs,
         "docs_failed": failed,
+        "docs_left_out": left_out,
         "reasons": [f"couldn't read {doc['title']} ({doc['document_id']}), so search again once: {doc['why']}" for doc in failed]
         or ([] if docs else [_NOT_FOUND]),
         "warnings": warnings,
@@ -278,6 +279,7 @@ def add_docs_text_find_command(sub: CommandList) -> None:
             "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; beside_suggestion is true also if a suggestion of a link or format is on the hit, which a change would drop, or if one ends right beside it, as in red_car with a deleted _manager; start_in_paragraph "
             "tells a whole name from a part of a longer one; link is the address that all of it leads to, and holds_link is true with link null if only a part of it is a link, or it leads to a heading, bookmark or tab of the same doc. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
             "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
+            "docs_left_out names the docs whose text is in the page's file, which this doesn't search. "
             "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
         ),
     )

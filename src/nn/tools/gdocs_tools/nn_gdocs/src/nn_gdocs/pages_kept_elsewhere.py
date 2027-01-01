@@ -187,18 +187,16 @@ def refuse_if_frozen(doc_id: str) -> None:
         raise FileHomeRefusedError(f"No draft was saved of {doc_id}: {page.why_doc_stays}")
 
 
-def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
-    """The files of a folder whose text in Google counts, and the warnings that go with a look at all of them."""
+def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str | None]], list[str]]:
+    """The files of a folder whose text in Google counts, the frozen docs, each with its page's file, and the warnings that go with a look at all of them."""
     frozen = _frozen_pages()
-    titles = [file["name"] for file in files if file["id"] in frozen]
-    left_out = (
-        [
-            f"Left out, because their text is in files and the Google Docs are out of date: {', '.join(titles)}. Their files are in {' and '.join(map(str, PAGE_FOLDERS))}."
-        ]
-        if titles
-        else []
-    )
-    return [file for file in files if file["id"] not in frozen], [*left_out, *kept_elsewhere_warnings()]
+    left_out = [
+        {"document_id": file["id"], "title": file["name"], "file": str(path) if (path := _find_file(frozen[file["id"]].title)) else None}
+        for file in files
+        if file["id"] in frozen
+    ]
+    warnings = [f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them."] if left_out else []
+    return [file for file in files if file["id"] not in frozen], left_out, [*warnings, *kept_elsewhere_warnings()]
 
 
 def with_times_of_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
