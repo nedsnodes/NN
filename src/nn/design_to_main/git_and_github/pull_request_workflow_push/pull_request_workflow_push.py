@@ -203,7 +203,6 @@ def push_pull_request_workflows(
     number: int,
     token: str,
     *,
-    checks_required: bool = True,
     dry_run: bool = False,
     gh: GhRunner = run_gh,
     git: GitRunner = run_git,
@@ -232,7 +231,7 @@ def push_pull_request_workflows(
             if done is not None:
                 result.output_state, result.reviewed_head, result.pushed_head, result.moved = "pushed", done[0], head, done[1]
                 return result
-            _, blockers = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+            _, blockers = read_pull_request_blockers(repo, number, env, gh)
             if blockers:
                 result.output_state = "blocked"
                 result.reasons = [f"the PR would not merge as it stands: {blocker}" for blocker in blockers]
@@ -283,7 +282,6 @@ def run_pull_request_workflow_push_cli(
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
     parser.add_argument("number", type=int, help="PR number")
-    parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI yet)")
     parser.add_argument("--dry-run", action="store_true", help="run every check and build the commit; push nothing")
     args = parser.parse_args(argv)
     try:
@@ -292,9 +290,7 @@ def run_pull_request_workflow_push_cli(
         except GitHubTokenMintError as exc:
             result = PullRequestWorkflowPushResult("error", args.repo, args.number, args.dry_run, reasons=[f"can't mint a {WORKFLOW_PUSH_APP} token: {exc}"])
         else:
-            result = push_pull_request_workflows(
-                args.repo, args.number, token, checks_required=not args.no_checks_required, dry_run=args.dry_run, gh=gh, git=git
-            )
+            result = push_pull_request_workflows(args.repo, args.number, token, dry_run=args.dry_run, gh=gh, git=git)
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result = PullRequestWorkflowPushResult("error", args.repo, args.number, args.dry_run, changed=None, reasons=[f"unexpected {type(exc).__name__}: {exc}"])
     return print_tool_output(PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME, result.to_json(), EXIT_CODES)
