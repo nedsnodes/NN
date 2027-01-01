@@ -23,7 +23,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
-from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import MovedPagesListError, find_moved_pages_list, read_moved_pages
+from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import MOVING, MovedPagesListError, find_moved_pages_list, read_moved_pages
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
@@ -240,9 +240,9 @@ def main(
     def refuse_if_moved() -> None:
         moved = read_moved_pages(moved_pages_list) if moved_pages_list else None
         if moved and title in moved.pages:
-            raise ChangeRefused(
-                f"the home of {title} is the page server, or the page is just moving there or back. Change it with {moved.describe_change(title)}"
-            )
+            if moved.pages[title].state == MOVING:
+                raise ChangeRefused(f"{title} is just moving to another home. Try again in a minute, and tell docs_manager if it is still so after ten")
+            raise ChangeRefused(f"the home of {title} is the page server. Change it with {moved.describe_change(title)}")
 
     def change() -> dict[str, Any]:
         if (machine or socket.gethostname().partition(".")[0]) != MACHINE:

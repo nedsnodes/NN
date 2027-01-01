@@ -10,6 +10,7 @@ as moving, so that nobody changes it until the same command has been run again.
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -18,7 +19,14 @@ from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, run_and_print_tool_output
 from nn.pinfo.docs_system.google_docs_from_files_update.google_docs_from_files_update import run_gdocs_as_claude
-from nn.pinfo.docs_system.moved_pages_update.moved_page_copy import PagesFolders, TextMayBeLost, build_first_line, copy_new_versions, describe_readers
+from nn.pinfo.docs_system.moved_pages_update.moved_page_copy import (
+    PagesFolders,
+    TextMayBeLost,
+    build_first_line,
+    compare_with_server,
+    copy_new_versions,
+    describe_readers,
+)
 from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import (
     KEPT_UP_TO_DATE,
     MOVED,
@@ -34,6 +42,7 @@ from nn.pinfo.docs_system.page_change.page_change import update_google_docs
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
+    PagesFolderBusy,
     RunGit,
     hold_folder_lock,
     read_pages_with_file_as_home,
@@ -45,7 +54,7 @@ from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import ru
 TOOL_NAME = "page_home_move"
 TOLD_OF_PROBLEMS = "docs_manager"
 EXIT_CODES = {"moved": 0, "blocked": 1}
-FIRST_TITLE = "Moved here"
+FIRST_TITLE, GONE_TITLE = "Moved here", "Moved back to its file"
 
 Json = dict[str, Any]
 SendMessage = Callable[[str, str, bool], None]  # to, text, whether it can wait; raises RuntimeError
@@ -63,9 +72,27 @@ class MoveBlocked(Exception):
         self.reasons = list(reasons)
 
 
+class StillMoving(MoveBlocked):
+    """The page is between its two homes, on the list as moving."""
+
+
 def count_utf16_units(text: str) -> int:
     """The server counts places like JavaScript."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def build_gone_notice(title: str) -> str:
+    """What stands on the page server in place of the page once its home is its file again. A later change there then no longer fits, and is refused."""
+    return (
+        f"(The home of the page {title} is its file again, so don't change it here. "
+        "The first line of the file, in ~/NN-pages or ~/NN-closed-pages, says how to change it.)\n"
+    )
+
+
+def replace_words(text: str, old: str, new: str) -> list[Json]:
+    """The edit that puts new in the place of old, which is in the text once, or is empty like it."""
+    start = count_utf16_units(text[: text.index(old)])
+    return [{"start": start, "end": start + count_utf16_units(old), "find": old, "put": new}]
 
 
 class PageHomeMove:
@@ -93,6 +120,19 @@ class PageHomeMove:
     def _read_body(self) -> str:
         return remove_copy_notice(self._folders.read(self._title))
 
+    def _commit_first_line(self, first_line: str, more: str = "") -> None:
+        """Raises StillMoving."""
+        _, folder = self._folders.find(self._title)
+        try:
+            with hold_folder_lock(folder, self._folders.lock_wait_s):
+                self._folders.put_back(self._title)
+                self._folders.write_first_line(self._title, first_line, TOOL_NAME, more)
+        except (PagesFolderBusy, OSError, subprocess.CalledProcessError) as error:
+            raise self._describe_still_moving(error) from error
+
+    def _describe_still_moving(self, error: Exception) -> StillMoving:
+        return StillMoving(f"{self._title} is still moving, and nobody can change it until you run the same command again: {error}")
+
     # To the server
 
     def check_way_there(self, server_page: str) -> MovedPage:
@@ -113,7 +153,7 @@ class PageHomeMove:
         if doc.get("comments"):
             causes.append("its Google Doc has an open comment; it has to be settled first, and nobody should close it only for the move")
         on_server = self._server.read_page(server_page)
-        if on_server is not None and on_server["text"] != self._read_body():
+        if on_server is not None and on_server["text"] not in (self._read_body(), build_gone_notice(self._title)):
             causes.append(f"the page server has a page {server_page} already, with another text than the file")
         if causes:
             raise MoveBlocked(*causes)
@@ -127,8 +167,9 @@ class PageHomeMove:
             with hold_folder_lock(folder, self._folders.lock_wait_s):  # a change that page_change had begun is committed once the lock is free
                 self._folders.put_back(self._title)
                 body = self._read_body()
-            if self._server.read_page(page.server_page) is None:
-                self._server.change_page(page.server_page, 0, [{"start": 0, "end": 0, "find": "", "put": body}], FIRST_TITLE)
+            before = self._server.read_page(page.server_page) or {"text": "", "version": 0}
+            if before["text"] != body:
+                self._server.change_page(page.server_page, before["version"], replace_words(before["text"], before["text"], body), FIRST_TITLE)
             on_server = self._server.read_page(page.server_page)
             if on_server is None or on_server["text"] != body:
                 raise TextMayBeLost("the page server gives back another text than it got")
@@ -137,11 +178,7 @@ class PageHomeMove:
             raise MoveBlocked(
                 f"{self._title} hasn't moved, and its home is its file, with the same text as before: {error}. If the page server has a page {page.server_page} now, it has to go there before the next try"
             ) from error
-        with hold_folder_lock(folder, self._folders.lock_wait_s):
-            self._folders.put_back(self._title)
-            self._folders.write_first_line(
-                self._title, build_first_line(self._title, on_server["version"], self._moved), TOOL_NAME, f", version {on_server['version']}"
-            )
+        self._commit_first_line(build_first_line(self._title, on_server["version"], self._moved), f", version {on_server['version']}")
         self._write_list(replace(page, state=MOVED))
         return on_server["version"]
 
@@ -155,7 +192,7 @@ class PageHomeMove:
             raise MoveBlocked(f"{self._title} isn't in pages_with_file_as_home.json, so nothing would be its home")
         on_server = self._server.read_page(page.server_page)
         if read_server_version(self._folders.read(self._title)) is None:  # its way there was stopped
-            if on_server is not None and on_server["text"] != self._read_body():
+            if on_server is not None and on_server["text"] not in (self._read_body(), build_gone_notice(self._title)):
                 raise MoveBlocked(
                     f"the way of {self._title} to the page server was stopped, and {page.server_page} there has another text than the file, so somebody has to look"
                 )
@@ -163,6 +200,8 @@ class PageHomeMove:
         if on_server is None:
             raise MoveBlocked(f"the page server has no page {page.server_page}")
         causes = []
+        if on_server["text"] == build_gone_notice(self._title):  # the way back was stopped
+            return page
         if on_server.get("suggestions"):
             causes.append("a suggestion waits on the page server")
         if any(comment.get("resolved") is None for comment in on_server.get("comments") or []):
@@ -173,38 +212,52 @@ class PageHomeMove:
             raise MoveBlocked(*causes)
         return page
 
-    def _is_changed_since(self, page: MovedPage, version: int) -> bool:
+    def _is_gone(self, page: MovedPage) -> bool:
         on_server = self._server.read_page(page.server_page)
-        return on_server is None or on_server["version"] != version
+        return on_server is not None and on_server["text"] == build_gone_notice(self._title)
+
+    def _may_be_gone(self, page: MovedPage) -> bool:
+        """Whether the notice is on the server, or nobody can say. Then moved_pages_update mustn't go on, because it would copy the notice."""
+        try:
+            return self._is_gone(page)
+        except PageServerError:
+            return True
+
+    def _take_from_server(self, page: MovedPage) -> int:
+        """Bring the last changes into the file, and put the notice in the page's place on the server. Returns the version that the file has."""
+        if self._is_gone(page):  # a run that was stopped did it
+            return compare_with_server(self._title, page, self._folders, self._server)
+        version = copy_new_versions(self._title, page, self._moved, self._folders, self._server, [])
+        text, notice = self._read_body(), build_gone_notice(self._title)
+        self._server.change_page(page.server_page, version, replace_words(text, text, notice), GONE_TITLE)
+        after = self._server.read_page(page.server_page)
+        if after is not None and after["text"] != notice and notice in after["text"]:  # somebody added words before or behind the page in this moment
+            self._server.change_page(page.server_page, after["version"], replace_words(after["text"], notice, text), "Put back")
+            raise TextMayBeLost("somebody changed it there meanwhile")
+        return version
 
     def go_back(self, page: MovedPage) -> int | None:
         """Returns the version that the file has, None if the page had never got to the server."""
-        _, folder = self._folders.find(self._title)
-        home_line = build_home_notice(self._title, describe_readers(self._title))
         moving = replace(page, state=MOVING)
         self._write_list(moving)
         if read_server_version(self._folders.read(self._title)) is None:
             self._write_list(None)
             return None
         try:
-            version = copy_new_versions(self._title, moving, self._moved, self._folders, self._server, [])
-            with hold_folder_lock(folder, self._folders.lock_wait_s):
-                self._folders.put_back(self._title)
-                self._folders.write_first_line(self._title, home_line, TOOL_NAME)
-            if self._is_changed_since(page, version):
-                with hold_folder_lock(folder, self._folders.lock_wait_s):
-                    self._folders.write_first_line(self._title, build_first_line(self._title, version, self._moved), TOOL_NAME, f", version {version}")
-                raise TextMayBeLost("somebody changed it there meanwhile")
+            version = self._take_from_server(moving)
         except Exception as error:
+            if self._may_be_gone(page):
+                raise self._describe_still_moving(error) from error
             self._write_list(replace(page, state=MOVED))
             raise MoveBlocked(f"{self._title} stays on the page server: {error}") from error
+        self._commit_first_line(build_home_notice(self._title, describe_readers(self._title)))
         self._write_list(None)
         self._look_once_more(page, version)
         return version
 
     def _look_once_more(self, page: MovedPage, version: int) -> None:
         try:
-            if not self._is_changed_since(page, version):
+            if self._is_gone(page):
                 return
             problem = f"{self._title} has its file as its home again, with version {version}, but {page.server_page} on the page server has changed since. Carry that change into the file with page_change"
         except PageServerError as error:
@@ -286,13 +339,15 @@ def main(
             warnings=output["warnings"],
         )
         known = moved.pages.get(title)
-        output["home"] = "server" if known and known.state == MOVED else "file"
+        output["home"] = ("server" if known.state == MOVED else None) if known else "file"
         try:
             page = mover.check_way_back() if args.back else mover.check_way_there(args.to_server)
             target = "file" if args.back else "server"
             if args.dry_run:
                 return {**output, "output_state": "moved", "changed": True, "planned_actions": [f"make the {target} the home of {title}"]}
             output["version"] = mover.go_back(page) if args.back else mover.go_there(page)
+        except StillMoving as blocked:
+            return {**output, "output_state": "blocked", "home": None, "reasons": blocked.reasons}
         except MoveBlocked as blocked:
             return {**output, "output_state": "blocked", "reasons": blocked.reasons}
         except PageServerError as error:
