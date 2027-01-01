@@ -256,8 +256,8 @@ PR {number} is open. Tell the project's manager, and don't merge it yourself. NN
 
 ## hooks_path_is_set
 
-core.hooksPath is {path}, so git ignores .git/hooks. Find out who set it, and unset it before running this again.
+core.hooksPath is {path}, so git ignores .git/hooks. In NN, find out who set it, and unset it before running this again. In another project, leave it as it is, because the project's own hooks may run from there, and tell the project's manager.
 
 ## other_hooks_in_the_way
 
-another program's hooks are in the way, and nothing was written: {files}. Move them away if nothing needs them, then run this again.
+another program's hooks are in the way, and nothing was written: {files}. In NN, move them away if nothing needs them, then run this again. In another project, leave them, and tell the project's manager.

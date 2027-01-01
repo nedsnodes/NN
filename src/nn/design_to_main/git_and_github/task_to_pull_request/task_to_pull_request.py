@@ -256,9 +256,8 @@ def run_task_to_pull_request_cli(
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("start", help="make the branch AGENT/TASK from the newest main in this worktree")
     start.add_argument("task", help="the TASK in AGENT/TASK, for example rename_commands")
-    open_ = commands.add_parser(
-        "open", help="push this branch and open its pull request; in a project other than NN, only if the user has said that it may be pushed"
-    )
+    open_does = "push this branch and open its pull request; in a project other than NN, only if the user has allowed agents to push its branches"
+    open_ = commands.add_parser("open", help=open_does, description=open_does)
     open_.add_argument("--title", required=True)
     open_.add_argument("--body-file", type=Path, required=True, help="a file with the description, outside the worktree")
     open_.add_argument("--base", help="the branch a stacked pull request builds on (default: the project's main branch)")
