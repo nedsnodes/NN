@@ -51,7 +51,7 @@ No person posts an approval on GitHub, not even the user.
 4. If a reviewer requests changes again, and only findings that you had declined before its review are left, push nothing, since a new commit cancels the approvals you have, leave the PR description as it is, and do what next_step says for that case:
 - codex's approval settles what agy repeats: ask nobody.
 - The other of codex and agy decides (the tie-break for a request by codex): run the command again. If agy agrees with a finding of codex, fix that finding. If agy raises something new, fix that, or decline it and run the command again without a new commit: both then look again.
-- nn-leader decides, also on a request by nn-review1. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you, put that decision in the PR description. If the head still lacks an approval that it needs, then get it without a new commit, with the command that next_step names.
+- nn-leader decides, also on a request by nn-review1. On nn-leader's own PR, a manager who didn't work on it decides instead. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you, put that decision in the PR description. If the head still lacks an approval that it needs, then get it without a new commit, with the command that next_step names.
 
 ## Merge
 
@@ -72,7 +72,7 @@ Add `--dry-run` to check without merging. Just before merging, the tool runs the
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": run `git fetch origin && git merge origin/main` in the branch, fix the failure or the conflict, push, and get the new head reviewed.
-- The reason names project_settings.json: fix that file in the PR, push, and get the new head reviewed.
+- The reason names project_settings.json: do what it says. If the PR's own version is wrong, fix it in the PR, push, and get the new head reviewed. If the version on main is missing or wrong, no PR can merge, so tell the project's manager, which for NN is nn-leader.
 - uv sync failed, and not because of a failed download: run `git fetch origin && git merge origin/main` in the branch, fix the dependencies there, push, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If it fails that way a second time, tell design_to_main_manager.
 - `changed` in the JSON is null: the PR may have merged. Before you run the merge again, check with `gh pr view NUMBER --json state`. If it says MERGED, go on to "After merging"; if it still says OPEN after a minute, run the merge again.
