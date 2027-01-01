@@ -272,7 +272,7 @@ def test_a_section_of_the_projects_own_words_replaces_only_the_general_one_of_th
 
     general, without, own = (second_request(words) for words in ("", "## project_rules\n", f"## project_rules\n\n{OWN_RULE}\n"))
     assert OWN_RULE in own and OWN_RULE not in general
-    assert own.replace(OWN_RULE, "") == without
+    assert own.replace(OWN_RULE, "") == without != general
 
 
 def test_only_in_a_private_repo_the_request_says_that_names_of_private_projects_are_no_private_data(setting, family):
