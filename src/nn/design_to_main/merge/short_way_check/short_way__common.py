@@ -40,19 +40,24 @@ REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTI
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
-# Programs that decide what reaches main, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
+# Programs that decide what reaches main, with their tests, what sets up many tests at once, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
 RISKY_PLACES = re.compile(
-    r"^\.github/|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/test_systems/affected_tests_run/|^src/nn/tools/changed_files_check/"
+    r"^\.github/|(^|/)conftest\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/test_systems/affected_tests_run/|^src/nn/tools/changed_files_check/"
     r"|hook|backup|cloud_copy|delet|sweep|cleanup|trash|send|mail|publish|export|website|marketing|token|secret|credential|sign_in|login|oauth"
     r"|permission|sudo|(^|[/_])keys?([/_.]|$)",
     re.IGNORECASE,
 )
 # Calls that do such things, looked for in the whole text of a changed program.
 RISKY_CALLS = re.compile(
-    r"rmtree|\bunlink|os\.remove|\brmdir|removedirs|[\"']rm[\"']|\brm -|[\"']push[\"']|git push|--force|smtplib|urlopen|\bfetch\(|\bcurl\b"
+    r"rmtree|\bunlink(Sync)?\(|os\.remove|\brmdir|removedirs|[\"']rm[\"']|\brm -|[\"']push[\"']|git push|--force|smtplib|urlopen|\bfetch\(|\bcurl\b"
     r"|requests\.(post|put|patch|delete)|[\"'](POST|PUT|PATCH|DELETE)[\"']|systemctl|os\.kill|\.kill\(|killpg|\.terminate\(|chmod|chown|setfacl"
     r"|SendMessage|send_",
 )
+
+# Deleting a file that the program itself has just made, known by the names that our programs give it, does no lasting harm:
+# temporary.unlink(), unfinished.unlink(), Path(temporary.name).unlink(), os.unlink(tmp_name).
+OWN_TEMPORARY_FILE = r"(temporary|unfinished|tmp|temp)(_\w+)?(\.name)?"
+TEMPORARY_FILE_DELETION = re.compile(rf"(?<![\w.])(Path\({OWN_TEMPORARY_FILE}\)|{OWN_TEMPORARY_FILE})\.unlink\(|\bos\.unlink\({OWN_TEMPORARY_FILE}(?=[,)])")
 
 # The pull requests of the trial. Only the right to read pull requests is needed.
 TRIAL_QUERY = """query($owner:String!,$name:String!,$labels:[String!]){repository(owner:$owner,name:$name){
@@ -117,6 +122,11 @@ def count_code_lines(files: Iterable[ChangedFile]) -> int:
     return sum(file.changed_lines for file in files if is_code(file.path))
 
 
+def find_risky_call(text: str) -> str | None:
+    found = RISKY_CALLS.search(TEMPORARY_FILE_DELETION.sub("", text))
+    return found[0] if found else None
+
+
 def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts: Collection[str]) -> list[str]:
     """Why the change itself must go the long way, whoever asked for it and reviewed it."""
     reasons = []
@@ -126,16 +136,16 @@ def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts
     if lines > MAX_CODE_LINES:
         reasons.append(f"it changes {lines} lines of code outside tests, and at most {MAX_CODE_LINES} are allowed")
     for file in files:
-        if TEST_PATH.search(file.path):
-            continue
         if is_agent_text(file.path, reviewer_texts):
             reasons.append(f"{file.path} is a text that agents act on")
         elif RISKY_PLACES.search(file.path):
             reasons.append(f"{file.path} is in a place that always goes the long way")
+        elif TEST_PATH.search(file.path):
+            continue
         elif not file.path.endswith((*CODE_ENDINGS, ".md")):
             reasons.append(f"{file.path} is neither a program, nor a test, nor a page")
-        elif found := next(filter(None, map(RISKY_CALLS.search, file.texts)), None):
-            reasons.append(f"{file.path} can delete, send, stop a program or set rights: it holds {found[0]}")
+        elif found := next(filter(None, map(find_risky_call, file.texts)), None):
+            reasons.append(f"{file.path} can delete, send, stop a program or set rights: it holds {found}")
     return reasons
 
 

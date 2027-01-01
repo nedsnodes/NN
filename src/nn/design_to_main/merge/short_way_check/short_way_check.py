@@ -68,7 +68,7 @@ def main(arguments: Sequence[str], gh: Callable[[list[str], dict[str, str]], str
         SHORT_WAY_CHECK_TOOL_NAME,
         lambda: check_short_way(options.numbers, lambda args: gh(args, dict(os.environ)), clock(), past=options.past),
         {"all_may_go_short_way": 0, "not_all_may_go_short_way": 1},
-        error_fields={"pull_requests": []},
+        error_fields={"past": options.past, "pull_requests": []},
     )
 
 

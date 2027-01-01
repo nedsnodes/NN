@@ -14,7 +14,7 @@ import pytest
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import merge_pull_request
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers import GhError, GhTimeoutError
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_blockers__common import GhError, GhTimeoutError
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
     APPROVALS,
     BOT,
