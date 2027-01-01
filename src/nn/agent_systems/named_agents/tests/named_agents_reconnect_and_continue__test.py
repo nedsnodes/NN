@@ -18,6 +18,8 @@ from nn.agent_systems.tests.claude_terminals__common import (
     MENU_WITH_THE_SIGN,
     NEVER,
     NOW,
+    PLUGIN_DETAILS,
+    PLUGIN_SEARCH,
     PLUGINS_MENU,
     QUESTION,
     QUESTION_IN_A_NARROW_WINDOW,
@@ -786,11 +788,16 @@ MENU_STAYS_OPEN = {  # the records of its transcript, what else is different, an
 
 def test_only_a_forgotten_menu_that_holds_up_a_message_is_closed():
     """The fake terminal also fails the test on an Escape anywhere but in the menu."""
-    for name, is_small in (("trial_manager", False), ("nn-leader", False), ("nn-leader", True)):
+    for name, menu, is_small in (
+        ("trial_manager", PLUGINS_MENU, False),
+        ("trial_manager", PLUGIN_DETAILS, False),
+        ("nn-leader", PLUGIN_SEARCH, False),
+        ("nn-leader", PLUGINS_MENU, True),
+    ):
         with claude_terminals() as machine:
             session = machine.add(name, *A_MESSAGE_WAITS, queue_line("enqueue", ago(5)), in_config=name != "nn-leader")
             leave_a_menu_open(session)
-            session.is_small = is_small
+            session.menu, session.is_small = menu, is_small
             planned = machine.check(dry_run=True)
             assert (session.escapes, planned["menus_closed"], planned["output_state"]) == (0, [], "would_act") and any(
                 name in str(action) for action in planned["planned_actions"]

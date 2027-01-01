@@ -49,18 +49,20 @@ REDRAWN_AFTER = 0.4  # seconds from a change of the window's size
 MENU = ["● May I run this command?", "", "  1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_WITH_THE_SIGN = [*SCREEN_ABOVE, "May I run this command?", "", "❯ 1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_BELOW_WHAT_READS_LIKE_A_PROMPT = ["● An older answer.", f"{DEFAULT_COLOR}{SIGN}", "", *MENU]
-PLUGINS_MENU = [
-    *SCREEN_ABOVE,
-    "  Plugins  Discover  Installed  Marketplaces",
-    "",
-    "  ❯ a_plugin",
-    "    Installed",
-    "",
-    f"{GREY}  enter to select · \x1b[1mesc\x1b[22m to close{DEFAULT_COLOR}",
-    "",
-    "",
-    "",
-]
+# The menu of /plugins, a plugin's details in it, and its search
+PLUGINS_MENU, PLUGIN_DETAILS, PLUGIN_SEARCH = (
+    [
+        *SCREEN_ABOVE,
+        "  Plugins  Discover  Installed  Marketplaces",
+        "",
+        "  ❯ a_plugin",
+        "",
+        f"{GREY}  enter to select · \x1b[1mesc\x1b[22m {rest}{DEFAULT_COLOR}",
+        "",
+        "",
+    ]
+    for rest in ("to close", "to go back", "to clear")
+)
 
 # What Claude Code asks in a session from before the user signed in to another account
 QUESTION_TITLE = "This session belongs to another account"
@@ -244,7 +246,9 @@ class Terminal:
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
         if keys == ["Escape"]:
-            assert self.menu is PLUGINS_MENU and self.has_room() and not self.in_mode, f"Escape in {self.name}, which shows no such menu"
+            assert self.menu in (PLUGINS_MENU, PLUGIN_DETAILS, PLUGIN_SEARCH) and self.has_room() and not self.in_mode, (
+                f"Escape in {self.name}, which shows no such menu"
+            )
             self.escapes += 1
             self.menu = None
             self.change(status="idle", waitingFor=...)
