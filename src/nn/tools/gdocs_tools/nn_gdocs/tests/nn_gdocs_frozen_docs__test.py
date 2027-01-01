@@ -273,6 +273,20 @@ def test_an_approval_of_a_frozen_doc_is_compared_with_the_header_in_its_file(goo
 APPROVE = ["doc_approval_record", "--tag", "live", "--approved_by_user", "Yes", "--said_in", "session 1, 10:00Z"]
 
 
+@pytest.mark.parametrize(("in_file", "in_google", "warns"), [("page_manager", "", True), ("other_manager", "Owner: page_manager · ", False)])
+def test_a_new_owner_of_a_frozen_doc_is_compared_with_the_header_in_its_file(google, run_command, page, in_file, in_google, warns) -> None:
+    settings = Path.home() / ".config/nn-agents/nn-agents.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"agents": {"page_manager": {}, "other_manager": {}}}))
+    doc = google.add(google.text(f"{in_google}#edit\n"), google.horizontal_line(), google.text("Stale words.\n"), title=TITLE)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    page.write(f"Owner: {in_file}\n\n#edit\n\n---\n\nFresh words.\n")
+    result = run_command("doc_owner_set", google.doc_id, "--owner", "other_manager")
+    assert result.state == "ok" and doc.drive["properties"]["nn_owner"] == "other_manager", result
+    warnings = result.out.get("warnings", [])
+    assert len(warnings) == warns and all("page_manager" in warning for warning in warnings), result
+
+
 def test_an_approval_warns_that_it_covers_changes_on_which_the_user_has_not_decided(google, run_command, page) -> None:
     page.write(BODY.replace("#edit", "#live · #edit"))  # with the right tag, no other warning
 
