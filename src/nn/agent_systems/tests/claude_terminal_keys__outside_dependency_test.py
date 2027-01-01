@@ -239,6 +239,58 @@ def check_line_above_the_prompt(session: ClaudeInTmux) -> None:
         raise OutsideDependencyFailed(f"the line right above the prompt should start with ─. Instead, it is {line!r}")
 
 
+def start_long_turn(session: ClaudeInTmux) -> None:
+    session.press("-l", LONG_TASK)
+    time.sleep(0.5)
+    session.press("Enter")
+    if not happens(lambda: read_session_file(session.session_id).get("status") == "busy", 20):
+        raise OutsideDependencyStepMalfunctioned("the turn with the long task didn't start")
+
+
+def read_answers(session_id: str) -> list[dict]:
+    return [record for record in read_transcript(session_id) if record.get("type") == "assistant"]
+
+
+def is_renamed_while_busy(session: ClaudeInTmux, name: str) -> bool:
+    """False if the turn had ended before the name was seen, which shows nothing about Claude Code."""
+    record: dict = {}
+
+    def is_renamed_or_idle() -> bool:
+        record.clear()
+        record.update(read_session_file(session.session_id))
+        return record.get("name") == name or record.get("status") == "idle"
+
+    def turn_went_to_its_end() -> bool:
+        answers = read_answers(session.session_id)[answers_before:]
+        if answers and answers[-1].get("error"):  # such as rate_limit, when the usage limit is reached
+            raise OutsideDependencyStepMalfunctioned(f"the turn with the long task ended with the error {answers[-1]['error']}")
+        return bool(answers) and answers[-1]["message"].get("stop_reason") == "end_turn"
+
+    answers_before = len(read_answers(session.session_id))
+    start_long_turn(session)
+    session.press("-l", f"/rename {name}")
+    time.sleep(0.5)
+    session.press("Enter")
+    happens(is_renamed_or_idle, 15)
+    seen_during_the_turn = record.get("name") == name and record.get("status") == "busy"
+    still_missing_during_the_turn = record.get("name") != name and record.get("status") == "busy"
+    if not happens(lambda: read_session_file(session.session_id).get("status") == "idle", 120):
+        raise OutsideDependencyStepMalfunctioned("the turn with the long task never ended")
+    if not happens(turn_went_to_its_end, 5):
+        raise OutsideDependencyFailed(f"/rename during a turn should let the turn go on to its end. The screen ends with: {session.screen().strip()[-300:]}")
+    if still_missing_during_the_turn or not happens(lambda: read_session_file(session.session_id).get("name") == name, 15):
+        raise OutsideDependencyFailed(f"/rename {name}, typed during a turn, should set the name within 15 seconds")
+    return seen_during_the_turn
+
+
+def check_rename_during_a_turn(session: ClaudeInTmux) -> None:
+    """Claude Code carries out the command while the turn runs, and the turn goes on to its end."""
+    if not any(is_renamed_while_busy(session, f"{NEW_NAME}_{number}") for number in range(1, 4)):
+        raise OutsideDependencyStepMalfunctioned(
+            "in three turns, each turn had ended before the new name was seen. Does /rename now wait for the end of a turn?"
+        )
+
+
 def test_claude_code_shows_its_prompt_takes_keys_and_writes_its_session_files_as_nn_expects() -> None:
     with claude_in_tmux() as session:
         wait_for_the_prompt(session)
@@ -270,6 +322,7 @@ def test_claude_code_shows_its_prompt_takes_keys_and_writes_its_session_files_as
         if not happens(lambda: read_session_file(session.session_id).get("name") == NEW_NAME, 15):
             name = read_session_file(session.session_id).get("name")
             raise OutsideDependencyFailed(f"/rename {NEW_NAME} should set the name in the session's file within 15 seconds. Instead, the name is {name!r}")
+        check_rename_during_a_turn(session)
 
     headless = read_file_of_a_headless_claude()
     if headless.get("entrypoint") != HEADLESS:
@@ -303,6 +356,23 @@ def find_message(session_id: str, word: str) -> tuple[dict, str] | None:
     return None
 
 
+def came_during_a_turn(session_id: str, word: str) -> bool:
+    """Whether the message with this word came while a turn ran: the turn took it up, or its answer stands between the queueing and the arrival."""
+    was_queued = was_answered_since = False
+    for record in read_transcript(session_id):
+        kind = record.get("type")
+        if kind == "assistant":
+            was_answered_since = was_queued
+        elif word in json.dumps(record):
+            if kind == "queue-operation":
+                was_queued = True
+            elif kind == "user":
+                return was_answered_since
+            elif (record.get("attachment") or {}).get("type") == "queued_command":
+                return True
+    return False
+
+
 def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_another_session() -> None:
     """The tool runs in this process, never in a child of the session, whose messages Claude Code would take whatever the settings say."""
 
@@ -311,10 +381,18 @@ def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_anothe
         return record.get("status") == status and bool(record.get("messagingSocketPath"))
 
     def send(text: str) -> None:
-        printed = io.StringIO()
+        """Again for 10 seconds while the tool finds no session, because one look can miss it, and here no daemon makes the tool look again."""
         arguments = ["--from", SENDER, "--to", SESSION_NAME, text]
-        with redirect_stdout(printed), redirect_stderr(io.StringIO()):
-            code = send_named_agent_message(arguments, folder=folder / "messages", wake_paths=paths, platform="linux")
+        code, printed = None, io.StringIO()
+
+        def is_sent_or_in_doubt() -> bool:
+            nonlocal code, printed
+            printed = io.StringIO()
+            with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+                code = send_named_agent_message(arguments, folder=folder / "messages", wake_paths=paths, platform="linux")
+            return code != 1  # with 1, the session surely doesn't have the message
+
+        happens(is_sent_or_in_doubt, 10)
         if code:
             raise OutsideDependencyFailed(f"the message should be written to the session's socket. Instead, the tool says: {printed.getvalue()[-500:]}")
 
@@ -347,13 +425,9 @@ def test_a_message_that_the_tool_writes_to_the_socket_arrives_as_one_from_anothe
         if not happens(lambda: has_status("idle"), 60):
             raise OutsideDependencyStepMalfunctioned("the turn that the first message started never ended")
 
-        session.press("-l", LONG_TASK)
-        time.sleep(0.5)
-        session.press("Enter")
-        if not happens(lambda: has_status("busy"), 20):
-            raise OutsideDependencyStepMalfunctioned("the turn for the second message didn't start")
+        start_long_turn(session)
         during_a_turn, word = write_text("Which city is the capital of Italy?")
         send(during_a_turn)
-        if not has_status("busy"):
-            raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
         check_arrival(during_a_turn, word)
+        if not came_during_a_turn(session.session_id, word):
+            raise OutsideDependencyStepMalfunctioned("no turn was running any more when the second message was sent")
