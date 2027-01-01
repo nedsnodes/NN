@@ -5,6 +5,7 @@ Drive's exports, which don't use the read quota that all Claude agents share, te
 
 from __future__ import annotations
 
+import argparse
 import html
 import re
 import sys
@@ -25,6 +26,7 @@ from nn_gdocs.find_new_suggestions__common import _suggestion_spans
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.print_cli_result__common import CommandList, _print_json, _print_reasons
 from nn_gdocs.rename_docs import _spans_with_suggestion
 
 if TYPE_CHECKING:
@@ -262,6 +264,39 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         "reasons": [f"couldn't read {doc['title']} ({doc['document_id']}), so search again once: {doc['why']}" for doc in failed]
         or ([] if docs else [_NOT_FOUND]),
     }
+
+
+def add_docs_text_find_command(sub: CommandList) -> None:
+    tf = sub.add_parser(
+        "docs_text_find",
+        help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
+        description=(
+            "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out docs in a folder named archived, comments, "
+            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match; give its revision_id to doc_change_list_apply as --expected-revision-id, so that nothing is written if the doc has changed since. In its hits, occurrence is the number to give "
+            "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; beside_suggestion is true also if a suggestion of a link or format is on the hit, which a change would drop, or if one ends right beside it, as in red_car with a deleted _manager; start_in_paragraph "
+            "tells a whole name from a part of a longer one; link is the address that all of it leads to, and holds_link is true with link null if only a part of it is a link, or it leads to a heading, bookmark or tab of the same doc. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
+            "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
+            "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
+        ),
+    )
+    tf.add_argument("text", nargs="+", metavar="TEXT", help="A text to find; give several to search for all of them at once.")
+    tf.add_argument(
+        "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
+    )
+    tf.set_defaults(run=_run_docs_text_find, check=_check_texts_to_find)
+
+
+def _check_texts_to_find(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if not all(map(is_text_to_find, args.text)):
+        parser.error("a TEXT must hold more than spaces, and no line break.")
+
+
+def _run_docs_text_find(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    report = find_text_in_docs(client, args.text, mode=args.mode)
+    _print_json(report)
+    if report["reasons"]:
+        _print_reasons(report)
+    return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ finished by the same command again.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -54,6 +55,7 @@ from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
+from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
@@ -364,6 +366,146 @@ def change_notified_agents(
     if done["output_state"] == "ok":
         names = [*(name for name in names if not is_gone(name) or name in staying), *([agent] if agent and done["changed"] else [])]
     return {**done, "notified_agents": names}
+
+
+def _non_empty(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value.strip()
+
+
+def add_drive_values_commands(sub: CommandList) -> None:
+    na = sub.add_parser(
+        "notified_agents_change",
+        help="Change which agents, besides the owner, hear what the user decides in a doc.",
+        description="Change the list of agents that, besides the doc's owner, get a message when the user has decided on an agent's suggestion in the doc or "
+        "written a comment there. The list is in Drive; an older doc may also have names in its header, after Notified of user edits. nn-gdocs adds the "
+        "calling agent by itself after it made a suggestion or asked something, and a program empties the list when nobody waits any more, so you rarely "
+        f"need this. Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: a name "
+        "in the header can't be removed directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). After an error, part of the work may be done; the reason says how to finish it. notified_agents has the names afterwards; it is missing if they aren't known.",
+    )
+    na.add_argument("doc", help=DOC_HELP)
+    na_what = na.add_mutually_exclusive_group(required=True)
+    na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
+    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent.")
+    na_what.add_argument("--remove_all", action="store_true", help="Remove all of them.")
+    na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
+    na.add_argument("--dry-run", action="store_true", help="Say what the list would be, and write nothing.")
+
+    how_values_end = (
+        f"Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the header can't be "
+        "changed directly), conflict (exit 1: the doc changed), not_found (exit 1) or error (exit 2). After an error, part of the work may be done; the reason says how to finish it. header_changes lists the changes of the header, also in a dry run."
+    )
+    old_field = "is changed too if the header still has that field"
+    do = sub.add_parser(
+        "doc_owner_set",
+        help="Set the agent that looks after a doc.",
+        description=f"Set a doc's owner in Drive, where read and other programs find it. Owner in the doc's header {old_field}. {how_values_end}",
+    )
+    do.add_argument("doc", help=DOC_HELP)
+    do_what = do.add_mutually_exclusive_group(required=True)
+    do_what.add_argument("--owner", type=_non_empty, metavar="AGENT", help="Set this owner on purpose, so that doc_header_sweep leaves it alone.")
+    do_what.add_argument(
+        "--folder_owner",
+        type=_non_empty,
+        metavar="AGENT",
+        help="For doc_header_sweep: set the owner that the doc's folder gives, unless one was set on purpose.",
+    )
+    do_what.add_argument("--release", action="store_true", help="The owner is no longer set on purpose: doc_header_sweep may set the folder's owner again.")
+    do.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+
+    earlier = "UTC, such as 2026-12-24T15:36Z or 2026-12-24. A later one that is on record stays."
+    dr = sub.add_parser(
+        "doc_full_review_record",
+        help="Record a doc's full review: its time, and which text was read.",
+        description=f"Record in Drive when a doc had its last full review, and of which text. #last_full_review {old_field}. {how_values_end}",
+    )
+    dr.add_argument("doc", help=DOC_HELP)
+    dr.add_argument(
+        "--fingerprint", metavar="F", help="The fingerprint that check_cold_read gave for the text that was read. Without it, only the time is recorded."
+    )
+    dr.add_argument("--time", type=_non_empty, metavar="TIME", help=f"When the review was, if not now: {earlier}")
+    dr.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+
+    da = sub.add_parser(
+        "doc_approval_record",
+        help="Record that the user approved a doc, or that they no longer do.",
+        description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
+        f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
+    )
+    da.add_argument("doc", help=DOC_HELP)
+    da_what = da.add_mutually_exclusive_group(required=True)
+    da_what.add_argument("--tag", choices=("live", "aspirational"), help="What the approved doc is, as NN_glossary defines the two tags.")
+    da_what.add_argument("--withdraw", action="store_true", help="Take the tag and the approval away, as for a doc that nobody uses any more.")
+    da.add_argument(
+        "--approved_by_user",
+        required=True,
+        metavar="WORDS",
+        help="The user's exact words, for the log; with --withdraw, those that end the approval, or why it ends. - reads them from stdin.",
+    )
+    da.add_argument("--said_in", required=True, metavar="PLACE", help="Where those words stand, for the log: the session and time, or the doc and comment.")
+    da.add_argument("--time", type=_non_empty, metavar="TIME", help=f"For an approval from before, which then has no fingerprint: {earlier}")
+    da.add_argument(
+        "--if_revision_id",
+        metavar="ID",
+        type=_non_empty,
+        help="Write only if the doc still has this revision_id, from a read: the version that the user approved.",
+    )
+    da.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+    na.set_defaults(run=_run_notified_agents_change)
+    do.set_defaults(run=_run_doc_owner_set)
+    dr.set_defaults(run=_run_full_review_record)
+    da.set_defaults(run=_run_approval_record)
+
+
+def _print_report(report: dict[str, Any]) -> int:
+    _print_json(report)
+    if report["output_state"] == "ok":
+        return 0
+    _print_reasons(report)
+    return 1
+
+
+def _run_notified_agents_change(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    return _print_report(
+        change_notified_agents(
+            client,
+            args.doc,
+            add=args.add or "",
+            remove=args.remove or "",
+            remove_all=args.remove_all,
+            if_revision_id=args.if_revision_id,
+            dry_run=args.dry_run,
+        )
+    )
+
+
+def _run_doc_owner_set(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    return _print_report(
+        set_doc_owner(client, args.doc, owner=args.owner or "", folder_owner=args.folder_owner or "", release=args.release, dry_run=args.dry_run)
+    )
+
+
+def _run_full_review_record(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    return _print_report(record_full_review(client, args.doc, fingerprint=args.fingerprint, time=args.time, dry_run=args.dry_run))
+
+
+def _run_approval_record(client: GoogleDocsClient, args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.withdraw and args.time:
+        parser.error("--time goes only with --tag.")
+    return _print_report(
+        record_approval(
+            client,
+            args.doc,
+            approved_by_user=sys.stdin.read() if args.approved_by_user == "-" else args.approved_by_user,
+            said_in=args.said_in,
+            tag=args.tag,
+            time=args.time,
+            if_revision_id=args.if_revision_id,
+            dry_run=args.dry_run,
+        )
+    )
 
 
 if __name__ == "__main__":

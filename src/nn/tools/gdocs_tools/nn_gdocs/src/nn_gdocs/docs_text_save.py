@@ -5,6 +5,7 @@ rename_or_move_everywhere reads it. The text comes from Drive's exports, which d
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import re
@@ -23,6 +24,7 @@ from nn_gdocs.docs_text_find import NOTE_MARK_RE, READS_AT_ONCE, _about, _View, 
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.print_cli_result__common import CommandList, _print_json, _print_reasons
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -98,6 +100,30 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
         "docs_failed": failed,
         "reasons": reasons,
     }
+
+
+def add_docs_text_save_command(sub: CommandList) -> None:
+    ts = sub.add_parser(
+        "docs_text_save",
+        help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
+        description=(
+            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
+            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
+            "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
+            "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
+            "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
+        ),
+    )
+    ts.add_argument("file", type=Path, metavar="FILE", help="The JSON file to write. Its folder must be there.")
+    ts.set_defaults(run=_run_docs_text_save)
+
+
+def _run_docs_text_save(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    report = save_docs_text(client, args.file)
+    _print_json(report)
+    if report["reasons"]:
+        _print_reasons(report)
+    return 0 if report["output_state"] == "saved" else 1
 
 
 if __name__ == "__main__":

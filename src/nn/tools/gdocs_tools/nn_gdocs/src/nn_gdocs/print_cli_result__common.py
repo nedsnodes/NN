@@ -5,14 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from nn_gdocs.google_docs_client import FOUND_BESIDE_FIELDS, FOUND_DOC_FIELDS, GoogleDocsClient, WriteResult, find_doc_id_of_title, found_by_title
 
 _TOOL_NAME = "nn-gdocs"
+DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
+NO_FOLDER = "Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER."
+
+CommandList = argparse._SubParsersAction  # where a module adds its commands
 
 
-def _one_line(exc: BaseException) -> str:
+def _one_line(exc: BaseException | str) -> str:
     return " ".join(str(exc).split()) or type(exc).__name__
 
 
@@ -25,6 +30,11 @@ def _print_json(data: dict[str, Any], *, compact: bool = False) -> None:
         print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def _print_reasons(report: dict[str, Any]) -> None:
+    """Say on stderr why a command didn't do all that it was asked."""
+    print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+
+
 def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any]:
     if "output_state" in data:
         return data
@@ -34,6 +44,15 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
 def _with_how_to_change(result: WriteResult) -> dict[str, Any]:
     """Return a write's result as the command prints it, with the rules for changing the doc near the top, as in a read."""
     return {"output_state": result.output_state, "how_to_change": result.how_to_change, **result.to_dict()}
+
+
+def _load_json_list(file: str) -> Any:
+    """What --changes FILE holds; - reads stdin."""
+    raw_json = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    try:
+        return json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
 
 
 def _is_plain_text_read(args: argparse.Namespace) -> bool:
