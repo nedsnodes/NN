@@ -59,7 +59,7 @@ def test_codex_gets_the_pack_and_the_brief_and_no_tools_settings_or_github_token
     assert codex.text == "THE PACK\n\nTHE BRIEF" and codex.cwd == tmp_path and codex.timeout_s == SETUP.timeout_s and "GH_TOKEN" not in codex.env
     assert codex.command[:2] == ["codex", "exec"] and codex.command[-1] == "-"
     assert {"--ephemeral", "--ignore-user-config", "--ignore-rules", "shell_tool", 'web_search="disabled"', SETUP.model} <= set(codex.command)
-    assert f'model_reasoning_effort="{SETUP.effort}"' in codex.command
+    assert codex.command[codex.command.index("--effort") + 1] == SETUP.effort
 
 
 def test_codex_sees_no_home_instructions_and_a_login_that_it_refreshed_is_saved(tmp_path, login):
