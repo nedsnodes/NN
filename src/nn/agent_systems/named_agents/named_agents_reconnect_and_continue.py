@@ -72,8 +72,9 @@ STATUS_IDLE = "idle"
 STATUSES_WITHOUT_A_TURN = (STATUS_IDLE, "shell")  # shell: only a background command runs
 STATUSES_FOR_A_COMMAND = (*STATUSES_WITHOUT_A_TURN, "busy")  # Claude Code carries out /remote-control and /rename at once, and the turn goes on
 STATUS_AT_A_QUESTION = "waiting"
-WAITING_FOR_A_MENU = "dialog open"  # waitingFor in the session's file; also for other dialogs, so the screen must show MENU_CLOSING_KEY
-MENU_CLOSING_KEY = "esc to close"
+WAITING_FOR_A_MENU = "dialog open"  # waitingFor in the session's file; also for other dialogs, so the screen must show one of MENU_CLOSING_KEYS
+# At the end of a menu, of one of its parts, and of a search in it. Not "esc to cancel", which stands at questions.
+MENU_CLOSING_KEYS = ("esc to close", "esc to go back", "esc to clear")
 MENU_LAST_LINES = 3
 FORGOTTEN_AFTER = timedelta(minutes=10)
 STILL_CONNECTING = timedelta(minutes=2)
@@ -263,9 +264,9 @@ def has_account_question(screen: str) -> bool:
 
 
 def shows_menu_to_close(screen: str) -> bool:
-    """Whether the last lines that aren't empty say that Escape closes what is open. At a question, they name another key or another effect."""
+    """Whether the last lines that aren't empty say that Escape closes what is open, or a part of it."""
     lines = [line for line in remove_styles(screen) if line.strip()]
-    return any(MENU_CLOSING_KEY in line.lower() for line in lines[-MENU_LAST_LINES:])
+    return any(key in line.lower() for line in lines[-MENU_LAST_LINES:] for key in MENU_CLOSING_KEYS)
 
 
 def is_same_text(one: str | None, other: str) -> bool:
@@ -701,7 +702,7 @@ class ReconnectAndContinueRun:
                 screen = self.show_screen(session)
             if shows_menu_to_close(screen):
                 return ""
-            return f'a dialog is open there and holds up its messages, but its screen doesn\'t show "{MENU_CLOSING_KEY}", so somebody must look at it'
+            return "a dialog is open there and holds up its messages, but its screen doesn't say that Escape closes it, so somebody must look at it"
 
         if not self.holds_up_messages(session):
             return
