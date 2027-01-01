@@ -248,11 +248,13 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
     "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
     "code that the merge program imports": {"files": [change("src/nn/common/project_settings__common.py")]},
+    "rules that the merge gate loads by name": {"files": [change("src/nn/pinfo/directory_structure/path_rules/path_rules.py")]},
     "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
     "a page": {"files": [change(), change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
+    "it ends a tmux session": {"files": [change(after='run(["tmux", "kill-session", "-t", name])\n')]},
     "a risky call goes": {"files": [change(before="path.unlink()\n")]},
     "it deletes its own temporary file and another": {"files": [change(after=f"{OWN_TEMPORARY_FILES}path.unlink()\n")]},
     "it deletes a file whose name only begins like a temporary one's": {"files": [change(after="template.unlink()\n")]},
@@ -472,6 +474,37 @@ def test_a_log_that_cannot_be_written_is_only_a_warning(tmp_path):
     result = merge(ShortWayGh(7))
     assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
     assert any("short_way.jsonl" in warning for warning in result.warnings), result.warnings
+
+
+# Merges PR 7 with fakes, and sends itself SIGTERM when the short way first asks GitHub for something: STOPPED_RUN PART_OF_THE_CALL
+STOPPED_RUN = """
+import os, signal, sys
+from types import SimpleNamespace
+from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_short_way__test import ShortWayGh
+
+gh, stops = ShortWayGh(7), []
+
+def ask(args, env):
+    if not stops and any(sys.argv[1] in arg for arg in args):
+        stops.append(args)
+        print("stopped here", file=sys.stderr)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return gh(args, env)
+
+signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
+sys.exit(node.run_pull_request_merge_cli(["nedsnodes/NN", "7", "--app", "nn-merge"], gh=ask, mint_token=lambda *_: SimpleNamespace(token="t")))
+"""
+
+
+@pytest.mark.parametrize("call", ["query=query", "contents/src/"])
+def test_a_stop_while_the_short_way_asks_github_is_no_refusal(tmp_path, call):
+    command = [sys.executable, "-c", STOPPED_RUN, call]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30, env=os.environ | {"HOME": str(tmp_path)})
+    assert "stopped here" in run.stderr, run.stderr
+    output = json.loads(run.stdout)
+    assert (run.returncode, output["output_state"], output["changed"]) == (2, "error", False), output
+    assert "stopped" in " ".join(output["reasons"]) and read_log(tmp_path) == []
 
 
 def run_check(capsys, gh, *arguments):
