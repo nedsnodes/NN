@@ -27,12 +27,14 @@ from nn.common.project_settings__common import (
     has_required_test,
     parse_project_settings,
 )
+from nn.design_to_main.git_and_github.fetch_with_token__common import CREDENTIAL_HELPER
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 COMBINED_TEST_USER = "nn-merge-test"
 COMBINED_TEST_END_TIMEOUT_S = 7  # longer than the 5 seconds after which timeout kills the tests
 COMBINED_TEST_RUN_PATH = Path(__file__).with_name("pull_request_combined_test_run.py")
 COMBINED_TEST_GIT_TIMEOUT_S = 60
+COMBINED_TEST_GIT_LOGIN = ("-c", "credential.helper=", "-c", f"credential.helper={CREDENTIAL_HELPER}")
 COMBINED_TEST_GIT_IDENTITY = ("-c", "user.name=nn-merge-gate", "-c", "user.email=nn-merge-gate@localhost")  # Git makes no commit without one.
 # How long nn-merge-test's process may take, beyond the tests' own limit, to unpack the files and delete them. After the
 # shorter time, timeout ends it as that user, since the merge gate can't kill another user's process.
@@ -82,10 +84,15 @@ def run_and_end_gently(
     return done
 
 
-def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: bytes | None = None, conflict_exit: int | None = None) -> bytes:
-    """Run one command and return its stdout. conflict_exit is the exit code that means a conflict, whose files stdout lists."""
+def run_step(
+    runner: Runner, cmd: list[str], what: str, timeout: float, stdin: bytes | None = None, conflict_exit: int | None = None, token: str | None = None
+) -> bytes:
+    """Run one command and return its stdout. conflict_exit is the exit code that means a conflict, whose files stdout lists.
+    token is only for git commands that read from GitHub."""
     # A clean environment: the caller's holds the merge token.
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    if token:
+        env["GH_TOKEN"] = token
     try:
         done = runner(cmd, env=env, cwd="/", input=stdin, capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -102,18 +109,19 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
     """The combined files' own settings, so that a PR that changes the commands is tested with them. But they must hold the test
     that the base's settings require, or a PR could pass with no tests run."""
 
-    def read(revision: str, whose: str) -> ProjectSettings:
+    def read(revision: str, whose: str, repair: str) -> ProjectSettings:
         what = f"read {PROJECT_SETTINGS_FILE_NAME} of {whose}"
         if not run_step(runner, [*git, "ls-tree", "--name-only", revision, "--", PROJECT_SETTINGS_FILE_NAME], what, COMBINED_TEST_GIT_TIMEOUT_S):
-            raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; put it there in the PR")
+            raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; {repair}")
         text = run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S)
         try:
             return parse_project_settings(text.decode("utf-8", "replace"))
         except ProjectSettingsError as exc:
-            raise CombinedTestNotRunError(f"{exc}, in {whose}; fix it in the PR") from None
+            raise CombinedTestNotRunError(f"{exc}, in {whose}; {repair}") from None
 
-    required_test = read(base_sha, base).required_test
-    settings = read(tree_sha, f"the PR combined with {base}")
+    base_repair = f"no PR can merge until that is right on {base} itself, so tell the project's manager, who repairs it there without this tool"
+    required_test = read(base_sha, base, base_repair).required_test
+    settings = read(tree_sha, f"the PR combined with {base}", "put that right in the PR")
     if not has_required_test(settings.tests, required_test):
         raise CombinedTestNotRunError(
             f'tests in {PROJECT_SETTINGS_FILE_NAME} has no command with FOLDER "" that starts with {required_test}, which required_test on {base} asks for; '
@@ -128,13 +136,16 @@ def describe_failure(result: dict) -> str:
     return f"{result['command']} {ended}{tests}. The end of its output:\n{result['output_tail'].strip()}"
 
 
-def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = run_and_end_gently) -> CombinedTestResult:
-    """Combine the PR's head with the latest base and run the repo's setup, checks and tests on the result, within limit_s seconds."""
-    return run_pull_request_group_combined_test(repo, {number: head}, base, limit_s, runner)
+def run_pull_request_combined_test(
+    repo: str, number: int, head: str, base: str, limit_s: float, token: str, runner: Runner = run_and_end_gently
+) -> CombinedTestResult:
+    """Combine the PR's head with the latest base and run the repo's setup, checks and tests on the result, within limit_s seconds.
+    token is one that may read the repo on GitHub."""
+    return run_pull_request_group_combined_test(repo, {number: head}, base, limit_s, token, runner)
 
 
 def run_pull_request_group_combined_test(
-    repo: str, heads: dict[int, str], base: str, limit_s: float, runner: Runner = run_and_end_gently
+    repo: str, heads: dict[int, str], base: str, limit_s: float, token: str, runner: Runner = run_and_end_gently
 ) -> CombinedTestResult:
     """The same for several PRs, given as {number: head}: run the commands once, on the files that merging them all in this order would give."""
     deadline = time.monotonic() + limit_s
@@ -142,15 +153,17 @@ def run_pull_request_group_combined_test(
     memory_folder = find_test_memory_folder()
     result = CombinedTestResult("not_run")
 
-    def run_git(args: list[str], what: str, **options: int) -> bytes:
+    def run_git(args: list[str], what: str, **options: int | str) -> bytes:
         return run_step(runner, ["git", *args], what, max(1.0, min(COMBINED_TEST_GIT_TIMEOUT_S, deadline - time.monotonic())), **options)
 
     try:
         with tempfile.TemporaryDirectory(prefix="combined-test-", dir=memory_folder) as folder:
             at = ["-C", f"{folder}/clone"]
-            run_git(["clone", "--quiet", "--bare", f"https://github.com/{repo}.git", f"{folder}/clone"], f"clone {repo}")
+            clone = [*COMBINED_TEST_GIT_LOGIN, "clone", "--quiet", "--bare", f"https://github.com/{repo}.git", f"{folder}/clone"]
+            run_git(clone, f"clone {repo}", token=token)
             for number, head in heads.items():
-                run_git([*at, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/{number}"], f"fetch PR {number}")
+                fetch = [*at, *COMBINED_TEST_GIT_LOGIN, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/{number}"]
+                run_git(fetch, f"fetch PR {number}", token=token)
                 fetched = run_git([*at, "rev-parse", f"refs/combined-test/{number}"], f"read the head of PR {number}").decode().strip()
                 if fetched != head:
                     raise CombinedTestNotRunError(f"GitHub served head {fetched[:7]}, not {head[:7]}; right after a push this clears in under a minute")

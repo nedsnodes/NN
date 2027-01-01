@@ -1,0 +1,35 @@
+"""Find the commits that came to a branch without the merge gate.
+
+On GitHub's free plan, a private repo can't have a rule that lets only the merge gate change its main branch. So after each merge, the merge tool
+keeps the branch's newest commit in a file, and at the next merge it asks GitHub what came after that commit.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from nn.common.json_file__common import read_JSON_file, write_state_file
+
+COMMITS_NAMED = 20
+
+
+def find_commits_past_merge_gate(newest_commits_file: Path, repo: str, base: str, merged_sha: str | None, read_github: Callable[[str], dict]) -> str | None:
+    """Call this right after each merge into base, under the merge lock. Returns a warning that names each commit which came to base
+    between the last merge and this one, or None. merged_sha is the merge's own commit, or None if it isn't known: then the next merge can't tell."""
+    newest_commits = read_JSON_file(newest_commits_file, dict, "delete it, and the next merge makes it anew") if newest_commits_file.exists() else {}
+    last_sha = newest_commits.get(base)
+    write_state_file(newest_commits_file, newest_commits | {base: merged_sha})
+    if not last_sha or not merged_sha:
+        return None
+    compared = read_github(f"repos/{repo}/compare/{last_sha}...{merged_sha}")
+    others = [commit for commit in compared["commits"] if commit["sha"] != merged_sha]
+    is_rewritten = compared["status"] != "ahead"
+    if not others and not is_rewritten:
+        return None
+    named = "; ".join(f"{commit['sha'][:7]} {commit['commit']['message'].splitlines()[0]}" for commit in others[:COMMITS_NAMED])
+    more = f"; and {compared['total_commits'] - 1 - COMMITS_NAMED} more" if len(others) > COMMITS_NAMED else ""
+    came = f"these commits came to {base} without the merge gate since its last merge there, so nobody may have reviewed or tested them: {named}{more}"
+    rewritten = f"{base} was rewritten: {last_sha[:7]}, the last commit that the merge gate made there, is no longer on it"
+    found = ". Also, ".join([*([rewritten] if is_rewritten else []), *([came] if others else [])])
+    return f"{found}. This merge itself is fine. Tell the project's manager, who has them reviewed or reverted"

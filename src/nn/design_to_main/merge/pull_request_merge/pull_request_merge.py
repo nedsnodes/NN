@@ -4,17 +4,18 @@ Agents push branches and open PRs but never merge (NN GitHub Accounts and
 Tokens__hld). This tool merges for them, as the GitHub App nn-merge (--app
 nn-merge, with a token minted for this run), once a PR is ready:
   - it is open and not a draft;
-  - every status check on its head commit has passed (at least one must exist);
+  - every status check on its head commit has passed (at least one must exist, unless the project's github_checks is none);
   - the review tool's App, nn-review1[bot], has approved the current head
     commit (its latest review); no other approval replaces it (the user,
     2026-12-10). No reviewer's latest review asks for changes. Besides
     nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
-  - an agent of another model family than nn-review1's (OTHER_FAMILY_APPROVERS)
-    has approved the head commit too.
+  - if the project's reviewers include codex_or_agy, an agent of another model family than
+    nn-review1's (OTHER_FAMILY_APPROVERS) has approved the head commit too.
     nn-agy's counts only when pull_request_second_family_review posted it: its marker names the head,
     the base and one of agy's models (AGY_MODELS in agy_medium_trial__common);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
+The project's settings are those of project_settings.json on GitHub's default branch, so a PR can't change them for itself.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if the tests pass: for NN, those
 that the PR can affect, since all_tests_timer_run runs all of them on main every few hours.
@@ -58,6 +59,7 @@ from types import FrameType
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, MergeSettings, ProjectSettingsError, parse_merge_settings
 from nn.design_to_main.code_review.agy_medium_trial__common import AGY_MODELS
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
@@ -66,6 +68,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     parse_second_family_review_marker,
 )
 from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMMAND
+from nn.design_to_main.merge.pull_request_merge.commits_past_merge_gate import find_commits_past_merge_gate
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes import (
     WaitingNote,
@@ -85,7 +88,7 @@ GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
 # No PR merges without the approval of the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
-# nn-review1's reviewer is a Claude model, so every PR also needs the approval of one of these: agents of other model
+# nn-review1's reviewer is a Claude model, so a project can also ask for the approval of one of these: agents of other model
 # families (Gemini, GPT).
 OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
 # The --app token is narrowed to the PR's repository and what merging needs: read checks, merge, delete the branch.
@@ -168,12 +171,13 @@ class PullRequestMergeResult:
     # "passed"; or why each PR of the group was tested again alone: the test's "failed", "conflict" or "not_run", or
     # "member_not_ready" after it passed. None if this PR was in no group, or in one that didn't pass and that another run tested.
     group_state: str | None = None
+    main_branch: str = ""  # Only for this run, like group_reasons: the repo's default branch.
     group_reasons: list[str] = field(default_factory=list)  # Only for the log: why the group's test didn't pass, or a merge after it was refused.
     wait_s: float | None = None  # How long it waited for its turn.
     test_s: float | None = None  # How long its own run's tests took, a group's included.
 
     def to_json(self) -> dict:
-        return {name: value for name, value in self.__dict__.items() if name != "group_reasons"}
+        return {name: value for name, value in self.__dict__.items() if name not in ("main_branch", "group_reasons")}
 
 
 def run_gh(args: list[str], env: dict[str, str]) -> str:
@@ -222,9 +226,10 @@ def read_all_pages(path: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
     return [entry for page in json.loads(gh(["api", "--paginate", "--slurp", path], env)) for entry in page]
 
 
-def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True) -> list[str]:
+def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], settings: MergeSettings, *, checks_required: bool = True) -> list[str]:
     """Return why a PR can't merge yet; an empty list means it's ready."""
     blockers: list[str] = []
+    run_reviews = f"{MERGE_GATE_COMMAND} run_reviews {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if pr.get("state") != "open":
         blockers.append(f"PR is {pr.get('state')}, not open")
     if pr.get("draft"):
@@ -237,7 +242,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     # GitHub starts no checks for a PR that conflicts, so without this its author is told only that there are none.
     if pr.get("mergeable") is False:
         blockers.append(f"conflicts with {base}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed")
-    if checks_required and not checks:
+    if checks_required and settings.github_checks == "required" and not checks:
         reason = "no status checks ran on the head commit"
         if pr.get("mergeable") is None:
             reason += f"; GitHub starts none for a PR that conflicts, so if this one conflicts with {base}, merge origin/{base} into the branch"
@@ -273,26 +278,19 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         elif marker != (head, base, "approve"):
             problem = "has a marker naming another commit or verdict"
         if marker != (head, base, "approve"):
-            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval of the head {head[:7]} {problem}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}")
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval of the head {head[:7]} {problem}: run {run_reviews}")
     else:
         review = latest.get(REVIEW_APPROVER_LOGIN)
         if review is not None and review["state"] == "APPROVED":
-            blockers.append(
-                f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit, not the head {head[:7]}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}"
-            )
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit, not the head {head[:7]}: run {run_reviews}")
         elif review is None:
-            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN} of the head {head[:7]}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}")
+            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN} of the head {head[:7]}: run {run_reviews}")
         elif review["state"] == "DISMISSED":
-            blockers.append(
-                f"{REVIEW_APPROVER_LOGIN}'s review was dismissed, so the head {head[:7]} has no approval: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}"
-            )
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed, so the head {head[:7]} has no approval: run {run_reviews}")
         elif review.get("commit_id") == head:
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as the merge skill says")
         else:
-            blockers.append(
-                f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: "
-                f"run {MERGE_GATE_COMMAND} run_reviews {pr['number']}"
-            )
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: run {run_reviews}")
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = SECOND_FAMILY_REVIEW_TOOLS["agy"]
     unpinned = ""
@@ -307,10 +305,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) not in pinned:
             other_family_approvers.remove(agy.github_login)
             unpinned += f"; nn-agy's approval has no marker for this head, base and one of its models ({', '.join(AGY_MODELS)}), so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
-    if not other_family_approvers:
+    if "codex_or_agy" in settings.reviewers and not other_family_approvers:
         blockers.append(
             f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "
-            f"run {MERGE_GATE_COMMAND} run_reviews {pr['number']}{unpinned}"
+            f"run {run_reviews}{unpinned}"
         )
     return blockers
 
@@ -332,6 +330,7 @@ def merge_pull_request(
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
         pr, result.reasons = read_pull_request_blockers(repo, number, env, gh)
+        result.main_branch = pr["base"]["repo"]["default_branch"]
         if result.reasons:
             result.output_state = "blocked"
             return result
@@ -442,7 +441,9 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
         return False
     group = [own, *others]
     started = time.monotonic()
-    tested = run_pull_request_group_combined_test(repo, {note.number: note.head for note in group}, own.base, PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S)
+    tested = run_pull_request_group_combined_test(
+        repo, {note.number: note.head for note in group}, own.base, PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S, env["GH_TOKEN"]
+    )
     end_if_merge_was_stopped()
     result.test_s = round(time.monotonic() - started, 1)
     result.group = [note.number for note in group]
@@ -475,7 +476,7 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
         if not is_ready(note):
             break
         try:
-            note.merged_sha = call_squash_merge(repo, note.number, note.head, env, gh)
+            note.merged_sha = merge_and_check_base(result, note.number, note.head, note.base, env, gh)
             note.state = "merged"
         except MergeUnknownError as exc:
             note.state, note.problem = "unknown", str(exc)
@@ -518,13 +519,34 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     head = pr["head"]["sha"]
     reviews = read_all_pages(f"repos/{repo}/pulls/{number}/reviews", env, gh)
     checks = read_check_runs(repo, head, env, gh)
+    settings = read_merge_settings(repo, pr, env, gh)
     nn_gdocs_blockers = find_nn_gdocs_blockers(repo, number, head, env, gh)
     current_pr = json.loads(gh(["api", pr_path], env))
     # Not base.sha: GitHub changes it in its own time after each merge into the base, and read_branch_commit checks for that.
     if current_pr["head"]["sha"] != head or current_pr["base"]["ref"] != pr["base"]["ref"]:
         raise GhError(f"PR {number} head or base changed while its state was being read. Run the merge check again.")
     # The second reading: GitHub may have found a conflict in the meantime.
-    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required) + nn_gdocs_blockers
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, settings, checks_required=checks_required) + nn_gdocs_blockers
+
+
+def read_merge_settings(repo: str, pr: dict, env: dict[str, str], gh: GhRunner) -> MergeSettings:
+    """The project's settings on GitHub's default branch. The locks go by the repo's name, so only the name that GitHub gives it will do."""
+    its_repo = pr["base"]["repo"]
+    name, branch = its_repo["full_name"], its_repo["default_branch"]
+    if name != repo:
+        raise GhError(f"GitHub's name for {repo} is {name}: run this again with that name")
+    try:
+        raw = ["-H", "Accept: application/vnd.github.raw+json"]
+        settings = parse_merge_settings(gh(["api", f"repos/{repo}/contents/{PROJECT_SETTINGS_FILE_NAME}?ref={branch}", *raw], env))
+    except GhError as exc:
+        raise GhError(f"couldn't read {PROJECT_SETTINGS_FILE_NAME} on {branch} of {repo}, which every project needs there: {exc}") from exc
+    except ProjectSettingsError as exc:
+        raise GhError(f"{exc}, on {branch} of {repo}: tell the project's manager") from exc
+    if settings.main_branch != branch:
+        raise GhError(
+            f"main_branch in {PROJECT_SETTINGS_FILE_NAME} is {settings.main_branch}, but GitHub's default branch of {repo} is {branch}: tell the project's manager"
+        )
+    return settings
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
@@ -640,12 +662,37 @@ def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh
             )
 
 
+def merge_and_check_base(result: PullRequestMergeResult, number: int, head: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+    """Squash-merge the PR and return the new commit. If others came to the main branch without the merge gate, this run's warnings name them.
+    Any other base is somebody's own branch, to which its author pushes."""
+    repo = result.repo
+
+    def check_base(merged_sha: str | None) -> None:
+        if base != result.main_branch:
+            return
+        newest_commits_file = get_merge_state_folder() / f"{repo.replace('/', '-')}.newest_commits.json"
+        try:
+            warning = find_commits_past_merge_gate(newest_commits_file, repo, base, merged_sha, lambda path: json.loads(gh(["api", path], env)))
+        except (GhError, OSError, ValueError, KeyError, TypeError) as exc:
+            warning = f"couldn't check whether commits came to {base} without the merge gate ({exc}). The merge itself is fine. Tell design_to_main_manager"
+        if warning:
+            result.warnings.append(warning)
+
+    try:
+        merged_sha = call_squash_merge(repo, number, head, env, gh)
+    except MergeUnknownError:
+        check_base(None)
+        raise
+    check_base(merged_sha)
+    return merged_sha
+
+
 def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
     """Under the merge lock: run the combined test on this PR alone, check again that it is ready, and merge it."""
     head, base = pr["head"]["sha"], pr["base"]["ref"]
     end_if_merge_was_stopped()
     started = time.monotonic()
-    tested = run_pull_request_combined_test(result.repo, result.number, head, base, PULL_REQUEST_MERGE_TEST_LIMIT_S)
+    tested = run_pull_request_combined_test(result.repo, result.number, head, base, PULL_REQUEST_MERGE_TEST_LIMIT_S, env["GH_TOKEN"])
     end_if_merge_was_stopped()
     result.test_s = round((result.test_s or 0) + time.monotonic() - started, 1)
     if tested.output_state != "passed":
@@ -681,7 +728,7 @@ def merge_ready_pull_request(
             result.changed = True
             result.output_state = "merged"
             return result
-        finish_merged_pull_request(result, pr, call_squash_merge(repo, number, head, env, gh), env, gh)
+        finish_merged_pull_request(result, pr, merge_and_check_base(result, number, head, base, env, gh), env, gh)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         if isinstance(exc, MergeUnknownError):
             result.changed = None
@@ -729,7 +776,8 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
             "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
-            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} and {' or '.join(OTHER_FAMILY_APPROVERS)} have approved its head commit and its checks pass."
+            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} and, if the project's reviewers include codex_or_agy, "
+            f"{' or '.join(OTHER_FAMILY_APPROVERS)} have approved its head commit and its checks pass."
         ),
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
