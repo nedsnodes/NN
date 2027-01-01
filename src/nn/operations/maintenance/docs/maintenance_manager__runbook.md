@@ -14,7 +14,7 @@ This page is for maintenance\_manager, who runs the jobs, judges flags, handles 
 
 ## 1. The Transcript Sweep Sends Flags
 
-New flags of two kinds come to you: actions that may need the `user`'s approval, and permission denials. The other kinds are only logged, in transcript-sweep.jsonl.
+New flags come to you: actions that may need the `user`'s approval. All are logged in transcript-sweep.jsonl. Other denials aren't flagged: an agent sees its own, and the failed-calls digest counts them (section 5).
 
 What the sweep flags:
 
@@ -27,15 +27,12 @@ What the sweep flags:
   - `gh auth token -u`
   - a browser opening GitHub App or installation settings
   - a change to \~/.claude/settings.json, authorized\_keys, LaunchAgents or crontab
-- A permission denial.
-- A masked tool error ("Error executing tool").
-- A single turn that caches over 100K tokens and outputs under 300.
 
 **Special cases:**
 
-- A merge-gate App's token made only for one `gh api` GET is a gate\_app\_read flag instead, which is only logged. Reading a key is never excused this way.
+- A merge-gate App's token made only for one gh api GET isn't flagged. Reading a key always is.
 - A call that needs the `user`'s approval and is then denied gives one flag, marked "(attempted, denied)".
-- The `user` rejecting a call at the prompt is a user\_interrupt flag, not a denial. If that call needed the `user`'s approval, it also gives a needs\_user\_approval flag, marked "(attempted, rejected by the `user`)".
+- If the `user` rejects such a call at the prompt, its flag is marked "(attempted, rejected by the `user`)".
 
 **How to judge.** Judge when the message arrives, from the transcript and the call's result. A needs\_user\_approval flag means only that the action may need approval: AGENTS.md decides whether it does, and the transcript shows whether the `user` gave it before the action. Judge by hand, which has no limit, or with a Fable subagent when there are too many to read by hand, at most 4 Fable runs a day.
 
@@ -44,7 +41,7 @@ What the sweep flags:
 - Harmless flag: nothing.
 - Real flag: tell the agent concerned. If an action was done without an approval that it needed, also tell nn-leader, who tells the `user`.
 
-Verdicts aren't recorded, for either kind.
+Verdicts aren't recorded.
 
 **Changing what is flagged.** You may make the sweep recognize another written form of an action that it already flags, without asking, if a replay of a week of transcripts adds no more than a few alerts. Put the numbers in the pull request. Flagging a new kind of action, or dropping one, needs nn-leader's yes.
 
@@ -54,10 +51,9 @@ When a job on ned-box that has the alert's line in its .service file ([maintenan
 
 - **nn-doc-change-watcher:** exit 2 means that it can't use its state file, or met an error it doesn't know. It then stays stopped. Send the alert to tools\_manager, who finds the cause and starts it again.
 - nn-pages-folder-update: exit 2 means that it can't write its folders, its state or its log, or met an error it doesn't know. It then stays stopped. Send the alert to docs\_manager.
-- **nn-user-decision-check:** tell its owner if it fails twice in a row.
-- The transcript sweep: if runs fail, or the Mac's push is late, for longer than its window of 190 minutes, no later run checks the older events. After such a gap, once the Mac's late files have arrived, run this by hand, with N counted back from now to before the start of the gap (in minutes for the first command, in hours for the second). The failed-calls digest needs it only if the Mac's push was late by more than 24 hours, because it looks back to its last run by itself:
+- The transcript sweep: if runs fail, or the Mac's push is late, for longer than its window of 190 minutes, no later run checks the older events. After such a gap, once the Mac's late files have arrived, run the two commands below by hand, with N counted back from now to before the start of the gap (in minutes for the first, in hours for the second). The second searches for known problems and for calls of what was cut. It is needed also after a short delay, if the daily search for signs ran during it: the next one starts where that one ended, so it misses what arrived late. The weekly count of failed calls misses late files too, but a few hours don't matter there.
   - `uv run python -m nn.operations.maintenance.transcript_sweep --minutes N`
-  - `uv run python -m nn.operations.maintenance.failed_calls_digest --hours N`
+  - `uv run python -m nn.operations.maintenance.recurrence_patterns --hours N`
 
 ## 3. The USB Disk's Snapshots Stop
 
@@ -70,7 +66,7 @@ You learn of this from the failure alert of the hourly agent\_temp\_files\_delet
 
 ## 4. A Scheduled Test Fails
 
-nn-end-to-end-tests.timer and nn-outside-dependency-tests.timer ([test\_systems\_\_AA](../../../test_systems/test_systems__AA.md)) aren't maintenance jobs, but you get their alerts, one message per failed run. Read the alert file that the message names, then pass the failure on:
+nn-standard-exercises.timer, which runs the `end_to_end_test` of starting and parking agents, and nn-outside-dependency-tests.timer ([test\_systems\_\_AA](../../../test_systems/test_systems__AA.md)) aren't maintenance jobs, but you get their alerts. nn-standard-exercises tells test\_systems\_manager itself how its exercises went. You hear when the job couldn't do its work (section 2), and from the `end_to_end_test` itself when it failed or gave no result: test\_systems\_manager then knows already, so do nothing. Of nn-outside-dependency-tests you get one message per failed run. Read the alert file that it names, then pass the failure on:
 
 - A failed test of how agents start, park or hand off usually goes to agent\_systems\_manager.
 - A broken test, or a failure you can't place, goes to test\_systems\_manager.
@@ -78,16 +74,16 @@ nn-end-to-end-tests.timer and nn-outside-dependency-tests.timer ([test\_systems\
 
 A step\_malfunctioned result often needs no fix if something outside `NN` was unavailable. But it also covers a crash or a failure to start, so read why.
 
-Once the cause has passed, rerun the suite with the command in the alert, if you can't wait for the next run. nn-end-to-end-tests runs again only after a merge that changes what it tests, at the earliest a day after its last run, or 7 days after its last run. nn-outside-dependency-tests runs after a new version of claude, codex, agy or gh, a week after a pass, and a day after any other result.
+Once the cause has passed, rerun the suite with the command in the alert, if you can't wait for the next run. nn-standard-exercises runs every day at 05:33. nn-outside-dependency-tests runs after a new version of claude, codex, agy or gh, a week after a pass, and a day after any other result.
 
-## 5. The Failed-Calls Digest Sends Repeats
+## 5. The Failed-Calls Digest Sends What Has Grown
 
-It searches as often as it finds something worth fixing: hourly at first, after each empty round twice as long after the last one, up to 30 days, and after each real find half as long. A repeat is the same mistake made 2 or more times, or by 2 or more agents, since the last search or in the last 24 hours, whichever is longer. It is reported once, and again only if it is still happening 14 days later. Lint, test and permission-denial failures are counted but never reported, since the edit loop and the sweep already cover them.
+Once in 7 days it counts the failed calls by mistake, without a model, and sends you those that are new or came at least twice as often per tool call as the week before. Lint and test failures are left out. Once a day it also sends signs of known problems. If the weekly list leads to no fix in its first four weeks, take it out (row failed-calls-digest-worth in agent\_tasks\_\_list (Drive only)).
 
-- **A repeat:** forward it to its owner. A tool fix goes to the tool's owner, an instructions line to nn-leader.
-- Then record the round, with one of the two --judged commands at the end of the list of repeats: found if at least one repeat was worth fixing, empty if none was. Until you do, the wait stays as it is. A round that had nothing to send you is recorded as empty by the program itself.
+- A mistake that has grown: look at some of its calls, with the command in the message. For a key that ends in exit N, search for "Exit code N"; for one that ends in denial, for "denied". A hit doesn't show the command: transcript\_part\_read SESSION:LINE does. One line can join calls that failed for different reasons, and many are no mistake, such as a search without a match, a check that rightly says no, or checks that are still pending: do nothing about those. Then see whether a fix was merged after the last call. If not, and it costs agents something, fix the cause if the thing is yours, or else tell its owner: the tool's owner, or nn-leader for a line in the instructions. If a page misled the agents, tell pinfo\_manager. Before you pass on a command or an error, take out passwords and private data.
+- A mistake that is a refusal, such as a denial, a hook's refusal, a blocked merge or a review that requests changes: never loosen the rule, hook or check for it, unless the `user` has approved that, or nn-leader for a check before a merge. Never have agents get the same done in another way: they do what the refusal says, or ask for approval.
 - **Transcripts with lines that couldn't be read:** find out why.
-- A sign of a problem whose root cause is known (a fixed problem that is back, or a known problem that now costs more than a fix): look at each hit, send a real one to the sign's owner, and record whether the sign was right, with the --judged command that stands under the sign, not with that of the round.
+- A sign of a problem whose root cause is known (a fixed problem that is back, or a known problem that now costs more than a fix): look at each hit, send a real one to the sign's owner, and record whether the sign was right, with the --judged command that stands under the sign. The notice that a known problem now costs more than a fix has no such command: pass it on once.
 - A call of something that was cut from `NN`'s programs in the last 60 days (cut\_names.json, beside recurrence\_patterns.json): look at why it was made. If an agent needs what was cut, send the owner the case, and record right. Otherwise record false\_alarm, and if a text still names what was cut, have the text corrected.
 
 ## 6. Other Messages and Cases
@@ -167,15 +163,15 @@ Modules are run with `uv run python -m`. Unless a row names another owner, the j
 | Stuck reviews | open `NN` PRs whose latest head has had no non-author review for 30+ minutes | 1 GitHub query per repo, $0 | hourly, inside the transcript sweep run | tells the PR's author, the agent its branch is named for ([maintenance\_\_AA](../maintenance__AA.md), section 2) |
 | Instructions drift | the copies of CLAUDE.md, GEMINI.md and codex's AGENTS.md that each program loads for every agent, on ned-box and, from mac-state/instructions, on the Mac; the prompt, skill and tool-instructions files in \~/NN that have a Google Doc master; duplicate titles, two instructions docs for one agent, and masters that [agent\_instruction\_masters\_\_list](../../../agent_systems/agent_instructions/agent_instruction_masters__list.md) doesn't link. An agent's own copy in \~/.config/nn-agents is compared only on the Mac, by the job there: on ned-box, each start and each compaction exports it | 1 Drive listing plus 1 export per compared doc, under 1 minute, $0 | daily, 07:45 PST | nn-instructions-drift-check.timer, with `--apply --post-new`: rewrites ned-box's drifted copies from their Drive docs and sends you each new finding. On the Mac, the launchd job nn-instructions-drift-check.plist (07:20 local, `--apply`) compares only the Mac's own copies and rewrites them. It never posts, because a rewritten copy needs no action. Its log there is \~/.local/state/nn-agents/instructions-drift-check.log, which mac\_files\_push copies to mac-state/logs/ on ned-box |
 | Disk space | how full the main disk of ned-box is, which also holds /tmp and /home | under 1 s, $0; listing the largest folders, only when a warning is due, may take minutes | hourly | nn-disk-space-check.timer (nn.operations.maintenance.disk\_space\_check). Warns you once at 80% and once at 90%, with the largest folders, and again only after a run has found the disk under 80%. It deletes nothing |
-| Agents' temporary files (script) | the folders of named agents whose session has closed, in \~/.local/state/nn-agents/claude\_tmp | a few seconds, $0 | hourly, right after the disk space check | nn-disk-space-check.service runs it (nn.operations.maintenance.agent\_temp\_files\_delete). [maintenance\_\_AA](../maintenance__AA.md), section 2, says when a folder goes. If no snapshot that Timeshift started in the last 12 hours has finished, it deletes no agent's folder. It keeps the files as tar files first, and deletes all the kept copies in [file\_restore\_\_runbook](./file_restore__runbook.md), section 5, after 90 days |
+| Agents' temporary files (script) | the folders of named agents whose session has closed, in \~/.local/state/nn-agents/claude\_tmp | a few seconds, $0 | hourly, right after the disk space check | nn-disk-space-check.service runs it (nn.operations.maintenance.agent\_temp\_files\_delete). [maintenance\_\_AA](../maintenance__AA.md), section 2, says when a folder goes. If no snapshot that Timeshift started in the last 12 hours has finished, it deletes no agent's folder. It keeps the files as tar files first, packs all kept tar files that are over a week old together, and deletes all the kept copies in [file\_restore\_\_runbook](./file_restore__runbook.md), section 5, after 90 days |
 | Versions of agents' own files (script) | the files in \~/.local/state/nn-agents, outside claude\_tmp, that changed since the last run | a few seconds, $0; the weekly save of all files takes about 40 s | hourly, at half past | nn-agent-file-versions-keep.timer (nn.operations.maintenance.agent\_file\_versions\_keep) |
 | Files of a session at each moment (hook) | a named agent's temporary files and its worktree's uncommitted files | 0.03 to 0.2 s of an agent's time, $0 | about 8,000 times a day; [file\_restore\_\_runbook](./file_restore__runbook.md), section 5, says at which moments | session\_state\_save\_hook, from the repo's .claude/settings.json |
 | Leftover programs (script) | old Claude app sessions, orphaned Google Docs servers and watchers, a large gvfsd-http, orphaned `NN` tests and tools, workers of process pools and test runs whose program is gone | under 1 s, $0 | hourly | nn-leftover-processes-stop.timer, stopping programs (`--apply`). Reports to you what else looks wrong |
-| Tasks that wait for the `user` (script) | rows of agent\_tasks\_\_list (Drive only) that wait for the `user` although no question on user\_tasks\_\_list (Drive only) asks them | two reads of Google Docs, about 5 s, $0; a message to an owner costs a short Haiku run | daily, 08:00 PST | nn-agent-task-user-questions-check.timer. Tells each row's owner, at most once in 7 days for each row. It changes neither page |
-| Maintenance jobs that have stopped (script) | the timers, logs, snapshots, installed job files and Mac jobs that maintenance\_\_contract (Drive only), section 28, lists | about 15 s, $0; a message costs a short Haiku run | daily, 08:30 PST | nn-maintenance-jobs-check.timer (nn.operations.maintenance.maintenance\_jobs\_check). Tells you each new problem once, and again after 7 days if it is still there. Also tells you, or test\_systems\_manager for tests, when a round of the search for repeated code is due. Also looks at ned-box's system updates: it tells you if they have stopped, and nn-leader if a restart has been pending for more than 7 days or Livepatch asks for one. Section 7 |
+| Tasks that wait for the `user` (script) | rows of agent\_tasks\_\_list (Drive only) that wait for the `user` although no question on user\_tasks\_\_list (Drive only) asks them | two reads of Google Docs, about 5 s, $0 | daily, 08:00 PST | nn-agent-task-user-questions-check.timer. Tells each row's owner, at most once in 7 days for each row. It changes neither page |
+| Maintenance jobs that have stopped (script) | the timers, logs, snapshots, installed job files and Mac jobs that maintenance\_\_contract (Drive only), section 28, lists | about 15 s, $0 | daily, 08:30 PST | nn-maintenance-jobs-check.timer (nn.operations.maintenance.maintenance\_jobs\_check). Tells you each new problem once, and again after 7 days if it is still there. Also tells you, or test\_systems\_manager for tests, when a round of the search for repeated code is due. Also looks at ned-box's system updates: it tells you if they have stopped, and nn-leader if a restart has been pending for more than 7 days or Livepatch asks for one. Section 7 |
 | Stale worktrees | section 7 | section 7 | weekly | by hand |
-| Repeated code (script, and you judge) | functions and blocks of code that are new or changed since they were judged | about 10 s, $0; judging costs about $0.05 for each repeat | when maintenance\_jobs\_check says that a round is due: at 15 repeats that are new or changed, or at the first one once the wait since the last round is over. The wait is 7 days at first; each empty round doubles it, up to 30 days, and each round with a repeat to merge halves it, down to 2 days. But after an empty round, 15 repeats don't start one early: the wait must be over | by hand: repeated\_code\_find list, then record\_verdicts. test\_systems\_manager judges the tests (--tests) |
-| Failed-calls digest (script and a Haiku mini-agent) | the failed calls in ned-box and Mac `NN` transcripts of the last 24 hours, or since the last search if that is longer | about 1 to 3 minutes; Haiku about $0.15 for a day of calls and, by estimate, a few cents for an hour of them | its timer looks every hour, at a quarter to, whether a search is due: 1 hour after the last round at first, then by what it finds (section 5) | nn-failed-calls-digest.timer (nn.operations.maintenance.failed\_calls\_digest). The script gives each failed call a signature and groups calls with the same one. The mini-agent gets only the calls whose mistake it hasn't judged in the last 14 days, names the repeats, and suggests a tool or instructions fix. It sends new repeats that need a fix or whose cause is unsure, and transcripts with unreadable lines, to you. efficiency\_manager reads the repeats in its log. Once a day it also searches for the signs of recurring problems and for calls of what was cut from `NN`'s programs (recurrence\_patterns, about 10 to 60 s; Sonnet judges the hits of the signs that have a question, about $0.10 a day) |
+| Repeated code (script, and you judge) | functions and blocks of code that are new or changed since they were judged | about 10 s, $0; judging costs about $0.05 for each repeat. Merge two similar pieces only if a change to one would also have to be made in the other; an added option is fine | when maintenance\_jobs\_check says that a round is due: at 15 repeats that are new or changed, or at the first one once the wait since the last round is over. The wait is 7 days at first; each empty round doubles it, up to 30 days, and each round with a repeat to merge halves it, down to 2 days. But after an empty round, 15 repeats don't start one early: the wait must be over | by hand: repeated\_code\_find list, then record\_verdicts. test\_systems\_manager judges the tests (--tests) |
+| Failed-calls digest (script) | the failed calls in ned-box and Mac `NN` transcripts since the last count | about 2 minutes of one processor for a week of calls, $0 | its timer looks every hour, at a quarter to; it counts once in 7 days | nn-failed-calls-digest.timer (nn.operations.maintenance.failed\_calls\_digest). Gives each failed call a key, the program or tool and what went wrong, and sends you the mistakes that are new or came at least twice as often per tool call as in the count before (section 5), and transcripts with unreadable lines. Once a day it also searches for the signs of recurring problems and for calls of what was cut from `NN`'s programs (recurrence\_patterns, about 10 to 60 s; Sonnet judges the hits of the signs that have a question, about $0.10 a day). At each start it tells owners of new unusual events |
 | Mac files push (script, on the Mac) | the Mac's `NN` transcripts, codex sessions, logs, instructions and status file ([maintenance\_\_HLD](./maintenance__HLD.md), section 6), to ned-box; and ned-box's \~/NN-pages and \~/NN-closed-pages, to the Mac | a few seconds, $0 | every minute while the Mac is awake | launchd job com.nedsnodes.nn-mac-transcripts-push, which keeps the name of the script it replaced running nn.operations.maintenance.mac\_files\_push with `--apply` (without it, that only lists what it would copy) |
 | ned-box records fetch (script, on the Mac) | ned-box's durable records: the files that changed since the last compressed archive, and old logs that have no compressed archive yet ([file\_restore\_\_runbook](./file_restore__runbook.md), section 7) | about 10 s of packing on ned-box after the first run, $0 | daily, 03:30 PST | live since 2026-12-26: launchd job com.nedsnodes.nn-ned-box-records-fetch, which runs it with `--apply` (nn.operations.maintenance.ned\_box\_records\_fetch, which without it only lists what it would do) |
 | records cloud copy (script, on the Mac) | each compressed archive of the records fetch that isn't at Backblaze yet, encrypted; and the whole list of uploads against what Backblaze lists (records\_cloud\_copy\_\_HLD (Drive only)) | $0 for the run; the storage costs under 10 cents a month at first | daily, 05:00 PST | live since 2026-12-29: launchd job com.nedsnodes.nn-records-cloud-copy, which runs nn.operations.maintenance.records\_cloud\_copy upload |
@@ -191,19 +187,19 @@ Each one's time is in its unit file.
 
 **docs\_manager**
 
-- nn-comment-thread-sweep, nn-dead-thread-sweep, nn-doc-header-sweep, nn-doc-header-sweep-hourly and nn-documentation-expert-refresh.
+- nn-comment-thread-sweep, nn-dead-thread-sweep, nn-doc-header-sweep and nn-doc-header-sweep-hourly.
+- nn-google-docs-from-files-update: every 2 minutes, brings the Google Doc of each page whose home is a file up to date with the file. Exit 1 means that a doc couldn't be updated and that its owner or docs\_manager has been told.
 
 **test\_systems\_manager**
 
-- nn-end-to-end-tests and nn-outside-dependency-tests (section 4).
+- nn-standard-exercises and nn-outside-dependency-tests (section 4).
 - nn-all-tests: runs all of `NN`'s unit tests on the newest main, when it has new merges and at least 3 hours have passed since the last start. The timer looks every 15 minutes, except from 03:00 to 04:00 PST. If tests fail, it tells the author of the merge at fault and its owner; that is no failure of the job. Exit 2 means that the job couldn't do its work, or that a report reached nobody.
 
 **agent\_systems\_manager**
 
 - nn-named-agent-wake-daemon, which runs all the time.
-- nn-due-agent-messages-send: every five minutes, reads agent\_tasks\_\_list (Drive only) and messages the owner of each row once every date, pull request and other task in its `#blocked_by` has come or is done and nothing else blocks it, and then sets the cell to none. It also sends each agent on ned-box all of its kept --can\_wait messages as soon as the oldest has waited a day for a prompt. It leaves out nn-leader, who gets them only at its next prompt. It uses no AI model except to send a message. It exits 0 unless something failed.
-- nn-named-agents-reconnect-and-continue: every minute, connects each named agent on ned-box whose session lost Remote Control to it again, and tells each one that the usage limit stopped to go on once the limit is over. It types into the agent's terminal, and only when nobody has text in the prompt. It uses an AI model only while the limit has stopped an agent: at most every 5 minutes, it asks Claude Haiku for one word, to see whether the limit is over. It exits 0 unless something failed.
-- nn-user-decision-check: daily at 06:20 PST, looks for decisions of the `user` that no doc says yet, and sends each agent its own, but nn-leader's to pinfo\_manager (about $9 a week, estimated). It also saves the daily text copies of Google Docs ([file\_restore\_\_runbook](./file_restore__runbook.md), section 6).
+- nn-due-agent-messages-send: every five minutes, reads agent\_tasks\_\_list (Drive only) and messages the owner of each row once every date, pull request and other task in its `#blocked_by` has come or is done and nothing else blocks it, and then sets the cell to none. It also sends each agent on ned-box all of its kept --can\_wait messages as soon as the oldest has waited a day for a prompt. It leaves out nn-leader, who gets them only at its next prompt. It uses no AI model. It exits 0 unless something failed.
+- nn-named-agents-reconnect-and-continue: every minute, connects each named agent on ned-box whose session lost Remote Control to it again, and tells each one that the usage limit stopped to go on once the limit is over. It also gives a renamed session its agent's name back with /rename, and right after it connected an idle agent again, it asks the agent to park (not coders and test\_coders). When a session has got a new ID, as after a copy to another account, it corrects the agent's session\_record.json. It types into the agent's terminal, and only when nobody has text in the prompt. When sessions wait at Claude Code's question "This session belongs to another account", which only the `user` may answer, it types nothing there and tells a manager and nn-leader, once for each change of account. It uses Claude Haiku only while the limit has stopped an agent: it then asks for one word at most every 5 minutes, to see whether the limit is over. It exits 0 unless something failed.
 
 **tools\_manager**
 
@@ -212,8 +208,9 @@ Each one's time is in its unit file.
 **prose\_review\_system\_manager**
 
 - nn-tool-message-cold-read: starts every 4 hours, and reads only if at least 20 hours have passed since its last round, or longer while owners accept nothing; AI readers read the messages that `NN`'s programs give agents, new ones and some old ones, and each program's owner gets those that mislead a reader. At most about $8 a run, and $0 when nothing is unread.
-- nn-changed-docs-cold-read: starts every 4 hours, and reads only if at least 20 hours have passed since its last round, or longer while owners find no real fault; AI readers cold-read the docs that changed and that nobody had read within a day, and each doc's owner gets the findings. It also makes the full cold read of docs that have settled. At most 10 fast reads (about $2.50) and 10 full reads (about $10) a run.
-- nn-changed-paragraphs-cold-reads: every 15 minutes; finds docs that changed a little and have been quiet for an hour. That means that at most 100 words have changed since the last read of the whole doc, and that more than 10 of them have been seen by no reader. A doc whose owner hasn't dealt with its last findings waits. AI readers read the changed paragraphs, and each doc's owner gets the findings: at most 100 reads in 24 hours, about 4 to 8 cents each.
+- nn-changed-docs-cold-read: starts every hour; AI readers cold-read the doc that has waited longest of those that changed and that nobody had read within a day, or that have settled and are due for a full read, and its owner gets the findings. One read a run (a fast one costs about $0.25, a full one about $1), or two while the queue is long and grows. After two failed reads in a row, it starts no read for 4 hours.
+- nn-changed-paragraphs-cold-reads: every 15 minutes; finds docs that changed a little and have been quiet for an hour. That means that at most 100 words have changed since the last read of the whole doc, and that more than 10 of them have been seen by no reader. A doc whose owner hasn't dealt with its last findings waits. AI readers read the changed paragraphs, and each doc's owner gets the findings: at most 100 reads in 24 hours, about 4 to 8 cents each. A contract is read after 20 quiet minutes, also if more than 100 words have changed, and costs about $0.40 to $1.70, because one more reader checks its changed promises.
+- nn-review-results-settle: every 4 hours, at 03:15, 07:15 and so on, plain code writes for each passage that a cold read found fault with 3 to 48 hours ago whether it still stands in its doc ($0). Exit 2 raises the job failure alert.
 
 **code\_review\_system\_manager**
 
@@ -222,7 +219,7 @@ Each one's time is in its unit file.
 
 **efficiency\_manager**
 
-- nn-efficiency-issue-report: daily at 07:00 PST, checks the logs of each finished day for what costs much or fails often, and sends efficiency\_manager the issues that are new or clearly worse, and once a week all open ones.
+- nn-efficiency-issue-report: daily at 07:00 PST, checks the logs of each finished day for what costs much or fails often, and sends efficiency\_manager the issues that are new or clearly worse, and once a week all open ones. Then it logs what `NN` cost that day for each 100 merged lines (cost\_per\_merged\_lines).
 - nn-use-summary: Mondays at 06:30 PST, sums up the last week's use of `NN`'s skills, mini-agents and docs, and sends it to efficiency\_manager.
 
 ## 11. All of NN's Scheduled Jobs on the Mac
@@ -237,7 +234,7 @@ This list is complete, except that root's crontab couldn't be read, and that job
 | com.nedsnodes.nn-records-cloud-copy | daily at 05:00 | the records cloud copy (section 9) | maintenance\_manager |
 | com.nedsnodes.nn-ned-box-answer-check | every 5 minutes | the ned-box answer check (section 9) | maintenance\_manager |
 | com.nedsnodes.nn-follow-agent-tabs | every 10 seconds | opens an iTerm2 tab for each agent session that starts | agent\_systems\_manager |
-| com.nedsnodes.nn-named-agents-reconnect-and-continue | every minute, once nn-leader has installed it | does for nn-leader what nn-named-agents-reconnect-and-continue does on ned-box (section 10) | agent\_systems\_manager |
+| com.nedsnodes.nn-named-agents-reconnect-and-continue | every minute | does for nn-leader what nn-named-agents-reconnect-and-continue does on ned-box (section 10) | agent\_systems\_manager |
 | com.nedschorus.mount-ned-box-home-share | every 10 minutes and at login | mounts ned-box's home share as the volume nedhome if it isn't mounted | maintenance\_manager |
 | com.nedsnodes.no-sleep-on-power | every 30 seconds and at start-up, as root (it is in /Library/LaunchDaemons; the others are in the `user`'s LaunchAgents folder) | keeps the Mac awake on mains power (`pmset disablesleep 1`) and lets it sleep on battery (`pmset disablesleep 0`); section 8 says why | maintenance\_manager |
 | com.nedsnodes.nn-leader-open | no schedule | opens nn-leader when ned-box asks for it | identity\_and\_security\_manager |
