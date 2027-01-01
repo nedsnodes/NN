@@ -80,6 +80,12 @@
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/design_to_main/code_review/docs/pull_request_needed_reviews__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/code_review/docs/review_passes__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/design_to_main/design_to_main__AA.md": {
       "applied_suggestion_ids": []
     },
