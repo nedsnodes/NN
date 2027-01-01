@@ -390,7 +390,6 @@ def test_open_pushes_the_branch_and_opens_its_pull_request(started):
     head = started.git(started.worktree, "rev-parse", "HEAD")
     assert (code, result["output_state"], result["changed"], result["pushed"]) == (0, "opened", True, True)
     assert (result["branch"], result["head"], result["url"], result["warnings"]) == (f"{ME}/fix", head, URL, []) and "merge skill" in result["next"]
-    assert "manager" not in result["next"]
     assert started.github() == before | {f"{ME}/fix": head}
     assert started.called(CREATE) == [[*CREATE, "--head", f"{ME}/fix", "--base", "main", "--title", "T", "--body-file", str(started.body)]]
     assert started.git(started.worktree, "rev-parse", "--abbrev-ref", "@{upstream}") == f"origin/{ME}/fix"

@@ -169,7 +169,7 @@ def is_folder_of(folder: str, agent: str) -> bool:
     return bool(name) and not before and not re.fullmatch(r"\d+_", suffix)
 
 
-def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], worktrees_folder: Path) -> str | None:
+def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], worktrees_folder: Path, *, in_project: bool = False) -> str | None:
     """Why this push must not be made, or None. Each update is git's LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA."""
     for _, local_sha, remote_ref, _ in updates:
         if not remote_ref.startswith(BRANCH_REF_PREFIX) or not local_sha.strip("0"):  # a tag, or a deletion
@@ -186,6 +186,8 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
             not_checked = fill_message("branch_owner_not_checked", branch=without_tokens(branch), worktrees=worktrees_folder)
             sys.stderr.write(f"{not_checked}\n")
             continue
+        if not is_own and in_project:
+            return fill_message("push_to_another_owners_branch_in_project", branch=branch, owner=agent, folder=folder, remote=remote, commit=local_sha)
         if not is_own:
             return fill_message(
                 "push_to_another_agents_branch",
@@ -202,15 +204,18 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
 def push_refusal_in_project(remote: str, updates: list[list[str]], main_checkout: Path) -> str | None:
     """Why this push must not be made in a project other than NN, or None. The updates are push_refusal's."""
     sys.path.append(str(CODE_CHECKOUT / "src"))  # noqa: TID251 - as above; only here, so that NN's own hooks don't depend on it
-    from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, parse_project_settings
-
     try:
+        from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, parse_project_settings
+
         settings = parse_project_settings((main_checkout / PROJECT_SETTINGS_FILE_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:  # fail closed: this may be all that protects the main branch
+    except Exception as error:  # noqa: BLE001 - fail closed: this may be all that protects the main branch
         return fill_message("project_settings_unusable", checkout=main_checkout, error=error)
-    if any(remote_ref == BRANCH_REF_PREFIX + settings.main_branch for _, _, remote_ref, _ in updates):
-        return fill_message("push_to_main_branch", branch=settings.main_branch, remote=remote)
-    return push_refusal(None, remote, updates, (main_checkout / settings.worktrees).resolve())
+    for _, local_sha, remote_ref, _ in updates:
+        if remote_ref == BRANCH_REF_PREFIX + settings.main_branch:
+            if not local_sha.strip("0"):
+                return fill_message("deletion_of_main_branch", branch=settings.main_branch)
+            return fill_message("push_to_main_branch", branch=settings.main_branch, remote=remote, commit=local_sha)
+    return push_refusal(None, remote, updates, (main_checkout / settings.worktrees).resolve(), in_project=True)
 
 
 def commit_bytes(commit: str, *command: str) -> bytes:
