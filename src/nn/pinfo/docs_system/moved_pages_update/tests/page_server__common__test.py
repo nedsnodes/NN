@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
@@ -16,13 +16,17 @@ PAGE = {"text": "Für 5 € 🙂\r\n", "version": 7, "entry": 9, "lock": None, "
 EDITS = [{"start": 0, "end": 3, "find": "Für", "put": "For"}]
 
 
-class Answers(HTTPServer):
+class Answers(ThreadingHTTPServer):
     """Gives the answers of one page server, and keeps what it was sent."""
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.to_change: tuple[int, dict[str, Any]] = (200, {"result": "applied", "entry": 10})
         self.posted: list[tuple[str, dict[str, Any]]] = []
+        self.entries: list[dict[str, Any]] = []
+        self.asked: list[str] = []  # the addresses of the event streams
+        self.stays_open = True  # whether a stream waits for new entries after the last one
+        self.is_over = threading.Event()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,7 +40,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def stream(self) -> None:
+        self.server.asked.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        after = int(self.path.partition("?after=")[2])
+        for entry in self.server.entries:
+            if entry["entry"] > after:
+                self.wfile.write(f"id: {entry['entry']}\ndata: {json.dumps(entry, ensure_ascii=False)}\n\n".encode())
+        self.wfile.flush()
+        if self.server.stays_open:
+            self.server.is_over.wait(20)
+
     def do_GET(self) -> None:
+        if self.path.startswith("/events/"):
+            return self.stream()
         answers: dict[str, object] = {
             "/pages": [{"name": "a_page", "version": 7}, {"name": "b_page", "version": 2}],
             "/pages/a_page": PAGE,
@@ -59,6 +78,7 @@ def answers() -> Iterator[Answers]:
     with Answers() as server:
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         yield server
+        server.is_over.set()
         server.shutdown()
 
 
@@ -96,3 +116,19 @@ def test_a_refused_change_and_a_server_that_is_down_raise_an_error(answers: Answ
     for ask in (server.list_versions, lambda: server.read_page("a_page"), lambda: server.change_page("a_page", 7, EDITS, "A title")):
         with pytest.raises(PageServerError):
             ask()
+
+
+def test_the_entries_between_two_versions_come_in_order_from_a_stream_that_stays_open(answers: Answers) -> None:
+    by = {"name": "a_writer", "kind": "agent"}
+    for number in range(1, 9):
+        # JSON may hold these line separators as they are. They end no line of the stream.
+        what = {"edits": [{"start": 0, "end": 0, "find": "", "put": f"{number} 🙂\u2028\x85\n"}]} if number % 2 else {"comment": "Why?"}
+        answers.entries.append({"entry": number, "kind": "change", "by": by, "result": "applied", **what})
+    assert client(answers).list_entries("a_page", 2, 6) == answers.entries[2:6]
+    assert answers.asked == ["/events/a_page?after=2"]
+
+
+def test_a_stream_that_ends_too_early_raises_an_error(answers: Answers) -> None:
+    answers.entries, answers.stays_open = [{"entry": 1, "kind": "outside", "result": "applied", "edits": EDITS}], False
+    with pytest.raises(PageServerError):
+        client(answers).list_entries("a_page", 0, 2)
