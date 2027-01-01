@@ -46,8 +46,9 @@ def page(google, monkeypatch, tmp_path):
     doc.add_thread("suggestion", "suggest.agent", "Agent")
     doc.add_thread("comment", "comment.user", "The user")
 
-    def freeze(google_doc: str = "frozen") -> None:
-        pages = {TITLE: {"doc_id": google.doc_id, "google_doc": google_doc}}
+    def freeze(google_doc: str = "frozen", title: str = TITLE) -> None:
+        doc.title = title
+        pages = {title: {"doc_id": google.doc_id, "google_doc": google_doc}}
         listed.write_text(json.dumps({"change_command": "page_tool change TITLE --with CHANGES", "pages": pages}))
 
     def write(body: str = BODY, folder: int = 0) -> Path:
@@ -56,7 +57,7 @@ def page(google, monkeypatch, tmp_path):
         return file
 
     freeze()
-    return SimpleNamespace(doc=doc, freeze=freeze, write=write)
+    return SimpleNamespace(doc=doc, freeze=freeze, write=write, folders=folders)
 
 
 # Each way to read a doc's text, with the words of the file that it must give.
@@ -123,6 +124,55 @@ def test_a_frozen_doc_is_read_as_its_file_stands_with_the_threads_of_the_google_
     assert run_command("export", google.doc_id, "-o", str(target)).state == "ok" and target.read_text(encoding="utf-8").strip() == BODY.strip()
     page.write(BODY.replace("Fresh", "Fresher"))
     assert run_command("read", google.doc_id).out["revision_id"] != out["revision_id"]
+
+
+@pytest.mark.parametrize(
+    ("title", "file"),
+    [
+        ("tools__test_plan", "test_plans/tools__test_plan.md"),
+        ("tools_risky_cases__list", "risky_cases/tools_risky_cases__list.md"),
+        ("yes/no__page", "../pages/yes_no__page.md"),
+    ],
+)
+def test_a_frozen_page_is_found_where_its_kind_of_page_lies(google, run_command, page, title, file) -> None:
+    page.freeze(title=title)
+    path = (page.folders[1] / file).resolve()
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(FIRST_LINE + BODY, encoding="utf-8")
+    out = run_command("read", google.doc_id).out
+    assert out["text"].strip() == BODY.strip() and out["text_from"] == str(path), out
+
+
+def test_a_write_beside_the_text_takes_the_revision_id_of_a_read_of_a_frozen_doc(google, run_command, tmp_path, page) -> None:
+    settings = Path.home() / ".config/nn-agents/nn-agents.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"agents": {"tools_manager": {}}}))
+    page.write("Older text.\n")
+    assert run_command("notified_agents_change", google.doc_id, "--add", "tools_manager").state == "ok"
+
+    def remove() -> Any:
+        return run_command("notified_agents_change", google.doc_id, "--remove_all", "--if_revision_id", revision)
+
+    def reply(words: str) -> Any:
+        changes = tmp_path / "changes.json"
+        changes.write_text(json.dumps([{"op": "reply", "comment_id": "comment.user", "text": words}]))
+        return run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes), "--expected-revision-id", revision)
+
+    revision = run_command("read", google.doc_id).out["revision_id"]
+    page.write()
+    assert [remove().state, reply("Answered: no.").state] == ["conflict", "conflict"]
+    read = run_command("read", google.doc_id).out
+    assert read["notified_agents"] == ["tools_manager"] and len(read["threads_awaiting_agent"]) == 1, read
+    revision = read["revision_id"]
+    result = remove()
+    assert (result.state, result.out["notified_agents"]) == ("ok", []), result
+    revision = run_command("read", google.doc_id).out["revision_id"]
+    first = reply("Answered: yes.")
+    assert (first.state, first.exit_code) == ("applied", 0), first
+    revision = first.out["revision_id"]
+    second = reply("Answered: and soon.")
+    assert (second.state, second.exit_code) == ("applied", 0), second
+    assert [posted["content"] for posted in page.doc.comments[0]["replies"]] == ["Answered: yes.", "Answered: and soon."]
 
 
 def test_a_draft_of_a_frozen_doc_is_refused_with_the_command_for_the_page(google, run_command, tmp_path, page) -> None:
