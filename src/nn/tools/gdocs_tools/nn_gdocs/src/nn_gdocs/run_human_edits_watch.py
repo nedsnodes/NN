@@ -11,13 +11,13 @@ from typing import Any
 from nn_gdocs.doc_and_folder_ids__common import extract_doc_and_tab
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
-from nn_gdocs.human_edits_watch import READ_ERRORS, print_first_human_edits_read_error, watch_human_edits
+from nn_gdocs.human_edits_watch import MAX_ERRORS, READ_ERRORS, print_first_human_edits_read_error, watch_human_edits
 from nn_gdocs.human_edits_watch_state__common import build_state_snapshot, default_state_file_path
 from nn_gdocs.ignored_accounts__common import resolve_ignored_accounts
-from nn_gdocs.print_cli_result__common import _print_json, _replace_titles_by_ids
+from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _replace_titles_by_ids
 
 
-def _run_human_edits_watch(args: argparse.Namespace) -> int:
+def _run_human_edits_watch(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
     """Run ``human-edits-watch`` with fresh clients per probe/read so OAuth tokens auto-refresh."""
     if not math.isfinite(args.interval) or args.interval <= 0:
         raise ValueError("--interval must be a finite number of seconds > 0.")
@@ -97,6 +97,68 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
         )
     except KeyboardInterrupt:
         return 130
+
+
+def add_human_edits_watch_command(sub: CommandList) -> None:
+    wh = sub.add_parser(
+        "human-edits-watch",
+        help="Monitor a Google Doc for human answers, comments, replies, suggestions, and prose edits (one JSON line per event).",
+        description=(
+            "Poll lightweight Drive version metadata + comments delta without spending model tokens, "
+            "print nothing when quiet, and emit one JSON line per settled human event "
+            "(kind: answer, comment, reply, suggestion, or text). "
+            f"Exit 0 after emitting with --once or --print-state, 1 if the first read fails or {MAX_ERRORS} later ones in a row, 2 on invalid arguments, 130 on Ctrl-C."
+        ),
+    )
+    wh.add_argument("doc", help=DOC_HELP)
+    wh.add_argument("--tab", help="Optional tab ID or title.")
+    wh.add_argument(
+        "--ignore-accounts",
+        action="append",
+        help=(
+            "Comma-separated or repeated agent accounts to ignore (configured local nn-gdocs account names, "
+            "emails, users/<id>, or name:<display name>). Unknown bare account names are refused. "
+            "Defaults to ~/.config/nedsnodes/human-edits-watch.json if present, else all locally configured nn-gdocs accounts."
+        ),
+    )
+    wh.add_argument(
+        "--ignore-accounts-file",
+        type=Path,
+        help="Optional JSON config file listing ignore_accounts / ignore_emails / ignore_display_names.",
+    )
+    wh.add_argument(
+        "--state-file",
+        type=Path,
+        help=(
+            "JSON state file persisting emitted answers and tracked comments across --once "
+            "and restarts (default: ~/.local/state/nn-gdocs/human-edits-watch/<doc_id>.json)."
+        ),
+    )
+    wh.add_argument(
+        "--no-state-file",
+        action="store_true",
+        help="Disable state-file persistence (start fresh from the live doc on every launch).",
+    )
+    wh.add_argument("--interval", type=float, default=10.0, help="Seconds between lightweight probes (default: 10).")
+    wh.add_argument(
+        "--quiet-seconds",
+        type=float,
+        default=60.0,
+        help="Seconds of quiet after a human edit before flushing non-answer prose/suggestions (default: 60).",
+    )
+    wh.add_argument(
+        "--settle-seconds",
+        type=float,
+        default=180.0,
+        help="Seconds of doc-wide quiet after which an Answer: line without a later answer below it settles (default: 180).",
+    )
+    wh.add_argument("--once", action="store_true", help="Exit 0 after the first poll tick that emits event(s).")
+    wh.add_argument(
+        "--print-state",
+        action="store_true",
+        help="Print one compact JSON line with current parsed answers and hashes, then exit 0 immediately.",
+    )
+    wh.set_defaults(run_without_client=_run_human_edits_watch)
 
 
 if __name__ == "__main__":

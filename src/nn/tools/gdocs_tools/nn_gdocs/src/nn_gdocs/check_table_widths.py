@@ -9,11 +9,14 @@ in a folder and the folders below it and lists the tables over the cap. Fix one 
 
 from __future__ import annotations
 
+import argparse
 import sys
 from typing import Any, Protocol
 
-from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE
+from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE, GoogleDocsClient
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.plan_table_column_widths__common import WIDE_MAX_TABLE_WIDTH_PT
+from nn_gdocs.print_cli_result__common import NO_FOLDER, CommandList, _print_json
 
 # format-tables rounds each column to 0.1 PT, so a formatted table can total a hair over the cap.
 WIDTH_SLACK_PT = 1.0
@@ -87,6 +90,30 @@ def check_table_widths(client: _DocsReader, folder_id_or_url: str) -> dict[str, 
         "docs_checked": len(docs),
         "docs_with_wide_tables": offenders,
     }
+
+
+def add_table_widths_command(sub: CommandList) -> None:
+    twc = sub.add_parser(
+        "check-table-widths",
+        help=f"List Pageless tables wider than {WIDE_MAX_TABLE_WIDTH_PT:g} points in every doc in a folder and the folders below it.",
+        description=(
+            f"Read every Google Doc in a Drive folder and every folder below it, and list its Pageless tables wider than {WIDE_MAX_TABLE_WIDTH_PT:g} points, "
+            "the most that format-tables gives one "
+            "(a table wider than the reader's window scrolls sideways instead of wrapping). Fix one with format-tables. "
+            "Exit 0 if none, 1 if any (or folder not found), 2 on error."
+        ),
+    )
+    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
+    twc.set_defaults(run=_run_check_table_widths)
+
+
+def _run_check_table_widths(client: GoogleDocsClient, args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    folder = args.folder or nn_folder()
+    if not folder:
+        parser.error(NO_FOLDER)
+    report = check_table_widths(client, folder)
+    _print_json({"folder_id": folder, **report})
+    return 0 if report["output_state"] == "ok" else 1
 
 
 if __name__ == "__main__":

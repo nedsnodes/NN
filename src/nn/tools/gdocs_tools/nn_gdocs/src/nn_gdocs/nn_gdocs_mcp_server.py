@@ -31,19 +31,7 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
-    AmbiguousTextError,
-    ApiNotFoundError,
-    ExportTargetExistsError,
-    FileHomeRefusedError,
-    HeaderLossRefusedError,
-    PendingSuggestionRefusedError,
-    ReplyRefusedError,
-    RevisionConflictError,
-    SoleEditorRefusedError,
-    SuggestionAcceptRefusedError,
-    SuggestTagRefusedError,
-    TargetNotFoundError,
-    ThreadSettleRefusedError,
+    refusal_state,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
 
@@ -64,28 +52,6 @@ def load_server_instructions() -> str:
 
 
 mcp = MCPServer("nn-gdocs", instructions=load_server_instructions())
-
-
-# The CLI's exit-1 outcomes, returned as results so the agent reads why (as the CLI prints them).
-_REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
-    ((TargetNotFoundError, ApiNotFoundError), "not_found"),
-    ((RevisionConflictError,), "conflict"),
-    (
-        (
-            AmbiguousTextError,
-            FileHomeRefusedError,
-            SoleEditorRefusedError,
-            HeaderLossRefusedError,
-            SuggestionAcceptRefusedError,
-            SuggestTagRefusedError,
-            PendingSuggestionRefusedError,
-            ReplyRefusedError,
-            ThreadSettleRefusedError,
-            ExportTargetExistsError,
-        ),
-        "refused",
-    ),
-)
 
 
 def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
@@ -112,9 +78,8 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
             raise
         except Exception as exc:
             msg = " ".join(str(exc).split()) or type(exc).__name__
-            for kinds, state in _REFUSALS:
-                if isinstance(exc, kinds):
-                    return {**found_by_title.get(), "output_state": state, "reasons": [msg]}
+            if state := refusal_state(exc):
+                return {**found_by_title.get(), "output_state": state, "reasons": [msg]}
             if found := found_by_title.get():
                 title, doc_id = (found[field] for field in FOUND_DOC_FIELDS)
                 msg += f" ({title!r} is the doc {doc_id}.)"

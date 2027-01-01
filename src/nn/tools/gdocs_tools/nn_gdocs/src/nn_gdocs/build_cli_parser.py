@@ -1,9 +1,11 @@
-"""Define all commands of nn-gdocs, with their options and their help."""
+"""List all commands of nn-gdocs, and define those whose work has no file of its own.
+
+A command whose work has one is defined and run there, by an add_..._command that build_parser calls: see CommandList in print_cli_result__common.
+"""
 
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import difflib
 import functools
 import json
@@ -13,16 +15,23 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from nn_gdocs.check_table_widths import add_table_widths_command
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, MAX_WORDS_UNREAD, RECORDS_FOLDER
-from nn_gdocs.doc_drive_values_change import CHANGES_LOG
+from nn_gdocs.dead_threads_delete import add_dead_threads_command
+from nn_gdocs.doc_draft import add_draft_commands
+from nn_gdocs.doc_drive_values_change import add_drive_values_commands
 from nn_gdocs.doc_old_versions import add_version_commands
-from nn_gdocs.human_edits_watch import MAX_ERRORS
+from nn_gdocs.docs_text_find import add_docs_text_find_command
+from nn_gdocs.docs_text_save import add_docs_text_save_command
+from nn_gdocs.link_doc_names import add_link_doc_names_command
 from nn_gdocs.plan_doc_changes__common import CHANGE_OPS
 from nn_gdocs.plan_table_column_widths__common import DEFAULT_MAX_TABLE_WIDTH_PT, WIDE_MAX_TABLE_WIDTH_PT
-from nn_gdocs.print_cli_result__common import _TOOL_NAME
+from nn_gdocs.print_cli_result__common import _TOOL_NAME, DOC_HELP
+from nn_gdocs.rename_docs import add_rename_command
 from nn_gdocs.rewrite_guessed_arguments import rewrite_guessed_arguments
+from nn_gdocs.run_auth_status import add_auth_commands
+from nn_gdocs.run_human_edits_watch import add_human_edits_watch_command
 
-DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
 OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
 EDIT_MODE_HELP = (
     "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
@@ -37,28 +46,6 @@ _READ_COMMENTS = "read DOC --include-comments"
 _FIXED_ANSWERS = {"list_comments": _READ_COMMENTS, "comments": _READ_COMMENTS, "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
 _LEAST_NEARNESS = 0.6
 _SAME_WORDS = {"add": "insert", "remove": "delete"}
-
-
-def _time_with_zone(value: str) -> dt.datetime:
-    try:
-        time = dt.datetime.fromisoformat(value)
-    except ValueError:
-        time = None
-    if time is None or time.tzinfo is None:
-        raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
-    return time
-
-
-def _non_empty(value: str) -> str:
-    if not value.strip():
-        raise argparse.ArgumentTypeError("must not be empty")
-    return value.strip()
-
-
-def _draft_file(value: str) -> Path:
-    if not value.endswith(".md"):
-        raise argparse.ArgumentTypeError(f"{value!r} doesn't end in .md, so it can't be the draft's file; for the folder of the files, give --dir")
-    return Path(value)
 
 
 def _read_format(value: str) -> str:
@@ -178,45 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # auth
-    auth_p = sub.add_parser(
-        "auth",
-        help="Manage per-agent Google OAuth logins.",
-        description="Manage per-agent Google OAuth logins. Exit 0 if healthy/succeeded, 1 if unhealthy, 2 on error.",
-    )
-    auth_sub = auth_p.add_subparsers(dest="auth_cmd", required=True)
-    login_p = auth_sub.add_parser(
-        "login",
-        help="Sign in a named agent via browser OAuth.",
-        description="Sign in a named agent via browser OAuth. Exit 0 if signed in, 2 on error.",
-    )
-    login_p.add_argument("agent_name", help="Short handle, e.g. agy, claude, codex.")
-    login_p.add_argument("--no-browser", action="store_true", help="Print URL instead of opening browser.")
-    auth_sub.add_parser(
-        "list",
-        help="List locally authenticated agent accounts.",
-        description="List locally authenticated agent accounts. Exit 0 on success, 2 on error.",
-    )
-    auth_sub.add_parser(
-        "whoami",
-        help="Verify active token identity against Google userinfo.",
-        description="Verify active token identity. Exit 0 if authenticated, 2 on error.",
-    )
-    status_p = auth_sub.add_parser(
-        "status",
-        help="Force-refresh and verify all (or one) configured agent OAuth tokens.",
-        description=(
-            "Force-refresh and verify configured agent OAuth tokens. "
-            "Exit 0 if all checked accounts are healthy, 1 if any account is unhealthy or none exist, 2 on config/OS error."
-        ),
-    )
-    status_p.add_argument(
-        "--account",
-        "-a",
-        dest="account_to_check",
-        help="Optional single account handle to check (defaults to all saved accounts).",
-    )
-
+    add_auth_commands(sub)
     # list-folder
     lf = sub.add_parser(
         "list-folder",
@@ -235,19 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Give each file open_to_anyone: true if anyone with its link can open it, without signing in as someone it is shared with; else false. null: Drive doesn't say, as for a file that this account can't edit.",
     )
 
-    # check-table-widths
-    twc = sub.add_parser(
-        "check-table-widths",
-        help=f"List Pageless tables wider than {WIDE_MAX_TABLE_WIDTH_PT:g} points in every doc in a folder and the folders below it.",
-        description=(
-            f"Read every Google Doc in a Drive folder and every folder below it, and list its Pageless tables wider than {WIDE_MAX_TABLE_WIDTH_PT:g} points, "
-            "the most that format-tables gives one "
-            "(a table wider than the reader's window scrolls sideways instead of wrapping). Fix one with format-tables. "
-            "Exit 0 if none, 1 if any (or folder not found), 2 on error."
-        ),
-    )
-    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
-
+    add_table_widths_command(sub)
     add_version_commands(sub, doc_help=DOC_HELP)
 
     # check_cold_read
@@ -355,66 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lc.add_argument("--since", metavar="TOKEN", help="The next_token of an earlier call. Without it, no change is listed, and next_token stands for now.")
 
-    # human-edits-watch
-    wh = sub.add_parser(
-        "human-edits-watch",
-        help="Monitor a Google Doc for human answers, comments, replies, suggestions, and prose edits (one JSON line per event).",
-        description=(
-            "Poll lightweight Drive version metadata + comments delta without spending model tokens, "
-            "print nothing when quiet, and emit one JSON line per settled human event "
-            "(kind: answer, comment, reply, suggestion, or text). "
-            f"Exit 0 after emitting with --once or --print-state, 1 if the first read fails or {MAX_ERRORS} later ones in a row, 2 on invalid arguments, 130 on Ctrl-C."
-        ),
-    )
-    wh.add_argument("doc", help=DOC_HELP)
-    wh.add_argument("--tab", help="Optional tab ID or title.")
-    wh.add_argument(
-        "--ignore-accounts",
-        action="append",
-        help=(
-            "Comma-separated or repeated agent accounts to ignore (configured local nn-gdocs account names, "
-            "emails, users/<id>, or name:<display name>). Unknown bare account names are refused. "
-            "Defaults to ~/.config/nedsnodes/human-edits-watch.json if present, else all locally configured nn-gdocs accounts."
-        ),
-    )
-    wh.add_argument(
-        "--ignore-accounts-file",
-        type=Path,
-        help="Optional JSON config file listing ignore_accounts / ignore_emails / ignore_display_names.",
-    )
-    wh.add_argument(
-        "--state-file",
-        type=Path,
-        help=(
-            "JSON state file persisting emitted answers and tracked comments across --once "
-            "and restarts (default: ~/.local/state/nn-gdocs/human-edits-watch/<doc_id>.json)."
-        ),
-    )
-    wh.add_argument(
-        "--no-state-file",
-        action="store_true",
-        help="Disable state-file persistence (start fresh from the live doc on every launch).",
-    )
-    wh.add_argument("--interval", type=float, default=10.0, help="Seconds between lightweight probes (default: 10).")
-    wh.add_argument(
-        "--quiet-seconds",
-        type=float,
-        default=60.0,
-        help="Seconds of quiet after a human edit before flushing non-answer prose/suggestions (default: 60).",
-    )
-    wh.add_argument(
-        "--settle-seconds",
-        type=float,
-        default=180.0,
-        help="Seconds of doc-wide quiet after which an Answer: line without a later answer below it settles (default: 180).",
-    )
-    wh.add_argument("--once", action="store_true", help="Exit 0 after the first poll tick that emits event(s).")
-    wh.add_argument(
-        "--print-state",
-        action="store_true",
-        help="Print one compact JSON line with current parsed answers and hashes, then exit 0 immediately.",
-    )
-
+    add_human_edits_watch_command(sub)
     # export
     ex = sub.add_parser(
         "export",
@@ -590,55 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all without modifying the doc.",
     )
 
-    # doc_draft_save, doc_draft_apply
-    ds = sub.add_parser(
-        "doc_draft_save",
-        help="Save a doc's text as a Markdown file to edit; doc_draft_apply then makes your changes in the doc.",
-        description=(
-            "Write a doc's text to TITLE.md in DIR, for you to edit with any file tool, and its open comments and suggestions to TITLE.threads.json. "
-            "The text leaves pending suggestions out. Then run doc_draft_apply. Exit 0 if saved, 1 if the doc isn't found or the file is already there, 2 on error."
-        ),
-    )
-    ds.add_argument("doc", help=DOC_HELP)
-    ds_place = ds.add_mutually_exclusive_group(required=True)
-    ds_place.add_argument("--dir", type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
-    ds_place.add_argument(
-        "--file",
-        type=_draft_file,
-        metavar="PATH.md",
-        help="The draft's file, in place of --dir and TITLE.md; its folder is made too. The other files are then PATH.threads.json and so on.",
-    )
-    ds.add_argument("--tab", help="Optional tab ID or title.")
-    ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
-    da = sub.add_parser(
-        "doc_draft_apply",
-        help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
-        description=(
-            "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag: all of them, or nothing if any can't be made. "
-            "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
-            "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
-            "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
-            "A numbered item shows its number, but only Google counts, so when you add one the numbers below it can stay as they are. New lines from 1. up, right below each other, become a new list. "
-            "A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or list line is added with it. "
-            "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
-            "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
-            "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
-            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
-            "so its comments go. In a direct edit, warnings names each open comment that loses all its words. "
-            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt, __instructions or __messages. "
-            "If a file of the draft's name with .comments.json for .md (TITLE.comments.json) is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
-            "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
-        ),
-    )
-    da.add_argument("draft", type=Path, help="The TITLE.md or PATH.md that doc_draft_save wrote.")
-    da.add_argument("--mode", choices=("auto", "edit", "suggest"), default="auto", help="As in doc_change_list_apply.")
-    da.add_argument("--dry-run", action="store_true", help="Say what would be done, and write nothing.")
-    da.add_argument(
-        "--from_home_file",
-        action="store_true",
-        help="Only for docs_manager's program that writes a Google Doc from the file that is its page's home: changes such a doc, and refuses any other.",
-    )
-
+    add_draft_commands(sub)
     # doc_change_list_apply
     ca = sub.add_parser(
         "doc_change_list_apply",
@@ -728,26 +558,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate inputs and preview the hyperlink without modifying the doc.",
     )
 
-    # link_doc_names
-    ln = sub.add_parser(
-        "link_doc_names",
-        help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
-        description=(
-            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
-            "stay as they are. The result's links list says what was linked. "
-            "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
-        ),
-    )
-    ln.add_argument("doc", help=DOC_HELP)
-    ln.add_argument("--tab", help="Optional tab ID or title.")
-    ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
-    ln.add_argument(
-        "--unattended",
-        action="store_true",
-        help="For a program that runs this again and again: works on the first tab, also links a name again whose link someone took off, and gives a link_state: "
-        "linked, nothing_to_link, or left_alone (exit 1) for a #suggest doc, a website doc or one outside the NN folder.",
-    )
-
+    add_link_doc_names_command(sub)
     # format-tables
     ft = sub.add_parser(
         "format-tables",
@@ -809,146 +620,10 @@ def build_parser() -> argparse.ArgumentParser:
     ry.add_argument("--resolve", action="store_true", help="Resolve the thread with this reply. Refused unless an agent account started the thread.")
     ry.add_argument("--reopen", action="store_true", help="Reopen the thread with this reply.")
 
-    # docs_text_find
-    tf = sub.add_parser(
-        "docs_text_find",
-        help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
-        description=(
-            "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out docs in a folder named archived, comments, "
-            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match; give its revision_id to doc_change_list_apply as --expected-revision-id, so that nothing is written if the doc has changed since. In its hits, occurrence is the number to give "
-            "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; beside_suggestion is true also if a suggestion of a link or format is on the hit, which a change would drop, or if one ends right beside it, as in red_car with a deleted _manager; start_in_paragraph "
-            "tells a whole name from a part of a longer one; link is the address that all of it leads to, and holds_link is true with link null if only a part of it is a link, or it leads to a heading, bookmark or tab of the same doc. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
-            "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
-            "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
-        ),
-    )
-    tf.add_argument("text", nargs="+", metavar="TEXT", help="A text to find; give several to search for all of them at once.")
-    tf.add_argument(
-        "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
-    )
-
-    # docs_text_save
-    ts = sub.add_parser(
-        "docs_text_save",
-        help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
-        description=(
-            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
-            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
-            "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
-            "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
-            "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
-        ),
-    )
-    ts.add_argument("file", type=Path, metavar="FILE", help="The JSON file to write. Its folder must be there.")
-
-    # notified_agents_change
-    na = sub.add_parser(
-        "notified_agents_change",
-        help="Change which agents, besides the owner, hear what the user decides in a doc.",
-        description="Change the list of agents that, besides the doc's owner, get a message when the user has decided on an agent's suggestion in the doc or "
-        "written a comment there. The list is in Drive; an older doc may also have names in its header, after Notified of user edits. nn-gdocs adds the "
-        "calling agent by itself after it made a suggestion or asked something, and a program empties the list when nobody waits any more, so you rarely "
-        f"need this. Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: a name "
-        "in the header can't be removed directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
-        "agent). After an error, part of the work may be done; the reason says how to finish it. notified_agents has the names afterwards; it is missing if they aren't known.",
-    )
-    na.add_argument("doc", help=DOC_HELP)
-    na_what = na.add_mutually_exclusive_group(required=True)
-    na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
-    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent.")
-    na_what.add_argument("--remove_all", action="store_true", help="Remove all of them.")
-    na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
-    na.add_argument("--dry-run", action="store_true", help="Say what the list would be, and write nothing.")
-
-    # doc_owner_set
-    how_values_end = (
-        f"Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the header can't be "
-        "changed directly), conflict (exit 1: the doc changed), not_found (exit 1) or error (exit 2). After an error, part of the work may be done; the reason says how to finish it. header_changes lists the changes of the header, also in a dry run."
-    )
-    old_field = "is changed too if the header still has that field"
-    do = sub.add_parser(
-        "doc_owner_set",
-        help="Set the agent that looks after a doc.",
-        description=f"Set a doc's owner in Drive, where read and other programs find it. Owner in the doc's header {old_field}. {how_values_end}",
-    )
-    do.add_argument("doc", help=DOC_HELP)
-    do_what = do.add_mutually_exclusive_group(required=True)
-    do_what.add_argument("--owner", type=_non_empty, metavar="AGENT", help="Set this owner on purpose, so that doc_header_sweep leaves it alone.")
-    do_what.add_argument(
-        "--folder_owner",
-        type=_non_empty,
-        metavar="AGENT",
-        help="For doc_header_sweep: set the owner that the doc's folder gives, unless one was set on purpose.",
-    )
-    do_what.add_argument("--release", action="store_true", help="The owner is no longer set on purpose: doc_header_sweep may set the folder's owner again.")
-    do.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
-
-    # doc_full_review_record
-    earlier = "UTC, such as 2026-12-24T15:36Z or 2026-12-24. A later one that is on record stays."
-    dr = sub.add_parser(
-        "doc_full_review_record",
-        help="Record a doc's full review: its time, and which text was read.",
-        description=f"Record in Drive when a doc had its last full review, and of which text. #last_full_review {old_field}. {how_values_end}",
-    )
-    dr.add_argument("doc", help=DOC_HELP)
-    dr.add_argument(
-        "--fingerprint", metavar="F", help="The fingerprint that check_cold_read gave for the text that was read. Without it, only the time is recorded."
-    )
-    dr.add_argument("--time", type=_non_empty, metavar="TIME", help=f"When the review was, if not now: {earlier}")
-    dr.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
-
-    # doc_approval_record
-    da = sub.add_parser(
-        "doc_approval_record",
-        help="Record that the user approved a doc, or that they no longer do.",
-        description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
-        f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
-    )
-    da.add_argument("doc", help=DOC_HELP)
-    da_what = da.add_mutually_exclusive_group(required=True)
-    da_what.add_argument("--tag", choices=("live", "aspirational"), help="What the approved doc is, as NN_glossary defines the two tags.")
-    da_what.add_argument("--withdraw", action="store_true", help="Take the tag and the approval away, as for a doc that nobody uses any more.")
-    da.add_argument(
-        "--approved_by_user",
-        required=True,
-        metavar="WORDS",
-        help="The user's exact words, for the log; with --withdraw, those that end the approval, or why it ends. - reads them from stdin.",
-    )
-    da.add_argument("--said_in", required=True, metavar="PLACE", help="Where those words stand, for the log: the session and time, or the doc and comment.")
-    da.add_argument("--time", type=_non_empty, metavar="TIME", help=f"For an approval from before, which then has no fingerprint: {earlier}")
-    da.add_argument(
-        "--if_revision_id",
-        metavar="ID",
-        type=_non_empty,
-        help="Write only if the doc still has this revision_id, from a read: the version that the user approved.",
-    )
-    da.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
-
-    # rename
-    rn = sub.add_parser(
-        "rename",
-        help="Rename a doc, and give the links to it in other NN docs the new title.",
-        description=(
-            "Rename one Drive file, or with --changes many. Then, in the other NN docs, change the words of each link to it that are exactly the old "
-            "title: everywhere in the text of #edit docs (not in footnotes, page headers or page footers), and in the header of #suggest docs. links_changed counts them; links_left lists those that stay, because "
-            "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
-            "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
-            "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
-            "with the doc's ID and --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
-            "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
-        ),
-    )
-    rn.add_argument("doc", nargs="?", help=f"{DOC_HELP} Leave it out with --changes.")
-    rn.add_argument("--title", metavar="NEW", help="The new title; required without --changes.")
-    rn.add_argument("--expect-title", metavar="OLD", help="The doc's exact current title; refuse if it differs.")
-    rn.add_argument(
-        "--changes",
-        metavar="FILE",
-        help='Rename many docs, looking through the NN docs only once: a JSON list of {"doc": ID, "title": NEW, "expect_title": OLD}, expect_title optional; - reads stdin.',
-    )
-    rn.add_argument("--titles_only", action="store_true", help="Leave the links in other docs as they are, and so write into no doc.")
-    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without changing anything.")
-
+    add_docs_text_find_command(sub)
+    add_docs_text_save_command(sub)
+    add_drive_values_commands(sub)
+    add_rename_command(sub)
     # trash
     tr = sub.add_parser(
         "trash",
@@ -1019,29 +694,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("doc", help=DOC_HELP)
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
 
-    # delete-dead-threads
-    ddt = sub.add_parser(
-        "delete-dead-threads",
-        help="Delete dead threads that your account started, for good.",
-        description=(
-            "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
-            "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
-            "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
-            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account or was followed by someone else's edit. "
-            "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
-        ),
-    )
-    ddt.add_argument("doc", help=DOC_HELP)
-    ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
-    ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
-    ddt.add_argument(
-        "--not-newer-than",
-        type=_time_with_zone,
-        metavar="TIME",
-        help="Refuse a thread in which anything was written or edited after TIME (ISO 8601 with a time zone), such as the newest time in your saved copy.",
-    )
-    ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
-
+    add_dead_threads_command(sub)
     return parser
 
 

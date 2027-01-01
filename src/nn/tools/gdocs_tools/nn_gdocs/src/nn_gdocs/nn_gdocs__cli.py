@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import json
 import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.agent_oauth_tokens import client_secret_path, list_accounts, login
 from nn_gdocs.build_cli_parser import build_parser
-from nn_gdocs.check_table_widths import check_table_widths
-from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
-from nn_gdocs.doc_draft import apply_draft, save_draft
-from nn_gdocs.doc_drive_values_change import change_notified_agents, record_approval, record_full_review, set_doc_owner
 from nn_gdocs.doc_old_versions import run_version_command
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
-from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
-from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     GoogleDocsClient,
@@ -29,29 +21,18 @@ from nn_gdocs.google_docs_client import (
     note_found_by_title,
     read_doc_by_ID_or_title,
 )
-from nn_gdocs.link_doc_names import link_doc_names
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
-    AmbiguousTextError,
-    ApiNotFoundError,
-    ExportTargetExistsError,
-    FileHomeRefusedError,
-    HeaderLossRefusedError,
-    PendingSuggestionRefusedError,
-    RenameRefusedError,
-    ReplyRefusedError,
-    RevisionConflictError,
-    SoleEditorRefusedError,
-    SuggestionAcceptRefusedError,
-    SuggestTagRefusedError,
     TargetNotFoundError,
-    ThreadSettleRefusedError,
+    refusal_state,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
 from nn_gdocs.pages_with_file_as_home import why_home_is_file_if_listed
 from nn_gdocs.print_cli_result__common import (
     _TOOL_NAME,
+    NO_FOLDER,
     _is_plain_text_read,
+    _load_json_list,
     _one_line,
     _print_json,
     _replace_titles_by_ids,
@@ -59,9 +40,6 @@ from nn_gdocs.print_cli_result__common import (
     _with_how_to_change,
     _with_output_state,
 )
-from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
-from nn_gdocs.run_auth_status import _run_auth_status
-from nn_gdocs.run_human_edits_watch import _run_human_edits_watch
 from nn_gdocs.writing_guide_print import print_writing_guide
 
 
@@ -102,47 +80,11 @@ def _default_folder(explicit: str | None) -> str | None:
     return explicit or nn_folder()
 
 
-def _load_json_list(file: str) -> Any:
-    """What --changes FILE holds; - reads stdin."""
-    raw_json = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
-    try:
-        return json.loads(raw_json)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
-
-
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    if args.command == "auth":
-        if args.auth_cmd == "login":
-            saved = login(args.agent_name, open_browser=not args.no_browser)
-            with GoogleDocsClient(account=args.agent_name) as client:
-                who = client.whoami()
-            _print_json(_with_output_state({"saved_token": str(saved), **who}))
-            return 0
-        if args.auth_cmd == "list":
-            _print_json(
-                {
-                    "output_state": "ok",
-                    "client_secret": str(client_secret_path()),
-                    "client_secret_exists": client_secret_path().exists(),
-                    "accounts": list_accounts(),
-                }
-            )
-            return 0
-        if args.auth_cmd == "whoami":
-            with GoogleDocsClient(account=args.account) as client:
-                _print_json(_with_output_state(client.whoami()))
-            return 0
-        if args.auth_cmd == "status":
-            if args.account and args.account_to_check:
-                parser.error("argument --account/-a: given twice, but it takes one value; run the command once for each value")
-            return _run_auth_status(args.account_to_check or args.account)
-
-    if args.command == "human-edits-watch":
-        return _run_human_edits_watch(args)
-
-    if args.command == "docs_text_find" and not all(map(is_text_to_find, args.text)):
-        parser.error("a TEXT must hold more than spaces, and no line break.")
+    if run_without_client := getattr(args, "run_without_client", None):
+        return run_without_client(args, parser)
+    if check := getattr(args, "check", None):
+        check(args, parser)
 
     if args.command == "read" and args.lines_with:
         if not all(words.strip() for words in args.lines_with):
@@ -160,19 +102,14 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command not in ("doc_change_list_apply", "read"):  # they find their docs themselves
         _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
+        if run := getattr(args, "run", None):
+            return run(client, args, parser)
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
             if not folder:
-                parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
+                parser.error(NO_FOLDER)
             files, paths = client.list_folder_tree(folder, drive_values=args.drive_values, open_to_anyone=args.open_to_anyone)
             _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
-        elif args.command == "check-table-widths":
-            folder = _default_folder(args.folder)
-            if not folder:
-                parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            report = check_table_widths(client, folder)
-            _print_json({"folder_id": folder, **report})
-            return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             short_links = not (args.link_addresses or args.include_links)
             result = read_doc_by_ID_or_title(
@@ -324,23 +261,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if out["output_state"] in ("refused", "conflict", "not_found", "error"):
                 print(f"{_TOOL_NAME}: {_one_line('; '.join(out['reasons']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
-        elif args.command == "doc_draft_save":
-            _print_json(
-                save_draft(
-                    client,
-                    args.doc,
-                    folder=args.file.parent if args.file else args.dir,
-                    file_name=args.file.name if args.file else None,
-                    tab_id=args.tab,
-                    with_text=args.with_text,
-                )
-            )
-        elif args.command == "doc_draft_apply":
-            out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run, from_home_file=args.from_home_file)
-            _print_json(out)
-            if out["output_state"] != "applied":
-                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
-            return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
             res = client.link_text(
                 args.doc,
@@ -352,14 +272,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
-        elif args.command == "link_doc_names":
-            if args.unattended and args.tab is not None:
-                parser.error("--unattended works on the first tab, so it can't go with --tab.")
-            linked = link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run, unattended=args.unattended)
-            _print_json(linked)
-            if linked.get("link_state") == "left_alone":
-                print(f"{_TOOL_NAME}: {_one_line('; '.join(linked['reasons']))}", file=sys.stderr)
-                return 1
         elif args.command == "list-changes":
             _print_json(list_drive_changes(client, args.since))
         elif args.command == "format-tables":
@@ -394,71 +306,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 reopen=args.reopen,
             )
             _print_json(_with_output_state(note_calling_agent_after(client, res, post=args.text).to_dict()))
-        elif args.command == "notified_agents_change":
-            named = change_notified_agents(
-                client,
-                args.doc,
-                add=args.add or "",
-                remove=args.remove or "",
-                remove_all=args.remove_all,
-                if_revision_id=args.if_revision_id,
-                dry_run=args.dry_run,
-            )
-            _print_json(named)
-            if named["output_state"] != "ok":
-                print(f"{_TOOL_NAME}: {_one_line('; '.join(named['reasons']))}", file=sys.stderr)
-                return 1
-        elif args.command in ("doc_owner_set", "doc_full_review_record", "doc_approval_record"):
-            if args.command == "doc_owner_set":
-                report = set_doc_owner(
-                    client, args.doc, owner=args.owner or "", folder_owner=args.folder_owner or "", release=args.release, dry_run=args.dry_run
-                )
-            elif args.command == "doc_full_review_record":
-                report = record_full_review(client, args.doc, fingerprint=args.fingerprint, time=args.time, dry_run=args.dry_run)
-            else:
-                if args.withdraw and args.time:
-                    parser.error("--time goes only with --tag.")
-                report = record_approval(
-                    client,
-                    args.doc,
-                    approved_by_user=sys.stdin.read() if args.approved_by_user == "-" else args.approved_by_user,
-                    said_in=args.said_in,
-                    tag=args.tag,
-                    time=args.time,
-                    if_revision_id=args.if_revision_id,
-                    dry_run=args.dry_run,
-                )
-            _print_json(report)
-            if report["output_state"] != "ok":
-                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
-                return 1
-        elif args.command == "docs_text_find":
-            report = find_text_in_docs(client, args.text, mode=args.mode)
-            _print_json(report)
-            if report["reasons"]:
-                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
-            return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
-        elif args.command == "docs_text_save":
-            report = save_docs_text(client, args.file)
-            _print_json(report)
-            if report["reasons"]:
-                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
-            return 0 if report["output_state"] == "saved" else 1
-        elif args.command == "rename":
-            if args.changes is not None:
-                if args.doc or args.title is not None or args.expect_title is not None:
-                    parser.error("--changes can't go with DOC, --title or --expect-title.")
-                report = rename_docs(client, _load_json_list(args.changes), titles_only=args.titles_only, dry_run=args.dry_run)
-            elif args.doc and args.title is not None:
-                report = rename_doc_and_links(
-                    client, args.doc, title=args.title, expect_title=args.expect_title, titles_only=args.titles_only, dry_run=args.dry_run
-                )
-            else:
-                parser.error("rename needs DOC and --title NEW, or --changes FILE.")
-            _print_json(report)
-            if report["reasons"]:
-                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
-            return {"renamed": 0, "would_rename": 0, "error": 2}.get(report["output_state"], 1)
         elif args.command == "trash":
             if (args.approved_by_user is None and args.junk is None) != (args.expect_title is None):
                 parser.error("--expect-title goes with --junk or --approved-by-user, and each of them needs it.")
@@ -474,22 +321,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "delete-suggestion":
             res = client.delete_suggestion(args.doc, suggestion_id=args.suggestion_id)
             _print_json(_with_output_state(res.to_dict()))
-        elif args.command == "delete-dead-threads":
-            if not (args.comment_ids or args.suggestion_ids):
-                parser.error("Name the threads to delete with --comment-id or --suggestion-id.")
-            report = delete_dead_threads(
-                client,
-                args.doc,
-                is_agent=agent_account_matcher().matches,
-                comment_ids=args.comment_ids,
-                suggestion_ids=args.suggestion_ids,
-                not_newer_than=args.not_newer_than,
-                dry_run=args.dry_run,
-            )
-            _print_json(report)
-            if report["reasons"]:
-                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
-            return {"deleted": 0, "would_delete": 0, "error": 2}.get(report["output_state"], 1)
     return 0
 
 
@@ -511,27 +342,14 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
 
     try:
         return _dispatch(args, parser)
-    except (TargetNotFoundError, ApiNotFoundError) as exc:
-        return fail("not_found", exc, 1)
-    except RevisionConflictError as exc:
-        dry_run = {"dry_run": True} if getattr(args, "dry_run", False) else {}
-        return fail("conflict", exc, 1, changed=False, **dry_run)
-    except (
-        AmbiguousTextError,
-        FileHomeRefusedError,
-        SoleEditorRefusedError,
-        HeaderLossRefusedError,
-        RenameRefusedError,
-        SuggestionAcceptRefusedError,
-        SuggestTagRefusedError,
-        PendingSuggestionRefusedError,
-        ReplyRefusedError,
-        ThreadSettleRefusedError,
-        ExportTargetExistsError,
-    ) as exc:
-        return fail("refused", exc, 1)
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
-        return fail("error", exc, 2)
+        state = refusal_state(exc)
+        if state is None:
+            return fail("error", exc, 2)
+        if state != "conflict":
+            return fail(state, exc, 1)
+        dry_run = {"dry_run": True} if getattr(args, "dry_run", False) else {}
+        return fail(state, exc, 1, changed=False, **dry_run)
 
 
 if __name__ == "__main__":

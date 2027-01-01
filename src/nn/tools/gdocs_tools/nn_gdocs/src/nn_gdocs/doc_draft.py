@@ -7,6 +7,7 @@ A draft is written whole or not at all: if a part of it can't be made, or others
 
 from __future__ import annotations
 
+import argparse
 import functools
 import json
 import re
@@ -37,6 +38,7 @@ from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.page_words__common import words_changed_between
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file, why_home_is_file_if_listed
+from nn_gdocs.print_cli_result__common import _TOOL_NAME, DOC_HELP, CommandList, _one_line, _print_json
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
 from nn_gdocs.write_mode__common import how_to_change
 
@@ -276,6 +278,78 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if reasons:  # the header edits of a #suggest doc have a write of their own, which can fail after the first
         reasons.append(f"The rest is done. For what is left, save a new draft: {save_again}")
     return {**result, "not_made": [], "conflicts": [], "reasons": reasons, "warnings": list(dict.fromkeys([*result["warnings"], *warnings]))}
+
+
+def _draft_file(value: str) -> Path:
+    if not value.endswith(".md"):
+        raise argparse.ArgumentTypeError(f"{value!r} doesn't end in .md, so it can't be the draft's file; for the folder of the files, give --dir")
+    return Path(value)
+
+
+def add_draft_commands(sub: CommandList) -> None:
+    ds = sub.add_parser(
+        "doc_draft_save",
+        help="Save a doc's text as a Markdown file to edit; doc_draft_apply then makes your changes in the doc.",
+        description=(
+            "Write a doc's text to TITLE.md in DIR, for you to edit with any file tool, and its open comments and suggestions to TITLE.threads.json. "
+            "The text leaves pending suggestions out. Then run doc_draft_apply. Exit 0 if saved, 1 if the doc isn't found or the file is already there, 2 on error."
+        ),
+    )
+    ds.add_argument("doc", help=DOC_HELP)
+    ds_place = ds.add_mutually_exclusive_group(required=True)
+    ds_place.add_argument("--dir", type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
+    ds_place.add_argument(
+        "--file",
+        type=_draft_file,
+        metavar="PATH.md",
+        help="The draft's file, in place of --dir and TITLE.md; its folder is made too. The other files are then PATH.threads.json and so on.",
+    )
+    ds.add_argument("--tab", help="Optional tab ID or title.")
+    ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
+    da = sub.add_parser(
+        "doc_draft_apply",
+        help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
+        description=(
+            "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag: all of them, or nothing if any can't be made. "
+            "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
+            "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
+            "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
+            "A numbered item shows its number, but only Google counts, so when you add one the numbers below it can stay as they are. New lines from 1. up, right below each other, become a new list. "
+            "A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or list line is added with it. "
+            "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
+            "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
+            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
+            "so its comments go. In a direct edit, warnings names each open comment that loses all its words. "
+            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt, __instructions or __messages. "
+            "If a file of the draft's name with .comments.json for .md (TITLE.comments.json) is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
+            "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
+        ),
+    )
+    da.add_argument("draft", type=Path, help="The TITLE.md or PATH.md that doc_draft_save wrote.")
+    da.add_argument("--mode", choices=("auto", "edit", "suggest"), default="auto", help="As in doc_change_list_apply.")
+    da.add_argument("--dry-run", action="store_true", help="Say what would be done, and write nothing.")
+    da.add_argument(
+        "--from_home_file",
+        action="store_true",
+        help="Only for docs_manager's program that writes a Google Doc from the file that is its page's home: changes such a doc, and refuses any other.",
+    )
+    ds.set_defaults(run=_run_draft_save)
+    da.set_defaults(run=_run_draft_apply)
+
+
+def _run_draft_save(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    folder, file_name = (args.file.parent, args.file.name) if args.file else (args.dir, None)
+    _print_json(save_draft(client, args.doc, folder=folder, file_name=file_name, tab_id=args.tab, with_text=args.with_text))
+    return 0
+
+
+def _run_draft_apply(client: GoogleDocsClient, args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run, from_home_file=args.from_home_file)
+    _print_json(out)
+    if out["output_state"] != "applied":
+        print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
+    return {"applied": 0, "error": 2}.get(out["output_state"], 1)
 
 
 if __name__ == "__main__":
