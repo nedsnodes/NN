@@ -25,7 +25,9 @@ from nn.common.project_settings__common import (
     ProjectSettings,
     ProjectSettingsError,
     has_required_test,
+    parse_merge_settings,
     parse_project_settings,
+    parse_review_settings,
 )
 from nn.design_to_main.git_and_github.fetch_with_token__common import CREDENTIAL_HELPER
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
@@ -107,25 +109,46 @@ def run_step(
 
 def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, base: str) -> ProjectSettings:
     """The combined files' own settings, so that a PR that changes the commands is tested with them. But they must hold the test
-    that the base's settings require, or a PR could pass with no tests run."""
+    that the base's settings require, or a PR could pass with no tests run. They must also hold all that reviews and merges need:
+    those read the settings on main, so once a wrong one is there, not even its repair could be reviewed and merged."""
 
-    def read(revision: str, whose: str, repair: str) -> ProjectSettings:
+    def find_files(revision: str, paths: list[str], what: str) -> list[str]:
+        return run_step(runner, [*git, "ls-tree", "-z", "--name-only", revision, "--", *paths], what, COMBINED_TEST_GIT_TIMEOUT_S).decode().split("\0")[:-1]
+
+    def read_text(revision: str, whose: str, repair: str) -> str:
         what = f"read {PROJECT_SETTINGS_FILE_NAME} of {whose}"
-        if not run_step(runner, [*git, "ls-tree", "--name-only", revision, "--", PROJECT_SETTINGS_FILE_NAME], what, COMBINED_TEST_GIT_TIMEOUT_S):
+        if not find_files(revision, [PROJECT_SETTINGS_FILE_NAME], what):
             raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; {repair}")
-        text = run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S)
-        try:
-            return parse_project_settings(text.decode("utf-8", "replace"))
-        except ProjectSettingsError as exc:
-            raise CombinedTestNotRunError(f"{exc}, in {whose}; {repair}") from None
+        return run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S).decode("utf-8", "replace")
 
     base_repair = f"no PR can merge until that is right on {base} itself, so tell the project's manager, who repairs it there without this tool"
-    required_test = read(base_sha, base, base_repair).required_test
-    settings = read(tree_sha, f"the PR combined with {base}", "put that right in the PR")
-    if not has_required_test(settings.tests, required_test):
+    base_text = read_text(base_sha, base, base_repair)
+    try:
+        base_settings = parse_project_settings(base_text)
+    except ProjectSettingsError as exc:
+        raise CombinedTestNotRunError(f"{exc}, in {base}; {base_repair}") from None
+
+    whose, repair = f"the PR combined with {base}", "put that right in the PR"
+    text = read_text(tree_sha, whose, repair)
+    try:
+        settings, review_settings = parse_project_settings(text), parse_review_settings(text)
+        parse_merge_settings(text)
+    except ProjectSettingsError as exc:
+        raise CombinedTestNotRunError(f"{exc}, in {whose}; {repair}") from None
+    if settings.main_branch != base_settings.main_branch:
         raise CombinedTestNotRunError(
-            f'tests in {PROJECT_SETTINGS_FILE_NAME} has no command with FOLDER "" that starts with {required_test}, which required_test on {base} asks for; '
-            "fix it in the PR"
+            f"the PR changes main_branch in {PROJECT_SETTINGS_FILE_NAME}, and then no PR could merge until GitHub's default branch is changed too, "
+            f"so the project's manager does both without this tool; take that change out of the PR"
+        )
+    wanted = list(review_settings.reviewer_texts)
+    if missing := sorted(set(wanted) - set(find_files(tree_sha, wanted, "look for the reviewers' files")) if wanted else []):
+        raise CombinedTestNotRunError(
+            f"review_rules or review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} names files that {whose} doesn't have: {', '.join(missing)}; {repair}"
+        )
+    if not has_required_test(settings.tests, base_settings.required_test):
+        raise CombinedTestNotRunError(
+            f'tests in {PROJECT_SETTINGS_FILE_NAME} has no command with FOLDER "" that starts with {base_settings.required_test}, which required_test on {base} '
+            "asks for; fix it in the PR"
         )
     return settings
 
