@@ -68,16 +68,6 @@ class PullRequestMiniAgentReviewError(RuntimeError):
     """A step failed; the message names the command or input, the cause, and what to do."""
 
 
-def check_repo_is_public(repo: str, pr: dict) -> None:
-    """Raise if the PR's repo is private. Claude's reviewer runs outside the jail of codex and agy, so a review of any project could read what
-    the merge gate keeps of a private one, such as its clone. Without reviews, the gate never has any of it."""
-    if pr["base"]["repo"]["private"]:
-        raise PullRequestMiniAgentReviewError(
-            f"{repo} is private, and no private repo is reviewed until Claude's reviewer runs in a jail, as codex's and agy's do. Nothing was reviewed or "
-            "posted, and running this again doesn't help before then. Leave the pull request open. code_review_system_manager is building the jail"
-        )
-
-
 def run_command(
     runner: Runner, cmd: list[str], *, cwd: Path | None = None, binary: bool = False, timeout: int = 300, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:

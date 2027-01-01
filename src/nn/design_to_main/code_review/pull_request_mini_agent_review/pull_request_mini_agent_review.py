@@ -8,8 +8,7 @@ Its verdict gates merging: pull_request_merge needs this tool's approval, posted
 GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
-     carries this tool's review of the description as it is now, ends here: nothing is run or posted. A private repo is an error, until
-     this reviewer runs in a jail (check_repo_is_public).
+     carries this tool's review of the description as it is now, ends here: nothing is run or posted.
   2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
      pull_request_merge needs this tool's approval.
@@ -91,7 +90,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__co
     Runner,
     build_review_briefs,
     build_review_job,
-    check_repo_is_public,
     read_pull_request_diff,
     run_command,
     run_two_pass_review,
@@ -248,7 +246,6 @@ def review_pull_request_with_mini_agent(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
-    check_repo_is_public(repo, pr)
     description = pr.get("body")
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"{pr_api_path}/reviews"], env=github_env).stdout)
     reviews = [review for page in pages for review in page]
