@@ -20,6 +20,9 @@ After such a change of account, Claude Code stops each session from before it at
 another account". Only the user may answer that, and Enter would choose "Exit Claude Code". So this program types nothing there, and tells
 a manager and nn-leader once for each change.
 
+While a menu such as /plugins is open, Claude Code takes no message out of its queue. So the program presses Escape where a menu has been open, and
+a message has waited, for FORGOTTEN_AFTER.
+
 ~/.local/state/named_agents_reconnect_and_continue/state.json holds what one run must tell the next: see RunState.
 """
 
@@ -45,6 +48,7 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import PARK_SES
 from nn.agent_systems.named_agents.named_agent_park_request import may_park_early, may_tmux_session_exist
 from nn.agent_systems.named_agents.named_agent_session_account import belongs_to_another_account, find_signed_in_account, read_claude_json
 from nn.agent_systems.named_agents.named_agent_session_record import (
+    find_oldest_queued_message_time,
     find_session_transcript,
     find_usage_limit_line,
     read_recorded_session_id,
@@ -68,6 +72,10 @@ STATUS_IDLE = "idle"
 STATUSES_WITHOUT_A_TURN = (STATUS_IDLE, "shell")  # shell: only a background command runs
 STATUSES_FOR_A_COMMAND = (*STATUSES_WITHOUT_A_TURN, "busy")  # Claude Code carries out /remote-control and /rename at once, and the turn goes on
 STATUS_AT_A_QUESTION = "waiting"
+WAITING_FOR_A_MENU = "dialog open"  # waitingFor in the session's file; also for other dialogs, so the screen must show MENU_CLOSING_KEY
+MENU_CLOSING_KEY = "esc to close"
+MENU_LAST_LINES = 3
+FORGOTTEN_AFTER = timedelta(minutes=10)
 STILL_CONNECTING = timedelta(minutes=2)
 WAIT_AFTER_FAILED_RECONNECT = timedelta(minutes=10)
 FAILED_RECONNECTS_FOR_AN_ALERT = 3
@@ -150,6 +158,7 @@ class AgentSession:
     is_connected: bool
     is_headless: bool  # claude -p, which the agent itself may have started
     started_at: datetime
+    dialog_open_since: datetime | None  # None if no menu or other dialog is open
 
 
 @dataclass
@@ -214,6 +223,7 @@ def read_session(name: str, paths: NamedAgentsReconnectAndContinuePaths) -> Agen
     place = TMUX_PLACE.fullmatch(str(record.get("tmux") or "")) if record else None
     if not record or not place or place["session"] != name:
         return None
+    is_dialog_open = record.get("status") == STATUS_AT_A_QUESTION and record.get("waitingFor") == WAITING_FOR_A_MENU and record.get("statusUpdatedAt")
     return AgentSession(
         name=name,
         session_name=str(record.get("name")),
@@ -223,6 +233,7 @@ def read_session(name: str, paths: NamedAgentsReconnectAndContinuePaths) -> Agen
         is_connected=bool(record.get("bridgeSessionId")),
         is_headless=record.get("entrypoint") == PROGRAM_ENTRYPOINT,
         started_at=datetime.fromtimestamp((record.get("startedAt") or 0) / 1000, UTC),
+        dialog_open_since=datetime.fromtimestamp(record["statusUpdatedAt"] / 1000, UTC) if is_dialog_open else None,
     )
 
 
@@ -249,6 +260,12 @@ def has_account_question(screen: str) -> bool:
     plain = remove_styles(screen)
     titles = [number for number, line in enumerate(plain) if number and line.strip() == ACCOUNT_QUESTION and plain[number - 1].startswith(PROMPT_BORDER)]
     return bool(titles) and not any(line.startswith(PROMPT_SIGN) for line in plain[titles[-1] :])
+
+
+def shows_menu_to_close(screen: str) -> bool:
+    """Whether the last lines that aren't empty say that Escape closes what is open. At a question, they name another key or another effect."""
+    lines = [line for line in remove_styles(screen) if line.strip()]
+    return any(MENU_CLOSING_KEY in line.lower() for line in lines[-MENU_LAST_LINES:])
 
 
 def is_same_text(one: str | None, other: str) -> bool:
@@ -660,6 +677,51 @@ class ReconnectAndContinueRun:
     def find_sessions_at_question(self, sessions: list[AgentSession]) -> list[AgentSession]:
         return [session for session in sessions if session.status == STATUS_AT_A_QUESTION and self.use_pane(session, self.is_at_question)]
 
+    def holds_up_messages(self, session: AgentSession) -> bool:
+        """Whether a dialog has been open, and a message has waited, for FORGOTTEN_AFTER."""
+        transcript = find_session_transcript(session.session_id, self.paths.claude_projects_folder)
+        if not session.dialog_open_since or self.now - session.dialog_open_since < FORGOTTEN_AFTER or not transcript:
+            return False
+        try:
+            queued_at = find_oldest_queued_message_time(transcript)
+        except (OSError, ValueError, KeyError) as error:
+            self.output["warnings"].append(f"{session.name}: its transcript doesn't say whether a message waits: {type(error).__name__}: {error}")
+            return False
+        return queued_at is not None and self.now - queued_at >= FORGOTTEN_AFTER
+
+    def close_forgotten_menu(self, session: AgentSession) -> None:
+        def find_obstacle(session: AgentSession) -> str:
+            if self.run_tmux("display-message", "-p", "-t", session.pane, "#{pane_in_mode}").strip() != "0":
+                return "a dialog is open there and holds up its messages, but its tmux pane is in a mode, such as scrolling back"
+            if self.is_at_question(session):
+                return AT_ACCOUNT_QUESTION
+            screen = self.show_screen(session)
+            if not shows_menu_to_close(screen) and len(screen.splitlines()) < SMALL_WINDOW_ROWS and self.enlarge_window(session):
+                self.sleep(REDRAW_WAIT_S)
+                screen = self.show_screen(session)
+            if shows_menu_to_close(screen):
+                return ""
+            return f'a dialog is open there and holds up its messages, but its screen doesn\'t show "{MENU_CLOSING_KEY}", so somebody must look at it'
+
+        if not self.holds_up_messages(session):
+            return
+        obstacle = self.use_pane(session, find_obstacle)
+        if obstacle:
+            self.output["waiting"][session.name] = obstacle
+        current = read_session(session.name, self.paths)
+        is_still_open = current and (current.session_id, current.pane, current.dialog_open_since) == (
+            session.session_id,
+            session.pane,
+            session.dialog_open_since,
+        )
+        if obstacle != "" or not is_still_open:
+            return
+        if self.output["dry_run"]:
+            self.output["planned_actions"].append(f"close the menu that is open in the session of {session.name}")
+        elif self.use_pane(session, lambda session: self.press(session, "Escape")):
+            self.output["menus_closed"].append(session.name)
+            self.output["changed"] = True
+
     def report_questions(self, *, has_agents: bool) -> None:
         """Name the sessions at the account question in waiting, and tell each recipient that doesn't know of it since the last change of account.
 
@@ -736,6 +798,8 @@ class ReconnectAndContinueRun:
         disconnected = [session for session in others if self.needs_reconnect(session)]
         stopped = [session for session in others if self.is_to_be_told(session)]
         try:
+            for session in others:
+                self.close_forgotten_menu(session)
             if self.output["dry_run"]:
                 misnamed = [session for session in others if (session.is_connected or session in disconnected) and self.needs_rename(session)]
                 self.plan(disconnected, misnamed, stopped)
@@ -760,7 +824,7 @@ def run_named_agents_reconnect_and_continue(
 ) -> dict[str, Any]:
     """Do what is due in each named agent's session, or with dry_run only find it. Return the output, with the exit code."""
     output: dict[str, Any] = {"output_state": "nothing_to_do", "dry_run": dry_run, "changed": False}
-    output |= {"session_ids_corrected": [], "reconnected": [], "renamed": [], "asked_to_park": [], "continued": [], "waiting": {}}
+    output |= {"session_ids_corrected": [], "reconnected": [], "renamed": [], "asked_to_park": [], "continued": [], "menus_closed": [], "waiting": {}}
     output |= {"reasons": [], "warnings": []} | ({"planned_actions": []} if dry_run else {})
 
     def act() -> None:
@@ -796,6 +860,7 @@ def main(
         description="Type /remote-control into each named agent's tmux session on this machine that lost Remote Control, and tell each agent that the usage limit "
         "stopped to go on, once the limit is over. It also types /rename into a session that has lost its agent's name, and asks an idle agent that it "
         "has just connected to park. It types only into an empty prompt, and into a session that is working only /remote-control and /rename. "
+        "It presses Escape where a menu has been open, and has held up a message, for 10 minutes. "
         "If a session has got a new ID, it corrects the agent's session record. "
         "If a session asks which Claude account to use, it types nothing there and tells a manager and nn-leader, once for each change of account. "
         "Exit 0 if all went well, also if there was nothing to do or a session has to wait (see waiting); "

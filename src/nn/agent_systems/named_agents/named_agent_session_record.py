@@ -19,6 +19,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import read_assistant_entries_from_end
@@ -122,6 +123,32 @@ def find_usage_limit_line(transcript: Path) -> str | None:
                 json.loads(first_line)  # raises if this is no transcript
         return None
     return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest() if entry.get("error") == "rate_limit" else None
+
+
+def find_oldest_queued_message_time(transcript: Path) -> datetime | None:
+    """When the oldest message was queued that Claude Code hasn't taken out of its queue yet; None if none waits.
+
+    Raises OSError, ValueError or KeyError if the file, or a line about the queue, can't be read."""
+    queue: list[dict] = []
+    with transcript.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"queue-operation"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:  # Claude Code is still writing it
+                continue
+            if record.get("type") != "queue-operation":
+                continue
+            if record["operation"] == "enqueue":
+                queue.append(record)
+            elif record["operation"] == "popAll":
+                queue.clear()
+            elif queue:  # remove names the message by its text, and dequeue takes the oldest
+                texts = [queued.get("content") for queued in queue]
+                taken = record.get("content")
+                del queue[texts.index(taken) if record["operation"] == "remove" and taken in texts else 0]
+    return datetime.fromisoformat(queue[0]["timestamp"]) if queue else None
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
