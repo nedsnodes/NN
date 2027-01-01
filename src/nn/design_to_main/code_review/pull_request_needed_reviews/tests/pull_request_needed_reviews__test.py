@@ -1507,6 +1507,17 @@ def test_a_closed_pr_gets_no_review(run):
     assert result["round"] is None
 
 
+@pytest.mark.parametrize("reviewed_by", [[], ["codex", "agy", "claude"]], ids=["no review yet", "approved"])
+def test_a_private_repo_gets_no_review_but_a_closed_pr_comes_first(run, reviewed_by):
+    reviews = [posted(reviewer, YES) for reviewer in reviewed_by]
+    for argv in ((), ("--dry-run",)):
+        code, result, launcher = run(*reviews, github=FakeGitHub(private=True), argv=argv)
+        assert (code, result["output_state"], result["changed"], launcher.ran) == (2, "error", False, [])
+        assert_reasons_say(result, "is private", "until Claude's reviewer runs in a jail")
+        code, result, launcher = run(*reviews, github=FakeGitHub(private=True, state="closed"), argv=argv)
+        assert (code, result["output_state"], launcher.ran) == (1, "not_open", [])
+
+
 def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
     for argv in [(), ("--dry-run",)]:
         code, result, launcher = run(posted("claude", YES, base="stable"), argv=argv, github=FakeGitHub(mergeable=False, base="stable"))

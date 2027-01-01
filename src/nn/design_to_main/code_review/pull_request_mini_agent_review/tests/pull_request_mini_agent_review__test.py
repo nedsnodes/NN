@@ -34,7 +34,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     OTHER_SHA,
     OWN_RULE,
     OWN_WORDS_PATH,
-    PRIVATE_NOTE_OF_ITS_OWN,
     REPO,
     RULES,
     RULES_PATH,
@@ -139,6 +138,32 @@ def test_a_closed_pr_is_not_reviewed(world):
     world.github.state = "closed"
     code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (1, "not_open", False)
+    world.assert_nothing_ran_or_was_posted()
+
+
+@pytest.mark.parametrize("more", [(), ("--dry-run",), ("--review_past_commit",)], ids=["a review", "a dry run", "a past commit"])
+@pytest.mark.parametrize("empty_folder", [False, True], ids=["in a clone", "in an empty folder"])
+def test_a_private_repo_is_refused_before_anything_of_it_is_fetched(world, more, empty_folder):
+    world.github.private = True
+    world.commit({"other.py": "y = 1\n"}, "Newer")
+    if empty_folder:
+        world.clone = world.folder / "empty"
+        world.clone.mkdir()
+    before = [] if empty_folder else git(world.clone, "for-each-ref")
+    code, result = world.run(*more, *([world.head] if "--review_past_commit" in more else []))
+    assert (code, result["output_state"], result["changed"]) == (2, "error", False)
+    assert_reasons_say(result, "is private", "until Claude's reviewer runs in a jail")
+    world.assert_nothing_ran_or_was_posted()
+    assert (list(world.clone.iterdir()) if empty_folder else git(world.clone, "for-each-ref")) == before
+
+
+def test_a_private_repo_is_refused_though_the_head_has_an_approval_but_a_closed_pr_comes_first(world):
+    world.github.private = True
+    world.github.reviews = [standing(world)]
+    assert world.run()[1]["output_state"] == "error"
+    world.github.state = "closed"
+    assert world.run()[1]["output_state"] == "not_open"
+    assert world.run("--review_past_commit", world.head)[1]["output_state"] == "error"  # this option reviews closed PRs too
     world.assert_nothing_ran_or_was_posted()
 
 
@@ -632,14 +657,6 @@ def test_the_second_run_leaves_names_to_the_other_reviewers_only_if_there_are_ot
     given = world.reviews[1].request + world.reviews[1].rules
     found = ["Leave names to the other reviewers" in given, "Somebody else reads the names." in given]
     assert found == ([False, False] if reviewers == ["claude"] else [not has_own_words, has_own_words])
-
-
-def test_no_project_can_replace_the_words_on_a_private_repo(world):
-    world.github.private = True
-    world.commit(files_with_own_words(PRIVATE_NOTE_OF_ITS_OWN), "Its own note")
-    assert world.run()[0] == 0
-    for call in world.reviews:
-        assert "project's own name" in call.request and "Nothing here is private." not in call.request + call.rules
 
 
 def test_a_pr_in_another_repo_is_reviewed_by_that_repos_rules_and_named_by_its_name(world):
