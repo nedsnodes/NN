@@ -82,15 +82,25 @@ def test_a_kept_doc_is_never_changed(docs: RenameTrial, action: str) -> None:
 def test_the_path_of_a_kept_file_of_the_checkout_stays_in_docs(docs: RenameTrial) -> None:
     address = "https://example.com/main/old/red_car.txt"
     docs.write_names([NAME], keep={"old/*": "a record"})
-    docs.add_doc("page", "page__AA", "See old/red_car.txt, the record and new/red_car.txt.", links=[("the record", address)])
+    docs.add_doc("page", "page__AA", "See “old/red_car.txt”, the record and new/red_car.txt.", links=[("the record", address)])
     before = docs.contents()
     for run in (docs.texts, docs.titles):  # the folder of --repo is no checkout yet, so nobody can tell which files are kept
         result = run(exit_code=2)
         assert (result["output_state"], docs.contents()) == ("error", before)
     docs.commit({"old/red_car.txt": "red_car then\n", "new/red_car.txt": "x\n"})
     assert docs.texts("page")["left"] == []
-    assert docs.text("page") == "See old/red_car.txt, the record and new/blue_van.txt."
+    assert docs.text("page") == "See “old/red_car.txt”, the record and new/blue_van.txt."
     assert docs.links("page") == [("the record", address)]
+
+
+def test_the_old_place_of_a_moved_folder_is_a_stand_in_when_a_kept_link_is_there(docs: RenameTrial) -> None:
+    docs.write_names([NAME], keep={"src/red_car": "a link for old paths until nobody uses them"})
+    put(docs.repo / "src/blue_van/run.sh", "echo\n")
+    (docs.repo / "src/red_car").symlink_to("blue_van")
+    docs.commit({"notes.md": "x\n"})
+    docs.add_doc("page", "page__AA", "The code is in src/red_car and in src/red_car/run.sh.")
+    docs.texts("page")
+    assert docs.text("page") == "The code is in src/blue_van and in src/blue_van/run.sh."
 
 
 def test_a_sentence_kept_by_a_later_decision_than_the_one_for_its_words_changes_no_doc(docs: RenameTrial) -> None:

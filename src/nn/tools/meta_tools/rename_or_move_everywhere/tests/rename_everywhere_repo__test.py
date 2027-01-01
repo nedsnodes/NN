@@ -451,7 +451,7 @@ def test_a_workflow_is_staged_only_when_all_its_places_are_decided(checkout: Ren
     assert _files(checkout)[".github/workflows-staged/test.yml"] == "run: blue_van Blue_Van\n"
 
 
-# In the file docs/index.md, with the files old/red_car.txt, red_car/record.txt and docs/red_car.md kept: its text, and what must become of it.
+# In the file docs/index.md, with the files old/red_car.txt, old/red_car/results.txt, red_car/record.txt and docs/red_car.md kept: its text, and what must become of it.
 KEPT_PATHS = {
     "path": ("old/red_car.txt says so.", "old/red_car.txt says so."),
     "relative_link": ("[Record](../old/red_car.txt)", "[Record](../old/red_car.txt)"),
@@ -459,6 +459,11 @@ KEPT_PATHS = {
     "behind_other_folders": ("https://example.com/main/old/red_car.txt", "https://example.com/main/old/red_car.txt"),
     "escaped": ("old/red\\_car.txt", "old/red\\_car.txt"),
     "folder_with_the_name": ("red_car/record.txt and red_car/part.txt", "red_car/record.txt and blue_van/part.txt"),
+    "folder_of_only_kept_files": ("old/red_car/ and [all](../old/red_car)", "old/red_car/ and [all](../old/red_car)"),
+    "beside_typographic_marks": (
+        "“old/red_car.txt”, old/red_car.txt—so, old/red_car.txt… old/red_car.txt! old/red_car.txt’s",
+        "“old/red_car.txt”, old/red_car.txt—so, old/red_car.txt… old/red_car.txt! old/red_car.txt’s",
+    ),
     "another_file": ("new/red_car.txt, red_car and old/red_car.txt", "new/blue_van.txt, blue_van and old/red_car.txt"),
 }
 
@@ -469,7 +474,7 @@ def test_the_path_of_a_kept_file_stays_in_texts_and_links_elsewhere(trial: Renam
     trial.write_names([NAME], keep=dict.fromkeys(["old/*", "red_car/record.txt", "docs/red_car.md"], "a record"))
     link = trial.repo / "record"
     link.symlink_to("old/red_car.txt")
-    kept = {"old/red_car.txt": "red_car then\n", "red_car/record.txt": "red_car then\n", "docs/red_car.md": "red_car then\n"}
+    kept = {"old/red_car.txt": "red_car then\n", "old/red_car/results.txt": "x\n", "red_car/record.txt": "red_car then\n", "docs/red_car.md": "red_car then\n"}
     trial.commit({**kept, "new/red_car.txt": "x\n", "red_car/part.txt": "x\n", "docs/index.md": text + "\n", MANIFEST: '{"files": {}}'})
     assert _plan(trial, "plan", exit_code=0)[1]["undecided"] == []
     result = trial.run("apply_repo")
@@ -480,6 +485,23 @@ def test_the_path_of_a_kept_file_stays_in_texts_and_links_elsewhere(trial: Renam
     git(trial.repo, "add", "--all")
     assert trial.run("apply_repo")["changed"] is False
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_the_path_of_a_kept_file_stays_beside_an_escape_in_code(trial: RenameTrial) -> None:
+    trial.write_names([NAME], keep={"old/*": "a record"})
+    code = 'print("Read old/red_car.txt\\n")\nprint("Records:\\nold/red_car.txt")\n'
+    notebook = json.dumps({"source": ["open('old/red_car.txt')\n", "\told/red_car.txt\n"]})
+    trial.commit({"old/red_car.txt": "red_car then\n", "show.py": code, "show.ipynb": notebook, MANIFEST: '{"files": {}}'})
+    trial.run("apply_repo")
+    after = _files(trial)
+    assert (after["show.py"], after["show.ipynb"]) == (code, notebook)
+
+
+def test_a_decided_wording_for_a_text_with_the_path_of_a_kept_file_is_carried_out(trial: RenameTrial) -> None:
+    decision = {"find": "Start from old/red_car.txt", "new": "Start from new/blue_van.txt", "why": "the record is no example", "path": "notes.txt"}
+    trial.write_names([NAME], keep={"old/*": "a record"}, decisions=[decision])
+    trial.commit({"old/red_car.txt": "x\n", "new/red_car.txt": "x\n"})
+    assert _changed_text(trial, "Start from old/red_car.txt. See old/red_car.txt.") == "Start from new/blue_van.txt. See old/red_car.txt."
 
 
 def test_the_path_of_a_stand_in_gets_the_new_name_elsewhere(trial: RenameTrial) -> None:
