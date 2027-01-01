@@ -314,7 +314,9 @@ def run_needed_reviews(
             second_reviewers = ()
             reviews = leave_out_reviews_without_request(pr, reviews)
         else:
-            result.reasons.append(f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}")
+            result.reasons.append(
+                f"this PR gets the ordinary reviews, because the short way isn't open to it: {'; '.join(refusals)}. Before the merge, make up for what the short way let you leave out: the contract and the test_manager's tests, where design_to_main__AA asks for them"
+            )
     is_codex_short, is_agy_short = (settings.trials and is_spared(started_at) for is_spared in (is_codex_spared, is_agy_spared))
     changed = read_changed_files(gh, repo, number)[1] if is_codex_short or is_agy_short else []
     options = {
@@ -431,7 +433,7 @@ def run_needed_reviews(
         return
     if goes_short_way:
         found, reviews = len(reviews), leave_out_reviews_without_request(pr, reviews)
-        if len(reviews) < found:
+        if len(reviews) < found and not has_reviewed("claude", reviews, head, base):
             result.reasons.append(
                 "a review by Claude of this commit doesn't count, because it doesn't repeat the description's line with the request as it is now"
             )
