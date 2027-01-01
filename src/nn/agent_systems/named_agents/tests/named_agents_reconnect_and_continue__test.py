@@ -788,11 +788,13 @@ def test_only_a_forgotten_menu_that_holds_up_a_message_is_closed():
     """The fake terminal also fails the test on an Escape anywhere but in the menu."""
     for name, is_small in (("trial_manager", False), ("nn-leader", False), ("nn-leader", True)):
         with claude_terminals() as machine:
-            session = machine.add(name, *A_MESSAGE_WAITS, in_config=name != "nn-leader")
+            session = machine.add(name, *A_MESSAGE_WAITS, queue_line("enqueue", ago(5)), in_config=name != "nn-leader")
             leave_a_menu_open(session)
             session.is_small = is_small
             planned = machine.check(dry_run=True)
-            assert session.escapes == 0 and planned["output_state"] == "would_act" and any(name in str(action) for action in planned["planned_actions"])
+            assert (session.escapes, planned["menus_closed"], planned["output_state"]) == (0, [], "would_act") and any(
+                name in str(action) for action in planned["planned_actions"]
+            )
             result = machine.check()
             assert (session.escapes, session.typed, result["menus_closed"], result["output_state"]) == (1, [], [name], "acted")
             assert machine.check(1)["menus_closed"] == [] and session.escapes == 1

@@ -56,7 +56,7 @@ PLUGINS_MENU = [
     "  ❯ a_plugin",
     "    Installed",
     "",
-    "  enter to select · esc to close",
+    f"{GREY}  enter to select · \x1b[1mesc\x1b[22m to close{DEFAULT_COLOR}",
     "",
     "",
     "",
