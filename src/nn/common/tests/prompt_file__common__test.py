@@ -21,6 +21,7 @@ from nn.tools.browser_use import browser_use_runbook_hook
 REPO_ROOT = Path(__file__).resolve().parents[4]
 # What the prompts of the code reviews are filled with: the project's name, and the sections of its words for them
 REVIEW_SECTIONS = (
+    "part_of_the_project",
     "project_rules",
     "a_project_rule",
     "tests_worth_asking_for",
