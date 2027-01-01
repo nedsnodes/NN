@@ -1,4 +1,4 @@
-"""What the tests of the two hooks that end an agent's turn share: lines of a transcript, and the hook's command in .claude/settings.json."""
+"""What the tests of the two hooks that end an agent's turn, and of the one that reminds it to, share: lines of a transcript, and the hook's command in .claude/settings.json."""
 
 import json
 import os
