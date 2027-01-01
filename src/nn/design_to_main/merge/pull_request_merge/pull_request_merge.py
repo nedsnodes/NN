@@ -539,7 +539,11 @@ def read_merge_settings(repo: str, pr: dict, env: dict[str, str], gh: GhRunner) 
         raw = ["-H", "Accept: application/vnd.github.raw+json"]
         settings = parse_merge_settings(gh(["api", *raw, f"repos/{repo}/contents/{PROJECT_SETTINGS_FILE_NAME}?ref={branch}"], env))
     except GhError as exc:
-        raise GhError(f"couldn't read {PROJECT_SETTINGS_FILE_NAME} on {branch} of {repo}, which every project needs there: {exc}") from exc
+        if "(HTTP 404)" in str(exc):
+            raise GhError(
+                f"{PROJECT_SETTINGS_FILE_NAME} is missing on {branch} of {repo}, and no PR can merge without it: tell the project's manager, who asks the user to have it put there"
+            ) from exc
+        raise GhError(f"couldn't read {PROJECT_SETTINGS_FILE_NAME} on {branch} of {repo}: {exc}. Run this again") from exc
     except ProjectSettingsError as exc:
         raise GhError(f"{exc}, on {branch} of {repo}: tell the project's manager") from exc
     if settings.main_branch != branch:
