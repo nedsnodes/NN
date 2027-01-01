@@ -243,6 +243,7 @@ NOT_GOOD = {
     "agy's request was dismissed": {"reviews": [claudes(), review("nn-agy", "DISMISSED")]},
     "31 lines": {"files": [change(additions=16, deletions=15)]},
     "31 lines in two programs": {"files": [change(additions=16, deletions=0), change("src/nn/tools/line_count/page.js", additions=0, deletions=15)]},
+    "31 lines in a program named almost like a test": {"files": [change("src/nn/tools/line_count/contests/line_count_test.py", additions=31, deletions=0)]},
     "only a page": {"files": [change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "only a test": {"files": [change("src/nn/tools/line_count/tests/line_count__test.py")]},
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
@@ -318,6 +319,7 @@ CLOSED_TO_ALL = {
     "a batch that only Claude reviewed": read([OLD], reviews=[("nn-review1", "APPROVED")]),
     "a batch with a new commit": read([OLD], reviews=[("nn-codex", "APPROVED", OLD_HEAD)]),
     "a batch without one of its files": read([OLD], leave_out=["src/nn/tools/line_count/part_164.py"]),
+    "a batch that names it in another line": read([OLD], line="Short way batch: 1641\nNot in it: 164"),
     "a batch that names 1641": read([OLD], line="Short way batch: 1641, 16"),
 }
 
@@ -330,6 +332,23 @@ def test_the_short_way_closes_at_its_limits(why, is_closed):
         assert_needs_the_second_approval(gh, result)
     else:
         assert result.output_state == "merged", result.reasons
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"draft": True}, "draft"),
+        ({"checks": [run("lint-and-test", "failure"), all_tests()]}, "lint-and-test"),
+        ({"reviews": [claudes(), review("mac-codex", "CHANGES_REQUESTED")]}, "mac-codex"),
+        ({"reviews": [review(BOT, "COMMENTED", body=LINE)]}, BOT),
+    ],
+)
+def test_a_pr_on_the_short_way_needs_everything_else(changes, named):
+    gh = ShortWayGh()
+    gh.put(7, **changes)
+    result = merge(gh)
+    assert result.output_state == "blocked" and gh.merge_calls == [], result
+    assert any(named in reason for reason in result.reasons), result.reasons
 
 
 def test_without_the_label_nothing_changes():
