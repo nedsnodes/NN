@@ -101,6 +101,18 @@ class Setup:
     def file(self, path: str) -> str:
         return (self.repo / path).read_text(encoding="utf-8")
 
+    def git(self, *arguments: str) -> str:
+        name = ["-c", "user.name=t", "-c", "user.email=t"]
+        return subprocess.run(["git", *name, *arguments], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message: str, files: dict[str, str] | None = None) -> str:
+        """Commits these files. Returns the commit's ID."""
+        for path, text in (files or {}).items():
+            write(self.repo / path, text)
+        self.git("add", ".")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
     def run(self, *arguments: str, fake: bool = True) -> tuple[int, dict[str, Any]]:
         options = ["--repo-root", str(self.repo), "--config", str(self.config)]
         if fake:
@@ -342,6 +354,22 @@ def test_hand_exported_and_never_overwrite_files_are_never_written(setup: Setup)
     assert (setup.file("AGENTS.md"), setup.file("README.md")) == ("# Agents\n", "# Manifesto\n")
     assert not (setup.repo / "src/nn/by_hand.md").exists()
     assert list(json.loads(setup.file(MANIFEST))["files"]) == ["src/nn/a.md"]
+
+
+def test_a_held_back_page_is_neither_read_nor_written_and_keeps_its_entry_and_its_links(setup: Setup) -> None:
+    new = "DOC_NEW_12345678901"
+    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", new: "src/nn/new.md"}, held_back_files=["src/nn/a.md", "src/nn/new.md"])
+    unread = {"markdown": "# Newer\n", "fails": ["export"]}
+    setup.docs({A: unread, new: unread, B: {"markdown": f"[A]({DOC_URL}{A}/edit)\n"}})
+    write(setup.repo / "src/nn/a.md", "# As it was\n")
+    entry = {"applied_suggestion_ids": ["suggest.old"]}
+    write(setup.repo / MANIFEST, json.dumps({"files": {"src/nn/a.md": entry}}))
+    code, output = setup.run("--export")
+    assert (code, output["output_state"]) == (0, "ok")
+    assert (setup.file("src/nn/a.md"), setup.file("src/nn/sub/b.md")) == ("# As it was\n", "[A](../a.md)\n")
+    assert not (setup.repo / "src/nn/new.md").exists()
+    assert json.loads(setup.file(MANIFEST))["files"] == {"src/nn/a.md": entry, "src/nn/sub/b.md": {"applied_suggestion_ids": []}}
+    assert output["export"]["exported_count"] == 1 and output["export"]["manifest_diff"]["removed_files"] == []
 
 
 def test_a_readme_that_is_a_link_to_an_exported_file_stays_a_link(setup: Setup) -> None:
@@ -703,6 +731,93 @@ def test_a_secret_in_a_link_to_a_missing_file_is_never_repeated(setup: Setup, se
     code, output = setup.run("--verify-gate")
     assert (code, found_on_line_3(output, "src/nn/a.md")) == (1, True)
     assert secret.lower() not in setup.printed.lower()
+
+
+@pytest.mark.parametrize("forbidden", ["Hush_Word", "Hush\\_Word"])
+def test_a_forbidden_text_is_found_in_the_form_that_an_export_gives_it(setup: Setup, forbidden: str) -> None:
+    setup.configure({A: "src/nn/a.md"}, forbidden_substrings=[forbidden])
+    setup.docs({A: {"markdown": "# A\n\nsee hush\\_word now\n"}})
+    code, output = setup.run("--export")
+    assert (code, found_on_line_3(output, "src/nn/a.md")) == (1, True)
+    assert "hush_word" not in setup.printed.lower().replace("\\", "")
+
+
+def with_commits(setup: Setup, **fields: Any) -> None:
+    """The repo has a commit that origin/main has too. It holds a forbidden text, in its message and in a file."""
+    setup.configure({A: "src/nn/a.md"}, **fields)
+    setup.manifest("src/nn/a.md")
+    setup.git("init", "-q")
+    setup.commit("About hush-hush", {"src/nn/a.md": "# A\n", "old.py": "x = 'hush-hush'\n"})
+    setup.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def main_gets(setup: Setup, files: dict[str, str]) -> None:
+    """origin/main gets another commit with these files, while the branch topic stays as it is."""
+    setup.git("switch", "-q", "--detach", "origin/main")
+    setup.git("update-ref", "refs/remotes/origin/main", setup.commit("More about hush-hush", files))
+    setup.git("switch", "-q", "topic")
+
+
+@pytest.mark.parametrize(
+    "message, line, command",
+    [
+        ("Ordinary\n\nAsk hUsH-hush.", "x = 1", "--verify-gate"),
+        ("Ordinary", "x = 'hUsH-hush'", "--export"),
+        ("Ordinary", "++ hUsH-hush", "--verify-gate"),
+        ("Ordinary", "see hUsH\\-hush", "--verify-gate"),
+    ],
+    ids=["in the message", "in a line", "in a line that looks like a diff's header", "in a line as an export writes it"],
+)
+def test_a_forbidden_text_in_a_commit_that_main_lacks_fails_the_gate_also_once_it_is_gone(setup: Setup, message: str, line: str, command: str) -> None:
+    with_commits(setup, forbidden_substrings=["Hush-Hush"])
+    (setup.repo / "image.png").write_bytes(b"\x89PNG\xff\x00\n\xe9\n")
+    clean = setup.commit("An image, which isn't UTF-8")
+    (setup.repo / "latin.txt").write_bytes(b"caf\xe9\n")
+    bad = setup.commit(message, {"new.py": f"{line}\n"})
+    last = setup.commit("Take it out", {"new.py": "x = 2\n"})
+    code, output = setup.run(command)
+    assert (code, output["output_state"], output["gate"]["commits_checked"]) == (1, "gate_failed", 3)
+    (error,) = output["gate"]["errors"]
+    assert bad[:7] in error and clean[:7] not in error and last[:7] not in error
+    assert "hush-hush" not in setup.printed.lower().replace("\\", "")
+
+
+def test_a_forbidden_text_that_a_commit_takes_away_or_that_came_with_main_passes(setup: Setup) -> None:
+    with_commits(setup, forbidden_substrings=["Hush-Hush"])
+    setup.git("switch", "-q", "-c", "topic")
+    setup.commit("Take it out", {"old.py": "x = 1\n", "both.py": "y = 1\n"})
+    main_gets(setup, {"more.py": "z = 'hush-hush'\n", "both.py": "y = 'hush-hush'\n"})
+    setup.git("merge", "-q", "-X", "theirs", "-m", "Merge main", "origin/main")  # in the conflict, main's line stays
+    assert "hush-hush" in setup.file("both.py")
+    code, output = setup.run("--verify-gate")
+    assert (code, output["gate"]["errors"], output["gate"]["commits_checked"]) == (0, [], 2)
+
+
+@pytest.mark.parametrize("message, line", [("Merge main\n\nAsk hush-hush.", "y = 3"), ("Merge main", "y = 'hush-hush'")], ids=["message", "conflict"])
+def test_a_forbidden_text_that_a_merge_by_hand_brings_in_fails_the_gate_also_once_it_is_gone(setup: Setup, message: str, line: str) -> None:
+    with_commits(setup, forbidden_substrings=["Hush-Hush"])
+    setup.git("switch", "-q", "-c", "topic")
+    setup.commit("Ordinary", {"both.py": "y = 1\n"})
+    main_gets(setup, {"both.py": "y = 2\n"})
+    setup.git("merge", "-q", "--no-commit", "-X", "ours", "origin/main")
+    merge = setup.commit(message, {"both.py": f"{line}\n"})
+    setup.commit("Take it out", {"both.py": "y = 3\n"})
+    code, output = setup.run("--verify-gate")
+    assert (code, output["gate"]["commits_checked"]) == (1, 3)
+    (error,) = output["gate"]["errors"]
+    assert merge[:7] in error and "hush-hush" not in setup.printed.lower()
+
+
+@pytest.mark.parametrize("lacks", ["forbidden_substrings", "a config", "origin/main"])
+def test_without_forbidden_texts_or_origin_main_no_commits_are_looked_at(setup: Setup, lacks: str) -> None:
+    with_commits(setup, **({} if lacks == "forbidden_substrings" else {"forbidden_substrings": ["Hush-Hush"]}))
+    setup.commit("Ask hush-hush")
+    if lacks == "a config":
+        setup.config.unlink()
+    elif lacks == "origin/main":
+        setup.git("update-ref", "-d", "refs/remotes/origin/main")
+    code, output = setup.run("--verify-gate")
+    assert (code, output["gate"]["commits_checked"]) == (0, 0)
 
 
 ALLOWED = {

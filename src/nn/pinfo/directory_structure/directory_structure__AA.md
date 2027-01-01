@@ -10,7 +10,7 @@ To change how directory\_structure itself works (its rules, code or tests), also
 
 NN's directory structure: where files and docs go, and who owns them
 
-Google Drive and the repo use one tree, with the same directories and names. Drive holds the source Google Docs. The repo holds code, tests, data and a Markdown export of many of the docs, which is never edited there. The `NN` folder in Drive matches src/nn/ in the repo: pinfo/docs\_system/ in Drive is src/nn/pinfo/docs\_system/ in the repo. Two docs are at the top of the `NN` folder in Drive and at the top of the repo: [NN\_\_AA](../../../../NN__AA.md) and AGENTS. [docs\_system\_\_AA](../docs_system/docs_system__AA.md) says which texts are written in Drive and which in the repo.
+Google Drive and the repo use one tree, with the same directories and names. Drive holds the source Google Docs. The repo holds code, tests, data and a Markdown export of many of the docs, which is never edited there. The `NN` folder in Drive matches src/nn/ in the repo: pinfo/docs\_system/ in Drive is src/nn/pinfo/docs\_system/ in the repo. Only two docs at the top of the `NN` folder are at the top of the repo instead: [NN\_\_AA](../../../../NN__AA.md) and AGENTS. [docs\_system\_\_AA](../docs_system/docs_system__AA.md) says which texts are written in Drive and which in the repo. Every tool that we build for `NN` lives in this repo, so that `NN` is run on its own tools. Don't split a part off into its own repo before somebody needs it without `NN`.
 
 ## Where does a file go?
 
@@ -21,9 +21,9 @@ Ask what the file is part of, not who uses it. If we deleted a subsystem and the
 - Part of several top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/.
 - Part of no subsystem, such as pyproject.toml: at the top of the repo, or of the `NN` folder in Drive. maintenance\_manager says whether it belongs there.
 
-In that directory, code, data and five kinds of prose (prompts, messages, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. A Python file of code that several files use has the \_\_common subtype.
+In that directory, code, data and five kinds of prose (prompts, messages, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. Prose of other kinds, such as designs, contracts and runbooks, goes in docs/. An `agent_eval`'s JSON file goes beside its prompt. An `end_to_end_test` is a tool of test\_systems. Other tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. A Python file of code that several files use has the \_\_common subtype.
 
-To check a path before you make the file, run this in your worktree, with a PATH that starts with src/nn/: uv run python -m nn.tools.changed\_files\_check check\_path PATH. It names each rule that the path breaks, and the right path if only one is possible. It can't tell whether you chose the right subsystem. If a rule seems wrong for your file, tell directory\_structure\_manager.
+To check a path before you make the file, run this in your worktree, with the PATH from the repo's top, such as src/nn/tools/NAME.py: uv run python -m nn.tools.changed\_files\_check check\_path PATH. It names each rule that the path breaks, and the right path if only one is possible. It can't tell whether you chose the right subsystem. If a rule seems wrong for your file, follow it and tell directory\_structure\_manager.
 
 ## Who owns a file?
 
@@ -39,7 +39,7 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - \~/.local/state/nn-agents/NAME: an agent's own files that must outlive its worktree.
 - \~/.local/share/: installed environments.
 - \~/.cache/: only what can be made again, because it isn't backed up. This includes a repo that you clone for an experiment: elsewhere in the home folder it would make each backup slower. Save what can't be cloned again, such as results, logs and your own changes, in NN\_logs/, or where the experiment's subsystem says.
-- \~/Projects/PROJECT/: the checkout of a project other than `NN`. Its worktrees go in \~/Projects/PROJECT-worktrees/. Keep the project's files, and anything private about it, out of `NN`'s repo, which is public.
+- \~/Projects/PROJECT/: the checkout of a project other than `NN` that we work on. Its worktrees go in \~/Projects/PROJECT-worktrees/. Keep the project's files, and anything private about it, out of `NN`'s repo, which is public, and out of its Google Docs, many of which are exported there.
 
 \~/NN, \~/NN-worktrees and \~/NN-test hold only checkouts of the repo.
 
@@ -48,4 +48,4 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - Scratch files go in the temporary folder that your session's instructions name, not in /tmp. Delete each one as soon as it isn't needed, even after a failure. The folder is emptied after your session closes.
 - Working files that you need after the session go in your worktree. Commit what belongs in the repo, and put the rest in the worktree's temp/, which Git ignores. What must outlive the worktree goes in \~/.local/state/nn-agents/NAME.
 - A text that only agents read, and only while a task lasts, is a Markdown file, not a Google Doc. Don't commit it: keep it in your session's temporary folder, your worktree's temp/ or \~/.local/state/nn-agents/NAME, by the same rules.
-- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash.
+- A Google Doc for one task goes in temp/ in Drive's `NN` folder, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash.

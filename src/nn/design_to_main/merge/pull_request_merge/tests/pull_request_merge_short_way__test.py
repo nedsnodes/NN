@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
@@ -18,7 +19,6 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     BOT,
     HEAD,
     MAIN,
-    MERGE_SETTINGS,
     REPO,
     GroupGh,
     answer_in_pages,
@@ -30,6 +30,8 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     review,
 )
 from nn.design_to_main.merge.short_way_check import short_way_check
+from nn.design_to_main.merge.short_way_check.short_way__common import ChangedFile, find_change_disqualifications
+from nn.tools.changed_files_check.rule_sets import RULE_SETS
 
 pytestmark = pytest.mark.usefixtures("combined_tests")
 
@@ -118,7 +120,6 @@ class ShortWayGh(GroupGh):
         self.trial, self.shows_merges, self.trouble = list(trial), False, {}
         self.texts, self.has_more_prs = {}, False
         super().__init__(*numbers)
-        self.settings = json.dumps(MERGE_SETTINGS | {"manager": "nn-leader", "review_rules": []})
 
     def put(self, number, files=None, labels=("short_way",), body=BODY, reviews=None, checks=None, **changes):
         files = files or [change(f"src/nn/tools/line_count/part_{number}.py")]
@@ -167,9 +168,7 @@ class ShortWayGh(GroupGh):
         if is_trial:
             self.calls.append((args, env.get("GH_TOKEN")))
             return self.list_trial(args)
-        if path == f"repos/{REPO}/contents/project_settings.json":
-            return self.settings
-        if (found := re.fullmatch(rf"repos/{REPO}/contents/(.+)\?ref=(\w{{40}})", path)) and "project_settings" not in path:
+        if (found := re.fullmatch(rf"repos/{REPO}/contents/(.+)\?ref=(\w{{40}})", path)) and "project_settings.json" not in path:
             assert "Accept: application/vnd.github.raw+json" in args, args
             self.calls.append((args, env.get("GH_TOKEN")))
             if (text := self.texts.get((unquote(found[1]), found[2]))) is None:
@@ -203,12 +202,11 @@ def read_log(tmp_path):
 
 GOOD = {
     "30 lines in two programs": {"files": [change(additions=10, deletions=9), change("src/nn/tools/line_count/page.css", additions=0, deletions=11)]},
-    "long tests and pages": {
+    "long tests": {
         "files": [
             change(),
             change("src/nn/tools/line_count/tests/line_count__test.py", additions=400, after="shutil.rmtree(folder)\n"),
             change("src/nn/tools/line_count/tests/answers.json", additions=400),
-            change("src/nn/tools/line_count/docs/line_count__notes.md", additions=400),
         ]
     },
     "a new program": {"files": [change(status="added", deletions=0)]},
@@ -249,16 +247,18 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "31 lines": {"files": [change(additions=16, deletions=15)]},
     "31 lines in two programs": {"files": [change(additions=16, deletions=0), change("src/nn/tools/line_count/page.js", additions=0, deletions=15)]},
     "31 lines in a program named almost like a test": {"files": [change("src/nn/tools/line_count/contests/line_count_test.py", additions=31, deletions=0)]},
-    "only a page": {"files": [change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "only a test": {"files": [change("src/nn/tools/line_count/tests/line_count__test.py")]},
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
     "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
+    "code that the merge program imports": {"files": [change("src/nn/common/project_settings__common.py")]},
+    "code that several programs use": {"files": [change("src/nn/pinfo/doc_header__common.py")]},
+    "rules that the merge gate loads by name": {"files": [change("src/nn/pinfo/directory_structure/path_rules/path_rules.py")]},
     "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
-    "a text for agents": {"files": [change(), change("AGENTS.md")]},
-    "a page in an agent's first prompt": {"files": [change(), change("src/nn/pinfo/glossaries/docs/NN_glossary.md")]},
+    "a page": {"files": [change(), change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
+    "it ends a tmux session": {"files": [change(after='run(["tmux", "kill-session", "-t", name])\n')]},
     "a risky call goes": {"files": [change(before="path.unlink()\n")]},
     "it deletes its own temporary file and another": {"files": [change(after=f"{OWN_TEMPORARY_FILES}path.unlink()\n")]},
     "it deletes a file whose name only begins like a temporary one's": {"files": [change(after="template.unlink()\n")]},
@@ -278,6 +278,45 @@ def test_any_other_change_needs_the_second_approval(why):
     assert_needs_the_second_approval(gh, result, more_reasons=2 if why in ("all-tests failed", "all-tests still runs") else 1)
     if why in WITHOUT_THE_LINE:  # a new review is enough, and its reader must know how to get it
         assert any(LINE in reason and RUN_REVIEWS in reason for reason in result.reasons), result.reasons
+
+
+# Imports these modules, and every module of those that are packages, and prints which files of NN that loaded: LOAD MODULE ...
+LOAD = """
+import contextlib, importlib, io, pkgutil, sys
+names, sys.argv = sys.argv[1:], ["program", "--help"]
+files = set()
+with contextlib.redirect_stdout(io.StringIO()):
+    for name in names:
+        package = importlib.import_module(name)
+        for module in pkgutil.iter_modules(getattr(package, "__path__", []), name + "."):
+            if not module.ispkg:
+                with contextlib.suppress(SystemExit):  # a __main__ that runs even when it is only imported shows its help
+                    importlib.import_module(module.name)
+for name, module in list(sys.modules.items()):
+    if name.split(".")[0] == "nn" and getattr(module, "__file__", None):
+        print(module.__file__)
+"""
+
+
+def test_no_file_that_the_merge_gate_loads_can_go_the_short_way():
+    """Otherwise Claude's approval alone could change what decides about the next merge."""
+    root = Path(blockers.__file__).parents[5]
+    launcher = (root / "src/nn/design_to_main/merge/merge_gate/merge_gate_launch.py").read_text()
+    tools = set(re.findall(r"""["'](nn(?:\.\w+)+)["']""", launcher))
+    settings = json.loads((root / "project_settings.json").read_text())
+    commands = [command for _, command in (*settings["checks"], *settings["tests"])]
+    checks = {module for command in commands for module in re.findall(r"-m (nn(?:\.\w+)+)", command)}
+    rules = {rule_set.module for rule_set in RULE_SETS if "merge" in rule_set.callers}  # loaded by name, only when they run
+    assert {"nn.design_to_main.merge.pull_request_merge", "nn.design_to_main.code_review.pull_request_needed_reviews"} <= tools
+    # These full names also make affected_tests_run choose this test when one of the three changes.
+    assert {"nn.tools.changed_files_check", "nn.test_systems.affected_tests_run", "nn.pinfo.docs_system.docs_export"} <= checks and rules
+    command = [sys.executable, "-c", LOAD, *sorted(tools | checks | rules)]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=60, cwd=root)
+    assert run.returncode == 0, run.stderr[-500:]
+    loaded = {str(Path(file).relative_to(root)) for file in run.stdout.split()}
+    assert {"src/nn/pinfo/doc_header__common.py", "src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py"} <= loaded
+    may_go = sorted(path for path in loaded if not find_change_disqualifications((ChangedFile(path, 1),)))
+    assert may_go == [], f"add these files to RISKY_PLACES in short_way__common, because the merge gate loads them: {may_go}"
 
 
 @pytest.mark.parametrize("unreadable", ["trial", "the program's text", "more PRs", "more files"])
@@ -456,14 +495,16 @@ def test_each_real_run_for_a_pr_with_the_label_leaves_a_log_line(tmp_path):
     assert read_log(tmp_path) == []
     gh.put(7, checks=[run("lint-and-test")])
     blocked = merge(gh)
-    gh.merge_errors[8] = [GhError("gh: Forbidden (HTTP 403)")]
+    gh.merge_errors[8] = [GhError(f"gh: Forbidden {'x' * 300} (HTTP 403)")]
     refused = merge(gh, number=8)
+    assert max(len(reason) for reason in refused.reasons) > 300
     gh.put(7)
     merged = merge(gh)
     lines = read_log(tmp_path)
     assert [line["output_state"] for line in lines] == ["blocked", "error", "merged"]
     for line, result in zip(lines, (blocked, refused, merged), strict=True):
-        assert all(line[name] == getattr(result, name) for name in ("repo", "number", "reasons", "merged_sha"))
+        assert all(line[name] == getattr(result, name) for name in ("repo", "number", "merged_sha"))
+        assert line["reasons"] == [reason[:300] for reason in result.reasons]
         assert line["head"] == head_of(result.number) and line["code_lines"] == 5
         assert datetime.fromisoformat(line["time"]).utcoffset() is not None
     last = lines[-1]
@@ -478,6 +519,37 @@ def test_a_log_that_cannot_be_written_is_only_a_warning(tmp_path):
     result = merge(ShortWayGh(7))
     assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
     assert any("short_way.jsonl" in warning for warning in result.warnings), result.warnings
+
+
+# Merges PR 7 with fakes, and sends itself SIGTERM when the short way first asks GitHub for something: STOPPED_RUN PART_OF_THE_CALL
+STOPPED_RUN = """
+import os, signal, sys
+from types import SimpleNamespace
+from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_short_way__test import ShortWayGh
+
+gh, stops = ShortWayGh(7), []
+
+def ask(args, env):
+    if not stops and any(sys.argv[1] in arg for arg in args):
+        stops.append(args)
+        print("stopped here", file=sys.stderr)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return gh(args, env)
+
+signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
+sys.exit(node.run_pull_request_merge_cli(["nedsnodes/NN", "7", "--app", "nn-merge"], gh=ask, mint_token=lambda *_: SimpleNamespace(token="t")))
+"""
+
+
+@pytest.mark.parametrize("call", ["query=query", "contents/src/"])
+def test_a_stop_while_the_short_way_asks_github_is_no_refusal(tmp_path, call):
+    command = [sys.executable, "-c", STOPPED_RUN, call]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30, env=os.environ | {"HOME": str(tmp_path)})
+    assert "stopped here" in run.stderr, run.stderr
+    output = json.loads(run.stdout)
+    assert (run.returncode, output["output_state"], output["changed"]) == (2, "error", False), output
+    assert "stopped" in " ".join(output["reasons"]) and read_log(tmp_path) == []
 
 
 def run_check(capsys, gh, *arguments):

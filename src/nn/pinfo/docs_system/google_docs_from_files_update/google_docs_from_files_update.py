@@ -29,6 +29,7 @@ from nn.pinfo.docs_system.google_docs_from_files_update.draft_text import (
     bring_changes_into_draft,
     build_digest,
     check_that_lines_match,
+    is_same_but_for_title_brackets,
     is_same_text,
     leave_out_line,
     list_deleted_rows,
@@ -167,12 +168,12 @@ class GoogleDocsFromFiles:
             digest, text, was_written = build_digest(doc.text), doc.text, False
             is_replaced_text = digest == replaced_text
             if not is_same_text(doc.text, page):
-                if digest not in [*known.our_texts, replaced_text]:
+                old_page = self._read_page(folder, name, known.commit)
+                if digest not in [*known.our_texts, replaced_text] and not is_same_but_for_title_brackets(doc.text, old_page):
                     if digest == known.unlike_file or known.is_write_open:
                         known.is_write_open, known.unlike_file = False, digest
                         raise self._describe_unlike(title, doc_id, digest)
                     is_quiet = self._is_typing_over(known, digest, doc_changed_at)
-                    old_page = self._read_page(folder, name, known.commit)
                     raise self._describe_typing(title, doc_id, drive_page.get("owner") or "", old_page, doc.text, is_quiet=is_quiet)
                 if (
                     commit != known.commit or is_replaced_text
@@ -338,7 +339,8 @@ class GoogleDocsFromFiles:
         recipient = self._find_recipient(normalize_agent_name(owner))
         digest = build_digest(doc_text)
         reason = (
-            f"somebody typed in the Google Doc of {title}, whose home is its file, so the doc isn't updated until {recipient} has carried that into the file"
+            f"somebody typed in the Google Doc of {title}, whose home is its file, so the doc isn't updated until {recipient} has carried that into the file. "
+            f"{recipient} gets a message about it once nobody has typed there for 10 minutes, so there is nothing for anybody else to do"
         )
         if title.endswith("__test_plan") and not may_read_test_plans(recipient):
             what_changed = "You may not read this page, so ask test_systems_manager to do it."
@@ -419,13 +421,13 @@ def main(
     args = build_parser().parse_args(arguments)
 
     def work() -> dict[str, Any]:
-        homes = read_pages_with_file_as_home(args.pages_with_file_as_home)
         output: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "updated": [], "not_up_to_date": [], "reasons": []}
-        if not homes:
-            return output
         with hold_lock(args.state.with_suffix(".lock"), state_lock_wait_s) as held:
             if not held:
                 raise RuntimeError(f"another {TOOL_NAME} is running; wait until it has ended")
+            homes = read_pages_with_file_as_home(args.pages_with_file_as_home)  # after the wait, in which the list can change
+            if not homes:
+                return output
             what_to_do = "tell docs_manager"
             state = read_JSON_file(args.state, dict, what_to_do) if args.state.exists() else {}
             pages = {title: KnownPage(**state.get(title, {})) for title in homes}

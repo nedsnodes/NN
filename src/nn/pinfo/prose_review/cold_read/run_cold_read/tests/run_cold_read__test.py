@@ -331,6 +331,36 @@ def test_the_two_defect_hunts_of_a_full_read_have_one_brief_and_each_its_own_fin
     assert {path.name.rsplit("__", 1)[1] for path in tool.log_files()} == {f"{reader}.md" for reader in FULL_AND_GENERAL}
 
 
+# While codex is to be spared
+
+
+@pytest.mark.parametrize(
+    ("argv", "title", "until", "spared"),
+    [
+        ([], "a__nonsuch", "2099-01-02", True),
+        ([], "a__AA", "2099-01-02", False),
+        ([], "a__runbook", "2099-01-02", False),
+        (["--title", "a__AA"], None, "2099-01-02", False),
+        (["--full"], "a__nonsuch", "2099-01-02", False),
+        (["--reader", "defect_hunt"], "a__nonsuch", "2099-01-02", False),
+        (["--model", "gpt-some"], "a__nonsuch", "2099-01-02", False),
+        ([], "a__nonsuch", "2020-01-02", False),
+    ],
+)
+def test_a_plain_fast_read_leaves_codex_out_until_the_fixed_time(tool, monkeypatch, argv, title, until, spared):
+    """Without a title here, the document is a file, whose title --title gives."""
+    monkeypatch.setattr(run_cold_read, "CODEX_SPARED_UNTIL", datetime.fromisoformat(f"{until}T20:00:00+00:00"))
+    tool.names_a_reader, tool.expects_warnings = False, spared
+    tool.read["title"] = title
+    code, result = tool.doc(*argv) if title else tool.file(*argv)
+    models = {row["reader"]: row["model"] for row in result["readers"]}
+    assert code == 0 and ("defect_hunt" in models) == any(model.startswith("gpt-") for model in models.values()) == (not spared)
+    if spared:
+        assert sorted(models) == sorted(tool.started) == [GENERAL, "sentence_restater"] and tool.run_line()["kind"] == "fast"
+        (warning,) = result["warnings"]
+        assert "codex" in warning.lower() and until[:4] in warning and "on request" not in warning
+
+
 # When defect_hunt fails
 
 

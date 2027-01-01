@@ -12,7 +12,7 @@ Read to change: [github\_accounts\_and\_tokens\_\_HLD](./github_accounts_and_tok
 
 For identity\_and\_security\_manager, nn-leader, maintenance\_manager (which gets and judges the `transcript_sweep` flags) and whoever gives the `user` the steps. Agents that use GitHub in their own work read [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md).
 
-**These steps are no approval.** Anything that creates, changes or deletes a key, token, App or account waits for the `user`. The exception is an App's one-hour token: agents and tools mint those in their normal work.
+**These steps are no approval.** Anything that creates, changes or deletes a key, token, App or account waits for the `user`. The exception is the one-hour token of any App but nn-merge and `nn-review1`: agents and tools mint those in their normal work. Without the `user`'s approval, only the merge and review tools may mint one for these two, and only pull\_request\_workflow\_push may mint an nn-tools token with the workflows permission.
 
 How the `user`'s steps are done:
 
@@ -23,7 +23,7 @@ How the `user`'s steps are done:
 
 maintenance\_manager gets the flags and judges them as [maintenance\_manager\_\_runbook](../../operations/maintenance/docs/maintenance_manager__runbook.md), section 1, says: from the transcript, and by whether the `user` had approved the action. If a key or token got out, follow "When a Key Leaks". An agent that runs one of this page's sign-in commands, or the check of claude's or codex's sign-in, runs it directly as nn-merge-gate, so that raises a flag too. It isn't a misuse if the `user` had approved it, and both the commands and these two checks need that approval. agy's check goes through the launcher and raises no flag. transcript\_sweep flags these uses of the GitHub keys:
 
-- any nn-merge or `nn-review1` mint, or read of their keys, outside the merge and review tools
+- any nn-merge or `nn-review1` mint, or read of their keys, outside the merge and review tools, except a mint only for one gh api GET. So an empty sweep doesn't show that no such mint was made
 - any command run as nn-merge-gate other than its launcher
 - any nn-tools token minted with the workflows permission outside `pull_request_workflow_push`, even if nothing touches `.github/`
 - any git push, whatever it changes, and any gh api call on .github/, with an nn-tools token other than by pull\_request\_workflow\_push. It looks for this each hour, in the agents' session records that it reads. The tool logs each of its own pushes to `~/.local/state/nn-agents/code-review/pull_request_workflow_push.jsonl`.
@@ -64,7 +64,9 @@ Reads of other key files raise no flag. To look for a misuse, search the agents'
 | nn-codex's | 2027-12-12 | the same row |
 | nn-claude's | 2027-12-26 | the same row. Also, the outside\_dependency\_tests, which run at least once a week, fail when ned-box's token has less than 14 days left |
 
-These are fine-grained personal access tokens (PATs), each expiring within a year. GitHub's limit is 366 days.
+When the `user` has replaced the token of one of these accounts and deleted the old one, ask them also to look at the account's lists of fine-grained and classic tokens on GitHub, or to let a browser agent look, for any other token than the new one. A clean-up on 2026-12-26 found two such forgotten tokens on nn-agy's account alone. If there is one, identity\_and\_security\_manager checks whether a program or running session uses it. If none does, it proposes to the `user` to delete it: a new one can always be made. If one does, it adds the token's name on GitHub, never the token itself, and its end date to the table above.
+
+The three in the table are fine-grained personal access tokens (PATs), each expiring within a year. GitHub's limit is 366 days.
 
 ## When a Family Account's Token Must Be Replaced
 
@@ -92,7 +94,7 @@ The `user` makes the new token on GitHub. A browser agent can open the page and 
 2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy\_review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start. For the same reason, wait until every such earlier run has ended.
 3. Only then does the `user` delete the old token on GitHub.
 
-nn-codex: the same steps as for nn-agy, with store\_codex\_token, codex\_review and nn-codex in place of store\_agy\_token, agy\_review and nn-agy. Before store\_codex\_token is used for the first time ever, the `user` runs it with --dry-run at its end, inside the quotes, before the real store: it checks the token and stores nothing. This matters because the check hasn't been tried yet with a personal token that has only nn-codex's permissions. The new token covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read.
+nn-codex: the same steps as for nn-agy, with store\_codex\_token, codex\_review and nn-codex in place of store\_agy\_token, agy\_review and nn-agy. Before store\_codex\_token is used for the first time ever, the `user` runs it with --dry-run at its end, inside the quotes, before the real store: it checks the token and stores nothing. This matters because the check hasn't been tried yet with a personal token that has only nn-codex's permissions. The new token covers only `NN` and nn-gdocs, and every other repo whose pull requests codex reviews (those with openai in /etc/nn/installation\_settings.json on ned-box), with Pull requests read and write, and Contents and Metadata read.
 
 ## When a Key Leaks
 
@@ -101,13 +103,13 @@ Whoever finds a leak tells nn-leader and identity\_and\_security\_manager at onc
 Any agent on a machine can read the key files there, except the `merge gate`'s on ned-box. So a key that leaked on one machine counts as leaked on all.
 
 - An App's token stops working an hour after it was minted. Nothing has to be replaced, but identity\_and\_security\_manager looks at what the App did in that hour, as step 4 below does for an account.
-- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and deletes the leaked one there. nn-leader copies the new one to the machines and checks it there (step 4 of "When an Agent or Tool Needs a New App"; for a key of the `merge gate`, the launcher's verb validate\_app\_keys instead). identity\_and\_security\_manager looks at what the App did since the leak, in the same way.
+- **An App's private key** works until it is deleted. The `user` makes a new key on the App's settings page on GitHub and at once deletes the leaked one there, though that stops whoever uses the App until the new key is copied. nn-leader copies the new one to the machines and checks it there (step 4 of "When an Agent or Tool Needs a New App"; for the `merge gate`'s copy on ned-box, the launcher's verb validate\_app\_keys instead). On the Mac, checking the key of nn-merge or `nn-review1` mints a token for it, so the `user` must approve that check first. identity\_and\_security\_manager looks, in the same way, at what the App did from the leak until an hour after the leaked key was deleted, when the last token made with it has expired.
 - An account's token (nn-claude's, nn-agy's or nn-codex's) works until it is deleted or expires, so here the old token goes first, even though that stops whoever uses it.
 
 After a leak of an account's token:
 
-1. The `user` signs in to GitHub as that account, notes which repositories the leaked token's page shows, and deletes that token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens. The token itself still exists then, and can still read what is public. So step 2 waits until the `user` can sign in again, and they delete the leaked token first.
-2. The `user` makes a new token and stores it with the steps for that account in "When a Family Account's Token Must Be Replaced", leaving out those on the old token, which is already deleted. While nn-codex has no working token, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So until run\_reviews works again, nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once nn-codex's new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
+1. The `user` signs in to GitHub as that account, notes which repositories the leaked token's page shows, and deletes that token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens. The token itself still exists then, and can still read what is public. So step 2 waits until the `user` can sign in again, and they first note its repositories and delete it.
+2. The `user` makes a new token and stores it with the steps for that account in "When a Family Account's Token Must Be Replaced", leaving out those on the old token, which is already deleted. While nn-codex has no working token, codex\_review doesn't work. run\_reviews still does, because it reads GitHub as `nn-review1`: it has agy review in codex's place, so only nn-agy can give the second approval. Once nn-codex's new token is stored, codex\_review NUMBER --dry-run must work again. It runs a whole review by codex and posts nothing. Then make the check that the section gives for that account.
 3. For nn-claude: until the new token is stored, no agent that acts as nn-claude can push or comment. On ned-box, agents use the new one as soon as it is stored.
 4. identity\_and\_security\_manager looks on GitHub at what the account did since the leak, or since the token was made if nobody knows when it leaked: pushes, PR changes, comments, issues and approvals that none of our agents or tools made. It tells nn-leader what it finds, and nn-leader tells the `user`. For nn-agy and nn-codex, it checks every PR that got that account's approval since then, merged or not.
 
@@ -144,7 +146,7 @@ If an agent or tool that has its own App is renamed:
 1. The `user` renames its App on GitHub. The id and the key stay the same.
 2. On each machine, nn-leader copies the App's two files in \~/.config/nedsnodes/github-apps to names with the new slug, with mode 600. The old files stay for now, because running programs still ask for the old name. For an App of the `merge gate`, the files are in nn-merge-gate's home, so the `user` must approve the command first.
 3. It corrects name, slug and html\_url in the new JSON file. A tool also needs a PR that puts the new slug into its code.
-4. On each machine, it runs the check in step 4 of "When an Agent or Tool Needs a New App" with the new slug; for an App of the `merge gate`, the launcher's verb validate\_app\_keys instead, once the launcher with the new slug is installed. It deletes the two old files on a machine only when both are true there: the check passes, and the new name is in use, because the agent has restarted or the tool's PR is merged and running.
+4. On each machine, it runs the check in step 4 of "When an Agent or Tool Needs a New App" with the new slug; for the `merge gate`'s files on ned-box, the launcher's verb validate\_app\_keys instead, once the launcher with the new slug is installed. That verb doesn't check the Mac's copies, so on the Mac, run the check from "When an Agent or Tool Needs a New App" for them too, once the `user` has approved it, because it mints a token for nn-merge or `nn-review1`. It deletes the two old files on a machine only when both are true there: the check passes, and the new name is in use, because the agent has restarted or the tool's PR is merged and running, and nothing started before that is still running.
 
 Only the `user` can delete an App. First set its agent's github\_app to false and restart the agent, or move the tool to another App by PR, merged and in use on each machine. After the deletion, remove the App's two files on each machine.
 

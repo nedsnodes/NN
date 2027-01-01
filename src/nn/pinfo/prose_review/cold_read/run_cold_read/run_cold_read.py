@@ -29,7 +29,8 @@ model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py
 A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
-place, and stderr and the list warnings say so. With --without_codex, it does so from the start, and nothing that needs codex runs. No other read has a stand-in. If general_prompt_reader or one of the two for
+place, and stderr and the list warnings say so. With --without_codex, it does so from the start, and nothing that needs codex runs. Until
+CODEX_SPARED_UNTIL, a fast read without --reader or --model goes like that by itself, unless the doc's title ends in __AA or __runbook. No other read has a stand-in. If general_prompt_reader or one of the two for
 terms fails, the read counts without it, and only the list warnings say so, unless --reader asked for nobody else. If only one of the two defect_hunt runs of a
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
@@ -192,6 +193,10 @@ RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, PROMISES_UNCHECKED
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
+# Until then, plain fast reads leave codex out by themselves, as with --without_codex, except those of CODEX_KEPT_FOR: its weekly limit has to last for the
+# reviews that merges need. None when codex needn't be spared.
+CODEX_SPARED_UNTIL: datetime | None = datetime(2027, 1, 8, 1, 14, tzinfo=UTC)
+CODEX_KEPT_FOR = ("__AA", "__runbook")  # how the titles of these docs end
 READERS_AT_ONCE = 10  # only a file of messages has so many
 TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
@@ -220,6 +225,13 @@ def find_due_sections(target: ColdReadTarget, text: str | None, old_text: str | 
     """The sections that no reader has seen as they are now. text and old_text: the whole doc as it is now and as last read, or None if that isn't known or doesn't matter."""
     held = find_held_sections(target.sections, text, old_text) if text and old_text else set()
     return [section for section in target.sections if section not in held]
+
+
+def find_codex_spared_until() -> str | None:
+    """Until when plain fast reads leave codex out by themselves, such as 2027-01-08T01:14Z; None if they don't now."""
+    if CODEX_SPARED_UNTIL is None or datetime.now(UTC) >= CODEX_SPARED_UNTIL:
+        return None
+    return f"{CODEX_SPARED_UNTIL.astimezone(UTC):%Y-%m-%dT%H:%MZ}"
 
 
 def build_run_cold_read_parser() -> ToolArgumentParser:
@@ -266,10 +278,13 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         action="store_true",
         help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
     )
+    spared_until = find_codex_spared_until()
+    by_itself = f". Until {spared_until}, this happens by itself, unless the doc's title ends in {' or '.join(CODEX_KEPT_FOR)}" if spared_until else ""
     p.add_argument(
         "--without_codex",
         action="store_true",
-        help="make a fast cold read with sentence_restater in place of defect_hunt, for a time in which codex is to be spared. Not with --full, --reader or --model",
+        help="make a fast cold read with sentence_restater in place of defect_hunt, for a time in which codex is to be spared. Not with --full, --reader or --model"
+        + by_itself,
     )
     p.add_argument(
         "--allow_unchecked_promises",
@@ -317,10 +332,14 @@ def _run(
     pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     own_packs = {reader: no_context_pack if args.zero_context else build_glossary_pack(own, glossary) for reader, own in own_setups.items()}
     about = describe_cold_read_target(target, list_meanings(glossaries))
-    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full, without_codex=args.without_codex, added=added)
-    if args.without_codex:
-        warnings.append(f"codex was left out, as --without_codex asked, so {FAST_READER_STAND_IN} reads in place of {FAST_READER}, and finds fewer problems.")
-    has_stand_in = not (args.reader or args.full or args.model or args.without_codex)
+    is_plain_fast_read = not (args.reader or args.full or args.model)
+    spared_until = find_codex_spared_until() if is_plain_fast_read and not target.title.endswith(CODEX_KEPT_FOR) else None
+    without_codex = args.without_codex or spared_until is not None
+    readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full, without_codex=without_codex, added=added)
+    if without_codex:
+        why = "as --without_codex asked" if args.without_codex else f"because it is being spared until {spared_until} for the reviews that merges need"
+        warnings.append(f"codex was left out, {why}, so {FAST_READER_STAND_IN} reads in place of {FAST_READER}, and finds fewer problems.")
+    has_stand_in = is_plain_fast_read and not without_codex
     contract, contract_file = None, None
     if not args.zero_context and CODEX_READERS.intersection(readers) and (own := find_own_contract(target)):
         contract = read_own_contract(RUN_COLD_READ_TOOL_NAME, own, args.account, runner=runner, nn_gdocs_bin=nn_gdocs_bin, warnings=warnings)
