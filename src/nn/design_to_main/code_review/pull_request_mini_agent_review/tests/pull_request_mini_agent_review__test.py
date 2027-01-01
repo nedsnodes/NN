@@ -801,19 +801,26 @@ def test_on_the_short_way_the_review_repeats_the_request_that_claude_read_and_ju
         assert world.run()[0] == 0
         return world.reviews[1].request.replace(str(world.reviews[1].cwd.parent), "FOLDER")
 
+    request = 'Short way: "Set x to 1 in x.py, as a.person@mail.example.com asked."'  # the address stays, unlike in the reviewer's own text
     world.commit(files_with_nns_words(), "NN's own words")
-    vars(world.github).update(short_way_pr())
+    vars(world.github).update(short_way_pr(request))
     read, words = world.github.body, read_short_way_words("short_way_request")
     world.during = lambda _: setattr(world.github, "body", read.replace("Set x to 1", "Set x to 2"))  # claude doesn't see this one
     asked = second_request()
     lines = world.github.posts[0]["body"].splitlines()
-    assert SHORT_WAY_REQUEST in lines and "Set x to 2" not in "".join(lines)
+    assert request in lines and "Set x to 2" not in "".join(lines)
     assert lines[-2:] == [build_description_line(read), marker(world.head)]
     assert words not in world.reviews[0].request + world.reviews[0].rules
     brief, _, rest = asked.partition(words)
     assert "A small suspicion." in rest and "A small suspicion." not in brief
     world.during, world.github.body, world.github.labels = None, read, ()
     assert "".join(second_request().split()) == "".join((brief + rest).split())  # only these words are added, in one place
+
+
+def test_without_the_words_on_the_request_no_reviewer_runs(world):
+    vars(world.github).update(short_way_pr())  # the settings on the default branch name no file that has them
+    assert world.run()[0] == 2
+    world.assert_nothing_ran_or_was_posted()
 
 
 def reviewed_by(login: str, state: str) -> dict:
