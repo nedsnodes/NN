@@ -401,20 +401,20 @@ def _fold(text: str) -> str:
 
 
 def _commit_errors(repo_root: Path, forbidden: tuple[str, ...]) -> tuple[int, list[str]]:
-    """Forbidden texts in the message or the added lines of each commit that main doesn't have. A push makes them all public, also what a later commit takes out."""
+    """Forbidden texts in the message or the added lines of each commit that main doesn't have; of a merge, the lines that differ from Git's own merge. A push makes them all public, also what a later commit takes out."""
 
     def run_git(*arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["git", "-C", str(repo_root), *arguments], capture_output=True, text=True, errors="replace", check=False)
 
     if not forbidden or run_git("rev-parse", "--verify", "--quiet", "origin/main").returncode:
         return 0, []
-    listed = run_git("rev-list", "--no-merges", "origin/main..HEAD")
+    listed = run_git("rev-list", "origin/main..HEAD")
     if listed.returncode:
         raise DocsExportError(f"Git couldn't list the commits that main doesn't have: {listed.stderr.strip()}")
     errors = []
     commits = listed.stdout.split()
     for commit in commits:
-        shown = run_git("show", "--unified=0", "--no-color", "--no-ext-diff", "--format=%B", commit)
+        shown = run_git("show", "--remerge-diff", "--unified=0", "--no-color", "--no-ext-diff", "--format=%B", commit)
         if shown.returncode:
             raise DocsExportError(f"Git couldn't show commit {commit}: {shown.stderr.strip()}")
         message, *files = re.split(r"^diff --git .*$", shown.stdout, flags=re.MULTILINE)
