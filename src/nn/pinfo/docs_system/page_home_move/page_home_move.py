@@ -252,10 +252,10 @@ class PageHomeMove:
             raise MoveBlocked(f"{self._title} stays on the page server: {error}") from error
         self._commit_first_line(build_home_notice(self._title, describe_readers(self._title)))
         self._write_list(None)
-        self._look_once_more(page, version)
         return version
 
-    def _look_once_more(self, page: MovedPage, version: int) -> None:
+    def look_once_more(self, page: MovedPage, version: int) -> None:
+        """After everything else, because the update of the Google Doc can take a minute."""
         try:
             if self._is_gone(page):
                 return
@@ -354,6 +354,8 @@ def main(
             return {**output, "output_state": "blocked", "reasons": [str(error)]}
         if args.back and (problem := update_docs(title)):
             output["warnings"].append(f"the page has moved, but its Google Doc may not be up to date yet; a timer goes on trying: {problem}")
+        if args.back and output["version"] is not None:
+            mover.look_once_more(page, output["version"])
         return {**output, "output_state": "moved", "changed": True, "home": target}
 
     return run_and_print_tool_output(TOOL_NAME, move, EXIT_CODES, error_fields=output)
