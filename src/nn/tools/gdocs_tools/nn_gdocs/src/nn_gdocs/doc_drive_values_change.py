@@ -54,12 +54,13 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.pages_kept_elsewhere import text_from, with_text_of_file
+from nn_gdocs.pages_kept_elsewhere import revision_of, text_from, with_page_file, with_page_file_if_there
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
+_ABOUT_THE_TEXT = ("doc_full_review_record", "doc_approval_record")
 
 FindHeaderEdits = Callable[[], list[HeaderEdit]]  # raises HeaderEntryError if the header can't be changed
 # From a read of the doc and its values in Drive: the values as they should be, and what finds the edits of the header.
@@ -155,12 +156,13 @@ def _change(
 ) -> dict[str, Any]:
     """Write what plan asks for, first in the header and then in Drive, and return the command's result."""
     doc_id = extract_doc_id(doc_id_or_url)
+    add_page_file = with_page_file if command in _ABOUT_THE_TEXT else with_page_file_if_there
     for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
         old = client.get_drive_values(doc_id)  # before the doc, so that an agent noted after the read of the doc isn't taken away
-        raw = client.get_raw_doc(doc_id, include_comments=False)
-        revision = with_text_of_file(raw).get("revisionId")
+        raw = add_page_file(client.get_raw_doc(doc_id, include_comments=False))
+        revision = revision_of(raw)
 
-        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision, **text_from(doc_id)}
+        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision, **text_from(raw)}
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         new, find_header_edits = plan(raw, old)
@@ -344,7 +346,7 @@ def change_notified_agents(
     if if_revision_id and not agent and done["changed"] and not dry_run:
         failure: Exception | None = None
         try:
-            has_changed = client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"]
+            has_changed = revision_of(client.get_raw_doc(done["document_id"], include_comments=False)) != done["revision_id"]
         except (RuntimeError, httpx.HTTPError) as exc:
             has_changed, failure = True, exc
         if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now

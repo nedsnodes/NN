@@ -23,12 +23,17 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_gdocs_errors import FileHomeRefusedError
 
 PAGES_KEPT_ELSEWHERE = Path.home() / ".config" / "nn-agents" / "pages_kept_elsewhere.json"
+_PAGE_FILE = "page_file"  # in a documents.get result
 PAGE_FOLDERS = (Path.home() / "NN-pages", Path.home() / "NN-closed-pages")
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
 
 
 class PageListError(RuntimeError):
     """A list of the pages whose docs nn-gdocs doesn't change can't be used, so nobody can tell whether a doc is on it (exit 2)."""
+
+
+class PageFileError(RuntimeError):
+    """The file with the text of a frozen page isn't there (exit 2)."""
 
 
 @dataclass(frozen=True)
@@ -108,13 +113,18 @@ class FrozenPage:
     def links(self) -> list[dict[str, str]]:
         return [{"text": link["words"], "url": link["address"]} for link in _LINK_RE.finditer(self.markdown)]
 
-    @property
-    def revision_id(self) -> str:
-        return f"file_{hashlib.sha256(self.markdown.encode()).hexdigest()[:32]}"
+    def revision_id(self, of_doc: str | None) -> str:
+        """Google's revision ID and the state of the file, in one. An ID that has both already stays."""
+        of_file = f"file_{hashlib.sha256(self.markdown.encode()).hexdigest()[:32]}"
+        return of_file if not of_doc else of_doc if of_doc.endswith(of_file) else f"{of_doc}_{of_file}"
 
 
 def _find_file(title: str) -> Path | None:
-    return next((path for folder in PAGE_FOLDERS if (path := folder / f"{title}.md").is_file()), None)
+    """The page's file, which lies in one of the folders or, as the closed pages do, in a folder of its kind there."""
+    name = f"{title.replace('/', '_')}.md"
+    top = [folder for folder in PAGE_FOLDERS if folder.is_dir()]
+    below = [folder for parent in top for folder in sorted(parent.iterdir()) if folder.is_dir()]
+    return next((path for folder in [*top, *below] if (path := folder / name).is_file()), None)
 
 
 def _frozen_pages() -> dict[str, PageKeptElsewhere]:
@@ -132,17 +142,44 @@ def read_frozen_page(doc_id: str) -> FrozenPage | None:
         return None
     path = _find_file(page.title)
     if not path:
-        raise RuntimeError(
+        raise PageFileError(
             f"The text of the page {page.title!r} is in its file, {page.title}.md, and that is in none of {', '.join(map(str, PAGE_FOLDERS))}. "
             "The Google Doc's text is out of date, so it isn't given instead. Tell docs_manager"
         )
     return FrozenPage(path, path.read_text(encoding="utf-8").partition("\n")[2].lstrip("\n"))
 
 
-def text_from(doc_id: str) -> dict[str, str]:
+def with_page_file(raw: dict[str, Any], page: FrozenPage | None = None) -> dict[str, Any]:
+    """A documents.get result that holds the page's file too, if the doc is frozen. All that is taken from the result then goes by one state of the file."""
+    if _PAGE_FILE in raw:
+        return raw
+    page = page or read_frozen_page(str(raw.get("documentId")))
+    return {**raw, _PAGE_FILE: page} if page else raw
+
+
+def page_file_of(raw: dict[str, Any]) -> FrozenPage | None:
+    """The file that with_page_file added."""
+    return raw.get(_PAGE_FILE)
+
+
+def text_from(raw: dict[str, Any]) -> dict[str, str]:
     """The field of a result that says which file gave the text of a frozen doc; no field for any other doc."""
-    page = read_frozen_page(doc_id)
+    page = page_file_of(raw)
     return {"text_from": str(page.path)} if page else {}
+
+
+def with_page_file_if_there(raw: dict[str, Any]) -> dict[str, Any]:
+    """The same for what doesn't need the page's text, such as a reply."""
+    try:
+        return with_page_file(raw)
+    except PageFileError:
+        return raw
+
+
+def revision_of(raw: dict[str, Any]) -> str | None:
+    """The revision ID that a caller gets to see and gives back. Of a frozen doc, it changes with the file and with the threads in Google. Only Google's own goes into a write."""
+    page = page_file_of(with_page_file_if_there(raw))
+    return page.revision_id(raw.get("revisionId")) if page else raw.get("revisionId")
 
 
 def refuse_if_frozen(doc_id: str) -> None:
@@ -191,8 +228,10 @@ def old_versions_warnings(doc_id: str) -> list[str]:
 
 def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
     """A documents.get result with the words of the page's file in one tab, if the doc is frozen. Only for reading: its indexes aren't those of the doc."""
-    page = read_frozen_page(str(raw.get("documentId")))
-    if not page:
+    raw = with_page_file(raw)
+    page = page_file_of(raw)
+    revision_id = page.revision_id(raw.get("revisionId")) if page else None
+    if not page or raw.get("revisionId") == revision_id:  # the words are in it already
         return raw
     tabs = [tab["documentTab"] for tab in _flatten_tabs(raw.get("tabs") or [])]
     old_text = "\n".join(_build_char_index_map_with_links(tab.get("body", {}).get("content", []))[0] for tab in tabs)
@@ -205,7 +244,7 @@ def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
         content.append({"startIndex": index, "endIndex": end, "paragraph": paragraph})
         index = end
     about_tab = (raw.get("tabs") or [{}])[0].get("tabProperties", {})
-    return {**raw, "revisionId": page.revision_id, "tabs": [{"tabProperties": about_tab, "documentTab": {"body": {"content": content}}}]}
+    return {**raw, "revisionId": revision_id, "tabs": [{"tabProperties": about_tab, "documentTab": {"body": {"content": content}}}]}
 
 
 _CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(?P<words>.+?)(?<!`)\1(?!`)")
@@ -230,9 +269,13 @@ class _PlainText:
     def __init__(self, old_text: str) -> None:
         self._typed = {found[0] for mark in (_CODE_RE, *_MARKS_IN_LINE) for found in mark.finditer(old_text)}
         self._old_lines = {line.strip() for line in old_text.split("\n")}
+        self._has_owner = any(line.startswith("Owner:") for line in self._old_lines)
 
     def paragraphs(self, markdown: str) -> Iterator[tuple[str, str]]:
-        """The style and the words of each paragraph. Each cell of a table has its own. Left out are empty lines, and the owner, who is only in Drive."""
+        """The style and the words of each paragraph. Each cell of a table has its own.
+
+        Left out are empty lines, and the line with the owner, if only Drive had the owner and the file got the line from there.
+        """
         lines = markdown.split("\n")
         fence: str | None = None
         in_table = False
@@ -246,7 +289,7 @@ class _PlainText:
                     yield from (("NORMAL_TEXT", self._words(part.strip().replace("\\|", "|"))) for part in cell.split("<br>"))
             elif line.strip() == "---":
                 yield "rule", ""
-            elif line.strip() and not in_table and not (n == 0 and line.startswith("Owner: ")):
+            elif line.strip() and not in_table and not (n == 0 and line.startswith("Owner: ") and not self._has_owner):
                 mark = _LINE_MARK_RE.match(line)
                 words = self._words(line[mark.end() :] if mark else line)
                 is_typed = mark is not None and f"{mark[0]}{words}".strip() in self._old_lines

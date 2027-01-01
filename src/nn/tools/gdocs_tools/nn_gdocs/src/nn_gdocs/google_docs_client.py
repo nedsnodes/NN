@@ -90,7 +90,17 @@ from nn_gdocs.nn_gdocs_errors import (
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
-from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings, read_frozen_page, refuse_if_kept_elsewhere, text_from, with_text_of_file, with_times_of_files
+from nn_gdocs.pages_kept_elsewhere import (
+    kept_elsewhere_warnings,
+    page_file_of,
+    read_frozen_page,
+    refuse_if_kept_elsewhere,
+    revision_of,
+    text_from,
+    with_page_file,
+    with_text_of_file,
+    with_times_of_files,
+)
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
@@ -461,9 +471,9 @@ class GoogleDocsClient:
         warnings: list[str] = []
         frozen = read_frozen_page(doc_id)
         if frozen:
-            raw = with_text_of_file(self.get_raw_doc(doc_id, include_comments=False))
+            raw = with_text_of_file(with_page_file(self.get_raw_doc(doc_id, include_comments=False), frozen))
             applied_suggestion_ids = [] if pending_suggestions == "apply" else None
-            extra_fields |= text_from(doc_id)
+            extra_fields |= text_from(raw)
         elif pending_suggestions == "apply":
             settled = self._get_raw_doc_with_suggestions_settled(doc_id, effective_tab, tab_id_only, lambda: "apply", include_comments=False)
             if settled.shown is None:
@@ -821,7 +831,7 @@ class GoogleDocsClient:
 
             frozen = read_frozen_page(doc_id)
             if frozen:
-                raw = self.get_raw_doc(doc_id, include_comments=True)
+                raw = with_page_file(self.get_raw_doc(doc_id, include_comments=True), frozen)
                 settled = _SettledDoc(raw, with_text_of_file(raw), [], [])
             elif pending_suggestions == "mark":
                 raw = self.get_raw_doc(doc_id, include_comments=True)
@@ -841,7 +851,7 @@ class GoogleDocsClient:
         shown = raw if settled.shown is None else settled.shown
         out = render_document_markdown(shown, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
         if frozen:
-            out |= {"text": frozen.markdown, "header_before_first_hr": frozen.header, "links": frozen.links, **text_from(doc_id)}
+            out |= {"text": frozen.markdown, "header_before_first_hr": frozen.header, "links": frozen.links, **text_from(raw)}
         if settled.settled_as:
             out = {"pending_suggestions_note": _pending_suggestions_note(len(settled.pending_ids), settled.settled_as), **out}
         if settled.shown is not None:
@@ -902,7 +912,7 @@ class GoogleDocsClient:
         ``with_activity`` adds ``activity``, when the doc was last changed and commented on (see ``read_doc_activity``).
         """
         doc_id = extract_doc_id(doc_id_or_url)
-        raw = self.get_raw_doc(doc_id, include_comments=True)
+        raw = with_page_file(self.get_raw_doc(doc_id, include_comments=True))
 
         def in_nn_folder() -> bool | None:
             if not folder_id_or_url:
@@ -915,8 +925,8 @@ class GoogleDocsClient:
             **check_cold_read(raw, in_nn_folder=in_nn_folder),
             "doc_id": doc_id,
             "title": raw.get("title"),
-            "revision_id": with_text_of_file(raw).get("revisionId"),
-            **text_from(doc_id),
+            "revision_id": revision_of(raw),
+            **text_from(raw),
             "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
         if warnings := kept_elsewhere_warnings():
@@ -926,7 +936,7 @@ class GoogleDocsClient:
         if with_activity:
             result["activity"], why_unknown = read_doc_activity(self, doc_id, raw.get("suggestions") or [], agent_account_matcher)
             result["reasons"] = [*result["reasons"], *why_unknown]
-            if frozen := read_frozen_page(doc_id):
+            if frozen := page_file_of(raw):
                 result["activity"]["text_changed_at"] = frozen.written_at.strftime("%Y-%m-%dT%H:%M:%SZ")
         return result
 
@@ -1111,7 +1121,7 @@ class GoogleDocsClient:
             document_id=doc_id,
             url=doc_url(doc_id),
             write_mode=write_mode,
-            revision_id=rev_id,
+            revision_id=rev_id and revision_of({"documentId": doc_id, "revisionId": rev_id}),
             comment_update_state=comment_state,
             replies=resp.get("replies", []),
         )
