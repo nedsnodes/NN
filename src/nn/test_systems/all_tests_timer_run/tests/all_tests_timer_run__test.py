@@ -490,17 +490,17 @@ def test_long_runs_share_an_hour_and_leave_the_runs_of_all_tests_as_they_were(wo
     assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
 
 
-@pytest.mark.parametrize("sent", [True, False], ids=["sent", "not sent"])
-def test_files_that_fail_with_random_input_are_reported_together_to_the_manager_alone(world, sent):
+@pytest.mark.parametrize(("sent", "exit_code"), [(True, 4), (False, 1)], ids=["sent", "not sent"])
+def test_files_that_fail_with_random_input_are_reported_together_to_the_manager_alone(world, sent, exit_code):
     world.merge(files={name: "test_r" for name in RANDOM})
     world.later()
-    world.long_ends = {RANDOM[0]: [0, 1], RANDOM[1]: [subprocess.TimeoutExpired("pytest", 7200)]}
+    world.long_ends = {RANDOM[0]: [0, exit_code], RANDOM[1]: [subprocess.TimeoutExpired("pytest", 7200)]}
     world.deaf = {} if sent else {MANAGER: 1}
     out = world.start()
     assert [world.long_runs.count(name) for name in RANDOM] == [2, 1, 2]  # Each has 20 minutes, and a run takes 10.
     folder = world.paths.results.parent / "random_input"
     outputs = []
-    for name, end in ((RANDOM[0], "1"), (RANDOM[1], "TimeoutExpired")):
+    for name, end in ((RANDOM[0], str(exit_code)), (RANDOM[1], "TimeoutExpired")):
         (output,) = folder.glob(f"*_{Path(name).stem}.txt")
         assert f"smallest input of {Path(name).stem}: {end}" in output.read_text(encoding="utf-8")
         outputs.append(output.name)
