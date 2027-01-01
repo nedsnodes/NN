@@ -32,8 +32,8 @@ MAX_CODE_LINES = 30  # added and deleted, outside tests
 MAX_MERGED = 20
 MAX_FAULTS = 2
 # The short way closes when this much waits to be read.
-BATCH_CHANGES = 5
-BATCH_CODE_LINES = 100
+BATCH_CHANGES = 10
+BATCH_CODE_LINES = 200
 BATCH_AGE = timedelta(hours=24)
 
 REQUEST_LINE = re.compile(r'^\W*Short way:\W*["“].*\w.*["”]\W*$', re.MULTILINE | re.IGNORECASE)
