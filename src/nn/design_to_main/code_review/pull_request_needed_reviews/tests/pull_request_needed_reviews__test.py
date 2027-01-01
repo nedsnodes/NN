@@ -474,6 +474,8 @@ RISKY_PROGRAMS: dict[str, tuple[list[str | tuple[str, str]], bool]] = {
     "tests in a risky folder": (["src/nn/design_to_main/merge/a/tests/x__test.py"], False),
     "a page in a risky folder, and code elsewhere": (["src/nn/design_to_main/merge/merge__AA.md", "x.py"], False),
     "a prompt in a risky folder": (["src/nn/design_to_main/code_review/a__prompt.md"], True),
+    "NN's own words for the reviewers' prompts": (["src/nn/design_to_main/code_review/NN_review_brief_parts__messages.md"], True),
+    "other messages in a risky folder": (["src/nn/design_to_main/code_review/a__messages.md"], False),
 }
 
 
