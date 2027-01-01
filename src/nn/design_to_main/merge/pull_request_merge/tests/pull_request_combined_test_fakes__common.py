@@ -44,8 +44,10 @@ def passed(command):
 
 
 BWRAP_STAND_IN = """#!{python}
-import os, sys
+import json, os, sys
 args = sys.argv[1:]
+with open(sys.argv[0] + "_arguments", "a") as file:
+    print(json.dumps(args), file=file)
 os.chdir(args[args.index("--chdir") + 1])
 env = {{args[i + 1]: args[i + 2] for i, arg in enumerate(args) if arg == "--setenv"}}
 command = args[-3:]

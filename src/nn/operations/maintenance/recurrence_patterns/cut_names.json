@@ -24,5 +24,6 @@
   {"kind": "option", "name": "--never_keep", "program": "send_named_agent_message", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
   {"kind": "option", "name": "--config", "program": "named_agent_message_wake_hook", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
   {"kind": "option", "name": "--requests-folder", "program": "named_agent_message_wake_hook", "cut": "2026-12-31T15:57:54Z", "report": "NN PR 1588", "owner": "agent_systems_manager"},
-  {"kind": "module", "name": "nn.pinfo.docs_system.documentation_expert", "program": "", "cut": "2026-12-31T15:30:00Z", "report": "NN PR 1576", "owner": "docs_manager"}
+  {"kind": "module", "name": "nn.pinfo.docs_system.documentation_expert", "program": "", "cut": "2026-12-31T15:30:00Z", "report": "NN PR 1576", "owner": "docs_manager"},
+  {"kind": "option", "name": "--no-checks-required", "program": "pull_request_workflow_push", "cut": "2027-01-01T04:22:11Z", "report": "NN PR 1624", "owner": "git_and_github_manager"}
 ]

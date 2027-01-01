@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.common.project_settings__common import (
     PROJECT_SETTINGS_FILE_NAME,
     ProjectSettings,
@@ -50,6 +51,10 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 class CombinedTestNotRunError(Exception):
     """The tests couldn't run, which says nothing about whether they would pass."""
+
+
+class ProjectSettingsFaultError(CombinedTestNotRunError):
+    """A project_settings.json is wrong. The message says what to do, and running the merge again doesn't help."""
 
 
 class CombinedTestConflictError(Exception):
@@ -118,7 +123,7 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
     def read_text(revision: str, whose: str, repair: str) -> str:
         what = f"read {PROJECT_SETTINGS_FILE_NAME} of {whose}"
         if not find_files(revision, [PROJECT_SETTINGS_FILE_NAME], what):
-            raise CombinedTestNotRunError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; {repair}")
+            raise ProjectSettingsFaultError(f"{PROJECT_SETTINGS_FILE_NAME} is missing at the top of {whose}, and every repo needs it; {repair}")
         return run_step(runner, [*git, "show", f"{revision}:{PROJECT_SETTINGS_FILE_NAME}"], what, COMBINED_TEST_GIT_TIMEOUT_S).decode("utf-8", "replace")
 
     base_repair = f"no PR can merge until that is right on {base} itself, so tell the project's manager, who asks the user to have it repaired there"
@@ -126,7 +131,7 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
     try:
         base_settings = parse_project_settings(base_text)
     except ProjectSettingsError as exc:
-        raise CombinedTestNotRunError(f"{exc}, in {base}; {base_repair}") from None
+        raise ProjectSettingsFaultError(f"{exc}, in {base}; {base_repair}") from None
 
     whose, repair = f"the PR combined with {base}", "put that right in the PR"
     text = read_text(tree_sha, whose, repair)
@@ -134,19 +139,19 @@ def read_settings(runner: Runner, git: list[str], tree_sha: str, base_sha: str, 
         settings, review_settings = parse_project_settings(text), parse_review_settings(text)
         parse_merge_settings(text)
     except ProjectSettingsError as exc:
-        raise CombinedTestNotRunError(f"{exc}, in {whose}; {repair}") from None
+        raise ProjectSettingsFaultError(f"{exc}, in {whose}; {repair}") from None
     if settings.main_branch != base_settings.main_branch:
-        raise CombinedTestNotRunError(
+        raise ProjectSettingsFaultError(
             f"the PR changes main_branch in {PROJECT_SETTINGS_FILE_NAME}, and then no PR could merge until GitHub's default branch is changed too, "
             f"which only the user can do; take that change out of the PR, and tell the project's manager"
         )
     wanted = list(review_settings.reviewer_texts)
     if missing := sorted(set(wanted) - set(find_files(tree_sha, wanted, "look for the reviewers' files")) if wanted else []):
-        raise CombinedTestNotRunError(
+        raise ProjectSettingsFaultError(
             f"review_rules or review_brief_parts in {PROJECT_SETTINGS_FILE_NAME} names files that {whose} doesn't have: {', '.join(missing)}; {repair}"
         )
     if not has_required_test(settings.tests, base_settings.required_test):
-        raise CombinedTestNotRunError(
+        raise ProjectSettingsFaultError(
             f'tests in {PROJECT_SETTINGS_FILE_NAME} has no command with FOLDER "" that starts with {base_settings.required_test}, which required_test on {base} '
             "asks for; fix it in the PR"
         )
@@ -208,7 +213,8 @@ def run_pull_request_group_combined_test(
             with tarfile.open(fileobj=packed, mode="w") as archive:
                 archive.add(f"{folder}/tree", arcname=".")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
-        spec = json.dumps({"limit_s": left_s, "memory_folder": memory_folder, "sync": settings.setup, "commands": settings.checks + settings.tests})
+        limits = {"limit_s": left_s, "memory_folder": memory_folder, "private_folders": [str(private) for private in PRIVATE_PROJECTS_FOLDERS]}
+        spec = json.dumps(limits | {"sync": settings.setup, "commands": settings.checks + settings.tests})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
         script = COMBINED_TEST_RUN_PATH.read_text(encoding="utf-8")
         report = json.loads(
@@ -234,9 +240,8 @@ def run_pull_request_group_combined_test(
         ]
         return result
     except (CombinedTestNotRunError, OSError, ValueError, KeyError, IndexError) as exc:
-        result.reasons = [
-            f"the combined test didn't run, so nothing is known about the PR's tests: {exc}. Run the merge again; if this repeats, tell design_to_main_manager"
-        ]
+        what_to_do = "" if isinstance(exc, ProjectSettingsFaultError) else ". Run the merge again; if this repeats, tell design_to_main_manager"
+        result.reasons = [f"the combined test didn't run, so nothing is known about the PR's tests: {exc}{what_to_do}"]
         return result
     if failures:
         result.output_state = "failed"

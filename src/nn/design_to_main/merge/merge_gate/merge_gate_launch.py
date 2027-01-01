@@ -24,11 +24,14 @@ minting nn-review1 by hand and approving with no review), not against a determin
 Tokens__hld). It is stdlib only and imports nothing from the repo, so a PR can't change it until it is reinstalled.
 
 Each run:
-  1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and the repo
-     MERGE_GATE_REPO: nothing else reaches the tools (no --repo-dir, --config or --app).
+  1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and a repo of
+     MERGE_GATE_ORGANIZATION, by default MERGE_GATE_REPO: nothing else reaches the tools (no --repo-dir, --config or --app).
+     Whether our Apps may use the repo, and whether it has its project_settings.json, the tools find out themselves.
   2. Takes a lock per subcommand and PR, so the same PR is never reviewed or merged twice at once.
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
+     For claude_review and review_replay of another repo, it also makes a folder in ~/repos, which stays. The tool makes its clone there
+     with its own token, because the launcher has none and the repo may be private. NN's PRs are fetched into the worktree.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
      GH_HOST, whatever sudo passes): pull_request_mini_agent_review,
      pull_request_merge --app nn-merge, pull_request_mini_agent_review --review_past_commit (review_replay: how deeply the gate's own claude and
@@ -59,6 +62,7 @@ import fcntl
 import json
 import os
 import pwd
+import re
 import shutil
 import signal
 import stat
@@ -73,7 +77,8 @@ from typing import NoReturn
 MERGE_GATE_USER = "nn-merge-gate"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_COMMAND = f"sudo -n -u {MERGE_GATE_USER} {MERGE_GATE_LAUNCHER_PATH}"
-MERGE_GATE_REPO = "nedsnodes/NN"
+MERGE_GATE_ORGANIZATION = "nedsnodes"  # all NN Apps are installed there
+MERGE_GATE_REPO = f"{MERGE_GATE_ORGANIZATION}/NN"
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
 MERGE_GATE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MERGE_GATE_TIMEOUT_S = {
@@ -156,6 +161,12 @@ def pass_merge_stop_on(_signal_number: int, _frame: FrameType | None) -> None:
     os.killpg(0, signal.SIGTERM)
 
 
+def parse_merge_gate_repo(text: str) -> str:
+    if not re.fullmatch(rf"{MERGE_GATE_ORGANIZATION}/[\w.-]+", text, re.ASCII):
+        raise argparse.ArgumentTypeError(f"the merge gate serves only repos of {MERGE_GATE_ORGANIZATION}, such as {MERGE_GATE_REPO} (got {text!r})")
+    return MERGE_GATE_REPO if text.lower() == MERGE_GATE_REPO.lower() else text
+
+
 def build_merge_gate_parser() -> MergeGateArgumentParser:
     parser = MergeGateArgumentParser(
         prog=MERGE_GATE_COMMAND,
@@ -175,7 +186,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     ):
         p = sub.add_parser(name, help=what, description=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
-        p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
+        p.add_argument("--repo", default=MERGE_GATE_REPO, type=parse_merge_gate_repo, metavar="OWNER/REPO", help=f"the PR's repo (default: {MERGE_GATE_REPO})")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
     p = sub.add_parser(
         "review_replay", help="review one commit of a PR to measure the reviewer; posts nothing and adds nothing to the review log", allow_abbrev=False
@@ -183,7 +194,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p.add_argument("number", type=int, help="PR number, open or merged")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
-    p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
+    p.add_argument("--repo", default=MERGE_GATE_REPO, type=parse_merge_gate_repo, metavar="OWNER/REPO", help=f"the PR's repo (default: {MERGE_GATE_REPO})")
     p = sub.add_parser("validate_app_keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     sub.add_parser("validate_agy_sign_in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
@@ -193,8 +204,13 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     return parser
 
 
+def find_merge_gate_clone(repo: str, worktree: Path, home: Path) -> Path:
+    """Where a review by Claude fetches the PR."""
+    return worktree if repo == MERGE_GATE_REPO else home / "repos" / repo.replace("/", "-")
+
+
 def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home: Path) -> list[str]:
-    """The tool command one run executes inside worktree (main's code at origin/main)."""
+    """The tool command one run executes inside worktree (NN's code at origin/main)."""
     if args.number is not None and args.number <= 0:
         raise MergeGateError(f"PR number {args.number} is not a positive number")
     dry_run = ["--dry-run"] if getattr(args, "dry_run", False) else []
@@ -210,7 +226,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             "--repo",
             args.repo,
             "--repo-dir",
-            str(worktree),
+            str(find_merge_gate_clone(args.repo, worktree, home)),
             *replay,
             *dry_run,
         ]
@@ -270,7 +286,8 @@ def build_merge_gate_environment(home: Path) -> dict[str, str]:
 def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
     if args.number is None:
         return args.subcommand
-    return f"{args.subcommand}-{args.repo.replace('/', '-')}-{args.number}"
+    repo = args.repo if args.repo == MERGE_GATE_REPO else args.repo.lower()  # GitHub takes names in any case
+    return f"{args.subcommand}-{repo.replace('/', '-')}-{args.number}"
 
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
@@ -411,6 +428,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 return validate_merge_gate_agy_sign_in(runner, home, env)
             worktree, worktree_lock = add_merge_gate_worktree(runner, home, env)
             cmd = build_merge_gate_tool_command(args, worktree, home)
+            if args.subcommand in ("claude_review", "review_replay"):
+                find_merge_gate_clone(args.repo, worktree, home).mkdir(parents=True, exist_ok=True)
             timeout_s = MERGE_GATE_TIMEOUT_S[args.subcommand]
             if args.subcommand == "merge":
                 signal.signal(signal.SIGTERM, pass_merge_stop_on)
