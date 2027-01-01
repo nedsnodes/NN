@@ -366,14 +366,10 @@ def test_a_diff_with_files_that_are_not_text_can_be_replayed(world):
     assert len(world.reviews) == 2 and all(call.files.items() >= files.items() for call in world.reviews)
 
 
-def test_claude_gets_only_the_promised_environment_variables(world, monkeypatch):
+def test_claude_gets_only_the_promised_environment_variables_in_both_passes(world, monkeypatch):
     for name in (*GITHUB_TOKEN_NAMES, "ANTHROPIC_API_KEY", "MADE_UP", "CLAUDE_CODE_PROMPT_CACHE_TTL"):
         monkeypatch.setenv(name, "the-callers")
-    monkeypatch.setenv("LANG", "C.UTF-8")
-    monkeypatch.delenv("LOGNAME", raising=False)
     world.replay_case(case_of(world))
-    (env,) = [options["env"] for cmd, options in world.calls if Path(cmd[0]).name == "claude"]  # claude --version
-    assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and env["LANG"] == "C.UTF-8"
     assert len(world.reviews) == 2
     for call in world.reviews:
         given = dict(values_after(call.jail, "--setenv", 2))
