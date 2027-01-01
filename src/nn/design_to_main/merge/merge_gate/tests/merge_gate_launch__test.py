@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
 from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 
 # Left from before. Nothing uses it any more.
@@ -383,6 +384,8 @@ def test_the_claude_review_of_another_repo_gets_that_repos_own_folder_which_stay
         assert arguments[arguments.index("--repo") + 1] == "nedsnodes/wiki" and arguments[arguments.index("--repo-dir") + 1] == str(clone)
         assert_checkout_deleted(runner)  # NN's, whose tool it runs
     assert found == [[], ["left_by_the_tool"]]  # the tool makes its clone only in an empty folder
+    # The launcher can't import the list, by which reviews and tests of other repos can't read this folder.
+    assert Path.home() / clone.parent.relative_to(tmp_path) in PRIVATE_PROJECTS_FOLDERS
 
 
 @pytest.mark.parametrize("subcommand", ["merge", "codex_review", "agy_review", "run_reviews"])
