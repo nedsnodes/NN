@@ -135,7 +135,7 @@ class PageHomeMove:
 
     # To the server
 
-    def check_way_there(self, server_page: str) -> MovedPage:
+    def check_way_there(self, server_page: str, *, is_dry_run: bool) -> MovedPage:
         """The page as it goes on the list. Raises MoveBlocked with every cause."""
         if self._doc_id is None:
             raise MoveBlocked(f"the home of {self._title} isn't a file (pages_with_file_as_home.json), and so far only such pages can move")
@@ -145,7 +145,9 @@ class PageHomeMove:
         causes = []
         if not is_home_file(self._folders.read(self._title)):
             causes.append(f"{self._title} is just moving from its Google Doc to its file; try again in 5 minutes")
-        if problem := self._update_docs(self._title):
+        if is_dry_run:
+            self._warnings.append("only the move itself looks whether the Google Doc is up to date with the file, because that look can write the doc")
+        elif problem := self._update_docs(self._title):
             causes.append(f"its Google Doc isn't up to date with the file: {problem}")
         doc = self._run_gdocs(["read", self._doc_id, "--pending_suggestions", "mark"])
         if doc.get("suggestions") or doc.get("suggestion_threads"):
@@ -341,7 +343,7 @@ def main(
         known = moved.pages.get(title)
         output["home"] = ("server" if known.state == MOVED else None) if known else "file"
         try:
-            page = mover.check_way_back() if args.back else mover.check_way_there(args.to_server)
+            page = mover.check_way_back() if args.back else mover.check_way_there(args.to_server, is_dry_run=args.dry_run)
             target = "file" if args.back else "server"
             if args.dry_run:
                 return {**output, "output_state": "moved", "changed": True, "planned_actions": [f"make the {target} the home of {title}"]}
