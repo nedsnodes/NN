@@ -26,6 +26,7 @@
   "named_agent_session_handoff_note_previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_previous_dialog__prompt.md",
   "named_agents_reconnect_and_continue_go_on__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_go_on__prompt.md",
   "named_agents_reconnect_and_continue_park__prompt": "src/nn/agent_systems/named_agents/named_agents_reconnect_and_continue_park__prompt.md",
+  "named_agent_turn_end_reminder__prompt": "src/nn/agent_systems/named_agents/named_agent_turn_end_reminder__prompt.md",
   "page_correction_reminder__prompt": "src/nn/agent_systems/named_agents/page_correction_reminder__prompt.md",
   "send_named_agent_message_recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient__prompt.md",
   "send_named_agent_message_recipient_whole_text__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient_whole_text__prompt.md",
