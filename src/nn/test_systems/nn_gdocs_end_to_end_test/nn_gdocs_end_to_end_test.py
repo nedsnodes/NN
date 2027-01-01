@@ -131,7 +131,7 @@ def tell_owner(number: int, output: dict, log: Path, run: Runner) -> str:
     """Report what is no fault of the pull request to the owner of this test. Returns a warning, or nothing."""
     notes = {
         "an episode that failed on main too": bool(output["also_on_main"]),
-        "an episode that failed only once": bool(output["only_once"]),
+        "an episode that failed only once": any(not failure["no_answer"] for failure in output["only_once"]),  # a slow or silent Google shows no fault
     }
     seen = " and ".join(note for note, is_so in notes.items() if is_so)
     if not seen:
