@@ -121,7 +121,15 @@ def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path],
     # List before anything is written, since what the script writes shows too. head stops a jail that hides nothing from listing a whole disk.
     script = [
         f"ls -A {place} >/dev/null || exit 1; find {place} -mindepth 1 -printf 'LISTED %p\\n' | head -n 1000"
-        for place in ("/run", "/tmp", "/var/tmp", "/mnt", "/media", Path.home(), *(["/etc/nn"] if Path("/etc/nn").exists() else []))
+        for place in (
+            "/run",
+            "/tmp",
+            "/var/tmp",
+            "/mnt",
+            "/media",
+            Path.home(),
+            *(name for name in ("/etc/nn", "/var/lib/nn-merge-gate") if Path(name).exists()),
+        )
     ]
     script += [
         'cat "$REVIEW/x.py" "$REVIEW/tree/x.py"',
