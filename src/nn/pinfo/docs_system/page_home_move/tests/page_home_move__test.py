@@ -32,7 +32,7 @@ class World(MovedPages):
     def __init__(self, place: Path, capsys: pytest.CaptureFixture[str]) -> None:
         super().__init__(place)
         self.capsys, self.asks_without_lock = capsys, False
-        self.in_doc: dict[str, list[dict[str, str]]] = {"suggestions": [], "suggestion_threads": [], "comments": []}
+        self.in_doc: dict[str, list[Any]] = {"applied_suggestion_ids": [], "suggestion_threads": [], "comments": []}
         self.google_fails = False
         self.doc_ids = {f"ID_{title}" for title in (PAGE, OTHER, PLAN)}
         if not self.list.exists():
@@ -46,7 +46,7 @@ class World(MovedPages):
         return world
 
     def run_gdocs(self, arguments: list[str], *_more: Any, **_options: Any) -> dict[str, Any]:
-        assert arguments[0] == "read" and arguments[1] in self.doc_ids and list(arguments[2:]) == ["--pending_suggestions", "mark"]
+        assert arguments[0] == "read" and arguments[1] in self.doc_ids and list(arguments[2:]) == ["--pending_suggestions", "apply"]
 
         def answer() -> dict[str, Any]:
             if self.google_fails:
@@ -141,11 +141,11 @@ def world(make_world: MakeWorld) -> World:
     return make_world()
 
 
-def on_server(make_world: MakeWorld) -> World:
+def on_server(make_world: MakeWorld, title: str = PAGE) -> World:
     """The page is on the server, and two versions aren't copied yet."""
     world = make_world()
-    world.add_file_page()
-    world.moved(*TO_SERVER)
+    world.add_file_page(title)
+    world.moved(*TO_SERVER, title=title)
     world.server.write("a_page", "Two.\n", "b_writer")
     world.server.write("a_page", "Three.\n", "a_writer")
     return world
@@ -199,7 +199,7 @@ def doc_not_up_to_date(world: World) -> None:
 
 
 def doc_suggestion(world: World) -> None:
-    world.in_doc["suggestions"] = [{"id": "s1"}]
+    world.in_doc["applied_suggestion_ids"] = ["s1"]
 
 
 def doc_comment(world: World) -> None:
@@ -552,34 +552,38 @@ def test_docs_manager_is_told_of_words_that_reach_the_server_when_the_page_is_ba
     assert recipient == "docs_manager" and PAGE in message and output["home"] == "file"
 
 
-@pytest.mark.parametrize("with_words", ["Added.\nThree.\n", "Three.\nAdded.\n"], ids=["before", "behind"])
-def test_words_added_just_as_the_gone_notice_goes_in_survive_a_stop_at_any_step_after_it(make_world: MakeWorld, with_words: str) -> None:
-    start = on_server(make_world)
+@pytest.mark.parametrize("title, with_words", [(PAGE, "Added.\nThree.\n"), (PLAN, "Three.\nAdded.\n")], ids=["before", "behind a test plan"])
+def test_words_added_just_as_the_gone_notice_goes_in_do_not_stop_the_move_and_are_told(make_world: MakeWorld, title: str, with_words: str) -> None:
+    """Also if the run is killed at any step from then on, as long as the page is on the list, and is run again."""
+    start = on_server(make_world, title)
     trial = make_world(start)
-    steps_to_stop_at(trial, "killed", *BACK)
+    trial.moved(*BACK, title=title)
     notice_goes_in = trial.calls.index("change_page") + 1
-    for stop in count(notice_goes_in):
+    kills = 0
+    for stop in (None, *range(notice_goes_in, len(trial.calls) + 1)):
         world = make_world(start)
 
-        def add_and_kill(number: int, what: str, world: World = world, stop: int = stop) -> None:
+        def add_and_kill(number: int, what: str, world: World = world, stop: int | None = stop) -> None:
             if number == notice_goes_in - 1:
                 world.server.write("a_page", with_words, "b_writer")
             if number == stop:
                 raise Killed
 
-        world.steps, world.step = 0, add_and_kill
+        world.step = add_and_kill
         try:
-            world.move(*BACK)
+            output = world.moved(*BACK, title=title)
         except Killed:
             world.capsys.readouterr()
-        else:
-            break
-        world.let_run()
-        code, output = world.move(*BACK)
-        if stop == notice_goes_in:
-            assert (code, output["home"], world.state_of(), world.server.text("a_page")) == (1, "server", "moved", with_words)
-        if code == 1:
-            assert build_gone_notice(PAGE) not in world.head()
-            world.moved(*BACK)
-        assert world.state_of() == "" and world.head_text() == with_words, stop
-    assert stop > notice_goes_in
+            if not world.state_of(title):
+                break  # the page is back, and docs_manager looks at the server by hand
+            kills += 1
+            world.let_run()
+            output = world.moved(*BACK, title=title)
+        assert (output["home"], world.state_of(title), world.head_text(title)) == ("file", "", "Three.\n"), stop
+        assert world.head(title).startswith("(The home of the page") and build_gone_notice(title).strip() not in world.head(title), stop
+        assert "Added.\n" in world.server.text("a_page") and output["warnings"], stop
+        # A kill between the write of the file and its commit adds a message before this one, on the file that was put back (14.1).
+        assert {recipient for recipient, _ in world.messages} == {"docs_manager"} and len(world.messages) <= (1 if stop is None else 2), stop
+        message = world.messages[-1][1]
+        assert title in message and ("Added." in message) == (title != PLAN), stop
+    assert kills > 2
