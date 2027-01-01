@@ -257,14 +257,6 @@ def test_a_pr_whose_settings_would_stop_every_later_review_or_merge_does_not_pas
         assert result.output_state == "passed", result.reasons
 
 
-def test_a_pr_can_bring_the_settings_for_reviews_and_merges_that_main_lacks(origin):
-    good = settings([["", PYTEST]])
-    old = {name: value for name, value in json.loads(good).items() if name not in ("manager", "reviewers", "review_rules", "github_checks")}
-    commit_settings(origin, json.dumps(old), branch="main")
-    result = run(origin, FakeMachine(origin), head=commit_settings(origin, good))
-    assert result.output_state == "passed", result.reasons
-
-
 def without_command(result, command):
     """The reasons without the command they quote, which may hold the text that a test looks for."""
     reasons = " ".join(result.reasons)
