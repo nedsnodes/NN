@@ -495,6 +495,13 @@ AGY_IS_SPARED = {
     "a first request by claude, whose review was started alone, which the author has answered": ([was("claude", NO)], FakeGitHub(), ["codex"]),
     "the same, on a risky program": ([was("claude", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
     "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), ["agy", "codex"]),
+    "a new commit after codex's request": ([posted("codex", NO, OLD)], FakeGitHub(), ["codex"]),
+    "the same new commit, on a risky program": ([posted("codex", NO, OLD)], pr_that_changes("src/nn/design_to_main/merge/x.py"), ["agy", "codex"]),
+    "the same, and agy has reviewed the risky program once": (
+        [posted("codex", NO, OLD), posted("agy", YES, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        ["codex"],
+    ),
 }
 
 
@@ -721,10 +728,89 @@ def test_codex_and_agy_run_at_the_same_time_and_one_answer_holds_all_reviews(run
     [([], "codex/a-task", {}), ([posted("codex", NO, OLD)], "some_agent/a-task", {"codex": FAILS})],
     ids=["codex wrote it", "codex fails twice"],
 )
-def test_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, branch, does):
+def test_once_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs_place(run, earlier, branch, does):
     claude_and_agy = threading.Barrier(2, timeout=20)
-    code, result, launcher = run(*earlier, github=FakeGitHub(branch=branch), during=lambda name: name == "codex" or claude_and_agy.wait(), **does)
+    fakes = {"during": lambda name: name == "codex" or claude_and_agy.wait(), "now": once_agy_is_not_spared}
+    code, result, launcher = run(*earlier, github=FakeGitHub(branch=branch), **fakes, **does)
     assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == ["agy", "claude", *(["codex"] * 2 if does else [])]
+
+
+# The reviews before the run, the PR, and what codex does
+AGY_AFTER_CLAUDE = {
+    "codex fails twice": ([], FakeGitHub(), {"codex": FAILS}),
+    "codex fails twice on a risky program that agy has never reviewed": (
+        [posted("codex", NO, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {"codex": FAILS},
+    ),
+    "codex wrote it": ([], FakeGitHub(branch="codex/a-task"), {}),
+    "plain pages": ([], pr_that_changes("docs/a.md"), {}),
+    "a risky program": ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {}),
+    "a risky program, whose first round ended before agy could start": (
+        [posted("codex", NO, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {},
+    ),
+    "agy had requested changes on an earlier commit": ([posted("codex", YES, OLD), posted("agy", NO, OLD)], FakeGitHub(), {}),
+    "agy's second look": ([was("codex", YES), was("agy", NO)], FakeGitHub(), {}),
+}
+
+
+@pytest.mark.parametrize(("claude", "state"), [(YES, YES), (NO, NO), (FAILS, "incomplete"), ([FAILS, YES], YES)], ids=str)
+@pytest.mark.parametrize("case", AGY_AFTER_CLAUDE)
+def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_awaited_log, case, claude, state):
+    reviews, github, does = AGY_AFTER_CLAUDE[case]
+    agy_began = threading.Event()
+    seen = []  # whether claude's approval was on GitHub each time that agy began
+
+    def look(reviewer):
+        if reviewer == "claude":
+            agy_began.wait(0.3)  # time for an agy that doesn't wait for claude
+        elif reviewer == "agy":
+            agy_began.set()
+            seen.append(any(MARKERS["claude"].format(HEAD, "main", YES) in review["body"] for review in github.reviews))
+
+    _, result, _launcher = run(*reviews, github=github, during=look, now=while_agy_is_spared, agy_works=LATE, claude=claude, **does)
+    assert (result["output_state"], seen) == (state, [True] if state == YES else [])
+    assert result["not_awaited"] == [] and not not_awaited_log.exists()
+
+
+@pytest.mark.parametrize("case", AGY_AFTER_CLAUDE)
+def test_the_request_of_an_agy_that_started_after_claudes_approval_is_in_the_answer(run, case):
+    reviews, github, does = AGY_AFTER_CLAUDE[case]
+    code, result, _ = run(*reviews, github=github, now=while_agy_is_spared, agy_works=LATE, agy=NO, **does)
+    assert (code, result["output_state"], result["not_awaited"]) == (1, NO, [])
+    assert [found["reviewer"] for found in result["findings"]] == ["agy"]
+
+
+@pytest.mark.parametrize(
+    ("reviews", "github", "does", "state", "ran"),
+    [
+        ([posted("claude", YES)], FakeGitHub(), {"codex": FAILS}, YES, ["codex", "codex", "agy"]),
+        ([posted("claude", NO)], FakeGitHub(), {"codex": FAILS}, NO, ["codex", "codex"]),
+        ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {"codex": NO}, NO, ["codex"]),
+        ([posted("codex", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, YES, ["agy", "claude"]),
+        ([posted("codex", NO, OLD), posted("codex", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), {}, YES, ["agy", "claude"]),
+        ([posted("codex", NO, OLD), posted("agy", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
+        ([was("codex", NO), was("agy", NO), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
+        ([], pr_that_changes("docs/a.md"), {"agy": FAILS}, YES, ["claude", "agy", "agy", "codex"]),
+        ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {"agy": FAILS}, YES, ["codex", "claude", "agy", "agy"]),
+    ],
+    ids=[
+        "claude approved before",
+        "claude requested changes before",
+        "claude isn't due",
+        "tie-break",
+        "tie-break on a risky program that agy has never reviewed",
+        "codex repeats its request, and agy had requested changes on an earlier commit",
+        "codex repeats its request, and agy had requested changes on the same head",
+        "plain pages, and agy fails twice",
+        "a risky program, and agy fails twice",
+    ],
+)
+def test_who_runs_in_which_order_while_agy_is_spared(run, reviews, github, does, state, ran):
+    _, result, launcher = run(*reviews, github=github, now=while_agy_is_spared, **does)
+    assert (result["output_state"], launcher.ran) == (state, ran)
 
 
 # The reviews before the run, what codex or agy does, and whose approval lets claude start, if it starts
