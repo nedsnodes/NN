@@ -1932,6 +1932,20 @@ def test_it_finds_the_request_of_the_short_way_in_the_real_review(run, tmp_path,
     assert (code, result["output_state"], launcher.ran) == (0, YES, [])
 
 
+def test_when_the_label_comes_after_claudes_approval_claude_really_reviews_the_head_again(run, tmp_path, capsys):
+    world = World(tmp_path, capsys)
+    world.commit(files_with_nns_words(), "NN's own words")
+    world.github.body = short_way_pr()["body"]
+    assert world.run()[0] == 0
+    earlier = list(world.github.reviews)
+    world.github.labels = ("short_way",)
+    _, second = world.run()
+    assert second["changed"] is True and SHORT_WAY_REQUEST in world.github.posts[-1]["body"].splitlines()
+    github = FakeGitHub(head=world.head, **short_way_pr())
+    code, result, launcher = run(*earlier, github=github, claude=(0, second, world.github.reviews[-1]))
+    assert (code, result["output_state"], launcher.ran) == (0, YES, ["claude"])
+
+
 def test_it_reads_github_with_a_token_for_that_repo_alone_that_can_only_read_and_is_renewed_after_45_minutes():
     minted, used, minutes = [], [], [0]
 
