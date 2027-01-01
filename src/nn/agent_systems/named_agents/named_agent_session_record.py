@@ -126,10 +126,11 @@ def find_usage_limit_line(transcript: Path) -> str | None:
 
 
 def find_oldest_queued_message_time(transcript: Path) -> datetime | None:
-    """When the oldest message was queued that Claude Code hasn't taken out of its queue yet; None if none waits.
+    """When the oldest message was queued since Claude Code last took one out of its queue; None if none was.
 
+    It doesn't say which message it takes out, so those that were queued before that count as taken too.
     Raises OSError, ValueError or KeyError if the file, or a line about the queue, can't be read."""
-    queue: list[dict] = []
+    queued_at = None
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if '"queue-operation"' not in line:
@@ -138,17 +139,9 @@ def find_oldest_queued_message_time(transcript: Path) -> datetime | None:
                 record = json.loads(line)
             except ValueError:  # Claude Code is still writing it
                 continue
-            if record.get("type") != "queue-operation":
-                continue
-            if record["operation"] == "enqueue":
-                queue.append(record)
-            elif record["operation"] == "popAll":
-                queue.clear()
-            elif queue:  # remove names the message by its text, and dequeue takes the oldest
-                texts = [queued.get("content") for queued in queue]
-                taken = record.get("content")
-                del queue[texts.index(taken) if record["operation"] == "remove" and taken in texts else 0]
-    return datetime.fromisoformat(queue[0]["timestamp"]) if queue else None
+            if record.get("type") == "queue-operation":
+                queued_at = (queued_at or record["timestamp"]) if record["operation"] == "enqueue" else None
+    return datetime.fromisoformat(queued_at) if queued_at else None
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
