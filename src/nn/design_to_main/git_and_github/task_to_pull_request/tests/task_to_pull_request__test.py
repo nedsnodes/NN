@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -24,28 +25,45 @@ LOGIN = ["gh", "api", "user", "--jq", ".login"]
 APP = ["gh", "api", "installation/repositories", "--jq", ".total_count"]
 LIST_MINE = ["gh", "pr", "list", "--head"]
 CREATE = ["gh", "pr", "create"]
-UV = ["uv", "sync"]
+SETUP = ["bash", "-c"]
 
 
 class Machine:
     """GitHub's repo, the shared checkout, ME's worktree on a detached HEAD, and a clone through which others push."""
 
+    main, checkout, worktrees, folder = "main", "NN", "NN-worktrees", ME
+    settings: ClassVar = {
+        "main_branch": "main",
+        "worktrees": "../NN-worktrees",
+        "setup": [["", "uv sync"], ["tool", "uv sync --frozen"]],
+        "checks": [],
+        "tests": [["", "true"]],
+        "required_test": "true",
+        "branch_owner_from_session_name": True,
+        "pages_line": True,
+        "trials": True,
+    }
+
     def __init__(self, home: Path, monkeypatch, capsys):
         for key in [key for key in os.environ if key.startswith("GIT_") and key != "GIT_CONFIG_SYSTEM"]:
             monkeypatch.delenv(key)
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "gitconfig"))
-        (home / "gitconfig").write_text("[user]\n\tname = nn-claude\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        (home / "gitconfig").write_text("[user]\n\tname = nn-claude\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = " + self.main + "\n")
         self.home, self.capsys = home, capsys
-        self.nn, self.worktree, self.others, self.origin = home / "NN", home / "NN-worktrees" / ME, home / "others", home / "origin.git"
-        self.login, self.open_prs, self.calls, self.failures, self.environment = "nn-claude", [], [], {}, {}
+        self.nn, self.worktree, self.others, self.origin = home / self.checkout, home / self.worktrees / self.folder, home / "others", home / "origin.git"
+        self.login, self.open_prs, self.calls, self.setups, self.failures, self.environment = "nn-claude", [], [], [], {}, {}
         self.body = home / "body.md"
         self.body.write_text("why\n\nPages: none, because no page names this command\n")
 
     def build(self) -> None:
         self.git(self.home, "init", "-q", "--template=", "--bare", str(self.origin))
         self.git(self.home, "clone", "-q", "--template=", str(self.origin), str(self.nn))
+        (self.nn / "tool").mkdir()
+        (self.nn / "tool/g").write_text("0\n")
+        (self.nn / "project_settings.json").write_text(json.dumps(self.settings))
+        self.git(self.nn, "add", ".")
         self.commit(self.nn, "f", "0")
-        self.git(self.nn, "push", "-q", "-u", "origin", "main")
+        self.git(self.nn, "push", "-q", "-u", "origin", self.main)
         self.git(self.home, "clone", "-q", "--template=", str(self.origin), str(self.others))
         self.add_worktree(self.worktree)
 
@@ -65,9 +83,9 @@ class Machine:
 
     def push_to_main(self, name: str, text: str) -> str:
         """Someone else changes main on GitHub. Nothing on this machine has fetched it."""
-        self.git(self.others, "switch", "-q", "main")
+        self.git(self.others, "switch", "-q", self.main)
         commit = self.commit(self.others, name, text)
-        self.git(self.others, "push", "-q", "origin", "main")
+        self.git(self.others, "push", "-q", "origin", self.main)
         return commit
 
     def run(self, command, **options):
@@ -75,6 +93,8 @@ class Machine:
         failure = next((failure for start, failure in self.failures.items() if tuple(command[: len(start)]) == start), None)
         if command[0] != "git" or failure:
             self.calls.append(list(command))
+        if command[0] == "bash":
+            self.setups.append((command[-1], Path(options["cwd"]), options["env"]))
         if isinstance(failure, Exception):
             raise failure
         if failure:
@@ -87,7 +107,7 @@ class Machine:
             tuple(APP): "3",
             tuple(LIST_MINE): json.dumps(self.open_prs),
             tuple(CREATE): f"Creating a pull request\n{URL}",
-            tuple(UV): "",
+            tuple(SETUP): "",
         }
         return subprocess.CompletedProcess(command, 0, next(answer for start, answer in answers.items() if tuple(command[: len(start)]) == start), "")
 
@@ -96,6 +116,7 @@ class Machine:
 
     def tool(self, *arguments: str, cwd: Path | None = None, agent: str | None = ME) -> tuple[int, dict]:
         self.calls.clear()
+        self.setups.clear()
         self.capsys.readouterr()
         environment = self.environment | ({SESSION_NAME: agent} if agent is not None else {})
         code = run_task_to_pull_request_cli(list(arguments), cwd or self.worktree, self.home, environment, self.run)
@@ -158,7 +179,7 @@ def assert_blocked(machine: Machine, *arguments: str, **options) -> None:
     for more in ((), ("--dry-run",)):
         code, result = machine.tool(*arguments, *more, **options)
         assert (code, result["output_state"], result["changed"]) == (1, "blocked", False)
-        assert machine.state() == before and not machine.called(CREATE) and not machine.called(UV)
+        assert machine.state() == before and not machine.called(CREATE) and not machine.called(SETUP)
 
 
 def assert_open_blocked(machine: Machine, *more: str, **options) -> None:
@@ -220,13 +241,22 @@ def test_open_takes_the_agents_name_exactly_as_it_is_spelled(started):
 # start
 
 
-def test_start_makes_the_branch_from_the_newest_main(machine):
+def test_start_makes_the_branch_from_the_newest_main_and_sets_it_up_without_nns_python(machine, monkeypatch):
     newest = machine.push_to_main("new", "new")
+    machine.environment = {"VIRTUAL_ENV": "/nn/.venv", "PATH": f"/nn/.venv/bin:{os.environ['PATH']}"}
+    for name, value in machine.environment.items():
+        monkeypatch.setenv(name, value)
     code, result = machine.tool("start", "fix")
     assert (code, result["output_state"], result["changed"], result["branch"], result["warnings"]) == (0, "started", True, f"{ME}/fix", [])
     assert result["open_pull_requests"] == [{"number": 1, "title": "x", "headRefName": "a/b"}]
     assert (machine.branch(), machine.git(machine.worktree, "rev-parse", "HEAD")) == (f"{ME}/fix", newest)
-    assert machine.calls.count(LIST_ALL) == 1 and machine.called(UV) == [["uv", "sync", "--quiet"]]
+    assert machine.calls.count(LIST_ALL) == 1
+    assert [(command, cwd.resolve()) for command, cwd, _ in machine.setups] == [
+        ("uv sync", machine.worktree.resolve()),
+        ("uv sync --frozen", (machine.worktree / "tool").resolve()),
+    ]
+    for _, _, environment in machine.setups:
+        assert "VIRTUAL_ENV" not in environment and "/nn/.venv/bin" not in environment["PATH"].split(":") and environment["PATH"]
 
 
 def test_a_plain_push_after_start_cannot_reach_main(machine):
@@ -244,7 +274,7 @@ def test_start_on_the_tasks_own_branch_only_syncs(started):
     before = started.state()
     code, result = started.tool("start", "fix")
     assert (code, result["output_state"], result["changed"], result["branch"]) == (0, "started", False, f"{ME}/fix")
-    assert started.state() == before and started.called(UV) and result["open_pull_requests"]
+    assert started.state() == before and started.called(SETUP) and result["open_pull_requests"]
 
 
 @pytest.mark.parametrize("task", ["Fix", "a/b", "a b", "_x", "x.y", "é", "", "fix\n"])
@@ -307,14 +337,15 @@ def test_start_is_an_error_when_uncommitted_changes_cannot_come_along(machine):
     assert machine.state() == before and (machine.worktree / "f").read_text() == "mine\n"
 
 
-def test_a_failed_uv_sync_is_an_error_and_start_again_finishes(machine):
-    machine.fail(UV)
+def test_the_first_setup_command_that_fails_is_an_error_and_start_again_runs_them_all(machine):
+    machine.fail(SETUP)
     outcome = machine.tool("start", "fix")
     assert_error(outcome)
+    assert len(machine.called(SETUP)) == 1
     assert machine.branch() == f"{ME}/fix" and "boom" in " ".join(outcome[1]["reasons"])
     machine.failures = {}
     code, result = machine.tool("start", "fix")
-    assert (code, result["output_state"], result["changed"]) == (0, "started", False) and machine.called(UV)
+    assert (code, result["output_state"], result["changed"]) == (0, "started", False) and len(machine.called(SETUP)) == 2
 
 
 def test_start_makes_no_branch_when_the_open_pull_requests_cannot_be_read(machine):
@@ -329,12 +360,12 @@ def test_a_dry_run_of_start_changes_nothing(machine):
     code, result = machine.tool("start", "fix", "--dry-run")
     assert (code, result["output_state"], result["changed"], result["branch"]) == (0, "started", True, f"{ME}/fix")
     assert result["planned_actions"] and result["open_pull_requests"]
-    assert machine.state() == before and not machine.called(UV)
+    assert machine.state() == before and not machine.called(SETUP)
 
 
 def test_a_dry_run_on_the_tasks_own_branch_would_change_nothing(started):
     code, result = started.tool("start", "fix", "--dry-run")
-    assert (code, result["output_state"], result["changed"]) == (0, "started", False) and not started.called(UV)
+    assert (code, result["output_state"], result["changed"]) == (0, "started", False) and not started.called(SETUP)
 
 
 @pytest.mark.parametrize("fault", ["off main", "changed file"])
@@ -357,7 +388,7 @@ def test_open_pushes_the_branch_and_opens_its_pull_request(started):
     code, result = started.open()
     head = started.git(started.worktree, "rev-parse", "HEAD")
     assert (code, result["output_state"], result["changed"], result["pushed"]) == (0, "opened", True, True)
-    assert (result["branch"], result["head"], result["url"], result["warnings"]) == (f"{ME}/fix", head, URL, []) and result["next"]
+    assert (result["branch"], result["head"], result["url"], result["warnings"]) == (f"{ME}/fix", head, URL, []) and "merge skill" in result["next"]
     assert started.github() == before | {f"{ME}/fix": head}
     assert started.called(CREATE) == [[*CREATE, "--head", f"{ME}/fix", "--base", "main", "--title", "T", "--body-file", str(started.body)]]
     assert started.git(started.worktree, "rev-parse", "--abbrev-ref", "@{upstream}") == f"origin/{ME}/fix"
@@ -547,6 +578,90 @@ def test_open_is_blocked_without_a_pages_line_unless_it_is_a_draft_or_already_op
     assert "Pages:" not in json.dumps(result)
 
 
+# Projects other than NN
+
+
+class Project(Machine):
+    """A project whose settings name its own main branch and worktrees folder, and none of the three settings that NN has on."""
+
+    main, checkout, worktrees, folder = "trunk", "project", "project-worktrees", "screen_2"
+    settings: ClassVar = {name: value for name, value in Machine.settings.items() if value is not True} | {
+        "main_branch": "trunk",
+        "worktrees": "../project-worktrees",
+    }
+
+
+@pytest.fixture(scope="module")
+def built_project(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("built_project")
+
+
+@pytest.fixture
+def project(tmp_path, built_project, monkeypatch, capsys) -> Project:
+    if not any(built_project.iterdir()):
+        Project(built_project, monkeypatch, capsys).build()
+    copy_scratch_repos(built_project, tmp_path)
+    return Project(tmp_path, monkeypatch, capsys)
+
+
+def test_a_project_has_its_own_main_branch_and_the_folder_as_owner_and_no_pages_line_or_trial(project):
+    project.git(project.nn, "switch", "-qc", "stray")  # only NN's shared checkout brings a warning
+    project.environment = {"CLAUDE_CODE_SESSION_ID": "s1"}  # in NN, a trial without its settings would bring a warning
+    newest = project.push_to_main("new", "new")
+    code, started = project.tool("start", "fix")
+    assert (code, started["output_state"], started["branch"], started["warnings"]) == (0, "started", "screen_2/fix", [])
+    assert project.git(project.worktree, "rev-parse", "HEAD") == newest and len(project.setups) == 2
+    project.commit(project.worktree, "mine", "mine")
+    project.body.write_text("why\n")
+    code, opened = project.open()
+    assert (code, opened["output_state"], opened["warnings"]) == (0, "opened", [])
+    assert "manager" in opened["next"]  # NN's merge skill works only for NN
+    [create] = project.called(CREATE)
+    assert create[create.index("--base") + 1] == "trunk" and create[create.index("--head") + 1] == "screen_2/fix"
+    assert not {"before_review", "simplify_before_review"} & (started.keys() | opened.keys()) and not (project.home / ".local").exists()
+
+
+def test_a_project_is_worked_on_only_in_its_own_worktrees_folder(project):
+    for cwd in (project.nn, project.add_worktree(project.home / "scratch"), project.add_worktree(project.home / "NN-worktrees" / ME)):
+        assert_blocked(project, "start", "fix", cwd=cwd)
+        assert_open_blocked(project, cwd=cwd)
+
+
+def test_start_runs_the_setup_of_the_new_branch(project):
+    project.push_to_main("project_settings.json", json.dumps(project.settings | {"setup": [["", "make ready"]]}))
+    assert project.tool("start", "fix")[0] == 0
+    assert [command for command, _, _ in project.setups] == ["make ready"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "not JSON", "main_branch", "worktrees"])
+def test_without_usable_project_settings_nothing_starts_or_opens(project, fault):
+    assert project.tool("start", "fix")[0] == 0
+    path = project.worktree / "project_settings.json"
+    if fault == "missing":
+        path.unlink()
+    elif fault == "not JSON":
+        path.write_text("{")
+    else:
+        path.write_text(json.dumps({name: value for name, value in project.settings.items() if name != fault}))
+    project.git(project.worktree, "commit", "-qam", "settings")
+    before = project.state()
+    for outcome in (project.tool("start", "next"), project.open()):
+        assert_error(outcome)
+        assert "project_settings.json" in " ".join(outcome[1]["reasons"])
+    assert project.state() == before and not project.calls
+
+
+def test_a_project_without_a_remote_can_start_but_not_open(project):
+    project.git(project.nn, "remote", "remove", "origin")
+    newest = project.commit(project.nn, "new", "new")
+    code, result = project.tool("start", "fix")
+    assert (code, result["output_state"], result["changed"], result["open_pull_requests"]) == (0, "started", True, [])
+    assert result["warnings"] and project.git(project.worktree, "rev-parse", "HEAD") == newest and len(project.setups) == 2
+    project.commit(project.worktree, "mine", "mine")
+    assert_open_blocked(project)
+    assert not project.calls  # blocked before the sign-in check
+
+
 # The next step that a blocked result names
 
 
@@ -638,10 +753,10 @@ def test_the_other_next_steps_of_open(started):
     next_step(started.open(), "start")
 
 
-# Failures of git, gh and uv
+# Failures of git, gh and the setup commands
 
 
-@pytest.mark.parametrize("program", [["git"], ["git", "fetch"], ["gh"], ["uv"]])
+@pytest.mark.parametrize("program", [["git"], ["git", "fetch"], ["gh"], ["bash"]])
 @pytest.mark.parametrize("failure", ["boom", FileNotFoundError("no such program"), subprocess.TimeoutExpired("x", 300)])
 def test_a_program_that_fails_is_missing_or_takes_too_long_makes_start_an_error(machine, program, failure):
     machine.fail(program, failure)

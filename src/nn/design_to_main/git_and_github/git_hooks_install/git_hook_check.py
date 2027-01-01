@@ -23,6 +23,11 @@ Whose branch: named_agent_start puts the agent's name in NN_AGENT_NAME. Without 
 Antigravity, a person), the worktree's folder tells: ~/NN-worktrees/AGENT and ~/NN-worktrees/AGENT-TASK are AGENT's. Outside
 ~/NN-worktrees nothing tells, so the push goes on with a line that says so. In names, - and _ count as the same.
 
+In another project's repo, git_hooks_install puts only pre-push, which runs ~/NN's copy of this file. There, project_settings.json in the main
+checkout names the main branch and the folder of the worktrees. The hook refuses updating or deleting the main branch, because a private repo
+on GitHub's free plan has no rulesets that would, and the worktree's folder always tells whose branch it is, because the helpers of a project
+share one agent's NN_AGENT_NAME.
+
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
 Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
 must not stop work. If the check fails while it runs, it says so and exits 0. The searches for secrets and for private projects are the
@@ -48,6 +53,7 @@ from git_and_github_messages__common import fill_message
 
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 BRANCH_REF_PREFIX = "refs/heads/"
+CODE_CHECKOUT = Path(__file__).resolve().parents[5]  # the checkout that this file is in
 REFUSED = 3  # as in the hooks that git_hooks_install writes
 CHANGED_FILES_CHECK = "nn.tools.changed_files_check"  # started with -m, so that the log of program runs gets its name
 CHANGED_FILES_CHECK_STATES = {0: "passed", 1: "findings"}  # the output_state that goes with each exit code
@@ -163,7 +169,7 @@ def is_folder_of(folder: str, agent: str) -> bool:
     return bool(name) and not before and not re.fullmatch(r"\d+_", suffix)
 
 
-def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], worktrees_folder: Path) -> str | None:
+def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], worktrees_folder: Path, *, in_project: bool = False) -> str | None:
     """Why this push must not be made, or None. Each update is git's LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA."""
     for _, local_sha, remote_ref, _ in updates:
         if not remote_ref.startswith(BRANCH_REF_PREFIX) or not local_sha.strip("0"):  # a tag, or a deletion
@@ -177,9 +183,11 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
         elif folder := worktree_folder(worktrees_folder):
             is_own, caller = is_folder_of(folder, agent), f"you are in the worktree {folder}"
         else:
-            not_checked = fill_message("branch_owner_not_checked", branch=without_tokens(branch), variable=AGENT_NAME_VARIABLE, worktrees=worktrees_folder)
+            not_checked = fill_message("branch_owner_not_checked", branch=without_tokens(branch), worktrees=worktrees_folder)
             sys.stderr.write(f"{not_checked}\n")
             continue
+        if not is_own and in_project:
+            return fill_message("push_to_another_owners_branch_in_project", branch=branch, owner=agent, folder=folder, remote=remote, commit=local_sha)
         if not is_own:
             return fill_message(
                 "push_to_another_agents_branch",
@@ -191,6 +199,23 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
                 agent=agent_name or "AGENT",
             )
     return None
+
+
+def push_refusal_in_project(remote: str, updates: list[list[str]], main_checkout: Path) -> str | None:
+    """Why this push must not be made in a project other than NN, or None. The updates are push_refusal's."""
+    sys.path.append(str(CODE_CHECKOUT / "src"))  # noqa: TID251 - as above; only here, so that NN's own hooks don't depend on it
+    try:
+        from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, parse_project_settings
+
+        settings = parse_project_settings((main_checkout / PROJECT_SETTINGS_FILE_NAME).read_text(encoding="utf-8"))
+    except Exception as error:  # noqa: BLE001 - fail closed: this may be all that protects the main branch
+        return fill_message("project_settings_unusable", checkout=main_checkout, error=error)
+    for _, local_sha, remote_ref, _ in updates:
+        if remote_ref == BRANCH_REF_PREFIX + settings.main_branch:
+            if not local_sha.strip("0"):
+                return fill_message("deletion_of_main_branch", branch=settings.main_branch)
+            return fill_message("push_to_main_branch", branch=settings.main_branch, remote=remote, commit=local_sha)
+    return push_refusal(None, remote, updates, (main_checkout / settings.worktrees).resolve(), in_project=True)
 
 
 def commit_bytes(commit: str, *command: str) -> bytes:
@@ -344,7 +369,11 @@ def main() -> int:
                     refusal = private_project_refusal(commits, lines, updates)
                 except Exception as error:  # noqa: BLE001 - fail closed, as above; the error's own text could give the project away
                     refusal = fill_message("private_project_search_failed", error_type=type(error).__name__)
-            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates, worktrees_folder)
+            main_checkout = git_path("--git-common-dir").parent
+            if refusal is None and main_checkout != CODE_CHECKOUT:
+                refusal = push_refusal_in_project(sys.argv[2], updates, main_checkout)
+            elif refusal is None:
+                refusal = push_refusal(agent_name, sys.argv[2], updates, worktrees_folder)
             refusal = refusal and without_tokens(refusal)
         else:
             refusal = commit_refusal(agent_name, worktrees_folder)

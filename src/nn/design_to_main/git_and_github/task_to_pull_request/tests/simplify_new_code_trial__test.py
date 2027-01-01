@@ -91,7 +91,7 @@ def test_nothing_happens_in_sessions_that_are_left_out(box, options):
 
 def test_dry_blocked_and_failed_runs_do_nothing(box):
     outcomes = [box.start("--dry-run"), box.tool("start", "Not valid")]
-    box.failing = ["uv"]
+    box.failing = ["bash"]
     outcomes.append(box.start())
     box.failing = None
     box.commit(box.worktree, "mine")
