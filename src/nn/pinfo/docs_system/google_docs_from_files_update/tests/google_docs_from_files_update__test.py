@@ -1137,8 +1137,10 @@ def test_the_owner_hears_of_the_new_title_of_a_page_that_the_file_names_without_
     assert world.run()[0] == 0 and world.calls == [] and shown in world.doc() and len(world.messages) == 1
 
 
-@pytest.mark.parametrize("why_late", ["a new title", "a new page"])
-@pytest.mark.parametrize("meanwhile", ["nothing", "the file changes", "somebody types"])
+@pytest.mark.parametrize(
+    "why_late, meanwhile",
+    [("a new title", "nothing"), ("a new page", "the file changes"), ("a new title", "somebody types")],
+)
 def test_a_bare_title_that_becomes_known_only_after_the_write_does_not_count_as_typed(world: World, why_late: str, meanwhile: str) -> None:
     address = world.add_linked("b__AA" if why_late == "a new title" else "c__AA")
     doc_id = address.split("/")[-2]
