@@ -1024,14 +1024,15 @@ def test_it_fetches_with_the_apps_token_which_is_in_no_command_and_no_file(new_p
     assert APP_TOKEN not in (new_project.clone / ".git/config").read_text()
 
 
-@pytest.mark.parametrize("is_new", [False, True], ids=["a clone", "an empty folder"])
-def test_two_runs_that_share_a_clone_fetch_one_after_the_other(new_project, is_new):
-    world, fetching, most = new_project, [], []
-    if not is_new:
-        world.clone = world.folder / "clone"
+@pytest.mark.parametrize("second", ["the same folder", "a worktree of the clone"])
+def test_two_runs_that_share_a_clone_fetch_one_after_the_other(world, second):
+    fetching, most, folders = [], [], [world.clone, world.clone]
+    if second == "a worktree of the clone":
+        folders[1] = world.folder / "worktree"
+        git(world.clone, "worktree", "add", "--quiet", "--detach", str(folders[1]))
 
     def runner(cmd, **options):
-        if "fetch" not in cmd or str(world.clone) not in cmd:
+        if "fetch" not in cmd or not {str(folder) for folder in folders} & set(cmd):
             return world(cmd, **options)
         fetching.append(cmd)
         most.append(len(fetching))
@@ -1041,11 +1042,11 @@ def test_two_runs_that_share_a_clone_fetch_one_after_the_other(new_project, is_n
         finally:
             fetching.remove(cmd)
 
-    def dry_run() -> int:
-        return run_pull_request_mini_agent_review_cli(world.argv("--dry-run"), **world.fakes() | {"runner": runner})
+    def dry_run(folder: Path) -> int:
+        return run_pull_request_mini_agent_review_cli([str(NUMBER), "--repo-dir", str(folder), "--dry-run"], **world.fakes() | {"runner": runner})
 
     with ThreadPoolExecutor(2) as pool:
-        codes = [run.result(timeout=30) for run in [pool.submit(dry_run), pool.submit(dry_run)]]
+        codes = [run.result(timeout=30) for run in [pool.submit(dry_run, folder) for folder in folders]]
     assert (codes, most) == ([0, 0], [1, 1])
 
 
