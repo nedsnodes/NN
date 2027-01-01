@@ -182,16 +182,30 @@ def test_a_draft_of_a_frozen_doc_is_refused_with_the_command_for_the_page(google
     assert not list((tmp_path / "draft").glob("*"))
 
 
-def test_a_search_of_all_docs_leaves_frozen_docs_out_and_names_them(google, run_command, tmp_path, page) -> None:
-    page.write()
+def test_a_search_names_the_frozen_docs_that_it_left_out_and_the_saved_text_of_all_docs_has_theirs(google, run_command, tmp_path, page) -> None:
+    file = page.write()
     other = google.add(google.text("Stale and Fresh words.\n"), doc_id=OTHER_ID, title="other__page")
     other.drive = {"parents": [google.nn_folder_id]}
     for word in ("Stale", "Fresh"):
         result = run_command("docs_text_find", word)
-        assert [doc["document_id"] for doc in result.out["docs"]] == [OTHER_ID] and TITLE in "\n".join(result.out["warnings"]), result
+        assert [doc["document_id"] for doc in result.out["docs"]] == [OTHER_ID], result
+        assert result.out["docs_left_out"] == [{"document_id": google.doc_id, "title": TITLE, "file": str(file)}], result
     saved = tmp_path / "docs.json"
-    result = run_command("docs_text_save", str(saved))
-    assert [doc["id"] for doc in json.loads(saved.read_text())] == [OTHER_ID] and TITLE in "\n".join(result.out["warnings"]), result
+
+    def save() -> tuple[Any, dict[str, Any]]:
+        result = run_command("docs_text_save", str(saved))
+        return result, {doc["id"]: doc for doc in json.loads(saved.read_text())}
+
+    result, docs = save()
+    assert result.state == "saved" and docs.keys() == {google.doc_id, OTHER_ID}, result
+    frozen = docs[google.doc_id]
+    assert "Fresh words" in frozen["text"] and OLD not in frozen["text"] and "https://example.com/a" in frozen["hrefs"], frozen
+    file.unlink()
+    result, docs = save()
+    assert result.state == "partly_saved" and [doc["document_id"] for doc in result.out["docs_failed"]] == [google.doc_id], result
+    assert "error" in docs[google.doc_id] and "text" not in docs[google.doc_id], docs
+    page.freeze("kept_up_to_date")
+    assert run_command("docs_text_find", "Stale").out["docs_left_out"] == []
 
 
 # Cold reads and reviews.
