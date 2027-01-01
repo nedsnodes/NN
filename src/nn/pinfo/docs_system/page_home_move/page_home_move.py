@@ -116,6 +116,14 @@ class PageHomeMove:
     def _read_body(self) -> str:
         return remove_copy_notice(self._folders.read(self._title))
 
+    def _may_have_arrived(self, page: MovedPage) -> bool:
+        """After a failure: whether the server has the page's text, or nobody can say. Off the list, that copy could be changed without anybody noticing."""
+        try:
+            on_server = self._server.read_page(page.server_page)
+            return on_server is not None and on_server["text"] == self._read_body()
+        except PageServerError:
+            return True
+
     def _commit_first_line(self, first_line: str, more: str = "") -> None:
         """Raises MoveBlocked, and then the page is still moving."""
         _, folder = self._folders.find(self._title)
@@ -166,16 +174,18 @@ class PageHomeMove:
                 self._folders.put_back(self._title)
                 body = self._read_body()
             before = self._server.read_page(page.server_page) or {"text": "", "version": 0}
+            if before["text"] not in ("", body, build_gone_notice(self._title)):  # once more, because the check was a while ago
+                raise TextMayBeLost(f"somebody has written in {page.server_page} on the page server meanwhile")
             if before["text"] != body:
                 self._server.change_page(page.server_page, before["version"], replace_words(before["text"], before["text"], body), FIRST_TITLE)
             on_server = self._server.read_page(page.server_page)
             if on_server is None or on_server["text"] != body:
                 raise TextMayBeLost("the page server gives back another text than it got")
         except Exception as error:
+            if self._may_have_arrived(page):
+                raise self._describe_still_moving(error) from error
             self._write_list(None)
-            raise MoveBlocked(
-                f"{self._title} hasn't moved, and its home is its file, with the same text as before: {error}. If the page server has a page {page.server_page} now, it has to go there before the next try"
-            ) from error
+            raise MoveBlocked(f"{self._title} hasn't moved, and its home is its file, with the same text as before: {error}") from error
         self._commit_first_line(build_first_line(self._title, on_server["version"], self._moved), f", version {on_server['version']}")
         self._write_list(replace(page, state=MOVED))
         return on_server["version"]
@@ -189,10 +199,10 @@ class PageHomeMove:
         if self._doc_id is None:
             raise MoveBlocked(f"{self._title} isn't in pages_with_file_as_home.json, so nothing would be its home")
         on_server = self._server.read_page(page.server_page)
-        if read_server_version(self._folders.read(self._title)) is None:  # its way there was stopped
-            if on_server is not None and on_server["text"] not in (self._read_body(), build_gone_notice(self._title)):
+        if read_server_version(self._folders.read(self._title)) is None:
+            if on_server is None or on_server["text"] != build_gone_notice(self._title):
                 raise MoveBlocked(
-                    f"the way of {self._title} to the page server was stopped, and {page.server_page} there has another text than the file, so somebody has to look"
+                    f"the way of {self._title} to the page server was stopped. Finish it first, with --to_server {page.server_page}, and then bring the page back"
                 )
             return page
         if on_server is None:
@@ -241,7 +251,7 @@ class PageHomeMove:
             raise TextMayBeLost("somebody changed it there meanwhile")
 
     def go_back(self, page: MovedPage) -> int | None:
-        """Returns the version that the file has, None if the page had never got to the server."""
+        """Returns the version that the file has, None if a run that was stopped had done all but take it off the list."""
         moving = replace(page, state=MOVING)
         self._write_list(moving)
         if read_server_version(self._folders.read(self._title)) is None:

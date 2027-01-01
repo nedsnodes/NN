@@ -479,6 +479,10 @@ def main(
                 if known.doc_id != doc_id:  # another doc is a move of its own: nothing that is known of the old one holds for it
                     known = pages[title] = KnownPage(doc_id=doc_id)
                 try:
+                    if title in moved_pages and moved_pages[title].doc_id != doc_id:
+                        raise NotUpToDate(
+                            f"{title} has the Google Doc {doc_id} in pages_with_file_as_home.json, but {moved_pages[title].doc_id} in {args.moved_pages_list}, so neither is written. Put the right ID into both"
+                        )
                     if docs.update(title, doc_id, known, drive_pages.get(doc_id) or {}, keep, args.replace_typed_text):
                         output["updated"].append(title)
                     known.told = known.failing_since = ""

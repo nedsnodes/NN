@@ -73,8 +73,8 @@ def list_changed_files(folder: Path, run_git: RunGit, *names: str) -> list[str]:
 def describe_put_back(folder: Path, names: list[str], commit: str) -> str:
     return (
         f"someone changed files in {folder}, which only programs write, so they were put back. The change is kept in the commit {commit} there: "
-        f"git -C {folder} show {commit}. Files: {', '.join(str(folder / name) for name in names[:10])}. If the change is wanted, make it in the Google Doc or, "
-        "for a page whose home is its file, with page_change, or ask the agent that made it to."
+        f"git -C {folder} show {commit}. Files: {', '.join(str(folder / name) for name in names[:10])}. If the change is wanted, make it in the way "
+        "that the first line of the page's file gives, or ask the agent that made it to."
     )
 
 
