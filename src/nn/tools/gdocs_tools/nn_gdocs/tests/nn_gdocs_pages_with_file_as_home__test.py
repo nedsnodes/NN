@@ -1,8 +1,9 @@
-"""tools__contract, section 3, "Pages whose home is a file": a change made only in such a doc would be lost, so it is refused."""
+"""tools__contract, section 3, "Pages whose home is a file" and "Pages kept elsewhere": a change made only in such a doc would be lost, so it is refused."""
 
 from __future__ import annotations
 
 import importlib
+import itertools
 import json
 import os
 import re
@@ -35,6 +36,21 @@ def home_list(google, monkeypatch, tmp_path) -> Path:
     path.write_text(json.dumps({TITLE: google.doc_id}))
     monkeypatch.setattr(importlib.import_module("nn_gdocs.pages_with_file_as_home"), "PAGES_WITH_FILE_AS_HOME", path)
     return path
+
+
+@pytest.fixture
+def keep_elsewhere(google, monkeypatch, tmp_path, home_list):
+    """Write the list of pages kept elsewhere, with one doc, and give its path. Until then there is no list. No page has its home in a file."""
+    home_list.write_text("{}")
+    path = tmp_path / "pages_kept_elsewhere.json"
+    monkeypatch.setattr(importlib.import_module("nn_gdocs.pages_kept_elsewhere"), "PAGES_KEPT_ELSEWHERE", path)
+
+    def write(google_doc: str = "kept_up_to_date", doc_id: str = google.doc_id) -> Path:
+        pages = {TITLE: {"doc_id": doc_id, "google_doc": google_doc, "another_field": 1}}
+        path.write_text(json.dumps({"change_command": "page_tool change TITLE --with CHANGES", "pages": pages, "another_field": "x"}))
+        return path
+
+    return write
 
 
 @pytest.fixture
@@ -271,19 +287,152 @@ def test_a_value_goes_only_to_drive_and_a_warning_says_what_the_header_still_has
     assert old in warnings and ("nn.pinfo.docs_system.page_change" if has_list else home_list.name) in warnings, result
 
 
-@pytest.mark.parametrize("has_list", [True, False], ids=["listed_doc", "without_the_list"])
-def test_a_rename_leaves_the_links_in_a_listed_doc_and_without_the_list_in_every_doc(google, run_command, home_list, add, has_list) -> None:
+@pytest.mark.parametrize("has_list", [True, False, "kept_elsewhere"], ids=["listed_doc", "without_the_list", "kept_elsewhere"])
+def test_a_rename_leaves_the_links_in_a_listed_doc_and_without_the_list_in_every_doc(google, run_command, home_list, keep_elsewhere, add, has_list) -> None:
     renamed = google.add(google.text("Text.\n"), doc_id=LINKED_ID, title="linked__page")
     renamed.drive = {"parents": [google.nn_folder_id]}
     doc, other = add(), add(doc_id=OTHER_ID)
     for page in (doc, other):
         for token in page.tokens[slice(*page.find("linked__page"))]:
             token["text_style"] = {"link": {"url": _address(LINKED_ID)}}
-    if not has_list:
+    if has_list == "kept_elsewhere":
+        keep_elsewhere()
+    elif has_list:
+        home_list.write_text(json.dumps({TITLE: google.doc_id}))
+    else:
         home_list.unlink()
     before = doc.snapshot(), other.snapshot()
     result = run_command("rename", LINKED_ID, "--title", "renamed__page")
     assert (result.state, result.exit_code, renamed.title) == ("renamed", 0, "renamed__page") and doc.snapshot() == before[0], result
-    assert ("renamed__page" in other.text()) is has_list and (has_list or other.snapshot() == before[1])
+    assert ("renamed__page" in other.text()) is bool(has_list) and (has_list or other.snapshot() == before[1])
     left = {(link["document_id"], link["words"]) for link in result.out["links_left"]}
     assert left == {(doc_id, "linked__page") for doc_id in ([google.doc_id] if has_list else [google.doc_id, OTHER_ID])}, result
+
+
+# Pages kept elsewhere.
+
+
+COMMENT_ON_BETA = ["--quote", "beta", "--text", "Why?"]
+MORE_COMMANDS = {
+    "comment": COMMENT_ON_BETA,
+    "rename": ["--title", "new__page"],
+    "trash": ["--approved-by-user", "Yes, trash it", "--expect-title", TITLE],
+}
+
+
+@pytest.mark.parametrize(("google_doc", "name"), list(zip(itertools.cycle(["kept_up_to_date", "frozen"]), [*COMMANDS, *MORE_COMMANDS, *TOOLS])))
+def test_a_command_that_changes_a_page_kept_elsewhere_or_comments_is_refused(
+    google, run_command, run_mcp_tool, home_list, keep_elsewhere, add, draft, google_doc, name
+) -> None:
+    doc = add()
+    target = [draft(google.doc_id)] if name == "doc_draft_apply" else [google.doc_id]
+
+    def run() -> dict[str, Any]:
+        if name in TOOLS:
+            return run_mcp_tool(name, doc_id_or_url=google.doc_id, **TOOLS[name])
+        return run_command(name, *target, *(COMMANDS | MORE_COMMANDS)[name]).out
+
+    before = doc.snapshot()
+    keep_elsewhere(google_doc)
+    if google_doc == "frozen":
+        home_list.write_text(json.dumps({TITLE: google.doc_id}))  # the page had its home in a file before
+    out = run()
+    assert out.get("output_state") == "refused" and doc.snapshot() == before and google.writes_received == 0, out
+    (command,) = set(re.findall(r"page_tool change .*? --with CHANGES", "\n".join(out["reasons"])))
+    assert shlex.split(command) == ["page_tool", "change", TITLE, "--with", "CHANGES"], out
+    home_list.write_text("{}")
+    keep_elsewhere(google_doc, OTHER_ID)
+    out = run()
+    assert out.get("output_state") in ("ok", "applied", "renamed", "trashed") and doc.snapshot() != before, out
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_in_a_change_list_a_page_kept_elsewhere_gets_only_the_replies(google, run_mcp_tool, apply, keep_elsewhere, add, through_mcp) -> None:
+    keep_elsewhere("frozen")
+    doc, other = add(), add(doc_id=OTHER_ID)
+    words = doc.text()
+    changes = [REPLACE, COMMENT, REPLY, REPLACE_IN_OTHER, COMMENT | {"doc": OTHER_ID}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes) if through_mcp else apply(*changes).out
+    assert {found["document_id"]: [change["status"] for change in found["changes"]] for found in out["docs"]} == {
+        google.doc_id: ["refused", "refused", "applied"],
+        OTHER_ID: ["applied", "applied"],
+    }, out
+    assert doc.text() == words and len(doc.comments) == 1 and [reply["content"] for reply in doc.comments[0]["replies"]] == [REPLY["text"]]
+    assert "A NEW here" in other.text() and len(other.comments) == 2
+
+
+def test_from_home_file_changes_a_page_kept_elsewhere_only_until_its_doc_is_frozen(google, run_command, apply, home_list, keep_elsewhere, add, draft) -> None:
+    doc = add()
+    file, before = draft(google.doc_id), doc.snapshot()
+    home_list.write_text(json.dumps({TITLE: google.doc_id}))  # a page that is on both lists counts as kept elsewhere
+    keep_elsewhere("frozen")
+    for result in (run_command("doc_draft_apply", file, FROM_FILE), apply(REPLACE, options=(FROM_FILE,))):
+        assert result.exit_code == 1 and doc.snapshot() == before and google.writes_received == 0, result
+    home_list.write_text("{}")
+    keep_elsewhere("kept_up_to_date")
+    result = run_command("doc_draft_apply", file, FROM_FILE)
+    assert result.state == "applied" and "NEW words" in doc.text(), result
+    result = apply(REPLACE, options=(FROM_FILE,))
+    assert result.state == "applied" and "A NEW here" in doc.text(), result
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not JSON",
+        "[]",
+        json.dumps({"change_command": "page_tool change TITLE"}),
+        json.dumps({"change_command": "x TITLE", "pages": {TITLE: {"google_doc": "frozen"}}}),
+    ],
+    ids=["not_json", "no_object", "no_pages", "no_doc_id"],
+)
+def test_with_an_unusable_list_of_pages_kept_elsewhere_no_doc_changes_but_reads_go_on(
+    google, run_command, run_mcp_tool, apply, keep_elsewhere, add, draft, tmp_path, content
+) -> None:
+    doc = add(doc_id=OTHER_ID)
+    file, before = draft(OTHER_ID), doc.snapshot()
+    path = keep_elsewhere()
+    path.write_text(content)
+    new_folder = tmp_path / "new_draft"
+    for run in (
+        lambda: run_command("edit-replace", OTHER_ID, *FIND),
+        lambda: apply(REPLACE, doc_id=OTHER_ID),
+        lambda: apply(COMMENT, doc_id=OTHER_ID),
+        lambda: run_command("doc_draft_apply", file),
+        lambda: run_command("doc_draft_apply", file, FROM_FILE),
+        lambda: run_command("comment", OTHER_ID, *COMMENT_ON_BETA),
+        lambda: run_command("rename", OTHER_ID, *MORE_COMMANDS["rename"]),
+        lambda: run_command("trash", OTHER_ID, "--approved-by-user", "Yes, trash it", "--expect-title", "other__page"),
+        lambda: run_command("doc_draft_save", OTHER_ID, "--dir", str(new_folder)),
+    ):
+        result = run()
+        assert (result.state, result.exit_code) == ("error", 2) and path.name in result.reasons, result
+        assert doc.snapshot() == before and google.writes_received == 0, result
+    assert not list(new_folder.glob("*"))
+    out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=OTHER_ID, **TOOLS["gdocs_edit_replace"])
+    assert path.name in json.dumps(out) and doc.snapshot() == before, out
+    result = run_command("read", OTHER_ID)
+    assert result.state == "ok" and "A beta here" in result.out["text"] and path.name in "\n".join(result.out["warnings"]), result
+
+
+def test_a_running_server_refuses_a_page_as_soon_as_it_is_kept_elsewhere(google, run_mcp_tool, keep_elsewhere, add) -> None:
+    doc = add()
+    assert run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="beta", replace="NEW")["output_state"] == "ok"  # without a list
+    keep_elsewhere()
+    out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="NEW", replace="NEWER")
+    assert out.get("output_state") == "refused" and "A NEW here" in doc.text(), out
+
+
+@pytest.mark.parametrize(
+    ("argv", "written", "google_doc"),
+    [(SET_OWNER, "nn_owner", "kept_up_to_date"), (APPROVE, "nn_user_approval", "frozen"), (SET_OWNER, "nn_owner", None)],
+    ids=["owner", "approval", "owner_with_an_unusable_list"],
+)
+def test_a_value_of_a_page_kept_elsewhere_goes_only_to_drive(google, run_command, keep_elsewhere, add, argv, written, google_doc) -> None:
+    doc = add()
+    path = keep_elsewhere(google_doc or "frozen")
+    if not google_doc:
+        path.write_text("not JSON")  # then any doc may be on it
+    words = doc.text()
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.state == "ok" and written in doc.drive["properties"] and doc.text() == words, result
