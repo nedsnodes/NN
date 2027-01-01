@@ -24,11 +24,11 @@ All of it is live: the four steps of section 10, with two rule sets, path\_rules
 There are two rule sets:
 
 - path\_rules, owned by directory\_structure\_manager: the rules of [directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md) and [naming\_\_AA](../../../pinfo/naming__AA.md) that code can check on a path alone. [path\_rules\_\_HLD](../../../pinfo/directory_structure/docs/path_rules__HLD.md) has a table of them, with the reason and the real case of each.
-- program\_file\_length, owned by tools\_manager: a reminder about a program file with over 800 lines. The exact rule is in tools\_\_contract (Drive only), section 16.
+- program\_file\_length, owned by tools\_manager: a reminder about a program file with over 800 lines. The exact rule is in tools\_\_contract (Drive only), section 16, and its reason, with counts, in [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md), section 11.
 
 The shared part has only what these two need.
 
-Why a check after each call, and not a file system monitor: a monitor sees a new file within a second, but not whether the command has finished with it. In 172 of 184 traced cases, the same command went on to use the file or to run other tools, so a move could have broken it. Nor can it mostly tell who made a file outside a worktree. Why no block in the kernel: the agent would see only "Operation not permitted", the file has no content yet to judge, and one wrong refusal could break Git or an installer. Why not a check on Claude's own file tools alone: only 2 of the 239 newest files were made with them (2026-12-26).
+Why a check after each call, and not a file system monitor: a monitor sees a new file within a second, but not whether the command has finished with it. In 172 of 184 traced cases, the same command went on to use the file or to run other tools, so a move could have broken it. And it usually can't tell who made a file outside a worktree. Why no block in the kernel: the agent would see only "Operation not permitted", the file has no content yet to judge, and one wrong refusal could break Git or an installer. Why not a check on Claude's own file tools alone: only 2 of the 239 newest files were made with them (2026-12-26).
 
 ## 2. What a rule set gets and returns
 
@@ -48,7 +48,7 @@ One Markdown file beside the rule set, MODULE\_\_messages.md, holds its messages
 
 ## 3. Which files the hook judges
 
-The first row that fits decides.
+The first row that fits decides, with one exception: a file that is not judged for its path can still go, by the row "On main too", to a rule set with judges\_changed\_files.
 
 | **The file** | **The hook sees it as** |
 | --- | --- |
@@ -57,7 +57,7 @@ The first row that fits decides.
 | Judged earlier in this session by the same rule set, at the same path | Not judged. For a rule set with judges\_changed\_files, this row counts only once it has found something in the file, because a file can grow |
 | Moved from another folder, whether or not Git knows of the move: a file of the same name, which main, the last commit or this session had elsewhere, is gone | Not judged for its path, so that a big rename doesn't set the hook off. The commit check judges it (section 6). A new \_\_init\_\_.py is missed too when another one was deleted, which does little harm |
 | Has the same text at the same path on main | Not judged |
-| Reported by Git as renamed on this branch, also under a new name | Not judged as new. The commit check judges its new name |
+| Reported by Git as renamed on this branch, also under a new name | Not judged for its path. The commit check judges its new name |
 | Not tracked by Git, and not covered by .gitignore | New |
 | Staged or committed on this branch, and not on main | New, but the hook only tells |
 | On main too, but this branch changes its text, committed or not | Changed. Only a rule set with judges\_changed\_files gets it, such as program\_file\_length; path\_rules is only about paths. Such a rule set also gets the new files, and once they are staged those that were moved and changed, all as changed |
@@ -108,6 +108,7 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 | check\_path PATH, a command | Whoever asks, before making a file | The one path | Says that it is right, or gives the rule, and the right path if one alone is right. Its list unchecked is for rules that need the file's text. It is always empty, because no such rule set names check\_path as a caller |
 
 - Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, on main for the merge check. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
+- What HEAD^ is. In the merge check, HEAD is the pull request merged into main, so HEAD^ is main. On a branch, the same command judges only the last commit.
 - **Every finding stops a commit,** because the maker can always answer it: put it right, or run keep\_file. A rule set that only suspects a mistake names the hook as its only caller (section 7).
 - **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge check runs the rules of the pull request combined with main, as all tests do. A pull request can therefore change a rule that judges it, and the reviewers see that.
 - **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge check prints a warning and passes, because a bug in the check would otherwise stop every merge. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
@@ -118,20 +119,20 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 2. Write the module and its message file in your subsystem's folder. It may import only the standard library, the shared types and files of its own folder, so that it starts fast and little can break it. A test starts the hook and checks what was really loaded: only those, the \_\_init\_\_.py files above them, and nn.common.program\_run\_log\_\_common, which src/nn/\_\_init\_\_.py imports.
 3. Add tests in your subsystem's tests/: for each rule, at least one path that must pass and one that must fail.
 4. Try it on the files that were new or changed in the last week, and read every finding. If more than 1 in 10 is a false alarm, narrow the rules.
-5. Switch it on with one entry in RULE\_SETS in the shared part: name, module, owner and callers. The callers are hook, commit, merge and check\_path, or some of them. Add judges\_changed\_files=True if the hook should give it changed files too (section 3); without it, the hook gives it only new ones.
+5. Switch it on with one entry in RULE\_SETS in the shared part: name, module, owner and callers. First measure it against the budget in section 8. The callers are hook, commit, merge and check\_path, or some of them. Add judges\_changed\_files=True if the hook should give it changed files too (section 3); without it, the hook gives it only new ones.
 
 ## 8. When a rule set fails or is slow
 
 - Each rule set is imported and run by itself. If one fails, the note names it and its owner, once per session, and the others go on.
-- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left. The note says which one was stopped. The skipped ones are only in the log, because they judge the same files at the next call. Rule sets run in the order of RULE\_SETS. In the commit check and the merge check too, the rule sets together get 4 seconds, and a timer stops one that takes longer.
+- The hook has 5 seconds. The rule sets together get 4 of them, so that time is left for the moves, and each gets at most what is left. A timer (signal.setitimer) stops a rule set that takes longer or never returns, with an exception derived from BaseException, so that a rule's own "except Exception" can't catch it. The hook then skips the rule sets that are left. The note says which one was stopped. The skipped ones are only in the log, because they judge the same files at the next call. Rule sets run in the order of RULE\_SETS. In the commit check and the merge check too, the rule sets together get 4 seconds, and a timer stops one that takes longer. There, a rule set that fails, is stopped or is skipped gives only a warning, and the findings of the others count. If none could judge, the check itself has failed (section 6).
 - When Git takes longer than 3 seconds to list the files, the hook only logs it (git\_too\_slow), and the next call looks again. A message to the agent would be the other way, but the agent can do nothing about it, and nothing is lost. The hook doesn't wait longer, because every call of the agent waits for it.
 - What a rule set has judged is remembered for that rule set alone, so files that it skipped because the time was up are judged at the next call. A rule set that failed or was stopped isn't run again in that session: one that hangs would cost every call 4 seconds. The commit check still runs it.
 - The timer can't stop one long call into C code that never looks at signals. Then Claude Code stops the hook after 10 seconds, and the findings of that call are lost, but nothing has moved yet.
-- The budget is 60 ms for a call with nothing to judge. changed\_files\_check, when it judged only new files, measured on ned-box on 2026-12-26, takes about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files adds about 4 ms, and program\_run\_log about 1.3 ms. It is measured again before each rule set goes live. One that takes a call over the budget waits until it, or the shared part, is faster.
+- The budget is about 60 ms for a call with nothing to judge, and it is used up. On ned-box on 2026-12-26, when the hook judged only new files, such a call took about 56 ms: 43 ms for Python's start and imports, and 13 ms for Git. Finding changed files has since added about 4 ms, and program\_run\_log about 1.3 ms. The call is measured again before each rule set goes live. A rule set that makes it slower waits until it, or the shared part, is faster. Most don't, because a rule set is loaded only when it has a file to judge.
 
 ## 9. Counts
 
-The hook and the commit check write each finding to \~/.local/state/NN\_logs/tools/changed\_files\_check/findings.jsonl. The merge check can't, because it runs on GitHub and as another Unix user. A forgotten reason in kept\_files/ is neither logged nor given an ID, because no owner would retire that rule. Each other finding has an ID, made from its worktree, branch, path and rule, and the note gives it. So the same mistake counts once, whoever found it and however often.
+The hook and the commit check write each finding to \~/.local/state/NN\_logs/tools/changed\_files\_check/findings.jsonl. The merge check can't, because it runs on GitHub and as another Unix user. A forgotten reason in kept\_files/ is neither logged nor given an ID: the counts show which rules should go, and this finding comes from the shared part, not from a rule set. Each other finding has an ID, made from its worktree, branch, path and rule, and the note gives it. So the same mistake counts once, whoever found it and however often.
 
 The command rule\_counts sorts each rule's findings by how they ended:
 
