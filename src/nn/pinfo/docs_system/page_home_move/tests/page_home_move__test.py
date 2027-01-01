@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections.abc import Callable
+from copy import deepcopy
 from itertools import count
 from pathlib import Path
 from typing import Any
@@ -18,10 +20,11 @@ from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.moved_pages_update import moved_pages_update
 from nn.pinfo.docs_system.page_change import page_change
 from nn.pinfo.docs_system.page_home_move import page_home_move as program
+from nn.pinfo.docs_system.page_home_move.page_home_move import build_gone_notice
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
 from nn.pinfo.docs_system.tests.moved_pages_fakes__common import CHANGE_COMMAND, OTHER, PAGE, PLAN, TEXT, Killed, MovedPages, git
 
-ODD_TEXT = "Owner: a_manager\n\n\nTwo spaces  , a tab\t, für 5 €, \\_.  \r\nNo line break at the end"
+ODD_TEXT = "Owner: a_manager\n\n\nTwo spaces  , a tab\t, für 5 € 🙂, \\_.  \r\nNo line break at the end"
 TO_SERVER, BACK = ("--to_server", "a_page"), ("--back",)
 
 
@@ -32,7 +35,15 @@ class World(MovedPages):
         self.in_doc: dict[str, list[dict[str, str]]] = {"suggestions": [], "suggestion_threads": [], "comments": []}
         self.google_fails = False
         self.doc_ids = {f"ID_{title}" for title in (PAGE, OTHER, PLAN)}
-        self.list.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": CHANGE_COMMAND, "pages": {}}))
+        if not self.list.exists():
+            self.list.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": CHANGE_COMMAND, "pages": {}}))
+
+    def copy_to(self, place: Path) -> World:
+        """The same pages in other folders, which is faster than making them again."""
+        shutil.copytree(self.place, place, symlinks=True)
+        world = World(place, self.capsys)
+        world.server.pages = deepcopy(self.server.pages)
+        return world
 
     def run_gdocs(self, arguments: list[str], *_more: Any, **_options: Any) -> dict[str, Any]:
         assert arguments[0] == "read" and arguments[1] in self.doc_ids and list(arguments[2:]) == ["--pending_suggestions", "mark"]
@@ -63,6 +74,22 @@ class World(MovedPages):
         code, output = self.move(*arguments, title=title)
         assert code == 0, output
         return output
+
+    def stopped(self, how: str, step: int, *arguments: str) -> bool:
+        """Whether the move got as far as this step, after or at which it is killed, Git fails or the server stops to answer."""
+        if how == "killed":
+            return self.killed(step, *arguments)
+        self.steps = 0
+        if how == "Git fails":
+            self.failing_git_call = step
+        else:
+            self.step = lambda number, what: setattr(self.server, "down", number >= step)
+        code, output = self.move(*arguments)
+        reached = self.steps >= step
+        self.let_run()
+        self.server.down = False
+        assert output["home"] == {"": "file", "moving": None, "moved": "server"}[self.state_of()] or code == 2, output
+        return reached
 
     def killed(self, step: int, *arguments: str) -> bool:
         """Whether the move was killed after this step, and not done before it."""
@@ -99,13 +126,14 @@ class World(MovedPages):
         return self.listed().get(title, {"state": ""})["state"]
 
 
-MakeWorld = Callable[[], World]
+MakeWorld = Callable[..., World]
 
 
 @pytest.fixture
 def make_world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> MakeWorld:
-    numbers = count()
-    return lambda: World(tmp_path / f"world{next(numbers)}", capsys)
+    """Makes a world like the one that is given, or an empty one."""
+    numbers, empty = count(), World(tmp_path / "empty", capsys)
+    return lambda like=empty: like.copy_to(tmp_path / f"world{next(numbers)}")
 
 
 @pytest.fixture
@@ -144,13 +172,17 @@ def test_there_and_back(world: World, title: str, text: str) -> None:
     output = world.moved("--back", title=title)
     assert (output["home"], output["changed"]) == ("file", True) and world.listed() == others
     first = world.head(title).split("\n")[0]
-    assert world.head_text(title) == world.server.text("a_page") and first.startswith(build_home_notice(title)[:-1])
+    assert world.head_text(title) == f"{text}\nChange 2" and first.startswith(build_home_notice(title)[:-1])
+    assert world.server.text("a_page") == build_gone_notice(title)
     assert ("test_manager" in first) == (title == PLAN)
     assert [(author, text) for author, _, text in world.history(title)][-3:] == [
         (author, f"{text}\nChange {number}") for number, author in enumerate(("a_writer", "b_writer", "outside"))
     ]
     assert world.updated_docs == [title] and git(world.root(title), "status", "--porcelain") == ""
     assert world.path(title).read_bytes().decode() == world.head(title)
+
+    world.moved("--to_server", "a_page", title=title)
+    assert world.server.text("a_page") == world.head_text(title) == f"{text}\nChange 2"
 
 
 def doc_not_up_to_date(world: World) -> None:
@@ -284,15 +316,16 @@ def test_a_change_by_hand_is_put_back_first_and_kept(make_world: MakeWorld, argu
     by_hand = world.head() + "Typed by hand.\n"
     world.put(PAGE, by_hand)
     world.moved(*arguments)
-    assert world.undone() == [by_hand] and world.server.text("a_page") == world.head_text() == TEXT
+    assert world.undone() == [by_hand] and world.head_text() == TEXT
     assert [recipient for recipient, _ in world.messages] == ["docs_manager"]
 
 
-def test_to_the_server_killed_after_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld) -> None:
+@pytest.mark.parametrize("how", ["killed", "Git fails", "no answer"])
+def test_to_the_server_stopped_at_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld, how: str) -> None:
     for step in count(1):
         world = make_world()
         world.add_file_page(PAGE, ODD_TEXT)
-        if not world.killed(step, *TO_SERVER):
+        if not world.stopped(how, step, *TO_SERVER):
             break
         assert world.head_text() == ODD_TEXT
         state = world.state_of()
@@ -306,10 +339,12 @@ def test_to_the_server_killed_after_any_step_goes_on_when_it_is_run_again(make_w
     assert step > 5
 
 
-def test_back_killed_after_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld) -> None:
+@pytest.mark.parametrize("how", ["killed", "Git fails", "no answer"])
+def test_back_stopped_at_any_step_goes_on_when_it_is_run_again(make_world: MakeWorld, how: str) -> None:
+    start = on_server(make_world)
     for step in count(1):
-        world = on_server(make_world)
-        if not world.killed(step, *BACK):
+        world = make_world(start)
+        if not world.stopped(how, step, *BACK):
             break
         if world.state_of():
             world.moved(*BACK)
@@ -345,14 +380,17 @@ def test_after_a_stop_another_text_on_the_server_blocks_both_ways(make_world: Ma
     assert (world.state_of(), world.head_text(), world.server.text("a_page")) == ("moving", TEXT, "Somebody else's words.\n")
 
 
-def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_world: MakeWorld) -> None:
+@pytest.mark.parametrize("adds", [False, True], ids=["another text", "words at the end"])
+def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_world: MakeWorld, adds: bool) -> None:
+    start = on_server(make_world)
     for step in count(1):
-        world = on_server(make_world)
+        world = make_world(start)
         asked_later: list[bool] = []  # empty until somebody has written, and then whether the program asked the server after that
 
         def write(number: int, what: str, world: World = world, at: int = step, asked_later: list[bool] = asked_later) -> None:
             if number == at:
-                world.server.write("a_page", "Written meanwhile.\n", "b_writer")
+                old = world.server.text("a_page") if adds else ""
+                world.server.write("a_page", f"{old}Written meanwhile.\n", "b_writer")
                 asked_later.append(False)
             elif asked_later and what in ("list_versions", "read_page"):
                 asked_later[0] = True
@@ -364,11 +402,12 @@ def test_a_change_on_the_server_at_any_moment_of_the_move_back_is_not_lost(make_
             break
         if code == 1:
             assert (world.state_of(), output["home"]) == ("moved", "server") and world.copy() == 0
+            assert world.head_text() == world.server.text("a_page") == ("Three.\n" if adds else "") + "Written meanwhile.\n"
         else:
             assert code == 0 and world.state_of() == ""
         told = [recipient for recipient, text in world.messages if PAGE in text]
         # Nothing can tell the program of a change after its last question: the known limit of 16.3.
-        assert world.head_text() == "Written meanwhile.\n" or told == ["docs_manager"] or asked_later == [False], step
+        assert "Written meanwhile.\n" in world.head_text() or told == ["docs_manager"] or asked_later == [False], step
     assert step > 5
 
 

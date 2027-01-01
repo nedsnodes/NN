@@ -579,7 +579,7 @@ def test_a_page_on_the_page_server_is_refused_with_the_command_that_changes_it(h
     before = home.snapshot()
     for options in ([], ["--dry_run"]):
         for code, output in (home.change([replace("First rule.", "Rule one.")], "a__contract", *options), home.undo(commit, *options)):
-            assert code == 1 and "change_it a__contract --now" in " ".join(output["reasons"])
+            assert code == 1 and ("change_it a__contract --now" in " ".join(output["reasons"])) == (state == "moved")
     assert home.snapshot() == before
     assert home.change([GOOD], "b__contract")[0] == 0
 

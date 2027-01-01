@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from nn.pinfo.docs_system.moved_pages_update.page_server__common import PageServerError
-
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_server_notice
 
 PAGE, OTHER, PLAN = "a__contract", "b__contract", "tools__test_plan"
@@ -51,18 +50,18 @@ class FakePageServer:
         texts = self.page(name)["texts"]
         return str(texts.get(self.version(name) if version is None else version, ""))
 
-    def write(self, name: str, text: str, by: str | None = "a_writer", how: str = "edits") -> int:
+    def write(self, name: str, text: str, by: str | None = "a_writer", how: str = "edits", **more: Any) -> int:
         """Somebody changes the page's text. Without a name, the change came from outside."""
         old = self.text(name)
         what: Any = [{"start": 0, "end": len(old), "find": old, "put": text}] if how == "edits" else {"start": 0, "end": 1, "to": 2}
-        number = self.add_entry(name, by, **{how: what})
+        number = self.add_entry(name, by, **{how: what}, **more)
         self.page(name)["texts"][number] = text
         return number
 
     def add_entry(self, name: str, by: str | None = "a_writer", result: str = "applied", **what: Any) -> int:
         """An entry that leaves the text as it is, unless write calls this."""
         entries = self.page(name)["entries"]
-        who: dict[str, Any] = {"by": {"name": by, "kind": "agent"}} if by else {"kind": "outside"}
+        who: dict[str, Any] = {"kind": "change", "by": {"name": by, "kind": "agent"}} if by else {"kind": "outside"}
         entries.append({"entry": len(entries) + 1, **who, "result": result, **what})
         return len(entries)
 
@@ -105,14 +104,17 @@ class FakePageServer:
     def change_page(self, name: str, version: int, edits: list[dict[str, Any]], title: str) -> int:
         def answer() -> int:
             assert title
-            if version != self.version(name):
-                raise PageServerError("the page has another version")
-            text = self.text(name)
+            old, now = self.text(name, version), self.text(name)
+            if old not in now:
+                raise PageServerError("the words have changed since that version")
+            before, after = now.split(old, 1) if old else ("", now)  # what others added at the two ends since then stays
+            units = old.encode("utf-16-le")  # places are counted in UTF-16 units of two bytes
             for edit in sorted(edits, key=lambda edit: edit["start"], reverse=True):
-                if text[edit["start"] : edit["end"]] != edit["find"]:
+                start, end = 2 * edit["start"], 2 * edit["end"]
+                if units[start:end].decode("utf-16-le") != edit["find"]:
                     raise PageServerError("find isn't there")
-                text = text[: edit["start"]] + edit["put"] + text[edit["end"] :]
-            number = self.write(name, self.change_text(text), "docs_manager")
+                units = units[:start] + edit["put"].encode("utf-16-le") + units[end:]
+            number = self.write(name, self.change_text(before + units.decode("utf-16-le") + after), "docs_manager")
             if self.answer_lost:
                 raise PageServerError("no answer")
             return number
@@ -137,6 +139,8 @@ class MovedPages:
         self.steps = 0
         self.failing_git_call = 0  # the number of the step
         self.asks_without_lock = True
+        if place.exists():
+            return  # a copy of another test's folders
         for folder in (self.folder, self.closed):
             folder.mkdir(parents=True)
             git(folder, "init", "-q", "-b", "master")
@@ -207,8 +211,12 @@ class MovedPages:
         """What history must be, by the server's entries."""
         page, found = self.server.page(title), []
         for number, text in sorted(page["texts"].items()):
-            name = page["entries"][number - 1].get("by", {"name": "outside"})["name"]
-            found += [(name, f"{name}: {title}, version {number}", text)] if number > after else []
+            entry = page["entries"][number - 1]
+            whose = page["entries"][entry["of"] - 1] if "of" in entry else entry  # the words of a suggestion are its author's
+            name = whose.get("by", {"name": "outside"})["name"]
+            editors = [page["entries"][edit - 1]["by"]["name"] for edit in entry.get("edited_by", [])]
+            subject = f"{name}: {title}, version {number}" + (f", edited by {' and '.join(editors)}" if editors else "")
+            found += [(name, subject, text)] if number > after else []
         return found
 
     def undone(self, title: str = PAGE) -> list[str]:

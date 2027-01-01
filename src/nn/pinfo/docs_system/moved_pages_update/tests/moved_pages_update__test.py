@@ -14,7 +14,7 @@ import pytest
 from nn.pinfo.docs_system.moved_pages_update import moved_pages_update as program
 from nn.pinfo.docs_system.tests.moved_pages_fakes__common import OTHER, PAGE, PLAN, TEXT, MovedPages, git
 
-ODD_TEXT = "\n\n  Two spaces, a tab\t, für 5 €, \\_ and \x0c.  \r\nNo line break at the end"
+ODD_TEXT = "\n\n  Two spaces, a tab\t, für 5 € 🙂, \\_ and \x0c.  \r\nNo line break at the end"
 Event = Callable[[], object]
 
 
@@ -58,6 +58,18 @@ class World(MovedPages):
 @pytest.fixture
 def world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
     return World(tmp_path / "world", capsys)
+
+
+def test_the_words_of_a_suggestion_stand_under_its_authors_name_also_if_it_is_older_than_the_last_copy(world: World) -> None:
+    world.add_moved()
+    suggestions = [world.server.add_entry(PAGE, by, suggestion="New words") for by in ("b_writer", "c_writer")]
+    edit = world.server.add_entry(PAGE, "ann", suggestion="Newer words")
+    world.server.write(PAGE, "Two.\n", "a_writer")
+    assert world.once()[0] == 0
+    world.server.write(PAGE, "Two, kept.\n", "ann", kind="keep", of=suggestions[0], edited_by=[edit])
+    taken = world.server.write(PAGE, "Two, taken.\n", None, kind="taken", of=suggestions[1])
+    assert world.once()[0] == 0 and world.history() == world.versions()
+    assert [author for author, _, _ in world.history()] == ["a_writer", "b_writer", "c_writer"] and taken == 7
 
 
 def nothing() -> None:
@@ -144,6 +156,8 @@ def test_text_that_may_have_been_lost_stops_the_page_and_docs_manager_is_told_on
         printed += world.shown.out + world.shown.err
     ((recipient, text),) = world.messages
     assert recipient == "docs_manager" and title in text and world.head(title) == before
+    newest = world.server.write(title, world.head_text(title))  # somebody puts the lost text back
+    assert world.once()[0] == 0 and str(newest) in world.head(title).split("\n")[0] and world.head(title).split("\n")[1:] == before.split("\n")[1:]
     if title == PLAN:
         assert not any(words in printed + text for words in ("Secret", "First rule"))
 
@@ -199,6 +213,8 @@ def test_a_change_by_hand_is_kept_and_docs_manager_is_told(world: World) -> None
     world.add_moved()
     by_hand = world.head() + "Typed by hand.\n"
     world.put(PAGE, by_hand)
+    world.state.parent.mkdir()
+    world.state.write_text("{")  # an unusable state counts as empty
     (world.folder / ".git/index.lock").touch()  # a killed Git left it
     world.server.write(PAGE, "New.\n")
     assert world.once()[0] == 0
