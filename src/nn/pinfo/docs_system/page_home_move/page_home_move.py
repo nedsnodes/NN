@@ -72,10 +72,6 @@ class MoveBlocked(Exception):
         self.reasons = list(reasons)
 
 
-class StillMoving(MoveBlocked):
-    """The page is between its two homes, on the list as moving."""
-
-
 def count_utf16_units(text: str) -> int:
     """The server counts places like JavaScript."""
     return len(text.encode("utf-16-le")) // 2
@@ -121,7 +117,7 @@ class PageHomeMove:
         return remove_copy_notice(self._folders.read(self._title))
 
     def _commit_first_line(self, first_line: str, more: str = "") -> None:
-        """Raises StillMoving."""
+        """Raises MoveBlocked, and then the page is still moving."""
         _, folder = self._folders.find(self._title)
         try:
             with hold_folder_lock(folder, self._folders.lock_wait_s):
@@ -130,8 +126,8 @@ class PageHomeMove:
         except (PagesFolderBusy, OSError, subprocess.CalledProcessError) as error:
             raise self._describe_still_moving(error) from error
 
-    def _describe_still_moving(self, error: Exception) -> StillMoving:
-        return StillMoving(f"{self._title} is still moving, and nobody can change it until you run the same command again: {error}")
+    def _describe_still_moving(self, error: Exception) -> MoveBlocked:
+        return MoveBlocked(f"{self._title} is still moving, and nobody can change it until you run the same command again: {error}")
 
     # To the server
 
