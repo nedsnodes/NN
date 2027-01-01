@@ -17,7 +17,7 @@ except the review itself:
      from the files that review_rules in the repo's project_settings.json names, all on its default branch in --repo-dir (fetched
      first), so a PR can't change its own reviewer's rules, and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
      refuses to run unless the NN code it runs from (src/nn) matches origin/main.
-  4. Run the mini-agent (NN Mini-Agent__hld) twice, and check each answer against the answer shape before acting on it.
+  4. Run the mini-agent (NN Mini-Agent__hld) twice, each time in a jail (reviewer_jail__common), and check each answer against the answer shape before acting on it.
      The first pass gets no context pack, and the find prompt in place of the brief's reporting rules, so it reports
      every problem it suspects. The second gets the pack and the brief in pull_request_mini_agent_review__prompt.md,
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
@@ -102,6 +102,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_run_lin
     list_prompt_files,
     log_code_review_run,
 )
+from nn.design_to_main.code_review.reviewer_jail__common import jail_claude
 from nn.design_to_main.git_and_github.fetch_with_token__common import GitFetchError, fetch_with_token
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
@@ -319,7 +320,7 @@ def review_pull_request_with_mini_agent(
             pass_records: list[dict] = []
 
             def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
-                pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner))
+                pass_records.append(run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=jail_claude(runner)))
                 return pass_records[-1]
 
             return run_two_pass_review(run_pass, job.project, job.find_brief, job.brief, job.focus), pass_records
