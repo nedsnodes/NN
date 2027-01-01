@@ -18,6 +18,7 @@ import sys
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from nn.common.project_settings__common import PROJECT_SETTINGS_FILE_NAME, parse_review_settings
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import is_agent_text
@@ -38,6 +39,8 @@ BATCH_AGE = timedelta(hours=24)
 
 REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTILINE | re.IGNORECASE)
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
+# The pages that agents get in their first prompt.
+AGENT_START_FILES = Path(__file__).parents[3] / "agent_systems" / "agent_instructions" / "agent_start_files.json"
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
 # Programs that decide what reaches main, with their tests, what sets up many tests at once, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
@@ -122,6 +125,11 @@ def count_code_lines(files: Iterable[ChangedFile]) -> int:
     return sum(file.changed_lines for file in files if is_code(file.path))
 
 
+def read_agent_start_files() -> set[str]:
+    kinds = json.loads(AGENT_START_FILES.read_text(encoding="utf-8"))["kinds"]
+    return {entry["file"] for entries in kinds.values() for entry in entries if "file" in entry}
+
+
 def find_risky_call(text: str) -> str | None:
     found = RISKY_CALLS.search(TEMPORARY_FILE_DELETION.sub("", text))
     return found[0] if found else None
@@ -131,12 +139,13 @@ def find_change_disqualifications(files: Collection[ChangedFile], reviewer_texts
     """Why the change itself must go the long way, whoever asked for it and reviewed it."""
     reasons = []
     lines = count_code_lines(files)
+    start_files = read_agent_start_files()
     if not any(is_code(file.path) for file in files):
         reasons.append("it changes no program outside tests")
     if lines > MAX_CODE_LINES:
         reasons.append(f"it changes {lines} lines of code outside tests, and at most {MAX_CODE_LINES} are allowed")
     for file in files:
-        if is_agent_text(file.path, reviewer_texts):
+        if is_agent_text(file.path, reviewer_texts) or file.path in start_files:
             reasons.append(f"{file.path} is a text that agents act on")
         elif RISKY_PLACES.search(file.path):
             reasons.append(f"{file.path} is in a place that always goes the long way")

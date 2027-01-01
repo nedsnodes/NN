@@ -33,6 +33,13 @@ SHORT_WAY_CHECK_TOOL_NAME = "short_way_check"
 READS_AT_ONCE = 8
 
 
+def parse_number(text: str) -> int:
+    number = int(text)
+    if number <= 0:
+        raise ValueError
+    return number
+
+
 def check_short_way(numbers: Sequence[int], ask: AskGitHub, now: datetime, *, past: bool) -> dict:
     repo = SHORT_WAY_REPO
     reviewer_texts = read_reviewer_texts(ask, repo)
@@ -61,7 +68,7 @@ def main(arguments: Sequence[str], gh: Callable[[list[str], dict[str, str]], str
         description="Exit 0 if all of these pull requests of NN may go the short way (one approval before the merge), 1 if one may not, 2 if it couldn't tell. "
         "reasons says why the short way is closed to all, and each pull request's own reasons why it must go the long way.",
     )
-    parser.add_argument("numbers", type=int, nargs="+", metavar="NUMBER", help="a pull request's number")
+    parser.add_argument("numbers", type=parse_number, nargs="+", metavar="NUMBER", help="a pull request's number")
     parser.add_argument("--past", action="store_true", help="judge merged pull requests by their change alone, to count how many would have qualified")
     options = parser.parse_args(arguments)
     return run_and_print_tool_output(
