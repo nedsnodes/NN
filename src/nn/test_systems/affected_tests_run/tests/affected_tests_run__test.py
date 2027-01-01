@@ -702,13 +702,23 @@ def _is_running(process: int) -> bool:
 OTHER_PROJECT = _settings([["", f"cd {TESTS}; sleep 60 & echo $$ $! > part; mv part started; wait"]], "all")
 
 
-def test_sigterm_ends_the_programs_of_another_project_and_exits_2_without_a_result(tmp_path):
+def _stop_many_times(run: subprocess.Popen) -> None:
+    """Send SIGTERM until the command has ended. Two signals, as from timeout 60 uv run ..., seldom meet the moment that did harm: many at once do."""
+    deadline = time.monotonic() + 5
+    while run.poll() is None and time.monotonic() < deadline:
+        for _ in range(200):
+            run.terminate()
+        time.sleep(0.0001)
+
+
+@pytest.mark.parametrize("stop", [subprocess.Popen.terminate, _stop_many_times], ids=["once", "many times"])
+def test_sigterm_ends_the_programs_of_another_project_and_exits_2_without_a_result(tmp_path, stop):
     with RealCommand(tmp_path, OTHER_PROJECT, PYTEST_CURRENT_TEST="zoo") as real:
         real.wait_until(real.test_started.exists)
         processes = [int(number) for number in real.test_started.read_text().split()]
         try:
             assert all(_is_running(process) for process in processes)
-            real.run.terminate()
+            stop(real.run)
             assert real.run.wait(timeout=10) == 2
             deadline = time.monotonic() + 5
             while any(_is_running(process) for process in processes):
@@ -1374,10 +1384,11 @@ def test_the_running_modules_own_file_is_the_default_code(repo, capsys):
     assert not fake.started
 
 
-def test_a_base_that_does_not_exist_gives_error(repo, start):
+@pytest.mark.parametrize("base", ["origin/zoo_missing", ""], ids=["missing", "empty"])
+def test_a_base_that_does_not_exist_gives_error(repo, start, base):
     repo.write(ZOO + "zoo_whole.py")
     fake = FakeRun()
-    assert start("--base", "origin/zoo_missing", fake=fake)[0] == 2
+    assert start("--base", base, fake=fake)[0] == 2
     assert not fake.started
 
 
