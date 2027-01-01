@@ -1,0 +1,31 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-moved-pages-update.service
+# Only a change to this file needs that again, with restart instead of enable --now. The program itself sees when its code in ~/NN changed.
+[Unit]
+Description=NN docs: copy the pages whose home is the page server into ~/NN-pages (moved_pages_update)
+OnFailure=nn-job-failure-alert@%N.service
+# After 5 crashes in an hour it stays stopped, and OnFailure tells maintenance_manager.
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/NN
+ExecStartPre=%h/.local/bin/uv sync --frozen --project %h/NN
+# Python itself, not uv run: the watchdog is for the main process.
+ExecStart=%h/NN/.venv/bin/python -m nn.pinfo.docs_system.moved_pages_update
+Restart=on-failure
+RestartSec=30
+# Longer than many slow answers of the server and Git in one round.
+WatchdogSec=15min
+# Exit 2: it met an error that it doesn't know. It must stay stopped until someone has looked.
+RestartPreventExitStatus=2
+# google_docs_from_files_update, which it starts, goes on when this stops: in the middle of a write it couldn't tell its own text from typed text.
+KillMode=process
+TimeoutStopSec=30
+MemoryMax=1G
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

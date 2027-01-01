@@ -49,7 +49,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import ReviewFocus, choose_review_focus
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_focus__common import ReviewFocus, choose_review_focus, read_changed_paths
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PullRequestMiniAgentReviewError,
@@ -71,7 +71,7 @@ PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
 CODEX_EFFORT = "high"
-CODEX_LOWER_EFFORT = "medium"  # until CODEX_MEDIUM_EFFORT_UNTIL (codex_sparing__common)
+CODEX_LOWER_EFFORT = "medium"  # until CODEX_MEDIUM_EFFORT_UNTIL, where a fault does no lasting harm (codex_sparing__common)
 ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -262,8 +262,8 @@ def read_review_settings(gh: GhRunner, repo: str, pr: dict) -> ReviewSettings:
         raise PullRequestReviewError(f"the review settings on the default branch of {repo} are unusable: {exc}") from exc
 
 
-def choose_codex_effort(now: datetime) -> str:
-    return CODEX_LOWER_EFFORT if is_codex_at_medium_effort(now) else CODEX_EFFORT
+def choose_codex_effort(now: datetime, changed: list[str] | None) -> str:
+    return CODEX_LOWER_EFFORT if is_codex_at_medium_effort(now, changed) else CODEX_EFFORT
 
 
 def build_reviewer_command(
@@ -443,7 +443,7 @@ def review_pull_request(
         pack = project.pack
         tarball = gh(["api", f"repos/{repo}/tarball/{head}"])
         started_at = datetime.now(UTC).isoformat(timespec="seconds")
-        codex_effort = choose_codex_effort(now()) if project.settings.trials else CODEX_EFFORT
+        codex_effort = choose_codex_effort(now(), read_changed_paths(diff)) if project.settings.trials else CODEX_EFFORT
         jobs = []
         for given_reviewer, (find_brief, brief) in zip(reviewers, briefs, strict=True):
             is_short = short_repeat is not None and given_reviewer.family == "gpt"

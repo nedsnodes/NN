@@ -23,6 +23,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
+from nn.pinfo.docs_system.moved_pages_update.moved_pages_list__common import MovedPagesListError, read_moved_pages
 from nn.pinfo.docs_system.pages_folder_update.home_files__common import (
     LOCK_WAIT_S,
     PAGES_WITH_FILE_AS_HOME,
@@ -175,10 +176,11 @@ class PagesFolderUpdate:
         find_recipient: Callable[[str], str] = lambda owner: owner,
         pause: Callable[[float], None] = lambda seconds: None,
         pages_with_file_as_home: Path = PAGES_WITH_FILE_AS_HOME,
+        moved_pages_list: Path | None = None,
         lock_wait_s: float = LOCK_WAIT_S,
     ) -> None:
         self._lock_wait_s = lock_wait_s
-        self._home_list = pages_with_file_as_home
+        self._home_list, self._moved_pages_list = pages_with_file_as_home, moved_pages_list
         self._home_pages: dict[str, str] = {}  # by title, the ID of the Google Doc: pages whose home is their file, which only page_change changes
         self._pages_folder = pages_folder
         self._closed_folder = closed_folder
@@ -207,8 +209,8 @@ class PagesFolderUpdate:
     def run_round(self, *, asks_google: bool = True) -> Round:
         """Raises OSError if the folders can't be written; a failure of Google or Git is in the round's reasons."""
         done = Round()
-        self._home_pages = read_pages_with_file_as_home(self._home_list)
         try:
+            self._home_pages = self._read_home_pages()
             for folder in (self._pages_folder, self._closed_folder):
                 self._prepare_folder(folder, done)
             self._state.is_writing = False  # what an unfinished round left is committed
@@ -247,7 +249,7 @@ class PagesFolderUpdate:
         except subprocess.CalledProcessError as error:  # such as a lock that another Git command holds for a moment
             done.reasons.append(f"{' '.join(error.cmd[-3:])} failed in Git: {' '.join((error.stderr or '').split())}")
             done.new_failures = True
-        except PagesFolderBusy as error:
+        except (PagesFolderBusy, MovedPagesListError) as error:
             done.reasons.append(str(error))
             done.new_failures = True
         if done.knows_changes and self._state.page_token:  # empty after a question to Google that failed, also in rounds that ask nothing
@@ -263,6 +265,11 @@ class PagesFolderUpdate:
         done.reasons += self._state.left_out  # after it, because these wait for a new title and not for Google
         self.save()
         return done
+
+    def _read_home_pages(self) -> dict[str, str]:
+        """The pages whose file never gets text from Google: their home is the file or the page server. Raises MovedPagesListError."""
+        moved = read_moved_pages(self._moved_pages_list).pages if self._moved_pages_list else {}
+        return read_pages_with_file_as_home(self._home_list) | {title: page.doc_id for title, page in moved.items()}
 
     def path_of(self, title: str) -> Path:
         return find_page_path(title, self._pages_folder, self._closed_folder)
@@ -516,7 +523,7 @@ class PagesFolderUpdate:
                             lambda doc_id=doc_id: threads.submit(self._export, doc_id).result(),
                         )
                     # While Google was asked, the list can have changed, and page_change the file. No lock, because the other thread asks Google.
-                    self._home_pages = read_pages_with_file_as_home(self._home_list)
+                    self._home_pages = self._read_home_pages()
                     if doc_id in self._home_pages.values() or path in self._list_home_paths():
                         continue
                     write_file_atomically(path, text, 0o444)
@@ -689,7 +696,7 @@ class PagesFolderUpdate:
 
     def _commit_folder(self, folder: Path, done: Round) -> tuple[list[str], str]:
         """Commit what this program wrote. It writes no page whose home is its file, so a change there is somebody else's. The caller holds the lock."""
-        self._home_pages = read_pages_with_file_as_home(self._home_list)  # it can have changed since the write
+        self._home_pages = self._read_home_pages()  # it can have changed since the write
         home_paths = self._list_home_paths()
         changed = list_changed_files(folder, self._run_git)
         undone = self._put_back(folder, [name for name in changed if folder / name in home_paths], done)

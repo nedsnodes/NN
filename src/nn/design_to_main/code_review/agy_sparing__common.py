@@ -28,9 +28,14 @@ def is_agy_spared(now: datetime) -> bool:
     return now < AGY_SPARED_UNTIL
 
 
+def is_program(path: str) -> bool:
+    """Whether the file is a program, or a prompt or setting of one. Tests and other .md files aren't."""
+    return "/tests/" not in path and (path.endswith(PROMPT_ENDINGS) or not path.endswith(".md"))
+
+
 def changes_risky_program(changed: list[str]) -> bool:
-    """Whether a pull request with these changed paths changes a program, or a prompt of one, in RISKY_PATHS. Tests and other .md files don't count."""
-    return any(path.startswith(RISKY_PATHS) and "/tests/" not in path and (path.endswith(PROMPT_ENDINGS) or not path.endswith(".md")) for path in changed)
+    """Whether a pull request with these changed paths changes a program in RISKY_PATHS."""
+    return any(path.startswith(RISKY_PATHS) and is_program(path) for path in changed)
 
 
 if __name__ == "__main__":

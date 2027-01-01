@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
+from nn.design_to_main.code_review.codex_sparing__common import ShortRepeat
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     REVIEWERS,
     PullRequestReviewError,
@@ -462,19 +463,67 @@ def in_california(now: Callable[[], datetime]) -> Callable[[], datetime]:
     return lambda: now().astimezone(timezone(timedelta(hours=-8)))
 
 
+def find_codexs_effort(setting: Setting, **more) -> str:
+    """The effort of codex's runs, which is the same in each run and in the run line."""
+    reviewers = FakeReviewers(gpt=answer("approve", finding()))
+    setting.run("gpt", reviewers, **more)
+    assert len(reviewers.calls) == (1 if "short_repeat" in more else 2)
+    assert not any("model_reasoning_effort" in " ".join(call.argv) for call in reviewers.calls)
+    (effort,) = {effort for call in reviewers.calls for effort in values_after(call.argv, "--effort") or [None]}
+    assert read_run_lines(setting.log)[-1]["readers"][0]["effort"] == effort
+    return effort
+
+
 @pytest.mark.parametrize(
     ("now", "effort"),
     [(before_codex_has_high_effort, "medium"), (in_california(before_codex_has_high_effort), "medium"), (in_california(once_codex_has_high_effort), "high")],
     ids=["before", "before, in another time zone", "from then on, in another time zone"],
 )
-def test_codexs_effort_is_medium_in_both_runs_until_the_promised_minute(setting, now, effort):
-    reviewers = FakeReviewers(gpt=answer("approve", finding()))
-    setting.run("gpt", reviewers, now=now)
-    assert len(reviewers.calls) == 2
-    for call in reviewers.calls:
-        assert values_after(call.argv, "--effort") == [effort] and "model_reasoning_effort" not in " ".join(call.argv)
-    (run,) = read_run_lines(setting.log)
-    assert run["readers"][0]["effort"] == effort
+def test_codexs_effort_for_an_ordinary_program_is_medium_in_both_runs_until_the_promised_minute(setting, now, effort):
+    assert find_codexs_effort(setting, now=now) == effort
+
+
+def changed(*names: str) -> bytes:
+    return b"".join(SMALL_DIFF.replace(b"x.py", name.encode()) for name in names)
+
+
+def moved(old: str, new: str) -> bytes:
+    return f"diff --git a/{old} b/{new}\nsimilarity index 100%\nrename from {old}\nrename to {new}\n".encode()
+
+
+MERGE, REVIEWS = "src/nn/design_to_main/merge", "src/nn/design_to_main/code_review"
+DELETED = f"diff --git a/{MERGE}/x.py b/{MERGE}/x.py\ndeleted file mode 100644\n--- a/{MERGE}/x.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 0\n".encode()
+QUOTED = SMALL_DIFF.replace(b"a/x.py", rb'"a/caf\303\251.py"').replace(b"b/x.py", rb'"b/caf\303\251.py"')  # as Git writes the path of café.py
+# The PR's diff, and codex's effort before it always has high effort
+EFFORTS = {
+    "a program of merges, after an ordinary one": (changed("x.py", f"{MERGE}/x.py"), "high"),
+    "a program of reviews": (changed(f"{REVIEWS}/x.py"), "high"),
+    "a deleted program of merges": (DELETED, "high"),
+    "a program moved out of the merge folder": (moved(f"{MERGE}/x.py", "src/nn/operations/x.py"), "high"),
+    "a program moved into the merge folder": (moved("src/nn/operations/x.py", f"{MERGE}/x.py"), "high"),
+    "a reviewers' prompt": (changed(f"{REVIEWS}/a__prompt.md"), "high"),
+    "NN's own words for the reviewers' prompts": (changed(f"{REVIEWS}/NN_review_brief_parts__messages.md"), "high"),
+    "a program elsewhere that deletes": (changed("src/nn/operations/old_files_trash.py"), "high"),
+    "a program elsewhere that sends, in capitals": (changed("src/nn/operations/SEND_report.py"), "high"),
+    "a program in a folder for backups": (changed("src/nn/operations/backup/x.py"), "high"),
+    "a program of nn_gdocs": (changed("src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/x.py"), "high"),
+    "a path that Git quotes": (QUOTED, "high"),
+    "only tests of merges": (changed(f"{MERGE}/tests/x__test.py"), "medium"),
+    "only tests of a program that deletes": (changed("src/nn/operations/tests/old_files_trash__test.py"), "medium"),
+    "a page in the merge folder, and a program elsewhere": (changed(f"{MERGE}/merge__AA.md", "x.py"), "medium"),
+    "other messages in the review folder": (changed(f"{REVIEWS}/a__messages.md"), "medium"),
+    "a prompt elsewhere": (PROMPT_DIFF, "medium"),
+    "an ordinary program whose text names such a place": (SMALL_DIFF.replace(b"x = 1", f"x = '{MERGE}/trash.py'".encode()), "medium"),
+}
+
+
+@pytest.mark.parametrize("case", EFFORTS)
+def test_before_that_minute_codex_has_high_effort_only_where_a_fault_does_lasting_harm(setting, case):
+    diff, effort = EFFORTS[case]
+    assert find_codexs_effort(setting, now=before_codex_has_high_effort, github=FakeGitHub(diff=diff)) == effort
+    # In a short repeat review too, the whole PR decides, and not what changed since the last review
+    since_then = ShortRepeat(since="b" * 40, changes=SMALL_DIFF.decode(), earlier_reviews="An earlier review.")
+    assert find_codexs_effort(setting, now=before_codex_has_high_effort, github=FakeGitHub(diff=diff), short_repeat=since_then) == effort
 
 
 def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):

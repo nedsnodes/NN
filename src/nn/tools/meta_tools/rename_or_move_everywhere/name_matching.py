@@ -8,6 +8,7 @@ a sentence, whose grammar may change with them.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -31,6 +32,7 @@ _ID_MIN_CHARS = 24  # letters of both kinds and digits in one piece, such as the
 _ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
 _GOES_ON = re.compile(r"[A-Za-z0-9]|\\?_(?!\\?_)")  # two underscores start a subtype
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
+_PATH = re.compile(r"(?:[\w./~@+%-]|\\_)+")  # exported Markdown writes red\_car; any other backslash starts an escape, such as \n
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,38 @@ class Hit:
     is_agent: bool = False  # exactly a named agent's old name
 
 
+@dataclass(frozen=True)
+class CheckoutFiles:
+    """The paths of a checkout, and those of them that keep their old names, so that they must stay as they are in every text."""
+
+    paths: frozenset[str] = frozenset()  # of the files that Git tracks, and of their folders
+    kept: frozenset[str] = frozenset()
+
+    def kept_path_spans(self, path: str, text: str) -> list[tuple[int, int]]:
+        """Where the text of the file at this path names a kept file or folder, without the folders in front of the checkout."""
+        spans = []
+        for match in _PATH.finditer(text) if self.kept else ():
+            start, end = match.start(), match.start() + len(match[0].rstrip("./"))
+            # In code, the n of "\n" stands right before a path that starts a line.
+            starts = (start, start + 1) if text[start - 1 : start] == "\\" else (start,)
+            spans += next(([(at, end)] for first in starts if (at := self._start_of_kept(path, text[first:end], first)) is not None), [])
+        return spans
+
+    def _start_of_kept(self, path: str, piece: str, start: int) -> int | None:
+        """Where the kept path in this piece begins, seen from the file it stands in, or from the top of the checkout, as in main/old/red_car.txt."""
+        named = piece.replace("\\_", "_")
+        if "/" not in named and "." not in named:  # a word, not a path
+            return None
+        seen_from_file = os.path.normpath(os.path.join(os.path.dirname(path), named))
+        if seen_from_file in self.paths:
+            return start if seen_from_file in self.kept else None
+        parts = piece.split("/")
+        for at in range(len(parts)):
+            if (rest := "/".join(parts[at:]).replace("\\_", "_")) in self.paths:
+                return start + sum(len(part) + 1 for part in parts[:at]) if rest in self.kept else None
+        return None
+
+
 def _escaped(name: str) -> str:
     """The name as prose of exported Markdown writes it."""
     return name.replace("_", r"\_")
@@ -61,7 +95,8 @@ def _words(name: str) -> tuple[str, ...]:
 
 
 class NameMatcher:
-    def __init__(self, renames: Sequence[Rename]) -> None:
+    def __init__(self, renames: Sequence[Rename], files: CheckoutFiles = CheckoutFiles()) -> None:
+        self.files = files
         self._by_words: dict[tuple[str, ...], list[Rename]] = {}
         for rename in renames:
             self._by_words.setdefault(_words(rename.old), []).append(rename)

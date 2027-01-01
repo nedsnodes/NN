@@ -1,4 +1,5 @@
-When you write in a design:
-- For everything that must happen, name what makes it happen: code, a hook, a timer or a message. If that isn't running yet, or if an agent has to remember it, say so under "Not built yet". A review or a decision by an agent or the user isn't unbuilt work if something asks them for it without anyone having to remember: say who does it, and what asks them.
-- For each decision, give the reason and the other way that a reader would think of, with the reason against it. If nobody knows the reason, say that.
+When you write in an HLD (a technical design):
+- For everything that must happen, name what starts it: a hook, a timer, a message or the code that calls it. If nothing that runs today starts it, or if an agent has to remember it, say so: in the text on the part that it concerns, or under "Not built yet" if it concerns several parts or the whole system. A review or a decision by an agent or the user isn't unbuilt work if something asks them for it without anyone having to remember: say who does it, and what asks them.
+- For each decision, give the reason and the other way that a reader would think of, with the reason against it. If you don't know a reason, ask whoever decided. If nobody knows it, say that.
+- Write what concerns only one part of the system in the text on that part, also its decisions with the ways not taken. Wherever you mention something that isn't built yet, say right there that it isn't built: otherwise readers take a plan for a fact.
 - Leave out how to use or run the system: that goes in its __AA page or a runbook.
