@@ -8,13 +8,10 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_turn_end_hook import run_turn_end_hook
 from nn.agent_systems.named_agents.tests.hooks_that_end_a_turn__common import (
-    Call,
     RegisteredHook,
     agent_wrote,
     assert_ends_the_turn,
-    bash,
     record,
-    send_message,
     user_wrote,
     user_wrote_unread,
 )
@@ -25,6 +22,22 @@ MARKER = "named_agent_turn_end"
 REFUSED_REPORT = json.dumps({"output_state": "refused", "changed": False, "reasons": ["The quote isn't in the file."], "warnings": []}, indent=2)
 SAVED_REPORT = json.dumps({"output_state": "saved", "changed": True, "reasons": [], "warnings": []}, indent=2)
 IN_BACKGROUND = "Command running in background with ID: b1. You will be notified when it completes."
+
+
+class Call:
+    """One tool call with its result. Claude Code gives a Bash result as a text with is_error, and that of most other tools as a list of parts without it."""
+
+    def __init__(self, tool, tool_input, result, **is_error):
+        self.tool, self.tool_input, self.result, self.is_error = tool, tool_input, result, is_error
+
+
+def bash(command, result, *, failed=False, **more):
+    return Call("Bash", {"command": command, **more}, result, is_error=failed)
+
+
+def send_message(**result):
+    parts = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
+    return Call("SendMessage", {"to": "agy_manager", "message": "It is reviewed."}, parts)
 
 
 SENT = send_message(success=True, message="It is in that session's inbox.")
