@@ -103,7 +103,7 @@ class Task:
         try:
             return parse_project_settings(file.read_text(encoding="utf-8"))
         except (OSError, ProjectSettingsError) as error:
-            raise CommandFailed(f"{file} can't be used: {error}") from error
+            raise CommandFailed(fill_message("project_settings_unusable_in_worktree", file=file, error=error)) from error
 
     def try_run(self, cwd: Path, *command: str, **options) -> subprocess.CompletedProcess:
         return self.run(list(command), cwd=cwd, capture_output=True, text=True, check=False, timeout=COMMAND_TIMEOUT_S, **options)

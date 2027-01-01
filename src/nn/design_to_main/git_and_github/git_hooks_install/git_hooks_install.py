@@ -6,8 +6,6 @@ Run it once on each machine, after ~/NN has git_hook_check.py on main. It writes
 pre-push in the repo's shared .git/hooks. Each is a short script that runs the main checkout's git_hook_check.py, so
 a git pull there updates the check and the hooks never need reinstalling. While that file is missing they do nothing.
 A repo without that file is another project's, and needs a project_settings.json at the top of its main checkout. It gets only pre-push, which runs ~/NN's git_hook_check.py.
-The project's first project_settings.json has to be on its main branch before the hook is installed, because the hook refuses pushes to that branch.
-The project's manager pushes it there, only if the user has said that this branch may be pushed.
 It never replaces a hook it didn't write. To uninstall, delete the three files.
 """
 
