@@ -18,7 +18,6 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     BOT,
     HEAD,
     MAIN,
-    MERGE_SETTINGS,
     REPO,
     GroupGh,
     answer_in_pages,
@@ -118,7 +117,6 @@ class ShortWayGh(GroupGh):
         self.trial, self.shows_merges, self.trouble = list(trial), False, {}
         self.texts, self.has_more_prs = {}, False
         super().__init__(*numbers)
-        self.settings = json.dumps(MERGE_SETTINGS | {"manager": "nn-leader", "review_rules": []})
 
     def put(self, number, files=None, labels=("short_way",), body=BODY, reviews=None, checks=None, **changes):
         files = files or [change(f"src/nn/tools/line_count/part_{number}.py")]
@@ -167,9 +165,7 @@ class ShortWayGh(GroupGh):
         if is_trial:
             self.calls.append((args, env.get("GH_TOKEN")))
             return self.list_trial(args)
-        if path == f"repos/{REPO}/contents/project_settings.json":
-            return self.settings
-        if (found := re.fullmatch(rf"repos/{REPO}/contents/(.+)\?ref=(\w{{40}})", path)) and "project_settings" not in path:
+        if (found := re.fullmatch(rf"repos/{REPO}/contents/(.+)\?ref=(\w{{40}})", path)) and "project_settings.json" not in path:
             assert "Accept: application/vnd.github.raw+json" in args, args
             self.calls.append((args, env.get("GH_TOKEN")))
             if (text := self.texts.get((unquote(found[1]), found[2]))) is None:
@@ -203,12 +199,11 @@ def read_log(tmp_path):
 
 GOOD = {
     "30 lines in two programs": {"files": [change(additions=10, deletions=9), change("src/nn/tools/line_count/page.css", additions=0, deletions=11)]},
-    "long tests and pages": {
+    "long tests": {
         "files": [
             change(),
             change("src/nn/tools/line_count/tests/line_count__test.py", additions=400, after="shutil.rmtree(folder)\n"),
             change("src/nn/tools/line_count/tests/answers.json", additions=400),
-            change("src/nn/tools/line_count/docs/line_count__notes.md", additions=400),
         ]
     },
     "a new program": {"files": [change(status="added", deletions=0)]},
@@ -249,15 +244,14 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "31 lines": {"files": [change(additions=16, deletions=15)]},
     "31 lines in two programs": {"files": [change(additions=16, deletions=0), change("src/nn/tools/line_count/page.js", additions=0, deletions=15)]},
     "31 lines in a program named almost like a test": {"files": [change("src/nn/tools/line_count/contests/line_count_test.py", additions=31, deletions=0)]},
-    "only a page": {"files": [change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "only a test": {"files": [change("src/nn/tools/line_count/tests/line_count__test.py")]},
     "a file of another kind": {"files": [change(), change("src/nn/tools/line_count/limits.json")]},
     "a risky place": {"files": [change("src/nn/design_to_main/merge/line_count.py")]},
+    "code that the merge program imports": {"files": [change("src/nn/common/project_settings__common.py")]},
     "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
-    "a text for agents": {"files": [change(), change("AGENTS.md")]},
-    "a page in an agent's first prompt": {"files": [change(), change("src/nn/pinfo/glossaries/docs/NN_glossary.md")]},
+    "a page": {"files": [change(), change("src/nn/tools/line_count/docs/line_count__notes.md")]},
     "a risky call is new": {"files": [change(after="shutil.rmtree(folder)\n")]},
     "a risky call goes": {"files": [change(before="path.unlink()\n")]},
     "it deletes its own temporary file and another": {"files": [change(after=f"{OWN_TEMPORARY_FILES}path.unlink()\n")]},
