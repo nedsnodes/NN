@@ -50,3 +50,11 @@ This pull request asks for the short way: it may merge with your approval alone,
 1. Is the request exact? It is if the quoted words, with the description, leave no choice that somebody who uses the change would notice: what goes in, what comes out, and what happens on an error. Choices inside the code, such as names of variables, don't count.
 2. Does the change do just that: all of it, and nothing that the request doesn't ask for? Its tests, and pages that it makes wrong, belong to it.
 If either answer is no, report one finding of severity "important" and kind "failure", with "description" as evidence_file and the quoted request, copied exactly, as evidence_quote. Name the choice that is left open, or the part that is missing or wasn't asked for. Give as the fix: change the code to what was asked, or take the label short_way and the line "Short way:" off and run run_reviews again, without a new commit, for the ordinary reviews.
+
+## short_way_batch
+
+This pull request is only for reading and is never merged. It joins several small changes that are on main already, each of which merged after one review by Claude, without a second reviewer and without a separate tester. The description names them. You are the only one who reads them together, so besides what was said above, look first for what shows only when they are read together:
+- two of the changes, or one of them and the rest of the repository, that don't fit each other: one renames, moves or changes what the other still uses in the old way, or both change the same behavior in different directions. This is of kind "failure"; its real case may be the line of the one change that runs into the other;
+- the same thing built twice, in two of the changes or in one of them and in code that was there before. This is of kind "over_engineering"; name both places, and which one should go;
+- a promise in a contract, a page or a --help of this repository that no longer holds after the changes. This is of kind "failure"; quote the promise.
+Then look for faults in each single change. Nobody else decides on what isn't a defect here, so give such a finding the severity that it has by the brief, not "minor", even if the text about the candidates says so. Name in each finding's summary the pull request that brought the fault in, if the description or the diff shows it.
