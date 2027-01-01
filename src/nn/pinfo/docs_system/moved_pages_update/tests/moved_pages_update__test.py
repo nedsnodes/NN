@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import shlex
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -76,7 +77,7 @@ def nothing() -> None:
     pass
 
 
-@pytest.mark.parametrize("title", [PAGE, PLAN])
+@pytest.mark.parametrize("title", [PAGE, PLAN, "An agent's old page"])
 def test_each_version_is_a_commit_of_whoever_made_it(world: World, title: str) -> None:
     world.has_own_git = True
     world.add_moved(title)
@@ -92,7 +93,7 @@ def test_each_version_is_a_commit_of_whoever_made_it(world: World, title: str) -
     assert [author for author, _, _ in world.history(title)] == ["a_writer", "b_writer", "outside", "a_writer"]
     first, rest = world.path(title).read_bytes().decode().split("\n", 1)
     assert rest == f"\n{ODD_TEXT}" and stat.S_IMODE(world.path(title).stat().st_mode) == 0o444
-    assert first.startswith(f"(The home of the page {title} ") and str(newest) in first and f"change_it {title} --now" in first
+    assert first.startswith(f"(The home of the page {title} ") and str(newest) in first and f"change_it {shlex.quote(title)} --now" in first
     assert ("test_manager" in first) == (title == PLAN)
     assert git(world.root(title), "status", "--porcelain") == "" and world.messages == []
     assert set(world.updated_docs) == {title}

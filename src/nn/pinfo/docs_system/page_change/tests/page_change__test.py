@@ -581,6 +581,9 @@ def test_a_page_on_the_page_server_is_refused_with_the_command_that_changes_it(h
         assert code == 1 and ("change_it a__contract --now" in " ".join(output["reasons"])) == (state == "moved")
     assert home.snapshot() == before
     assert home.change([GOOD], "b__contract")[0] == 0
+    home.move_to_server("An old page", state)
+    code, output = home.change([GOOD], "An old page")
+    assert code == 1 and ("change_it 'An old page' --now" in " ".join(output["reasons"])) == (state == "moved")
 
 
 def test_a_page_that_moves_to_the_page_server_while_page_change_waits_for_the_lock_is_refused(home: Home) -> None:

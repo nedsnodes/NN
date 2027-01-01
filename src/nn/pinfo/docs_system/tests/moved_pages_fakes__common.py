@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shlex
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -177,7 +178,7 @@ class MovedPages:
     def add_moved(self, title: str = PAGE, text: str = TEXT, **entry: str) -> None:
         """A page that is on the server already, with its first version in HEAD."""
         version = self.server.write(title, text, "docs_manager")
-        self.save(title, f"{build_server_notice(title, version, CHANGE_COMMAND.replace('TITLE', title))}\n\n{text}")
+        self.save(title, f"{build_server_notice(title, version, CHANGE_COMMAND.replace('TITLE', shlex.quote(title)))}\n\n{text}")
         self.list_page(title, **entry)
 
     def list_page(self, title: str, **entry: str) -> None:
@@ -205,7 +206,7 @@ class MovedPages:
             commit, author, committer, subject = line.split("|", 3)
             if ", version " in subject:
                 assert author == committer
-                assert git(self.root(title), "show", "--format=", "--name-only", commit).split() == [name], "a commit holds only this page"
+                assert git(self.root(title), "show", "--format=", "--name-only", commit).strip() == name, "a commit holds only this page"
                 found.append((author, subject, git(self.root(title), "show", f"{commit}:{name}").split("\n", 2)[2]))
         return found
 

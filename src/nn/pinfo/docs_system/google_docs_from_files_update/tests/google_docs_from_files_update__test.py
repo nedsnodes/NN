@@ -1359,9 +1359,9 @@ def test_without_pages_it_does_nothing(world: World) -> None:
     assert (code, output["updated"], world.calls, world.messages) == (0, [], [], [])
 
 
-def put_on_list(world: World, state: str = "moved", google_doc: str = "kept_up_to_date") -> None:
+def put_on_list(world: World, state: str = "moved", google_doc: str = "kept_up_to_date", doc_id: str = f"ID_{PAGE}") -> None:
     """The page is on the page server now."""
-    entry = {"doc_id": f"ID_{PAGE}", "server_page": "a_page", "state": state, "google_doc": google_doc}
+    entry = {"doc_id": doc_id, "server_page": "a_page", "state": state, "google_doc": google_doc}
     world.moved.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": "change_it TITLE --now", "pages": {PAGE: entry}}))
 
 
@@ -1451,3 +1451,17 @@ def test_the_message_on_a_doc_that_the_program_cannot_vouch_for_names_the_comman
     ((recipient, message),) = world.messages
     assert recipient == "docs_manager" and shown in world.doc() and replacement_id(message)
     assert f"change_it {PAGE} --now" in message and "page_change" not in message
+
+
+def test_while_the_two_lists_name_different_docs_for_a_page_neither_is_written(world: World) -> None:
+    world.add_moved()
+    world.docs["NEW"] = dict(world.docs[f"ID_{PAGE}"])
+    put_on_list(world, doc_id="NEW")
+    copy_from_server(world, "Middle.", "Center.")
+    before = {doc_id: doc["text"] for doc_id, doc in world.docs.items()}
+    for _ in range(3):
+        code, output = world.run(minutes_later=11)
+        assert (code, output["not_up_to_date"]) == (1, [PAGE])
+    assert {doc_id: doc["text"] for doc_id, doc in world.docs.items()} == before and world.told() == ["docs_manager"]
+    put_on_list(world)
+    assert world.run()[0] == 0 and world.is_up_to_date()

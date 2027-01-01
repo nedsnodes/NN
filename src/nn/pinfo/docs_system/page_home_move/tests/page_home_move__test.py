@@ -157,6 +157,7 @@ def test_there_and_back(world: World, title: str, text: str) -> None:
     world.add_file_page(title, text)
     world.add_moved(OTHER)
     others = world.listed()
+    world.in_doc["suggestion_threads"] = [{"id": "s1"}]  # the thread of a withdrawn suggestion can stay open, and blocks nothing
     output = world.moved("--to_server", "a_page", title=title)
     version = world.server.version("a_page")
     assert (output["home"], output["version"], output["changed"], output["warnings"]) == ("server", version, True, [])
@@ -201,10 +202,6 @@ def doc_suggestion(world: World) -> None:
     world.in_doc["suggestions"] = [{"id": "s1"}]
 
 
-def doc_suggestion_thread(world: World) -> None:
-    world.in_doc["suggestion_threads"] = [{"id": "s1"}]
-
-
 def doc_comment(world: World) -> None:
     world.in_doc["comments"] = [{"id": "c1"}]
 
@@ -225,7 +222,7 @@ def on_the_list(world: World) -> None:
     world.list_page(PAGE)
 
 
-TROUBLES = [doc_not_up_to_date, doc_suggestion, doc_suggestion_thread, doc_comment, page_on_server, server_down, other_home, on_the_list]
+TROUBLES = [doc_not_up_to_date, doc_suggestion, doc_comment, page_on_server, server_down, other_home, on_the_list]
 
 
 @pytest.mark.parametrize("trouble", TROUBLES)
@@ -286,6 +283,7 @@ def test_a_dry_run_changes_nothing_and_says_what_it_would_do(world: World) -> No
         before = world.snapshot()
         world.updated_docs.clear()
         output = world.moved(*arguments, "--dry_run")
+        assert output["changed"] and output["home"] == ("server" if arguments == BACK else "file")
         assert output["planned_actions"] and world.snapshot() == before and world.updated_docs == []
         assert output["warnings"] or arguments == BACK  # there, it says that it didn't look whether the doc is up to date
         world.moved(*arguments)
@@ -307,17 +305,43 @@ def test_a_damaged_list_or_no_answer_from_google_is_an_error_that_changes_nothin
         assert world.move(*arguments)[0] == 2 and world.snapshot() == before
 
 
-@pytest.mark.parametrize("failure", ["another text", "answer lost"])
-def test_if_the_text_does_not_arrive_whole_the_file_stays_the_home(world: World, failure: str) -> None:
+def test_if_the_text_does_not_arrive_whole_the_file_stays_the_home(world: World) -> None:
     world.add_file_page(PAGE, ODD_TEXT)
-    if failure == "another text":
-        world.server.change_text = lambda text: text.replace("\r\n", "\n")
-    else:
-        world.server.answer_lost = True
+    world.server.change_text = lambda text: text.replace("\r\n", "\n")
     code, output = world.move(*TO_SERVER)
-    assert code != 0 and output["home"] == "file" and "a_page" in " ".join(output["reasons"])
+    assert code == 1 and output["home"] == "file"
     assert world.listed() == {} and world.head() == f"{build_home_notice(PAGE)}\n\n{ODD_TEXT}"
     assert world.change("\nMore.\n") == 0
+
+
+def test_if_the_text_arrives_but_the_answer_is_lost_the_same_command_finishes_the_move(world: World) -> None:
+    world.add_file_page(PAGE, ODD_TEXT)
+    world.server.answer_lost = True
+    world.move(*TO_SERVER)
+    assert world.state_of() in ("moving", "moved") and world.change("More.\n") == 1  # never two homes
+    world.server.answer_lost = False
+    if world.state_of() == "moving":
+        world.moved(*TO_SERVER)
+    assert (world.state_of(), world.server.text("a_page"), world.head_text()) == ("moved", ODD_TEXT, ODD_TEXT)
+
+
+def test_a_page_that_somebody_makes_on_the_server_before_the_text_arrives_is_not_written_over(make_world: MakeWorld) -> None:
+    start = make_world()
+    start.add_file_page()
+    trial = make_world(start)
+    steps_to_stop_at(trial, "killed", *TO_SERVER)
+    for step in range(1, trial.calls.index("change_page") + 1):
+        world = make_world(start)
+
+        def write(number: int, what: str, world: World = world, at: int = step) -> None:
+            if number == at:
+                world.server.write("a_page", "Somebody else's page.\n", "b_writer")
+
+        world.steps, world.step = 0, write
+        code, output = world.move(*TO_SERVER)
+        world.let_run()
+        assert (code, output["home"], world.listed()) == (1, "file", {}), step
+        assert "Somebody else's page.\n" in world.server.text("a_page") and world.head() == start.head(), step
 
 
 @pytest.mark.parametrize("arguments", [TO_SERVER, BACK], ids=["to server", "back"])
@@ -391,8 +415,12 @@ def killed_while_moving(make_world: MakeWorld, *, is_on_server: bool) -> World:
 
 
 @pytest.mark.parametrize("is_on_server", [False, True])
-def test_a_move_there_that_was_stopped_can_be_taken_back(make_world: MakeWorld, is_on_server: bool) -> None:
+def test_a_move_there_that_was_stopped_has_to_be_finished_before_the_move_back(make_world: MakeWorld, is_on_server: bool) -> None:
     world = killed_while_moving(make_world, is_on_server=is_on_server)
+    before = world.snapshot()
+    code, output = world.move(*BACK)
+    assert code == 1 and "--to_server a_page" in " ".join(output["reasons"]) and world.snapshot() == before
+    world.moved(*TO_SERVER)
     world.moved(*BACK)
     assert world.listed() == {} and world.head() == f"{build_home_notice(PAGE)}\n\n{TEXT}"
 
