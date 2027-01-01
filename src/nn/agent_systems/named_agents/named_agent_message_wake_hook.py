@@ -240,7 +240,7 @@ def wake_named_agent(
     if over_remote_control and find_live_session(name, paths.sessions, paths.worktrees):
         return WakeResult(
             refusal=f"{name} runs, but isn't on Remote Control, so no message from the Mac can reach it. The program named_agents_reconnect_and_continue "
-            f"connects it again within a few minutes.\nSend again once, in about 10 minutes.\n{if_it_fails_again}."
+            f"usually connects it again within a few minutes.\nSend again once, in about 10 minutes.\n{if_it_fails_again}."
         )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start.\n"
