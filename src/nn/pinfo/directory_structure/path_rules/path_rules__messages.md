@@ -2,7 +2,7 @@
 
 ## files_directly_in_src_nn
 
-Only __init__.py, conftest.py and directories go directly in src/nn/, because every other file belongs to a subsystem, whose manager owns it. Ask of each subsystem: if we deleted that subsystem, would this file go with it? Put the file in the directory of the lowest subsystem for which the answer is yes. A file that is a part of several goes in the lowest directory that holds them all. For several top-level subsystems, that is src/nn/common/.
+Only __init__.py, conftest.py and directories go directly in src/nn/, because every other file belongs to a subsystem, whose manager owns it. Ask of each subsystem: if we deleted that subsystem, would this file go with it? Put the file in the directory of the lowest subsystem for which the answer is yes, or of the NN_module in it that the file is a part of. A file that is a part of several subsystems goes in the directory of the lowest subsystem that holds them all, or in src/nn/common/ if none does.
 
 ## directory_name
 
@@ -26,8 +26,8 @@ A __test.py or __outside_dependency_test.py file goes in the tests/ of the lowes
 
 ## docs_folder
 
-A __HLD, __contract, __runbook or __test_plan, or a list whose name ends in _risky_cases__list, goes in the docs/ of its subsystem, so that whoever opens the directory sees first the files that do its work.
+A __HLD, __contract, __runbook or __test_plan, or a list whose name ends in _risky_cases__list, goes in the docs/ of its NN_module if that has a directory of its own, as a tool with several files does, and otherwise in the docs/ of its subsystem, so that whoever opens the directory sees first the files that do its work.
 
 ## kept_out_of_docs
 
-A __{subtype} goes in its subsystem's own directory and not in docs/. The directory itself holds the __AA page and what agents or programs load: prompts, messages, instructions, skills and lists. docs/ holds designs, contracts, runbooks, test plans and lists of risky cases.
+A __{subtype} doesn't go in docs/, but in the directory above it: that of its NN_module if that has one of its own, as a tool with several files does, and otherwise that of its subsystem. The directory itself holds the __AA page and what agents or programs load: prompts, messages, instructions, skills and lists, except lists of risky cases. docs/ holds HLDs, contracts, runbooks, test plans and lists of risky cases.
