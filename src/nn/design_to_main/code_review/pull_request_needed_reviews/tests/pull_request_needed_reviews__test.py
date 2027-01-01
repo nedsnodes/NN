@@ -722,6 +722,12 @@ def test_once_agy_is_not_spared_claude_runs_at_the_same_time_as_an_agy_in_codexs
 # The reviews before the run, the PR, what codex does, and whether the run waits for agy once it has started
 AGY_AFTER_CLAUDE = {
     "codex fails twice": ([], FakeGitHub(), {"codex": FAILS}, True),
+    "codex fails twice on a risky program that agy has never reviewed": (
+        [posted("codex", NO, OLD)],
+        pr_that_changes("src/nn/design_to_main/merge/x.py"),
+        {"codex": FAILS},
+        True,
+    ),
     "codex wrote it": ([], FakeGitHub(branch="codex/a-task"), {}, True),
     "plain pages": ([], pr_that_changes("docs/a.md"), {}, True),
     "a risky program": ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {}, False),
@@ -763,6 +769,7 @@ def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_aw
         ([posted("claude", NO)], FakeGitHub(), {"codex": FAILS}, NO, ["codex", "codex"]),
         ([], pr_that_changes("src/nn/design_to_main/merge/x.py"), {"codex": NO}, NO, ["codex"]),
         ([posted("codex", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, YES, ["agy", "claude"]),
+        ([posted("codex", NO, OLD), posted("codex", NO)], pr_that_changes("src/nn/design_to_main/merge/x.py"), {}, YES, ["agy", "claude"]),
         ([posted("codex", NO, OLD), posted("agy", NO, OLD), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
         ([was("codex", NO), was("agy", NO), posted("codex", NO)], FakeGitHub(), {}, NO, ["agy"]),
         ([], pr_that_changes("docs/a.md"), {"agy": FAILS}, YES, ["claude", "agy", "agy", "codex"]),
@@ -772,6 +779,7 @@ def test_while_agy_is_spared_it_starts_only_once_claude_has_approved(run, not_aw
         "claude requested changes before",
         "claude isn't due",
         "tie-break",
+        "tie-break on a risky program that agy has never reviewed",
         "codex repeats its request, and agy had requested changes on an earlier commit",
         "codex repeats its request, and agy had requested changes on the same head",
         "plain pages, and agy fails twice",
