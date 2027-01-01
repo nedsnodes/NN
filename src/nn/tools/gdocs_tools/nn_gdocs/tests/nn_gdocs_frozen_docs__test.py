@@ -262,9 +262,11 @@ def test_an_approval_of_a_frozen_doc_is_compared_with_the_header_in_its_file(goo
     doc.drive = {"parents": [google.nn_folder_id]}
     file = page.write(BODY.replace("#edit", f"{in_file} · #edit"))
     text, words = file.read_text(encoding="utf-8"), doc.text()
-    result = run_command(APPROVE[0], google.doc_id, *APPROVE[1:])
+    # With only the time, no text is approved, so the one warning that there can be is about the header.
+    result = run_command(APPROVE[0], google.doc_id, *APPROVE[1:], "--time", "2026-01-01T10:00Z")
     assert result.state == "ok" and "nn_user_approval" in doc.drive["properties"], result
-    assert ("#not_user_approved" in "\n".join(result.out.get("warnings", []))) is warns, result
+    warnings = result.out.get("warnings", [])
+    assert len(warnings) == warns and all("#not_user_approved" in warning for warning in warnings), result
     assert file.read_text(encoding="utf-8") == text and doc.text() == words
 
 
