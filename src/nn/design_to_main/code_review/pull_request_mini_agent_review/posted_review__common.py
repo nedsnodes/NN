@@ -159,7 +159,7 @@ def build_pull_request_mini_agent_review_body(
         lines.append("")
     lines.append(
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
-        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
+        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's, except on the short way._"
     )
     if request:
         lines += ["", "This review judged the change by this line of the description:", "", request, ""]

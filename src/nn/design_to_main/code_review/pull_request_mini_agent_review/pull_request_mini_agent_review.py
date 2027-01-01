@@ -5,7 +5,7 @@ Usage:
         [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--review_past_commit SHA [--effort LEVEL]]
 
 Its verdict gates merging: pull_request_merge needs this tool's approval, posted as the
-GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
+GitHub App nn-review1, besides codex's or agy's except on the short way (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
      carries this tool's review of the description as it is now, ends here: nothing is run or posted.
@@ -546,7 +546,7 @@ def run_pull_request_mini_agent_review_cli(
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
-            "an approval, which every merge needs besides codex's or agy's, or a change request."
+            "an approval, which every merge needs, besides codex's or agy's except on the short way, or a change request."
         ),
     )
     parser.add_argument("number", type=int, help="PR number")
