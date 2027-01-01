@@ -140,6 +140,7 @@ class MovedPages:
         self.calls: list[str] = []  # what each step was
         self.failing_git_call = 0  # the number of the step
         self.asks_without_lock = True
+        self.has_own_git = False  # whether the programs run Git by themselves, and not through run_git below
         if place.exists():
             return  # a copy of another test's folders
         for folder in (self.folder, self.closed):
@@ -259,6 +260,10 @@ class MovedPages:
 
     def let_run(self) -> None:
         self.steps, self.failing_git_call, self.step = 0, 0, lambda number, what: None
+
+    def git_runner(self) -> dict[str, Any]:
+        """The argument run_git, or none."""
+        return {} if self.has_own_git else {"run_git": self.run_git}
 
     def run_git(self, arguments: list[str], folder: Path) -> str:
         return str(self.around("git", lambda: git(folder, *arguments)))

@@ -24,7 +24,7 @@ from nn.pinfo.docs_system.page_home_move.page_home_move import build_gone_notice
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
 from nn.pinfo.docs_system.tests.moved_pages_fakes__common import CHANGE_COMMAND, OTHER, PAGE, PLAN, TEXT, Killed, MovedPages, git
 
-ODD_TEXT = "Owner: a_manager\n\n\nTwo spaces  , a tab\t, für 5 € 🙂, \\_.  \r\nNo line break at the end"
+ODD_TEXT = "Owner: a_manager\n\n\nTwo spaces  , a tab\t, für 5 € 🙂, \\_.  \r\nA lone\rreturn.\nNo line break at the end"
 TO_SERVER, BACK = ("--to_server", "a_page"), ("--back",)
 
 
@@ -61,7 +61,7 @@ class World(MovedPages):
         return [part for name, path in paths.items() for part in (name, str(path))]
 
     def move(self, *arguments: str, title: str = PAGE) -> tuple[int, dict[str, Any]]:
-        given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "run_gdocs": self.run_gdocs, "update_docs": self.update_docs}
+        given: dict[str, Any] = {"server": self.server, "run_gdocs": self.run_gdocs, "update_docs": self.update_docs} | self.git_runner()
         given |= {"send_message": self.send, "lock_wait_s": 0}
         code = program.main([title, *arguments, *self.folders(), "--pages_with_file_as_home", str(self.home_files)], **given)
         output = json.loads(self.capsys.readouterr().out)
@@ -105,7 +105,7 @@ class World(MovedPages):
 
     def copy(self) -> int:
         """A round of moved_pages_update."""
-        given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "send_message": self.send, "update_docs": self.update_docs}
+        given: dict[str, Any] = {"server": self.server, "send_message": self.send, "update_docs": self.update_docs} | self.git_runner()
         arguments = ["--once", *self.folders(), "--state", str(self.state)]
         code = moved_pages_update.main(arguments, **given, now=lambda: self.now, pause=self.pass_time, lock_wait_s=0)
         self.capsys.readouterr()
@@ -153,6 +153,7 @@ def on_server(make_world: MakeWorld) -> World:
 
 @pytest.mark.parametrize("title, text", [(PAGE, ODD_TEXT), (PLAN, TEXT)])
 def test_there_and_back(world: World, title: str, text: str) -> None:
+    world.has_own_git = True
     world.add_file_page(title, text)
     world.add_moved(OTHER)
     others = world.listed()
@@ -183,6 +184,13 @@ def test_there_and_back(world: World, title: str, text: str) -> None:
 
     world.moved("--to_server", "a_page", title=title)
     assert world.server.text("a_page") == world.head_text(title) == f"{text}\nChange 2"
+
+
+def test_page_change_keeps_the_line_ends_of_a_page_that_came_back(world: World) -> None:
+    world.add_file_page(PAGE, ODD_TEXT)
+    world.moved(*TO_SERVER)
+    world.moved(*BACK)
+    assert world.change("More.\n") == 0 and world.head_text() == f"{ODD_TEXT}\nMore.\n"
 
 
 def doc_not_up_to_date(world: World) -> None:

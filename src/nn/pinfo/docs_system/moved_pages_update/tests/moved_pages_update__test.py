@@ -14,7 +14,7 @@ import pytest
 from nn.pinfo.docs_system.moved_pages_update import moved_pages_update as program
 from nn.pinfo.docs_system.tests.moved_pages_fakes__common import OTHER, PAGE, PLAN, TEXT, MovedPages, git
 
-ODD_TEXT = "\n\n  Two spaces, a tab\t, für 5 € 🙂, \\_ and \x0c.  \r\nNo line break at the end"
+ODD_TEXT = "\n\n  Two spaces, a tab\t, für 5 € 🙂, \\_ and \x0c.  \r\nA lone\rreturn.\nNo line break at the end"
 Event = Callable[[], object]
 
 
@@ -26,7 +26,7 @@ class World(MovedPages):
     def main(self, *options: str, pause: Callable[[float], None] | None = None) -> int:
         paths = {"--moved_pages_list": self.list, "--pages_folder": self.folder, "--closed_folder": self.closed, "--state": self.state}
         arguments = [*options, *(part for name, path in paths.items() for part in (name, str(path)))]
-        given: dict[str, Any] = {"server": self.server, "run_git": self.run_git, "send_message": self.send, "update_docs": self.update_docs}
+        given: dict[str, Any] = {"server": self.server, "send_message": self.send, "update_docs": self.update_docs} | self.git_runner()
         return program.main(arguments, **given, now=lambda: self.now, pause=pause or self.pass_time, lock_wait_s=0)
 
     def once(self) -> tuple[int, dict[str, Any]]:
@@ -78,6 +78,7 @@ def nothing() -> None:
 
 @pytest.mark.parametrize("title", [PAGE, PLAN])
 def test_each_version_is_a_commit_of_whoever_made_it(world: World, title: str) -> None:
+    world.has_own_git = True
     world.add_moved(title)
     world.server.write(title, ODD_TEXT, "a_writer")
     world.server.add_entry(title, "b_writer", comment="No change of the text")
@@ -97,7 +98,8 @@ def test_each_version_is_a_commit_of_whoever_made_it(world: World, title: str) -
     assert set(world.updated_docs) == {title}
 
     before = world.snapshot()
-    assert world.once()[1]["copied"] == [] and world.snapshot() == before
+    code, output = world.once()  # a new start compares HEAD with the server again
+    assert (code, output["copied"], world.messages) == (0, [], []) and world.snapshot() == before
 
 
 def test_a_page_that_is_moving_or_whose_doc_is_frozen(world: World) -> None:
