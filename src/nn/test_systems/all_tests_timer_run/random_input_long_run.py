@@ -19,8 +19,8 @@ RANDOM_INPUT_DAY_STARTS_AT = timedelta(hours=4)
 
 RANDOM_INPUT_REPORT = """Tests with random input found a failure on main, at {sha}:
 {files}
-{owner}: give this to the test_manager of each module, and not to its coder, because the output shows test code. At its end stands the smallest
-input that was found. The test_manager says whether the program or the test is wrong. A fault of the program gets a fixed test. No merge was looked for."""
+{owner}: give this to the test_manager of each module, and not to its coder, because the output shows test code. Its end shows the
+smallest input that was found, or why pytest couldn't run the file. The test_manager says whether the program or the test is wrong. A fault of the program gets a fixed test. No merge was looked for."""
 
 
 def name_random_input_day(started: float) -> str:

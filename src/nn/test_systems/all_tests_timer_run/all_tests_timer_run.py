@@ -243,6 +243,8 @@ def try_random_input(paths: AllTestsTimerPaths, save: Callable[..., None], start
         output["random_input"].append(run_random_input_file(paths.checkout, file, RANDOM_INPUT_SECONDS / len(files), output_file, run, clock))
         if output["random_input"][-1]["output_state"] == "failed":
             failed.append(f"- {file}: {output_file}")
+    started_at = datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")
+    append_json_line(paths.results.parent / "random_input.jsonl", {"started_at": started_at, "main_sha": sha, "random_input": output["random_input"]})
     if failed and not send(ALL_TESTS_OWNER, RANDOM_INPUT_REPORT.format(sha=sha, files="\n".join(failed), owner=ALL_TESTS_OWNER), run, output):
         raise AllTestsTimerError(f"nobody is known to have the report on random input: {'; '.join(failed)}. {'; '.join(output['warnings'])}")
     output["output_state"] = "random_input_tested"
@@ -309,7 +311,8 @@ def main(
     parser = ToolArgumentParser(
         tool_name=ALL_TESTS_TIMER_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.{ALL_TESTS_TIMER_TOOL_NAME}",
-        description="Exit 0 if no run of all tests on main was due, or one ran and each new failure was reported; 2 if it couldn't tell or report.",
+        description="Run all tests on main if that is due, and otherwise, once a day, the tests with random input. Exit 0 if nothing was due, or each new failure "
+        "was reported; 2 if it couldn't tell or report.",
     )
     parser.add_argument("--dry-run", action="store_true", help="fetch main and say whether a run is due; test, send and save nothing")
     options = parser.parse_args(arguments)
