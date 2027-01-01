@@ -57,7 +57,7 @@ class PageKeptElsewhere:
         return (
             f"the page {self.title!r} is kept by another program than Google Docs, so a change or a comment made in this Google Doc would not reach it. "
             f"What its #edit or #suggest tag allows still holds. Change the page with this command, whose --help says how to suggest: {self.change_command} . "
-            "If you only have a question or a concern, and the --help names no way to comment, message the page's owner"
+            "If you may not change the page, or only have a question or a concern, and the --help names no way to comment, message the page's owner"
         )
 
 
@@ -220,7 +220,7 @@ def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     ]
     warnings = (
         [
-            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, but ask test_systems_manager to search a test plan or a list of risky cases that you may not read, or not yet."
+            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, or that you have found every place, but ask test_systems_manager to search a test plan or a list of risky cases that you may not read, or not yet."
         ]
         if left_out
         else []
@@ -254,8 +254,12 @@ def old_versions_warnings(doc_id: str) -> list[str]:
     return [f"Google has no later versions of the page {page.title!r}: they are in the Git history {where}."]
 
 
-def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
-    """A documents.get result with the words of the page's file in one tab, if the doc is frozen. Only for reading: its indexes aren't those of the doc."""
+def with_text_of_file(raw: dict[str, Any], *, for_owner: bool = False) -> dict[str, Any]:
+    """A documents.get result with the words of the page's file in one tab, if the doc is frozen. Only for reading: its indexes aren't those of the doc.
+
+    for_owner: for what looks for the owner. Otherwise the line with the owner is left out if Google's old text has none, because only Drive had the
+    owner then, and the file got the line from there.
+    """
     raw = with_page_file(raw)
     page = page_file_of(raw)
     if not page or _HAS_WORDS_OF_FILE in raw:
@@ -264,7 +268,7 @@ def with_text_of_file(raw: dict[str, Any]) -> dict[str, Any]:
     old_text = "\n".join(_build_char_index_map_with_links(tab.get("body", {}).get("content", []))[0] for tab in tabs)
     content: list[dict[str, Any]] = []
     index = 1
-    for kind, words in _PlainText(old_text).paragraphs(page.markdown):
+    for kind, words in _PlainText(old_text, keeps_owner=for_owner).paragraphs(page.markdown):
         end = index + len(words.encode("utf-16-le")) // 2 + 1
         element = {"horizontalRule": {}} if kind == "rule" else {"textRun": {"content": f"{words}\n"}}
         paragraph = {"elements": [{"startIndex": index, "endIndex": end, **element}], "paragraphStyle": {"namedStyleType": kind}}
@@ -294,18 +298,15 @@ class _PlainText:
     the same but for its marks is taken from there, and in any other one, marks that stand in the old text too, around the same words, stay.
     """
 
-    def __init__(self, old_text: str) -> None:
+    def __init__(self, old_text: str, *, keeps_owner: bool) -> None:
         old_lines = [line for line in old_text.split("\n") if line.strip()]
         self._typed = {found[0] for mark in (_CODE_RE, *_MARKS_IN_LINE) for found in mark.finditer(old_text)}
         # A line that has no marks at all goes before one that differs from it by a mark, such as a typed number.
         self._old_lines = {self._bare(line): line for line in old_lines} | {line.strip(): line for line in old_lines}
-        self._has_owner = any(line.startswith("Owner:") for line in old_lines)
+        self._keeps_owner = keeps_owner or any(line.startswith("Owner:") for line in old_lines)
 
     def paragraphs(self, markdown: str) -> Iterator[tuple[str, str]]:
-        """The style and the words of each paragraph. Each cell of a table has its own.
-
-        Left out are empty lines, and the line with the owner, if only Drive had the owner and the file got the line from there.
-        """
+        """The style and the words of each paragraph that isn't empty. Each cell of a table has its own."""
         lines = markdown.split("\n")
         fence: str | None = None
         in_table = False
@@ -319,7 +320,7 @@ class _PlainText:
                     yield from (("NORMAL_TEXT", self._words(part.strip().replace("\\|", "|"))) for part in cell.split("<br>"))
             elif line.strip() == "---":
                 yield "rule", ""
-            elif line.strip() and not in_table and not (n == 0 and line.startswith("Owner: ") and not self._has_owner):
+            elif line.strip() and not in_table and not (n == 0 and line.startswith("Owner: ") and not self._keeps_owner):
                 mark = _LINE_MARK_RE.match(line)
                 words = self._words(line, mark.end() if mark else 0)
                 is_heading = mark and mark["heading"] and not words.startswith(mark[0])
