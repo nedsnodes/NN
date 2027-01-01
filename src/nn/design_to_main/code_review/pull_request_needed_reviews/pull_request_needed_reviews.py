@@ -90,7 +90,7 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     parse_second_family_review_marker,
 )
 from nn.design_to_main.git_and_github.pages_line__common import build_pages_line_step, has_pages_line
-from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, mint_github_token
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
 MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
@@ -812,15 +812,17 @@ def run_needed_reviews(
     result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 
-def build_pull_request_needed_reviews_gh(repo: str) -> GhRunner:
+def build_pull_request_needed_reviews_gh(
+    repo: str, mint_token: Callable[..., GitHubToken] = mint_github_token, run: Runner = subprocess.run, clock: Callable[[], float] = time.monotonic
+) -> GhRunner:
     """A gh that reads this repo as nn-review1, whose key the merge gate holds."""
     gh, renewed_at = None, 0.0
 
     def read(arguments: list[str]) -> bytes:
         nonlocal gh, renewed_at
-        if gh is None or time.monotonic() - renewed_at > TOKEN_RENEWED_AFTER_S:
-            token = mint_github_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [repo.rpartition("/")[2]], READ_PERMISSIONS)
-            gh, renewed_at = build_second_family_review_gh(token.token), time.monotonic()
+        if gh is None or clock() - renewed_at > TOKEN_RENEWED_AFTER_S:
+            token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [repo.rpartition("/")[2]], READ_PERMISSIONS)
+            gh, renewed_at = build_second_family_review_gh(token.token, run), clock()
         return gh(arguments)
 
     return read
