@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,8 @@ MANAGER = "test_systems_manager"
 GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
 ONE, TWO, THREE = (f"src/nn/zoo/tests/{name}__test.py" for name in ("one", "two", "three"))
 IN_GDOCS = GDOCS + "tests/four__test.py"
+RANDOM = [f"src/nn/zoo/tests/random_input_{name}__test.py" for name in ("one", "two", "three")]
+RANDOM_IN_GDOCS = GDOCS + "tests/random_input_four__test.py"
 BROKEN = "broken.txt"  # At each commit, the names of the tests that fail there. The fake pytest reads it.
 HOUR = 3600
 NOT_SENT = "zoo: its session has ended"
@@ -43,6 +47,9 @@ class World:
         self.messages: list[tuple[str, str]] = []
         self.pytest_runs: list[tuple[str, list[str]]] = []
         self.surprises: list[str] = []
+        self.long_seconds: dict[str, int] = {}
+        self.long_ends: dict[str, list] = {}  # How the long runs of a file end, one after the other: an exit code or an exception. After these, they pass.
+        self.long_runs: list[str] = []
 
     def git(self, *arguments: str) -> str:
         command = ["git", "-c", "user.name=zoo", "-c", "user.email=zoo@example.com", *arguments]
@@ -82,8 +89,12 @@ class World:
             if "clone" in command:
                 assert "github.com" in command[-2] and command[-1] == str(self.paths.checkout), command
                 command = ["git", "clone", "--quiet", str(self.origin), str(self.paths.checkout)]
+            elif Path(command[command.index("-C") + 1] if "-C" in command else kwargs.get("cwd") or ".") != self.paths.checkout:
+                self.surprises.append(f"{command} outside the job's own checkout")
             return subprocess.run(command, check=kwargs.pop("check", False), **kwargs)
         if command[:4] == ["uv", "run", "--frozen", "pytest"]:
+            if "PYTEST_RANDOM_INPUT" in (kwargs.get("env") or {}):
+                return self._long_run(command, **kwargs)
             return self._pytest(command, Path(kwargs["cwd"]), kwargs["timeout"])
         self.surprises.append(str(command))
         raise OSError(f"zoo: {command}")
@@ -97,6 +108,26 @@ class World:
         if not problem:
             sent = {"output_state": "sent", "sent": [name], "refused": {}, "unknown": {}}
         return subprocess.CompletedProcess(command, problem, json.dumps(sent), "")
+
+    def _long_run(self, command: list[str], *, cwd, env, stdout, timeout, **_) -> subprocess.CompletedProcess:
+        """One run of one file with random input. It writes what the real pytest would: the smallest input that fails."""
+        top, file = self.paths.checkout, Path(cwd) / command[-1]
+        name = str(file.relative_to(top))
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=top, check=True, capture_output=True, text=True).stdout.strip()
+        right_folder = top / GDOCS if name.startswith(GDOCS) else top
+        if (
+            (Path(cwd), env["PYTEST_RANDOM_INPUT"], timeout, head) != (right_folder, "long", 7200, self.git("rev-parse", "main"))
+            or not file.is_file()
+            or "--tb=no" in command
+        ):
+            self.surprises.append(f"{command} in {cwd} at {head}")
+        self.long_runs.append(name)
+        self.now += self.long_seconds.get(name, 600)
+        end = self.long_ends[name].pop(0) if self.long_ends.get(name) else 0
+        os.write(stdout.fileno(), f"smallest input of {file.stem}: {end!r}\n".encode())
+        if isinstance(end, Exception):
+            raise end
+        return subprocess.CompletedProcess(command, end, None, None)
 
     def _pytest(self, command: list[str], folder: Path, timeout: float) -> subprocess.CompletedProcess:
         """Like the real pytest: a path that doesn't exist gives exit 4 and runs nothing, and lastfailed is written only when it changes.
@@ -141,16 +172,20 @@ class World:
 
     def start(self, *arguments: str) -> dict:
         """One start of the command. It checks what every output promises, and the line that a run with a verdict adds."""
-        before, started_at, runs_before = self.kept(), self.now, len(self.pytest_runs)
+        before, started_at, runs_before, long_before = self.kept(), self.now, len(self.pytest_runs), len(self.long_runs)
         exit_code = main(list(arguments), self.paths, self.run, self.fetch, lambda: self.now)
         captured = self.capsys.readouterr()
         out = json.loads(captured.out)
         assert self.surprises == []
         assert exit_code == (2 if out["output_state"] == "error" else 0), out
         assert len(captured.err.strip().splitlines()) == (exit_code == 2), captured.err
-        if out["output_state"] in ("not_due", "due"):
+        if out["output_state"] in ("not_due", "due", "random_input_due"):
             assert self.kept() == before
             assert len(self.pytest_runs) == runs_before
+        if out["output_state"] != "random_input_tested":
+            assert out["output_state"] == "error" or len(self.long_runs) == long_before
+        else:
+            assert (self.lines(), len(self.pytest_runs)) == (before[1], runs_before)
         if out["output_state"] in ("passed", "failed"):
             assert (out["main_sha"], out["dry_run"], out["seconds"]) == (self.git("rev-parse", "main"), False, self.now - started_at)
             assert self.lines()[:-1] == before[1]
@@ -315,6 +350,8 @@ def test_a_broken_conftest_is_the_fault_of_its_merge_and_hides_no_other_failure(
     assert (out["output_state"], sorted(out["failing"]), out["chance_failures"]) == ("failed", sorted([A, folder]), [])
     assert sorted(world.breaks()) == sorted([(folder_fault, [folder], [MANAGER, "zoo_one"]), (test_fault, [A], [MANAGER, "zoo_two"])])
     assert folder in world.text_for("zoo_one") and A in world.text_for("zoo_two")
+    commands = [line for line in world.text_for("zoo_one").splitlines() if "pytest" in line and "--tb=no" in line]
+    assert commands and folder not in str(commands)  # Given that folder, pytest would run nothing.
 
 
 def test_a_known_failure_is_silent_until_the_test_has_passed_again(world):
@@ -423,3 +460,76 @@ def test_a_run_without_a_verdict_is_an_error_and_loses_no_failure(world, no_verd
     world.merge(A)
     assert world.later()["output_state"] == "failed"
     assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
+
+
+# Long runs with random input.
+
+
+def test_long_runs_share_an_hour_and_leave_the_runs_of_all_tests_as_they_were(world):
+    started_at = world.now - 2 * world.pytest_seconds  # The run of all tests in the fixture.
+    world.merge()
+    fault = world.merge(A, files={RANDOM[0]: "test_r", RANDOM_IN_GDOCS: "test_s"})
+    world.merge(A)
+    world.long_seconds = {RANDOM[0]: 700, RANDOM_IN_GDOCS: 1800}
+    world.now = started_at + HOUR
+    planned = world.start("--dry-run")
+    assert planned["output_state"] == "random_input_due"
+    assert all(Path(file).name in str(planned["planned_actions"]) for file in (RANDOM[0], RANDOM_IN_GDOCS))
+    out = world.start()
+    assert out["output_state"] == "random_input_tested"
+    assert sorted(out["random_input"], key=lambda found: found["runs"]) == [
+        {"file": RANDOM_IN_GDOCS, "runs": 1, "seconds": 1800, "output_state": "passed"},
+        {"file": RANDOM[0], "runs": 3, "seconds": 2100, "output_state": "passed"},
+    ]
+    assert sorted(world.long_runs) == sorted([RANDOM[0]] * 3 + [RANDOM_IN_GDOCS])
+    assert world.messages == []
+    world.now = started_at + 3 * HOUR - 1
+    assert world.start()["output_state"] == "not_due"
+    world.now += 1
+    assert world.start()["output_state"] == "failed"
+    assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
+
+
+@pytest.mark.parametrize(("sent", "exit_code"), [(True, 4), (False, 1)], ids=["sent", "not sent"])
+def test_files_that_fail_with_random_input_are_reported_together_to_the_manager_alone(world, sent, exit_code):
+    world.merge(files={name: "test_r" for name in RANDOM})
+    world.later()
+    world.long_ends = {RANDOM[0]: [0, exit_code], RANDOM[1]: [subprocess.TimeoutExpired("pytest", 7200)]}
+    world.deaf = {} if sent else {MANAGER: 1}
+    out = world.start()
+    assert [world.long_runs.count(name) for name in RANDOM] == [2, 1, 2]  # Each has 20 minutes, and a run takes 10.
+    folder = world.paths.results.parent / "random_input"
+    outputs = []
+    for name, end in ((RANDOM[0], str(exit_code)), (RANDOM[1], "TimeoutExpired")):
+        (output,) = folder.glob(f"*_{Path(name).stem}.txt")
+        assert f"smallest input of {Path(name).stem}: {end}" in output.read_text(encoding="utf-8")
+        outputs.append(output.name)
+    if sent:
+        assert out["output_state"] == "random_input_tested"
+        assert {found["file"]: found["output_state"] for found in out["random_input"]} == dict(zip(RANDOM, ("failed", "failed", "passed"), strict=True))
+        assert [name for name, _ in world.messages] == [MANAGER]
+        text = world.text_for(MANAGER)
+        assert "test_manager" in text.replace(MANAGER, "") and "smallest input of" not in text
+    else:
+        assert out["output_state"] == "error"
+        text = str(out["reasons"])
+        assert NOT_SENT in text
+    assert all(Path(name).name in text for name in RANDOM[:2]) and all(name in text for name in outputs)
+    assert Path(RANDOM[2]).name not in text
+    assert world.start()["output_state"] == "not_due"  # The day is used up.
+    world.deaf = {}
+    world.merge()
+    assert world.later()["output_state"] == "passed"
+    assert world.breaks() == []
+
+
+def test_long_runs_begin_once_a_day_from_4_in_the_morning_after_a_due_run_of_all_tests(world):
+    world.merge(files={RANDOM[0]: "test_r"})
+    noon = datetime.fromtimestamp(world.now + 1000 * HOUR).replace(hour=12, minute=0, second=0, microsecond=0)
+    four = noon.replace(hour=4) + timedelta(days=1)
+    world.now = int(noon.timestamp())
+    assert world.start()["output_state"] == "passed"  # The run of all tests goes first.
+    assert world.start()["output_state"] == "random_input_tested"
+    for moment, state in ((four - timedelta(seconds=1), "not_due"), (four, "random_input_tested"), (four + timedelta(hours=19), "not_due")):
+        world.now = int(moment.timestamp())
+        assert world.start()["output_state"] == state

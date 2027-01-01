@@ -15,6 +15,7 @@ comment-thread-sweep = "nn.pinfo.docs_system.comment_thread_sweep.comment_thread
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.150.0",
     "pytest>=8.3.0",
     "pytest-xdist>=3.9.0",
     "ruff>=0.8.0",

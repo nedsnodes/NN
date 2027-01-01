@@ -5,6 +5,7 @@ Usage (a systemd timer on ned-box starts it every 15 minutes):
 
 Before a merge, only the tests that the change can affect run. This job catches what they miss. Several merges stand behind one run, so the
 newest isn't always at fault: the failed test files run again on the merges in between, by halves, until the first one with the failure is found.
+Once a day, when no such run is due, the tests with random input get an hour with new input.
 """
 
 from __future__ import annotations
@@ -27,10 +28,17 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.test_systems.affected_tests_run.affected_tests_run import AFFECTED_TESTS_MAX_PROCESSES, NN_GDOCS_PROJECT
+from nn.test_systems.all_tests_timer_run.random_input_long_run import (
+    RANDOM_INPUT_REPORT,
+    RANDOM_INPUT_SECONDS,
+    choose_random_input_files,
+    name_random_input_day,
+    run_random_input_file,
+)
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 ALL_TESTS_TIMER_TOOL_NAME = "all_tests_timer_run"
-ALL_TESTS_TIMER_EXIT_CODES = {"not_due": 0, "due": 0, "passed": 0, "failed": 0}
+ALL_TESTS_TIMER_EXIT_CODES = {"not_due": 0, "due": 0, "passed": 0, "failed": 0, "random_input_due": 0, "random_input_tested": 0}
 GITHUB_REPO = "nedsnodes/NN"
 GITHUB_API = f"https://api.github.com/repos/{GITHUB_REPO}"
 ALL_TESTS_OWNER = "test_systems_manager"
@@ -216,6 +224,32 @@ def report_break(checkout: Path, sha: str | None, tests: set[str], reason: str, 
     return {"sha": sha, "branch": branch, "tests": sorted(tests), "sent_to": sent}
 
 
+def try_random_input(paths: AllTestsTimerPaths, save: Callable[..., None], started: float, run: Runner, clock: Callable[[], float], output: dict) -> None:
+    """Give the random-input tests of main their hour. Without such tests, output stays as it is."""
+    sha = output["main_sha"]
+    files = choose_random_input_files(git(paths.checkout, run, "ls-tree", "-r", "--name-only", sha).splitlines())
+    if not files:
+        return
+    if output["dry_run"]:
+        output |= {"output_state": "random_input_due", "changed": True, "planned_actions": [f"test {file} with random input on {sha}" for file in files]}
+        return
+    day = name_random_input_day(started)
+    save(random_input_day=day)  # a run that breaks off isn't tried again every 15 minutes
+    output |= {"changed": True, "random_input": []}
+    git(paths.checkout, run, "checkout", "--quiet", "--force", "--detach", sha)
+    failed = []
+    for file in files:
+        output_file = paths.results.parent / "random_input" / f"{day}_{Path(file).stem}.txt"
+        output["random_input"].append(run_random_input_file(paths.checkout, file, RANDOM_INPUT_SECONDS / len(files), output_file, run, clock))
+        if output["random_input"][-1]["output_state"] == "failed":
+            failed.append(f"- {file}: {output_file}")
+    started_at = datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")
+    append_json_line(paths.results.parent / "random_input.jsonl", {"started_at": started_at, "main_sha": sha, "random_input": output["random_input"]})
+    if failed and not send(ALL_TESTS_OWNER, RANDOM_INPUT_REPORT.format(sha=sha, files="\n".join(failed), owner=ALL_TESTS_OWNER), run, output):
+        raise AllTestsTimerError(f"nobody is known to have the report on random input: {'; '.join(failed)}. {'; '.join(output['warnings'])}")
+    output["output_state"] = "random_input_tested"
+
+
 def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: Callable[[], float], output: dict) -> None:
     """Fill in output as the run goes on, so that after an error it still says what was done."""
     state = json.loads(paths.state.read_text(encoding="utf-8")) if paths.state.exists() else {}
@@ -223,16 +257,19 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
     output["main_sha"] = main_sha
     started = clock()
     wait = max(ALL_TESTS_WAIT_S, ALL_TESTS_WAIT_FACTOR * state.get("seconds", 0))
-    if state and (main_sha == state["last_sha"] or started - state["started"] < wait):
-        output["output_state"] = "not_due"
-        return
-    if output["dry_run"]:
-        output |= {"output_state": "due", "changed": True, "planned_actions": [f"run all tests on {main_sha}"]}
-        return
 
     def save(**changes: object) -> None:
         state.update(changes)
         write_file_atomically(paths.state, json.dumps(state, indent=2) + "\n", 0o600)
+
+    if state and (main_sha == state["last_sha"] or started - state["started"] < wait):
+        output["output_state"] = "not_due"
+        if state.get("random_input_day") != name_random_input_day(started):
+            try_random_input(paths, save, started, run, clock, output)
+        return
+    if output["dry_run"]:
+        output |= {"output_state": "due", "changed": True, "planned_actions": [f"run all tests on {main_sha}"]}
+        return
 
     last_sha = state.get("last_sha")
     save(started=started, last_sha=last_sha)  # a run without a verdict isn't tried again every 15 minutes
@@ -274,7 +311,8 @@ def main(
     parser = ToolArgumentParser(
         tool_name=ALL_TESTS_TIMER_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.{ALL_TESTS_TIMER_TOOL_NAME}",
-        description="Exit 0 if no run of all tests on main was due, or one ran and each new failure was reported; 2 if it couldn't tell or report.",
+        description="Run all tests on main if that is due, and otherwise, once a day, the tests with random input. Exit 0 if nothing was due, or each new failure "
+        "was reported; 2 if it couldn't tell or report.",
     )
     parser.add_argument("--dry-run", action="store_true", help="fetch main and say whether a run is due; test, send and save nothing")
     options = parser.parse_args(arguments)
