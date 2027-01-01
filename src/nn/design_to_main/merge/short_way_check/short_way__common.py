@@ -37,9 +37,10 @@ REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTI
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
-# Programs that decide what reaches main, with their tests and all that they load, which a test compares with this list; all shared code (__common); what sets up many tests at once, and those whose path says that they delete, send, publish, or handle keys, rights or backups.
+# Programs that decide what reaches main, with their tests and all that they load, which a test compares with this list; all shared code (__common, __init__);
+# what sets up many tests at once; and those whose path says that they delete, send, publish, or handle keys, rights or backups.
 RISKY_PLACES = re.compile(
-    r"^\.github/|(^|/)conftest\.py$|__common\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/(__init__\.py$|common/|test_systems/|agent_systems/mini_agents/|tools/changed_files_check/|pinfo/directory_structure/)"
+    r"^\.github/|(^|/)(conftest|__init__)\.py$|__common\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/(common/|test_systems/|agent_systems/mini_agents/|tools/changed_files_check/|pinfo/directory_structure/)"
     r"|hook|backup|cloud_copy|delet|sweep|cleanup|trash|send|mail|publish|export|website|marketing|token|secret|credential|sign_in|login|oauth"
     r"|permission|sudo|(^|[/_])keys?([/_.]|$)",
     re.IGNORECASE,
