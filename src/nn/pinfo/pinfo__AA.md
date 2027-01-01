@@ -8,7 +8,7 @@ The Pinfo system: what it is, what it’s for and why
 
 Terms are defined in [NN\_glossary](./glossaries/docs/NN_glossary.md) and [pinfo\_\_glossary](./docs/pinfo__glossary.md).
 
-Looking for something? Use the ask-docs skill. Writing or moving a doc? [pinfo\_\_runbook](./docs/pinfo__runbook.md) says where it goes.
+Looking for something? Search \~/NN-pages. Writing or moving a doc? [pinfo\_\_runbook](./docs/pinfo__runbook.md) says where it goes.
 
 ## Introduction
 

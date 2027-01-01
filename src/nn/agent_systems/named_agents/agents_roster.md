@@ -38,7 +38,7 @@ Each line names a subsystem's page and the manager who owns the subsystem. An in
 - [user\_experience\_\_AA](../../user_experience/user_experience__AA.md) · user\_experience\_manager
 - [marketing\_\_AA](../../marketing/marketing__AA.md) · marketing\_manager
 - [external\_projects\_\_AA](../../external_projects/external_projects__AA.md) · external\_projects\_manager
-- [external\_benchmarks\_\_AA](../../external_benchmarks/external_benchmarks__AA.md) · external\_benchmarks\_manager
+- external\_benchmarks\_\_AA (Drive only) · external\_benchmarks\_manager
 
 ## Named Agents (Clearer focus = Better results)
 
@@ -82,7 +82,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `operations_manager` | Keeping NN running ([operations\_\_AA](../../operations/operations__AA.md)). Setup, maintenance and efficiency have their own managers. | yes |
 | `marketing_manager` | The website and our other public writing ([marketing\_\_AA](../../marketing/marketing__AA.md)). | yes |
 | `external_projects_manager` | Making `NN` a harness that develops and improves other projects, not only itself: the plan, the boundary between `NN` and a project, and the work on each project ([external\_projects\_\_AA](../../external_projects/external_projects__AA.md)). | yes |
-| `external_benchmarks_manager` | Competing in public benchmarks with `NN` as the harness: which ones `NN` enters, what `NN` needs to run there, and the trials, entries and results ([external\_benchmarks\_\_AA](../../external_benchmarks/external_benchmarks__AA.md)). | yes |
+| `external_benchmarks_manager` | Competing in public benchmarks with `NN` as the harness: which ones `NN` enters, what `NN` needs to run there, and the trials, entries and results (external\_benchmarks\_\_AA (Drive only)). | yes |
 | `setup_manager` | Setting NN up on its machines, upgrades and removal ([setup\_\_AA](../../operations/setup/setup__AA.md)). | yes |
 | `benchmark_systems_manager` | Measuring what works best: experiments and A/B tests of our own methods ([benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md)). | yes |
 | `glossaries_manager` | The words NN uses and where they are defined ([glossaries\_\_AA](../../pinfo/glossaries/glossaries__AA.md)). | yes |
@@ -103,9 +103,9 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `tools_test_manager` | Decides what to test in tools, from tools\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `design_to_main_test_manager` | Decides what to test in merging (design\_to\_main/merge), from design\_to\_main\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `agent_systems_coder` | Writes all the code of agent\_systems except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for agent\_systems\_manager. | yes |
-| `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
+| `agent_systems_test_coder` | Writes the tests of agent\_systems that its test\_manager gives it, from the contract and the test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
 | `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |
 | `jhawk_manager` | JHawk, the `user`'s web app for recorded routes, as `NN`'s first outside project: its plan, open work, code and tests. Works for external\_projects\_manager. | yes |
-| `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |
-| `prose_review_system_test_coder` | Writes all the tests of prose\_review, from its contract and test plan. Reads the design too, but never the code. Works for prose\_review\_system\_test\_manager. | yes |
+| `gdocs_tools_test_coder` | Writes the tests of gdocs\_tools that its test\_manager gives it, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |
+| `prose_review_system_test_coder` | Writes the tests of prose\_review that its test\_manager gives it, from the contract and the test plan. Reads the design too, but never the code. Works for prose\_review\_system\_test\_manager. | yes |
 | `prose_review_system_coder` | Writes all the code of prose\_review except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for prose\_review\_system\_manager. | yes |
