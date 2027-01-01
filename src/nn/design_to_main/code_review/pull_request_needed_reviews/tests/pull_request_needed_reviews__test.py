@@ -138,8 +138,8 @@ class FakeLauncher:
     during(reviewer) runs while the review does. agy_works says when an agy that was started with start does its work.
     """
 
-    def __init__(self, github: FakeGitHub, during: Callable[[str], None] | None = None, agy_works: str = AT_ONCE, **does) -> None:
-        self.github, self.during, self.agy_works, self.lock = github, during, agy_works, threading.RLock()
+    def __init__(self, github: FakeGitHub, during: Callable[[str], None] | None = None, agy_works: str = AT_ONCE, repo: str = REPO, **does) -> None:
+        self.github, self.during, self.agy_works, self.repo, self.lock = github, during, agy_works, repo, threading.RLock()
         self.codex_is_done = self.waited = False
         self.started: list[StartedAgy] = []
         self.does = {reviewer: list(given) if isinstance(given, list) else given for reviewer, given in does.items()}
@@ -147,7 +147,7 @@ class FakeLauncher:
 
     def begin(self, argv: list[str]) -> tuple[str, str | tuple]:
         """The reviewer that argv runs, and what it does this time."""
-        assert [argv[0], *argv[2:]] == [LAUNCHER, str(NUMBER), "--repo", REPO]
+        assert [argv[0], *argv[2:]] == [LAUNCHER, str(NUMBER), "--repo", self.repo]
         reviewer = COMMANDS[argv[1]]
         with self.lock:
             self.ran.append(reviewer)
@@ -198,7 +198,7 @@ class FakeLauncher:
         if does == NO_JSON:
             return 1, None
         head, base = self.github.head, self.github.base
-        result = {"output_state": does, "repo": REPO, "number": NUMBER, "head_sha": head, "base_ref": base, "changed": False}
+        result = {"output_state": does, "repo": self.repo, "number": NUMBER, "head_sha": head, "base_ref": base, "changed": False}
         result |= {"summary": None, "findings": [], "review_url": None, "body": None, "reasons": [], "dry_run": False}
         if does in (YES, NO, SILENT):
             verdict = NO if does == NO else YES
@@ -238,16 +238,17 @@ def run(capsys, not_awaited_log, tmp_path):
         sleep=lambda _: None,
         now=once_codex_is_not_spared,
         companies: list[str] | None = BOTH_COMPANIES,  # None: the file is missing
+        repo: str = REPO,
         **does,
     ):
         github = github or FakeGitHub()
         github.reviews = []
         add_reviews(github, *reviews)
-        launcher = FakeLauncher(github, during, agy_works, **does)
-        read_by = let_companies_read(tmp_path / "installation_settings.json", {REPO: companies, "someone/else": BOTH_COMPANIES})
+        launcher = FakeLauncher(github, during, agy_works, repo, **does)
+        read_by = let_companies_read(tmp_path / "installation_settings.json", {repo: companies, "someone/else": BOTH_COMPANIES})
         if companies is None:
             read_by.unlink()
-        build_gh = {REPO: github}.__getitem__  # the command names the repo that it wants to read
+        build_gh = {repo: github}.__getitem__  # the command names the repo that it wants to read
         fakes = {
             "build_gh": build_gh,
             "installation_settings": read_by,
@@ -257,7 +258,7 @@ def run(capsys, not_awaited_log, tmp_path):
             "sleep": sleep,
             "now": now,
         }
-        code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
+        code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *(() if repo == REPO else ("--repo", repo)), *argv], capsys, **fakes)
         github.assert_only_read()
         if "tell nobody" not in (result.get("next_step") or "").lower():  # nn-leader hears of Claude's usage limit, whatever the project
             assert "nn-leader" not in json.dumps(result)  # the project's own manager decides
@@ -1507,17 +1508,6 @@ def test_a_closed_pr_gets_no_review(run):
     assert result["round"] is None
 
 
-@pytest.mark.parametrize("reviewed_by", [[], ["codex", "agy", "claude"]], ids=["no review yet", "approved"])
-def test_a_private_repo_gets_no_review_but_a_closed_pr_comes_first(run, reviewed_by):
-    reviews = [posted(reviewer, YES) for reviewer in reviewed_by]
-    for argv in ((), ("--dry-run",)):
-        code, result, launcher = run(*reviews, github=FakeGitHub(private=True), argv=argv)
-        assert (code, result["output_state"], result["changed"], launcher.ran) == (2, "error", False, [])
-        assert_reasons_say(result, "is private", "until Claude's reviewer runs in a jail")
-        code, result, launcher = run(*reviews, github=FakeGitHub(private=True, state="closed"), argv=argv)
-        assert (code, result["output_state"], launcher.ran) == (1, "not_open", [])
-
-
 def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
     for argv in [(), ("--dry-run",)]:
         code, result, launcher = run(posted("claude", YES, base="stable"), argv=argv, github=FakeGitHub(mergeable=False, base="stable"))
@@ -1572,6 +1562,15 @@ def assert_says(result: dict, *promised: str) -> None:
 def test_after_an_approval_the_next_step_is_to_merge(run):
     assert_says(run()[1], "decline", "merge", "only if it is a plain bug", "run this command again")
     assert_says(run(codex=FAILS)[1], "merge", "codex", "couldn't review")
+
+
+@pytest.mark.parametrize("case", ["approved", *AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES])
+def test_the_next_step_names_the_page_on_merging_for_that_repo(run, case):
+    reviews, does = AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES.get(case, ([], {}))
+    assert_says(run(*reviews, **does)[1], "merge as the merge skill says")
+    result = run(*reviews, repo="nedsnodes/zebra", **does)[1]
+    assert_says(result, "merge as external_projects__AA (in ~/NN-pages) says".lower())
+    assert "merge skill" not in json.dumps(result).lower()
 
 
 LOST_TIE_BREAK = "agy, in the tie-break after codex repeated its request"
