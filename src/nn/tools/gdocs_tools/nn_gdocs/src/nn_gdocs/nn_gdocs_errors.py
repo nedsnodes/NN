@@ -84,7 +84,7 @@ class SuggestTagRefusedError(PermissionError):
 
 
 class FileHomeRefusedError(PermissionError):
-    """A change of a doc's text was refused, because the page's home is a file and the doc is written from it (exit 1)."""
+    """A change of a doc's text was refused, because the page's home is a file or the page is kept elsewhere, and then a comment, a new title or trashing it too (exit 1)."""
 
 
 class HeaderLossRefusedError(PermissionError):

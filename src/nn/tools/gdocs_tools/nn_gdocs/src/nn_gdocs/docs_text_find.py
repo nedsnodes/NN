@@ -26,6 +26,7 @@ from nn_gdocs.find_new_suggestions__common import _suggestion_spans
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings
 from nn_gdocs.print_cli_result__common import CommandList, _print_json, _print_reasons
 from nn_gdocs.rename_docs import _spans_with_suggestion
 
@@ -263,6 +264,7 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         "docs_failed": failed,
         "reasons": [f"couldn't read {doc['title']} ({doc['document_id']}), so search again once: {doc['why']}" for doc in failed]
         or ([] if docs else [_NOT_FOUND]),
+        "warnings": kept_elsewhere_warnings(),
     }
 
 

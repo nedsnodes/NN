@@ -388,7 +388,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     The wake daemon reads nn-agents.json as soon as it changes, so it is stopped before that and starts again last: it can't start an agent whose files
     aren't ready. If the rename fails in between, it stays stopped until the rename or its undo has been run to the end.
     """
-    matcher = NameMatcher(job.renames)
+    matcher = NameMatcher(job.renames, job.files)
     agents = [rename for rename in job.renames if rename.kind == AGENT]
     for agent in agents:
         refuse_unless_parked(machine, agent.old, agent.new)
@@ -577,7 +577,7 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
     if why := why_kept(EXPORT_CONFIG, job):
         return {"changed": False, "steps": 0, "by_hand": [f"{EXPORT_CONFIG} keeps its old names: {why}"]}
     text = path.read_bytes().decode("utf-8")
-    changes, open_hits = changes_in(EXPORT_CONFIG, text, NameMatcher(job.renames), job.decisions, is_code=True)
+    changes, open_hits = changes_in(EXPORT_CONFIG, text, NameMatcher(job.renames, job.files), job.decisions, is_code=True)
     if open_hits:
         raise RenameRefusedError(f"{EXPORT_CONFIG}: {open_hits[0].longer_name!r} needs a decision in the names file")
     new = with_changes(text, changes)

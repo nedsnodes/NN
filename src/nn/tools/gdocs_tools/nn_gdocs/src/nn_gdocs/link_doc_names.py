@@ -23,7 +23,7 @@ from nn_gdocs.doc_text_styles__common import _is_monospace_font
 from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
 from nn_gdocs.nn_agents_config import nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
-from nn_gdocs.pages_with_file_as_home import read_pages_by_doc, refuse_if_home_is_file, why_home_is_file
+from nn_gdocs.pages_with_file_as_home import read_why_text_stays, refuse_if_home_is_file
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
 if TYPE_CHECKING:
@@ -77,8 +77,8 @@ def _find_links(body: list[dict[str, Any]], names: DocNameLinker, tab_id: str | 
 
 def _why_left_alone(doc_id: str, names: DocNameLinker, *, is_suggest: bool) -> str | None:
     """Why an unattended run mustn't touch the doc, or None."""
-    if title := read_pages_by_doc().get(doc_id):
-        return why_home_is_file(title)
+    if why := read_why_text_stays(doc_id):
+        return why
     if doc_id in website_docs():
         return "it is published on a website (website_docs in nn-agents.json)"
     if not names.knows_doc(doc_id):

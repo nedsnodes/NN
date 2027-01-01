@@ -22,7 +22,7 @@ from typing import Any
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_ANYWHERE
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, stands_in_new
+from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, CheckoutFiles, Hit, NameMatcher, Rename, stands_in_new
 
 TOOL_NAME = "rename_or_move_everywhere"
 MANIFEST = "docs_export_manifest.json"
@@ -99,6 +99,7 @@ class Job:
     keep: dict[str, str]  # path pattern -> why its old names stay
     decisions: tuple[Decision, ...]
     drive_folders: tuple[dict[str, str], ...] = ()  # each with id, old and new
+    files: CheckoutFiles = field(default_factory=CheckoutFiles)
 
 
 @dataclass
@@ -179,13 +180,20 @@ def without_tokens(text: str) -> str:
     return _TOKEN.sub(lambda token: "*" * len(token[0]), text)
 
 
-def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
+def hits_to_change(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> list[Hit]:
     hits = matcher.hits(text, is_code=is_code)
     retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
     leave = [retired.span()] if retired else []
+    leave += [span for span in matcher.files.kept_path_spans(path, text) if not _is_reworded(path, text, span, decisions)]
     leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
     hits = [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
     return [replace(hit, longer_name=without_tokens(hit.longer_name)) for hit in hits]
+
+
+def _is_reworded(path: str, text: str, span: tuple[int, int], decisions: Sequence[Decision]) -> bool:
+    """Whether a decision gives this whole piece of text a new wording."""
+    finds = [decision.find for decision in decisions if decision.new is not None and fnmatch(path, decision.path)]
+    return any(text.find(find, max(0, span[1] - len(find)), span[0] + len(find)) >= 0 for find in finds if len(find) >= span[1] - span[0])
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -226,7 +234,8 @@ class Change:
 def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> tuple[list[Change], list[Hit]]:
     """What the rename changes in this text, in order and without overlaps, and the hits that still need a decision."""
     names, sentences, kept, open_hits = [], set(), [], []
-    hits = hits_to_change(path, text, matcher, is_code=is_code)
+    kept_finds = []  # the whole text of each decision that keeps a hit
+    hits = hits_to_change(path, text, matcher, decisions, is_code=is_code)
     for hit in hits:
         found = decision_for(path, text, hit, decisions)
         if not found and not hit.unsure:
@@ -237,12 +246,17 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
             sentences.add(Change(found[0], found[0] + len(found[1].find), found[1].new, True))
         elif found[1].why != IS_DONE:
             kept.append(hit)
+            kept_finds.append((hit, found[0], found[0] + len(found[1].find)))
     alone = [name for name in names if not any(sentence.start <= name.start and name.end <= sentence.end for sentence in sentences)]
     # The line itself isn't shown, because a line of settings can hold a secret.
     if lost := next((hit for hit in [*kept, *open_hits] for sentence in sentences if hit.start < sentence.end and sentence.start < hit.end), None):
         why = "one decision keeps it and another one changes the words around it" if lost in kept else "a decision changes a part of it"
         raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be changed, because {why}")
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
+    # After such a change, a second run wouldn't find the decision's text any more, and would change what it keeps.
+    if lost := next((hit for hit, start, end in kept_finds for change in changes if change.start < end and start < change.end), None):
+        why = "a decision keeps it together with words around it, and an earlier decision changes some of them"
+        raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be kept, because {why}; put the longer one first")
     for before, after in pairwise(changes):
         if after.start < before.end:
             name = next(hit for hit in hits if after.start <= hit.start < after.end)
@@ -264,7 +278,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
     text = without_tokens(text)  # none may get into the plan file with the words around a hit
     found = []
-    for hit in hits_to_change(path, text, matcher, is_code=is_code):
+    for hit in hits_to_change(path, text, matcher, decisions, is_code=is_code):
         line, context = _line_of(text, hit.start)
         new, decided = _decide(path, text, hit, decisions)
         found.append(Place(group, path, line, hit.text, new, hit.unsure, hit.longer_name, context, decided))
@@ -295,6 +309,29 @@ def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) ->
 def _with_new_folders(path: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
     """The new path of a file that keeps its own name."""
     return "/".join([*_new_name(path, matcher, decisions).split("/")[:-1], path.rsplit("/", 1)[-1]])
+
+
+def with_checkout_files(job: Job, repo: Path) -> Job:
+    """The job, with the files of this checkout that keep their old names. Where the new name is there too, the kept file only stands in
+    for it, such as a module at its old path that starts the moved one, so texts get the new path."""
+    if not job.keep:
+        return job
+    try:
+        top = top_of_checkout(repo)
+    except RuntimeError as error:
+        of_checkout = next((pattern for pattern in job.keep if not pattern.startswith(("~/", "doc:"))), None)
+        if of_checkout is None:
+            return job
+        raise ValueError(f"keep has {of_checkout}, a pattern for files of the checkout, but {repo} is in no checkout; name the checkout with --repo") from error
+    tracked, matcher = tracked_files(top), NameMatcher(job.renames)
+    exported, _ = exported_files(top, tracked, matcher, job.decisions)
+    why = {path: _why_file_kept(path, exported, job) for path in tracked}
+    # A folder stays where it is if all its files do.
+    emptied_or_mixed = {str(folder) for path in tracked if not why[path] for folder in Path(path).parents}
+    folders = {str(folder) for path in tracked for folder in Path(path).parents} - {"."}
+    paths = frozenset(tracked) | folders
+    stays = [path for path in paths if (why.get(path) or path in folders - emptied_or_mixed) and matcher.hits(path, is_code=True)]
+    return replace(job, files=CheckoutFiles(paths, frozenset(path for path in stays if _new_name(path, matcher, job.decisions) not in paths - {path})))
 
 
 def why_kept(path: str, job: Job) -> str | None:
@@ -696,7 +733,7 @@ def leave_exports_for_later(repo: Path, job: Job, plan: Plan, matcher: NameMatch
 
 
 def plan_everything(repo: Path, home: Path, job: Job, docs: list[dict[str, Any]] | None, pull_requests: Callable[[Path], list[dict[str, Any]]]) -> Plan:
-    matcher = NameMatcher(job.renames)
+    matcher = NameMatcher(job.renames, job.files)
     plan = Plan()
     with ThreadPoolExecutor(1) as pool:
         waiting = pool.submit(pull_requests, repo)

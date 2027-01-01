@@ -1038,3 +1038,29 @@ def test_export_settings_outside_the_trial_home_do_not_change(trial: RenameTrial
     assert (result["output_state"], result["changed"]) == ("refused", False)
     assert outside.read_text() == before
     assert path.is_symlink()
+
+
+def test_a_setting_with_the_path_of_a_kept_file_follows_the_renamed_worktree(trial: RenameTrial) -> None:
+    trial.write_names([AGENT], keep={"experiments/*": "records of old experiments"})
+    record = "experiments/red_car_manager_notes.txt"
+    trial.commit({record: "x\n"})
+    trial.add_agents("red_car_manager")
+    worktrees = trial.home / "NN-worktrees"
+    settings = put(trial.home / ".claude/settings.json", {"notes": f"{worktrees}/red_car_manager/{record}"})
+    before = settings.read_text()
+    trial.run("apply_machine")
+    assert (worktrees / "blue_van_manager").is_dir()
+    assert json.loads(settings.read_text())["notes"] == f"{worktrees}/blue_van_manager/{record}"
+    trial.run("undo")
+    assert settings.read_text() == before
+
+
+def test_the_export_path_of_a_kept_file_stays_beside_one_that_changes(trial: RenameTrial) -> None:
+    trial.write_names([NAME], keep={"old/*": "a record"})
+    trial.commit({"old/red_car.md": "x\n", "src/red_car/a.md": "x\n"})
+    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "record": "old/red_car.md", "design": "src/red_car/a.md"})
+    before = path.read_text()
+    trial.run("apply_export_config")
+    assert json.loads(path.read_text())["doc_export_map"] == {AGENTS_DOC: "AGENTS.md", "record": "old/red_car.md", "design": "src/blue_van/a.md"}
+    trial.run("undo")
+    assert path.read_text() == before

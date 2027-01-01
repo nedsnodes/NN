@@ -11,7 +11,7 @@ from functools import partial
 from typing import Any
 
 from nn_gdocs.build_insertion__common import build_append_requests, split_append
-from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
+from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, _index_after, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
 from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, reply_refusal_reason
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab
 from nn_gdocs.doc_change_parts__common import _insert_requests, _Located, _overlaps, _refuse
@@ -118,6 +118,7 @@ def plan_doc_changes(
     resolve_refusals: dict[str, str] | None = None,
     threads_of_people: Collection[str] = (),
     why_text_stays: str | None = None,
+    is_kept_elsewhere: bool = False,
     invalid_answers: Mapping[int, str] | None = None,
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
@@ -127,7 +128,7 @@ def plan_doc_changes(
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     threads_of_people holds the threads in which a reply is refused if reply_refusal_reason gives a reason.
-    why_text_stays refuses every change of the text, because the page's home is a file.
+    why_text_stays refuses every change of the text, because the page's home is a file or the page is kept elsewhere; is_kept_elsewhere, each comment too.
     invalid_answers has the changes whose answer to a comment is invalid, each with the reason (suggestion_answers_note).
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
@@ -159,9 +160,10 @@ def plan_doc_changes(
         if op not in CHANGE_OPS:
             plan.results.append(_refuse(i, op, "invalid", f"op must be one of {', '.join(CHANGE_OPS)}"))
             continue
-        if why_text_stays and changes_text(change):
-            first = next((r["index"] for r in plan.results if r["op"] not in _OPS_BESIDE_TEXT and r["status"] == "refused"), None)
-            reason = why_text_stays if first is None else f"the page's home is a file, as change {index_map[first] if index_map else first} says"
+        if why_text_stays and (changes_text(change) or (is_kept_elsewhere and op == "comment")):
+            first = next((r["index"] for r in plan.results if r["op"] not in ("reply", NOTE_ANSWER) and r["status"] == "refused"), None)
+            home = "is kept elsewhere" if is_kept_elsewhere else "has a file as its home"
+            reason = why_text_stays if first is None else f"the page {home}, as change {index_map[first] if index_map else first} says"
             plan.results.append(_refuse(i, op, "refused", reason))
             continue
         if invalid_answers and i in invalid_answers:
@@ -441,10 +443,35 @@ def plan_doc_changes(
         ]
         ordered.insert(made, _Located([], line_start, line_start, clears))
     plan.requests += [request for loc in ordered for request in loc.links_off]
-    for loc in ordered:
-        plan.requests.extend(loc.requests)
+    plan.requests += _requests_in_order(ordered, write_mode)
     plan.requests.extend(replies)
     return plan
+
+
+def _requests_in_order(ordered: list[_Located], write_mode: WriteMode) -> list[dict[str, Any]]:
+    """The requests of these changes, of which the last in the doc comes first.
+
+    When a deletion takes a line break, Google gives the paragraph below the style of the line that it joins, unless that one request deletes the
+    whole line. So deletions that touch become one request, and one behind new whole lines is made after them, when what is left of its line is whole.
+    """
+    requests: list[dict[str, Any]] = []
+    held: tuple[_Located, dict[str, Any]] | None = None  # a deletion, and its range with those of the deletions behind it that touch it
+    for loc in ordered:
+        deleted = loc.requests[0].get("deleteContentRange", {}).get("range") if len(loc.requests) == 1 else None
+        made_after: list[dict[str, Any]] = []
+        if held:
+            deletion, span = held
+            if deleted and deleted["endIndex"] == span["startIndex"]:  # not loc.end: a change can keep the last words or the line break that it found
+                held = loc, {**deleted, "endIndex": span["endIndex"]}
+                continue
+            if not deleted and loc.end == span["startIndex"] and loc.new_text.endswith("\n") and not deletion.starts_line:
+                span = {**span, **{edge: _index_after(loc.requests, span[edge], write_mode) for edge in ("startIndex", "endIndex")}}
+                made_after = [{"deleteContentRange": {"range": span}}]
+            else:
+                requests.append({"deleteContentRange": {"range": span}})
+        held = (loc, deleted) if deleted else None
+        requests += [*([] if deleted else loc.requests), *made_after]
+    return [*requests, {"deleteContentRange": {"range": held[1]}}] if held else requests
 
 
 def _locate_insertion(
