@@ -37,7 +37,7 @@ from nn_gdocs.find_draft_changes import _ChangeFinder
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.page_words__common import words_changed_between
-from nn_gdocs.pages_kept_elsewhere import read_pages_kept_elsewhere
+from nn_gdocs.pages_kept_elsewhere import refuse_if_frozen
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file, why_home_is_file_if_listed
 from nn_gdocs.print_cli_result__common import _TOOL_NAME, DOC_HELP, CommandList, _one_line, _print_json
 from nn_gdocs.read_draft_lines__common import _NO_MARK, _NUMBER, DraftLine, draft_lines
@@ -55,7 +55,7 @@ def save_draft(
 ) -> dict[str, Any]:
     """Write a doc's text to TITLE.md in folder, or to file_name there, for editing, with a copy to compare it with and the open threads in files beside it."""
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
-    read_pages_kept_elsewhere()  # a list that can't be used is an error
+    refuse_if_frozen(doc_id)
     raw = client.get_raw_doc(doc_id, include_comments=True)
     title = str(raw.get("title") or doc_id)
     _, tab = select_tab(raw, tab_id=tab, id_only=tab_id_only)  # its ID, so that the draft goes back to it when tabs are moved or renamed

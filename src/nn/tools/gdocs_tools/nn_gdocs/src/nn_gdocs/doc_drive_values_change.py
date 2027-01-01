@@ -54,6 +54,7 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.pages_kept_elsewhere import text_from, with_text_of_file
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
@@ -157,9 +158,9 @@ def _change(
     for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
         old = client.get_drive_values(doc_id)  # before the doc, so that an agent noted after the read of the doc isn't taken away
         raw = client.get_raw_doc(doc_id, include_comments=False)
-        revision = raw.get("revisionId")
+        revision = with_text_of_file(raw).get("revisionId")
 
-        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision}
+        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision, **text_from(doc_id)}
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         new, find_header_edits = plan(raw, old)

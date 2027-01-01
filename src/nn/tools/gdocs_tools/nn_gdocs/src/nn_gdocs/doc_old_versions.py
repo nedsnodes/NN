@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, TargetNotFoundError
+from nn_gdocs.pages_kept_elsewhere import old_versions_warnings
 
 ABOUT_THE_LIST = (
     "Google joins edits that are close together into one version, whose time is that of its last edit. It can leave versions out of this list, "
@@ -96,7 +97,11 @@ class _DocxText:
 
 def list_versions(client: GoogleDocsClient, doc_id: str) -> dict[str, Any]:
     versions = [{"version_id": version["id"], "time": version["modifiedTime"]} for version in client.list_revisions(doc_id)]
-    return {"output_state": "ok", "document_id": doc_id, "url": doc_url(doc_id), "versions": versions, "about_the_list": ABOUT_THE_LIST}
+    return {"output_state": "ok", "document_id": doc_id, "url": doc_url(doc_id), "versions": versions, "about_the_list": ABOUT_THE_LIST, **_warnings(doc_id)}
+
+
+def _warnings(doc_id: str) -> dict[str, list[str]]:
+    return {"warnings": warnings} if (warnings := old_versions_warnings(doc_id)) else {}
 
 
 def read_version(client: GoogleDocsClient, doc_id: str, *, as_of: dt.datetime, suggestions_accepted: bool, output: Path | None) -> dict[str, Any]:
@@ -118,6 +123,7 @@ def read_version(client: GoogleDocsClient, doc_id: str, *, as_of: dt.datetime, s
         "time": version["modifiedTime"],
         "next_version_time": versions[count]["modifiedTime"] if count < len(versions) else None,
         "has_pending_suggestions": text.has_pending_suggestions,
+        **_warnings(doc_id),
     }
     if output is None:
         return {**result, "text": str(text)}

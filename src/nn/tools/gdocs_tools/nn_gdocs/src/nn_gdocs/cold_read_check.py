@@ -22,6 +22,7 @@ from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.doc_header_edit import is_below_paragraphs_only
 from nn_gdocs.doc_header_lines__common import _accepted_lines, _extract_header_elements, _first_horizontal_rule_index, find_header_lines
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links
+from nn_gdocs.pages_kept_elsewhere import with_text_of_file
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 100  # with more since the last read of the whole doc, it is read as a whole again
@@ -65,6 +66,7 @@ def cold_read_text(raw: dict[str, Any], *, suggestions_accepted: bool = True) ->
 
     With suggestions_accepted False, as it would read with all of them rejected.
     """
+    raw = with_text_of_file(raw)
     view = {"skip_suggested_deletions": suggestions_accepted, "skip_suggested_insertions": not suggestions_accepted}
     return "\n".join(_build_char_index_map_with_links(_split_header(body)[1], **view)[0] for body in _tab_bodies(raw))
 
@@ -128,6 +130,7 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     its limit. line is the sentence to show an agent, or None, as for a changed contract. reasons also
     names a cold_read_frequency that doesn't count.
     """
+    raw = with_text_of_file(raw)  # for the header, too
     records = records or RECORDS_FOLDER
     not_counted = [
         f"the header line cold_read_frequency: {' '.join(value.split()) or '(no value)'} counts for nothing: only never counts"
