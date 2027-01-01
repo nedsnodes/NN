@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -48,7 +49,7 @@ class Home:
     def __init__(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.capsys = capsys
         self.folder, self.closed, self.list = tmp_path / "pages", tmp_path / "closed", tmp_path / "home.json"
-        self.changes = tmp_path / "changes.json"
+        self.changes, self.moved = tmp_path / "changes.json", tmp_path / "moved.json"  # the second is the list of pages on the page server
         self.page, self.other = self.folder / "a__contract.md", self.folder / "b__contract.md"
         self.plan = self.closed / f"test_plans/{PLAN}.md"
         self.list.parent.mkdir(exist_ok=True)
@@ -99,7 +100,9 @@ class Home:
     def call(self, arguments: list[str], agent: str = "a_manager", **more: Any) -> tuple[int, dict[str, Any]]:
         environment = {**os.environ, "NN_AGENT_NAME": agent}
         given: dict[str, Any] = {"environment": environment, "machine": "ned-box", "lock_wait_s": 0, "send_message": self.send} | more
-        code = page_change.main(arguments, pages_folder=self.folder, closed_folder=self.closed, pages_with_file_as_home=self.list, **given)
+        code = page_change.main(
+            arguments, pages_folder=self.folder, closed_folder=self.closed, pages_with_file_as_home=self.list, moved_pages_list=self.moved, **given
+        )
         self.shown = self.capsys.readouterr()
         output = json.loads(self.shown.out)
         dry_run = "--dry_run" in arguments
@@ -121,6 +124,11 @@ class Home:
         code, output = self.change(changes, **more)
         assert code == 0 and output["changed"], output
         return str(output["commit"])
+
+    def move_to_server(self, title: str = "a__contract", state: str = "moved") -> None:
+        """What page_home_move does with the list."""
+        entry = {"doc_id": "A", "server_page": "a_page", "state": state, "google_doc": "kept_up_to_date"}
+        self.moved.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": "change_it TITLE --now", "pages": {title: entry}}))
 
     def snapshot(self) -> dict[str, object]:
         """All that a run which changes nothing leaves as it was."""
@@ -562,3 +570,38 @@ def test_a_slow_program_is_waited_for_no_longer_and_goes_on_to_its_end_after_pag
     while not (tmp_path / "at_its_end").exists():
         assert time.monotonic() < end, "the program was stopped"
         time.sleep(0.02)
+
+
+@pytest.mark.parametrize("state", ["moving", "moved"])
+def test_a_page_on_the_page_server_is_refused_with_the_command_that_changes_it(home: Home, state: str) -> None:
+    commit = home.changed([GOOD])
+    home.move_to_server(state=state)
+    before = home.snapshot()
+    for code, output in (home.change([replace("First rule.", "Rule one.")]), home.undo(commit, "--dry_run")):
+        assert code == 1 and ("change_it a__contract --now" in " ".join(output["reasons"])) == (state == "moved")
+    assert home.snapshot() == before
+    assert home.change([GOOD], "b__contract")[0] == 0
+
+
+def test_a_page_that_moves_to_the_page_server_while_page_change_waits_for_the_lock_is_refused(home: Home) -> None:
+    before, locked = home.snapshot(), threading.Event()
+
+    def move() -> None:
+        with home.locked():
+            locked.set()
+            time.sleep(0.5)
+            home.move_to_server(state="moving")
+
+    other = threading.Thread(target=move)
+    other.start()
+    locked.wait()
+    assert home.change([GOOD], lock_wait_s=30)[0] == 1
+    other.join()
+    assert home.snapshot() == before
+
+
+@pytest.mark.parametrize("damaged", ["{", "[]"])
+def test_a_damaged_list_of_pages_on_the_page_server_is_an_error(home: Home, damaged: str) -> None:
+    home.moved.write_text(damaged)
+    before = home.snapshot()
+    assert home.change([GOOD])[0] == 2 and home.snapshot() == before

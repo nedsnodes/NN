@@ -20,6 +20,7 @@ import pytest
 
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.google_docs_from_files_update import google_docs_from_files_update as program
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_server_notice
 
 PAGE, PLAN = "a__contract", "tools__test_plan"
 COPY = "(A copy of the Google Doc {}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {} --changes FILE.)"
@@ -153,6 +154,7 @@ class World:
         self.tmp_path, self.capsys, self.now = tmp_path, capsys, datetime(2026, 12, 31, 12, tzinfo=UTC)
         self.folder, self.closed = tmp_path / "pages", tmp_path / "closed"
         self.list, self.pages_state, self.state = tmp_path / "home.json", tmp_path / "pages_state.json", tmp_path / "state/state.json"
+        self.moved = tmp_path / "moved.json"  # the list of pages on the page server
         self.docs: dict[str, dict[str, Any]] = {}
         self.titles: dict[str, str] = {}
         self.drafts: dict[Path, tuple[str, str]] = {}  # each draft's doc and text
@@ -418,6 +420,7 @@ class World:
             "--pages_with_file_as_home": self.list,
             "--pages_state": self.pages_state,
             "--state": self.state,
+            "--moved_pages_list": self.moved,
         }
         given: dict[str, Any] = {"run_gdocs": self.run_gdocs, "run_git": self.run_git, "send_message": self.send, "now": lambda: self.now, "lock_wait_s": 0}
         given["state_lock_wait_s"] = 0
@@ -1302,7 +1305,7 @@ def test_docs_manager_hears_once_of_questions_that_fail_for_an_hour_until_they_w
     assert told == [[], [], ["docs_manager"], ["docs_manager"] * 2]
 
 
-@pytest.mark.parametrize("why", ["a damaged list", "a damaged state", "the lock is taken"])
+@pytest.mark.parametrize("why", ["a damaged list", "a damaged state", "a damaged list of pages on the page server", "the lock is taken"])
 def test_when_the_command_cannot_do_its_work_it_writes_nothing(world: World, why: str) -> None:
     world.add_moved()
     world.add("b__contract")
@@ -1314,7 +1317,7 @@ def test_when_the_command_cannot_do_its_work_it_writes_nothing(world: World, why
             fcntl.flock(lock, fcntl.LOCK_EX)
             assert world.run()[0] == 2
     else:
-        (world.list if why == "a damaged list" else world.state).write_text("{")
+        {"a damaged list": world.list, "a damaged state": world.state}.get(why, world.moved).write_text("{")
         assert world.run()[0] == 2
     assert {title: (world.doc(title), world.path(title).read_text(encoding="utf-8")) for title in world.titles} == before
 
@@ -1354,3 +1357,75 @@ def test_without_pages_it_does_nothing(world: World) -> None:
     world.list.write_text("{}")
     code, output = world.run()
     assert (code, output["updated"], world.calls, world.messages) == (0, [], [], [])
+
+
+def put_on_list(world: World, state: str = "moved", google_doc: str = "kept_up_to_date") -> None:
+    """The page is on the page server now."""
+    entry = {"doc_id": f"ID_{PAGE}", "server_page": "a_page", "state": state, "google_doc": google_doc}
+    world.moved.write_text(json.dumps({"server": "http://127.0.0.1:1", "change_command": "change_it TITLE --now", "pages": {PAGE: entry}}))
+
+
+def copy_from_server(world: World, old: str, new: str) -> str:
+    """A commit of moved_pages_update. Returns the whole file."""
+    text = world.path().read_text(encoding="utf-8").split("\n", 1)[1].replace(old, new)
+    world.save(PAGE, f"{build_server_notice(PAGE, 7, f'change_it {PAGE} --now')}\n{text}")
+    return world.path().read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("state", ["moving", "moved"])
+def test_the_doc_of_a_page_on_the_page_server_follows_the_file_which_stays_as_it_is(world: World, state: str) -> None:
+    world.add_moved()
+    put_on_list(world, state)
+    text = copy_from_server(world, "Middle.", "Center.")
+    world.docs[f"ID_{PAGE}"]["owner"] = "a_test_manager"
+    assert world.run()[0] == 0 and "Center." in world.doc()
+    world.type("Center.", "Typed by the user.")
+    text = copy_from_server(world, "Last rule.", "The very last rule.")
+    world.run(minutes_later=3)
+    world.run(minutes_later=11)
+    ((_, message),) = world.messages
+    assert f"change_it {PAGE} --now" in message and "page_change" not in message and "Typed by the user." in world.doc()
+    assert world.path().read_text(encoding="utf-8") == text == git(world.folder, "show", f"HEAD:{PAGE}.md")
+
+
+def test_the_frozen_doc_of_a_page_on_the_page_server_is_left_alone(world: World) -> None:
+    world.add_moved()
+    put_on_list(world, google_doc="frozen")
+    before, text = world.doc(), copy_from_server(world, "Middle.", "Center.")
+    world.docs[f"ID_{PAGE}"]["owner"] = "a_test_manager"
+    code, output = world.run()
+    assert (code, output["not_up_to_date"], world.doc(), world.messages) == (0, [], before, [])
+    assert git(world.folder, "show", f"HEAD:{PAGE}.md") == text
+    world.moved.unlink()
+    assert world.run()[0] == 0 and world.is_up_to_date()
+
+
+def test_a_page_that_moves_to_the_page_server_at_any_moment_of_a_run_keeps_its_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    number = 0
+    while True:
+        number += 1
+        assert number < 80, "the program calls Git and Google without end"
+        world = World(tmp_path / str(number), capsys)
+        world.add_moved()
+        world.docs[f"ID_{PAGE}"]["owner"] = "a_test_manager"
+        reached: list[bool] = []
+        taken: list[str] = []  # the text that page_home_move sends to the server
+
+        def step(at: int, moment: str, world: World = world, wanted: int = number, reached: list[bool] = reached, taken: list[str] = taken) -> None:
+            if (at, moment) != (wanted, "after"):
+                return
+            reached.append(True)
+            put_on_list(world, "moving")
+            with (world.folder / ".git/nn_pages_lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return  # page_home_move waits
+                taken.append(git(world.folder, "show", f"HEAD:{PAGE}.md"))
+
+        world.step = step
+        world.run()
+        if not reached:
+            break
+        assert not taken or taken == [git(world.folder, "show", f"HEAD:{PAGE}.md")], number
+    assert number > 3
