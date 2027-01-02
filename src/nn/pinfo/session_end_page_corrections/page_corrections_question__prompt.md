@@ -12,7 +12,7 @@ Rules:
 - A deletion must lose nothing that a reader needs.
 - Propose at most one addition, and only if another agent would otherwise do the wrong thing.
 
-Say also what you found out in this session that no page, skill or --help says, as far as you know, and that the next agent with such a job would have to find out again. Name at most two such facts, the most useful first, only what stays true after today's job, and nothing that you already propose as an addition. "None" is a good answer here too.
+Say also what you found out in this session that no page, skill or --help says, as far as you know, and that the next agent with such a job would have to find out again. Name at most two such facts, the most useful first, only what stays true after today's job, and nothing that you already propose as an addition, left as a comment or told the page's owner. Leave out whatever must stay out of a public repo, such as an account's name or a person's details. Those who write code may not see what a test does, and those who write tests not how code works inside, so leave that out of a fact if the page that you name for it is read by them. "None" is a good answer here too.
 
 And say where you did not follow a page that you had read or were told to read, and which of you was wrong.
 

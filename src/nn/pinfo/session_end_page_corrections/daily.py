@@ -10,7 +10,7 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.session_end_page_corrections.corrections__common import CorrectionsLog, read_page, refuse_direct_run
+from nn.pinfo.session_end_page_corrections.corrections__common import DEFAULT_OWNER, CorrectionsLog, read_page, refuse_direct_run
 from nn.pinfo.session_end_page_corrections.page_text__common import is_change_in_page
 
 MESSAGE_FILE = Path(__file__).with_name("page_corrections_owner_message__prompt.md")
@@ -20,6 +20,7 @@ TOLD_OUTCOMES = {
     "suggested": "suggested in the page",
     "for_owner": "not made: you decide",
 }
+ANSWERS_OF_PINFO_MANAGER = "~/.local/state/nn-agents/pinfo_manager/found_facts_answers.md"
 LOOKS_BACK = timedelta(days=7)
 
 
@@ -112,16 +113,14 @@ def describe_fact(fact: dict[str, Any]) -> str:
             f"Found out by: {fact['agent']}",
             f"Fact:\n{quote(fact['fact'])}",
             describe_evidence(fact),
-            describe_answer_wanted(fact["id"]),
+            describe_answer_wanted(fact),
         ]
     )
 
 
-def describe_answer_wanted(fact_id: str) -> str:
-    return (
-        "If it is true and worth a place, put it there, short. "
-        f"Either way, tell pinfo_manager in one line, which can wait: fact {fact_id} taken, or not taken and why."
-    )
+def describe_answer_wanted(fact: dict[str, Any]) -> str:
+    teller = f"note in {ANSWERS_OF_PINFO_MANAGER}" if fact["owner"] == DEFAULT_OWNER else "tell pinfo_manager in one line, which can wait"
+    return f"If it is true and worth a place, put it there, short. Either way, {teller}: fact {fact['id']} taken, or not taken and why."
 
 
 def describe_evidence(line: dict[str, Any]) -> str:

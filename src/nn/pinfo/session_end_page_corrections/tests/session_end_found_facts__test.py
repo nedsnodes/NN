@@ -231,3 +231,25 @@ def test_the_notices_of_the_page_files_do_not_crowd_out_the_line_with_the_fact(w
 
     assert "factlineword" in world.briefs[0]
     assert "filler_" not in world.briefs[0]
+
+
+@pytest.mark.parametrize(
+    ("search_word", "line", "other_line"),
+    [
+        ("gh", "After many calls GH fails, says factlineword.", "Put it right."),
+        ("CI", "It fails in CI, says factlineword.", "Draw a circle and cite it."),  # a short word counts only as a whole word
+        ("lock", "It is locked, says factlineword.", "It is blocked."),  # a longer one also as the beginning of a word
+    ],
+)
+def test_a_search_word_inside_other_words_does_not_crowd_out_the_line_with_the_fact(world: World, search_word: str, line: str, other_line: str) -> None:
+    world.add_page(NOTES)
+    pages = world.home / "NN-pages"
+    pages.mkdir()
+    texts = {f"filler_{number}__notes": other_line for number in range(50)} | {"zz__notes": line}
+    for title, text in texts.items():
+        (pages / f"{title}.md").write_text(build_page_text(text, title, None, {}))
+
+    world.find_out(found_fact(NOTES, search_words=[search_word]))
+
+    assert "factlineword" in world.briefs[0]
+    assert "filler_" not in world.briefs[0]

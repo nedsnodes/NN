@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from nn.pinfo.session_end_page_corrections.corrections__common import refuse_dir
 MAX_FACTS = 2  # for each session
 EXCERPT_LENGTH = 400
 SHOWN_BEFORE_THE_WORD = 150
+SHORT_WORD_LENGTH = 3
 PAGES_FOLDER = Path("NN-pages")  # in the home folder
 
 
@@ -41,21 +43,32 @@ def list_page_lines(home: Path, left_out: str) -> list[str]:
 
 def find_lines_with_words(lines: Iterable[str], words: list[str], limit: int) -> str:
     """An excerpt of each line that holds any of the words, those with the most of them first, or "(none)"."""
-    wanted = {word.strip().lower() for word in words if word.strip()}
-    counted = [(sum(word in line.lower() for word in wanted), line) for line in lines]
-    found = sorted((pair for pair in counted if pair[0]), key=lambda pair: -pair[0])
-    return "\n".join(f"- {cut_excerpt(line, wanted)}" for _, line in found[:limit]) or "(none)"
+    patterns = [build_word_pattern(word) for word in {word.strip().lower() for word in words if word.strip()}]
+    found = []
+    for line in lines:
+        places = [match.start() for pattern in patterns if (match := pattern.search(line))]
+        if places:
+            found.append((len(places), cut_excerpt(line, min(places))))
+    found.sort(key=lambda pair: -pair[0])
+    return "\n".join(f"- {excerpt}" for _, excerpt in found[:limit]) or "(none)"
 
 
-def cut_excerpt(line: str, words: set[str]) -> str:
-    """The part of a line around the first of the words in it: a line of a page is a whole paragraph."""
+def build_word_pattern(word: str) -> re.Pattern[str]:
+    """Finds a word where a word begins, and a short one only as a whole: gh is no part of right, and CI none of circle."""
+    begin = r"(?<![^\W_])" if word[0].isalnum() else ""
+    end = r"(?![^\W_])" if len(word) <= SHORT_WORD_LENGTH and word[-1].isalnum() else ""
+    return re.compile(begin + re.escape(word) + end, re.IGNORECASE)
+
+
+def cut_excerpt(line: str, place: int) -> str:
+    """The part of a line around a place in it: a line of a page is a whole paragraph."""
     if len(line) <= EXCERPT_LENGTH:
         return line
     title, separator, _ = line.partition(": ")
-    first = min(place for word in words if (place := line.lower().find(word)) >= 0)
-    start = max(0, first - SHOWN_BEFORE_THE_WORD)
-    excerpt = line[start : start + EXCERPT_LENGTH]
-    return f"{title}{separator}[...] {excerpt}" if start else excerpt
+    start = place - SHOWN_BEFORE_THE_WORD
+    if start <= len(title + separator):
+        return line[:EXCERPT_LENGTH]
+    return f"{title}{separator}[...] {line[start : start + EXCERPT_LENGTH]}"
 
 
 if __name__ == "__main__":
