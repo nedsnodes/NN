@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -289,9 +290,22 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     assert (output["output_state"], world.messages) == ("nothing_to_send", [])
 
 
-def test_a_second_reader_without_a_usable_answer_is_asked_once_more(world: World) -> None:
+class WorldWithReaderAnswers(World):
+    """The second reader gives one answer after the other."""
+
+    reader_answers: list[str]
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        if "--system-prompt-file" in command:
+            self.reader_answer = self.reader_answers.pop(0)
+        return super().run(command, **options)
+
+
+def test_a_second_reader_without_a_usable_answer_is_asked_once_more(tmp_path: Path) -> None:
+    world = WorldWithReaderAnswers(tmp_path)
+    world.set_config()
     world.add_page(NOTES)
-    world.first_reader_answers = ["It looks right to me."]
+    world.reader_answers = ["It looks right to me.", verdict("right")]
 
     _, output = world.propose(proposal(NOTES))
 

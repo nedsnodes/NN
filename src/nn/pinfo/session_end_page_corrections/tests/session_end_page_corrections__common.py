@@ -69,7 +69,6 @@ class World:
     pages: dict[str, Page] = field(default_factory=dict)
     copy_answers: list[str | None] = field(default_factory=list)  # None: this copy's claude exits 1
     reader_answer: str = verdict("right")
-    first_reader_answers: list[str] = field(default_factory=list)  # what the second reader answers before reader_answer
     stop_at: str | None = None  # the second reader's brief that holds this ends the program
     write_fault: Literal["after_writing", "before_writing", "nothing_changed"] | None = None
     reads_fail_after_write: bool = False
@@ -157,9 +156,7 @@ class World:
             if self.edited_meanwhile:
                 page, page.text = self.edited_meanwhile
                 page.revision = 2
-            return 0, claude_output(
-                self.first_reader_answers.pop(0) if self.first_reader_answers else self.reader_answer, session_id="reader", total_cost_usd=0.5
-            )
+            return 0, claude_output(self.reader_answer, session_id="reader", total_cost_usd=0.5)
         if any("send_named_agent_message" in part for part in command):
             assert "--can_wait" in command
             owner = command[command.index("--to") + 1]
