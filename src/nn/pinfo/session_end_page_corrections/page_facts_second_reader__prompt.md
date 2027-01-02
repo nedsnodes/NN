@@ -5,8 +5,8 @@ Your working folder is a checkout of the project's repo. Programs, with their --
 Give one verdict, the first that fits:
 - "known": the page below, another page, a skill, a program's --help, or the message that an agent gets in this very case already says it, or a fact sent before does, also in other words.
 - "wrong": it is false, or it has been mended since.
-- "needless": it is true, but so rare, or so quickly found out again, that reading it costs agents more than it saves, or it holds only for the job of that session.
-- "right": it is true, no text has it, and the next agent with such a job would lose time or do the wrong thing without it.
+- "needless": it is true, but the next agent would see it at once, as from the error message that it gets, or it holds only for the job of that session.
+- "right": it is true, and no text that agents read has it. Code or a comment that one has to search for doesn't count as such a text. Don't turn a fact down because it seems rare: you can't see how often it happens, and the owner decides that.
 - "unknown": the files can't show whether it is true, and the evidence doesn't either.
 {other_side}
 
