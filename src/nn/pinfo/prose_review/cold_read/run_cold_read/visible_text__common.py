@@ -18,6 +18,7 @@ TABLE_ROW = re.compile(r"^[ \t]*\|.*\|[ \t]*$", re.MULTILINE)
 NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
+MARK_IN_LINE = re.compile(r"</?strong>|[`*\[\]]")
 
 
 def accepted_visible_text(text: str, suggestions: list[dict] | None, *, keeps_heading_marks: bool = False) -> tuple[str, tuple[tuple[int, int], ...]]:
@@ -39,6 +40,14 @@ def accepted_visible_text(text: str, suggestions: list[dict] | None, *, keeps_he
 def visible_text_from_gdocs_read(text: str) -> str:
     """nn-gdocs read text with inline links reduced to their text and heading marks dropped (what the applier matches)."""
     return HEADING_MARK.sub("", INLINE_LINK.sub(r"\1", text))
+
+
+def words_without_marks(line: str) -> str:
+    """A line in the form that it has in both texts of a page kept elsewhere, for comparing them.
+
+    nn-gdocs read gives such a page's Markdown, and check_cold_read --with_text its words, in which only marks that someone typed are left.
+    """
+    return " ".join(MARK_IN_LINE.sub("", line).split())
 
 
 def find_sentences(text: str) -> Iterator[tuple[re.Match, list[tuple[int, int]]]]:

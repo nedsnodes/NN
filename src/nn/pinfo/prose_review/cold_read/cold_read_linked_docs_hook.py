@@ -74,7 +74,7 @@ LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 MISSING_LINK_REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook_missing_link__prompt.md")
 
-# How a sentence asks the user to open a doc. These patterns were tuned on real replies (cold_read__HLD, section 7), so test a change on such replies too.
+# How a sentence asks the user to open a doc. These patterns were tuned on real replies (cold_read__HLD, cold_read_linked_docs_hook), so test a change on such replies too.
 NEVER_LINKED = {"agent_tasks__list", "user_tasks__list"}
 VERB = r"(?:read|re-?read|open|review|approve|accept|reject|look at|go through)"
 VERBS = rf"{VERB}(?: or {VERB})?"
