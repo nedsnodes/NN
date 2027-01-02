@@ -9,8 +9,8 @@ On each prompt (a user message or a background-task notification) it:
   2. reads the context in use from the last main-thread assistant entry of the transcript
      (input + cache read + cache creation tokens of the last request that the entry covers) over a 1M-token window;
   3. once that passes 45% (50% for an expert), prints a reminder as additionalContext,
-     once per session, and records the session under
-     ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated;
+     and records the session under ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated before
+     the next compaction. nn-leader in the desktop app, where the park command can't run, gets a text of its own;
   4. while a park or hand-off of NAME waits, says so at every prompt, in NAME's own session only: a claude that NAME runs,
      such as a mini-agent, inherits NN_AGENT_NAME but isn't in NAME's session record;
   5. adds the messages that waited for a prompt of NAME, also in its own session only (waiting_messages__common.py). They get the room
@@ -55,9 +55,12 @@ CONTEXT_WINDOW_TOKENS = 1_000_000
 HANDOFF_THRESHOLD = 0.45
 EXPERT_HANDOFF_THRESHOLD = 0.50
 TRANSCRIPT_TAIL_BYTES = 2_000_000
-# The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
+COMPACTION_SUBTYPE = "compact_boundary"  # of the transcript's entry for a compaction
+COMPACTION_MARKER = f'"{COMPACTION_SUBTYPE}"'.encode()
+# The reminder's text, with {percent}, {threshold} and {name}, or for nn-leader in the desktop app {note}, the session's own note file, in place of {name}.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
+DESKTOP_APP_REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_desktop_app__prompt.md")
 PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_park_waits__prompt.md")  # with {helper} and {note}
 # With {helper}. An automatic park keeps the session for the next start, so it needs no note, and its helper waits for background work.
 AUTOMATIC_PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_automatic_park_waits__prompt.md")
@@ -120,13 +123,27 @@ class LastRequest:
 
 
 def find_last_request(transcript: Path) -> LastRequest | None:
-    """From the transcript's last main-thread assistant entry that says how large the context is; None if it has none yet."""
+    """From the transcript's last main-thread assistant entry that says how large the context is; None if it has none yet, or none since the last compaction."""
     if not transcript.exists():
         return None  # a session's first prompt comes before its transcript file
-    for entry in read_assistant_entries_from_end(transcript, TRANSCRIPT_TAIL_BYTES):
-        tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
+    for entry in read_entries_from_end(transcript, TRANSCRIPT_TAIL_BYTES, b'"assistant"', COMPACTION_MARKER):
+        if entry.get("subtype") == COMPACTION_SUBTYPE:  # the entries before it tell the old size
+            return None
+        tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {}) if entry.get("type") == "assistant" else 0
         if tokens:
             return LastRequest(entry, tokens)
+    return None
+
+
+def read_last_compaction_time(transcript: Path) -> datetime | None:
+    """When the session was last compacted; None if it never was. Reads the whole transcript, because that can be long ago."""
+    content = transcript.read_bytes()
+    end = len(content)
+    while (found := content.rfind(COMPACTION_MARKER, 0, end)) >= 0:
+        end = content.rfind(b"\n", 0, found) + 1
+        entry = json.loads(content[end:].split(b"\n", 1)[0])
+        if entry.get("subtype") == COMPACTION_SUBTYPE:
+            return datetime.fromisoformat(entry["timestamp"])
     return None
 
 
@@ -138,38 +155,52 @@ def context_tokens_or_none(transcript: Path) -> int | None:
 
 def read_assistant_entries_from_end(transcript: Path, tail_bytes: int) -> Iterator[dict]:
     """The main-thread assistant entries in the last tail_bytes of the transcript, last one first."""
+    return (entry for entry in read_entries_from_end(transcript, tail_bytes, b'"assistant"') if entry.get("type") == "assistant")
+
+
+def read_entries_from_end(transcript: Path, tail_bytes: int, *markers: bytes) -> Iterator[dict]:
+    """The main-thread entries in the last tail_bytes of the transcript whose line holds one of markers, last one first."""
     with transcript.open("rb") as file:
         file.seek(max(0, transcript.stat().st_size - tail_bytes))
         lines = file.read().splitlines()
     for line in reversed(lines):
-        if b'"assistant"' not in line:
+        if not any(marker in line for marker in markers):
             continue
         try:
             entry = json.loads(line)
         except ValueError:
             continue  # the first line of the tail is usually cut
-        if isinstance(entry, dict) and entry.get("type") == "assistant" and not entry.get("isSidechain"):
+        if isinstance(entry, dict) and not entry.get("isSidechain"):
             yield entry
 
 
-def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path, state_folder: Path) -> str | None:
+def was_reminded_since_compaction(marker: Path, transcript: Path) -> bool:
+    if not marker.exists():
+        return False
+    compacted_at = read_last_compaction_time(transcript)
+    return compacted_at is None or compacted_at.timestamp() <= marker.stat().st_mtime
+
+
+def reminder_or_none(
+    hook_input: Mapping[str, Any], environment: Mapping[str, str], project_dir: Path, worktrees_folder: Path, state_folder: Path
+) -> str | None:
     """The reminder to inject for this prompt, or None; records the session when it returns one."""
     name = named_agent_name_or_none(project_dir, worktrees_folder)
     session_id = hook_input.get("session_id")
     transcript_path = hook_input.get("transcript_path")
     if not name or not session_id or not transcript_path:
         return None
-    marker = state_folder / f"{session_id}.reminded"
-    if marker.exists():
-        return None
-    tokens = context_tokens_or_none(Path(transcript_path))
+    tokens = context_tokens_or_none(Path(transcript_path)) or 0
     threshold = handoff_threshold(name)
-    if not tokens or tokens / CONTEXT_WINDOW_TOKENS < threshold:
+    marker = state_folder / f"{session_id}.reminded"
+    if tokens / CONTEXT_WINDOW_TOKENS < threshold or was_reminded_since_compaction(marker, Path(transcript_path)):
         return None
-    # Read before the marker is written, so a broken prompt file doesn't use up the session's one reminder.
+    # Read before the marker is written, so a broken prompt file doesn't use up the reminder.
     note = find_session_handoff_note(state_folder.parent, name, session_id)
+    is_in_desktop_app = name == waiting_messages.NN_LEADER and not environment.get("TMUX")
     reminder = (
-        REMINDER_FILE.read_text(encoding="utf-8")
+        (DESKTOP_APP_REMINDER_FILE if is_in_desktop_app else REMINDER_FILE)
+        .read_text(encoding="utf-8")
         .removesuffix("\n")
         .format(percent=round(100 * tokens / CONTEXT_WINDOW_TOKENS), threshold=round(100 * threshold), name=name, note=note)
     )
@@ -186,6 +217,15 @@ def find_session_handoff_note(state_folder: Path, name: str, session_id: str) ->
 def find_session_record(state_folder: Path, name: str) -> Path:
     """The file that names NAME's current session (named_agent_session_record.py)."""
     return state_folder / name / SESSION_RECORD_FILE_NAME
+
+
+def find_project_folder(hook_input: Mapping[str, Any], environment: Mapping[str, str]) -> Path:
+    return Path(environment.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
+
+
+def is_nn_leader_folder(project_dir: Path, worktrees_folder: Path, environment: Mapping[str, str]) -> bool:
+    """Whether the session is nn-leader's by its folder, as in the desktop app, where no session record names it; not a claude -p that it runs there."""
+    return project_dir == worktrees_folder / waiting_messages.NN_LEADER and environment.get("CLAUDE_CODE_ENTRYPOINT") != HEADLESS_ENTRYPOINT
 
 
 def is_own_session(session_id: object, session_record: Path) -> bool:
@@ -279,7 +319,7 @@ def deliver_waiting_messages(
     state_folder = home / NN_AGENTS_STATE_FOLDER
     if platform == "darwin":
         nn_leader = waiting_messages.NN_LEADER
-        if project_dir != home / "NN-worktrees" / nn_leader or environment.get("CLAUDE_CODE_ENTRYPOINT") == HEADLESS_ENTRYPOINT:
+        if not is_nn_leader_folder(project_dir, home / "NN-worktrees", environment):
             return None
         if not session_id or not note_newest_session(state_folder / nn_leader / "prompted_sessions.txt", session_id):
             return None
@@ -303,7 +343,7 @@ def build_added_texts(
     room = ADDED_TEXTS_MAX_CHARACTERS
     builders = [
         lambda: build_park_waits_reminder(hook_input, environment, ParkStatePaths(home / NN_AGENTS_STATE_FOLDER), run),
-        lambda: reminder_or_none(hook_input, project_dir, home / "NN-worktrees", home / HOOK_STATE_FOLDER),
+        lambda: reminder_or_none(hook_input, environment, project_dir, home / "NN-worktrees", home / HOOK_STATE_FOLDER),
         # Last, because it gets the room that the others leave.
         lambda: deliver_waiting_messages(hook_input, environment, project_dir, home, room, run, platform),
     ]
@@ -329,7 +369,7 @@ def main(
     home = home or Path.home()
     try:
         hook_input = json.load(stdin)
-        project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
+        project_dir = find_project_folder(hook_input, environ)
         context = waiting_messages.SEPARATOR.join(build_added_texts(hook_input, environ, project_dir, home, run, platform))
         if context:
             stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
