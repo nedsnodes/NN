@@ -363,6 +363,7 @@ def test_the_logs_of_reviews_count_with_their_tokens_prices_and_states(
         {**claude_review, "cost_usd": 1.5, "verdict": "request_changes", "text_beside_code": text_review},
         {**claude_review, "cost_usd": 1.0, "verdict": None, "mini_agent_output_state": "error"},
         {**claude_review, "time": "2026-12-16T03:00:00+00:00", "cost_usd": 0.25, "verdict": None},
+        {**claude_review, "cost_usd": 0.5, "verdict": "approve", "repo": "someone/other_project"},
     )
     other_review = {
         "at": "2026-12-16T01:00:00+00:00",
@@ -404,6 +405,7 @@ def test_the_logs_of_reviews_count_with_their_tokens_prices_and_states(
         ("code-review by claude", 3, 3924, 3.5, {"request_changes": 1, "error": 1, "unusable answer": 1}),
         ("code-review by gpt", 3, 1_010_000, 3.16, {"request_changes": 3}),
         ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
+        ("code-review of another project by claude", 1, 614, 0.5, {"approve": 1}),
     ]
 
 
