@@ -54,7 +54,7 @@ def _named_agent_command(name: str, folder: Path, *, is_resume: bool = False) ->
     paths = NamedAgentStartPaths(
         worktrees_folder=folder / "worktrees", instructions_folder=folder, github_token_folder=folder, claude_json=folder / "claude.json",
         nn_gdocs_bin_folder=folder / "bin", state_folder=folder / "state", claude_projects_folder=folder / "projects",
-        transcript_links_folder=folder / "links", reader_report_settings=folder / "reader_report.json", github_app_folder=folder / "app",
+        transcript_links_folder=folder / "links", github_app_folder=folder / "app",
         github_app_state_folder=folder / "app_state",
     )  # fmt: skip
     paths.instructions(name).write_text("Start up.\n", encoding="utf-8")
