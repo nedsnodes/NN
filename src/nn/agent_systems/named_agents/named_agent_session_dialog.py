@@ -1,4 +1,4 @@
-"""What was said in a named agent's previous session, for its next session to read before it starts work.
+"""What was said in a named agent's session, for its next session to read before it starts work, or for the agent itself after a compaction.
 
 At each start of a new session, named_agent_start writes it to ~/.local/state/nn-agents/NAME/previous_dialog.md,
 and the new session's first prompt tells it to read that file (named_agent_session_handoff_note.py). A program writes the file, so the retiring agent doesn't choose what its successor sees.
@@ -13,7 +13,10 @@ the user wants; named_agent_last_agent_messages.py writes the beginnings of the 
 talk, there is no file. If it left no note, there is always a file, with the whole dialog and the messages that could wait. Of a long dialog, the oldest
 messages are left out.
 
-It is a helper of named_agent_start, not a command.
+After a compaction, named_agent_standing_text_hook has the talk with the user of the agent's own session written to NAME/talk_with_user.md
+(write_talk_with_user).
+
+It is a helper of named_agent_start and of that hook, not a command.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPO
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
+TALK_FILE_MAX_CHARACTERS = 50_000  # one call of the Read tool shows that much
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
@@ -58,11 +62,21 @@ INTERRUPTION_OPENING = "[Request interrupted"
 QUESTION_PATTERN = re.compile(r"""\?(?=[\s"'”’»›)\]}*_]|\Z)""")
 USER_TALK_HEADER = (
     "What the user and the agent said to each other in session {session}, word for word, written by a program from {transcript}.\n"
-    "It holds what the user typed, the agent's answer, which is the last text of its turn, and the agent's text before it that the user may be answering. "
+    "It holds what the user typed, where the user interrupted the agent, the agent's answer, which is the last text of its turn, and the agent's text before it that the user may be answering. "
     "Messages that the session never read come last, also those from other agents.\n"
     "Left out: other messages between agents, everything else that the agent wrote, tool calls and results, thinking, task notifications, "
     "and what {subagent_calls} subagent and workflow calls were asked and reported. "
 )
+OWN_TALK_HEADER = (
+    "What the user and you said to each other in this session of yours, {session}, word for word, written by a program from {transcript}, "
+    "because your conversation was compacted. Don't do again what you have already done of it: if you aren't sure whether something was done, check first. "
+    "Your last turn may have been unfinished when the conversation was compacted.\n"
+    "It holds what the user typed, where the user interrupted you, your answer, which is the last text of your turn, and your text before it that the "
+    "user may be answering. Don't go on with work that the user stopped, unless they then told you to.\n"
+    "Left out: messages that you haven't got yet, messages between agents, everything else that you wrote, tool calls and results, thinking, "
+    "task notifications, and what {subagent_calls} subagent and workflow calls were asked and reported. "
+)
+PREVIOUS_DIALOG_LINE = " {previous_dialog} holds the talk of an earlier session: look there if the first message below answers a question that isn't here."
 WHOLE_DIALOG_HEADER = (
     "The dialog of session {session}, written by a program from {transcript}.\n"
     "Left out: tool calls and results, thinking, task notifications, messages from programs that could wait for a prompt, "
@@ -105,6 +119,11 @@ def join_text(content: object) -> str:
         elif block.get("type") == "image":
             texts.append("[image]")
     return "\n".join(texts).strip()
+
+
+def is_interruption(turn: Turn) -> bool:
+    """Whether the turn is Claude Code's line for the user's interrupting the agent."""
+    return turn.speaker == "USER" and turn.text.startswith(INTERRUPTION_OPENING)
 
 
 def read_typed_text(text: str) -> str:
@@ -264,8 +283,10 @@ def insert_by_time(dialog: SessionDialog, added: Iterable[Turn]) -> SessionDialo
     return replace(dialog, turns=list(turns))
 
 
-def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
-    """The dialog with only what the user typed, the agent's answers, what the user may be answering, and the messages that were never read."""
+def keep_user_talk(dialog: SessionDialog, *, with_interruptions: bool = False) -> SessionDialog:
+    """The dialog with only what the user typed, the agent's answers, what the user may be answering, and the messages that were never read.
+
+    with_interruptions: also where the user interrupted the agent, if the user typed anything that the session read."""
     closing_texts = {turn.agent_turn: index for index, turn in enumerate(dialog.turns) if turn.speaker == "AGENT"}  # the last text of each turn
     kept: dict[int, Turn] = {}  # by index in dialog.turns
     typed_in: list[float] = [-1]  # the agent's turns in which it got what the user typed, after a start before all turns
@@ -283,6 +304,8 @@ def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
         newest_first = [index for agent_turn, index in reversed(closing_texts.items()) if after < agent_turn < before]
         asking = [index for index in newest_first if QUESTION_PATTERN.search(dialog.turns[index].text)]
         agent_texts += newest_first[:1] + asking[:1]
+    if kept and with_interruptions:
+        kept |= {index: turn for index, turn in enumerate(dialog.turns) if is_interruption(turn)}
     kept |= {index: dialog.turns[index] for index in agent_texts}
     return replace(dialog, turns=[kept[index] for index in sorted(kept)])
 
@@ -295,32 +318,49 @@ def format_turn(turn: Turn) -> str:
     return f"=== {turn.speaker}{sent} ===\n{turn.text}\n"
 
 
-def format_session_dialog(dialog: SessionDialog, transcript: Path, header: str) -> str:
-    """header, USER_TALK_HEADER or WHOLE_DIALOG_HEADER, and the dialog's newest messages, up to PREVIOUS_DIALOG_MAX_CHARACTERS. The newest one, and those that were never read, stay whole in any case."""
-    turns = [format_turn(turn) for turn in dialog.turns]
-    unread = [format_turn(turn) for turn in dialog.unread]
-    if unread:
-        unread.insert(0, "=== NEVER READ: queued messages that no record shows the old session reading ===\n")
-    excess = sum(len(text) + 1 for text in turns + unread) - PREVIOUS_DIALOG_MAX_CHARACTERS
-    first_kept = left_out = 0
-    while left_out < excess and first_kept < len(turns) - 1:
-        left_out += len(turns[first_kept]) + 1
-        first_kept += 1
+def format_first_lines(dialog: SessionDialog, transcript: Path, header: str, left_out: int, previous_dialog: Path | None) -> str:
+    """left_out: how many characters of the dialog the file leaves out. previous_dialog: the file with the talk of an earlier session, if there is one."""
     first_lines = header.format(session=transcript.stem, transcript=transcript, subagent_calls=dialog.subagent_calls)
     first_lines += "The user's answers to the question tool, and their reasons for rejecting a tool call, are only in the transcript."
     if dialog.unreadable_lines:
         first_lines += f" {dialog.unreadable_lines} transcript lines could not be read."
     if left_out:
         first_lines += f" The dialog is long, so its oldest {left_out:,} characters are left out too: they are only in the transcript."
-    return "\n".join([first_lines + "\n", *turns[first_kept:], *unread])
+    elif previous_dialog:  # otherwise a missing question is among what was left out
+        first_lines += PREVIOUS_DIALOG_LINE.format(previous_dialog=previous_dialog)
+    return first_lines + "\n"
+
+
+def format_session_dialog(
+    dialog: SessionDialog, transcript: Path, header: str, max_characters: int, *, is_own_talk: bool = False, previous_dialog: Path | None = None
+) -> str:
+    """header, which is one of the three above, and the dialog's newest messages, up to max_characters. The newest one, and those that were never
+    read, stay whole in any case.
+
+    is_own_talk: the first lines count too, and the user's newest message and all after it stay whole."""
+    turns = [format_turn(turn) for turn in dialog.turns]
+    unread = [format_turn(turn) for turn in dialog.unread]
+    if unread:
+        unread.insert(0, "=== NEVER READ: queued messages that no record shows the old session reading ===\n")
+    characters = sum(len(text) + 1 for text in turns + unread)
+    first_kept = left_out = 0
+    always_kept = (
+        max(index for index, turn in enumerate(dialog.turns) if turn.speaker == "USER" and not is_interruption(turn)) if is_own_talk else len(turns) - 1
+    )
+    first_lines = format_first_lines(dialog, transcript, header, left_out, previous_dialog)
+    while first_kept < always_kept and characters - left_out + (len(first_lines) if is_own_talk else 0) > max_characters:
+        left_out += len(turns[first_kept]) + 1
+        first_kept += 1
+        first_lines = format_first_lines(dialog, transcript, header, left_out, previous_dialog)
+    return "\n".join([first_lines, *turns[first_kept:], *unread])
 
 
 def format_previous_dialog(dialog: SessionDialog, transcript: Path, *, has_note: bool) -> str:
     """The text of the previous dialog's file: the whole dialog if its session left no handoff note, else the user's talk with the agent, or "" if there was none."""
     if not has_note:
-        return format_session_dialog(dialog, transcript, WHOLE_DIALOG_HEADER)
-    talk = keep_user_talk(dialog)
-    return format_session_dialog(talk, transcript, USER_TALK_HEADER) if talk.turns or talk.unread else ""
+        return format_session_dialog(dialog, transcript, WHOLE_DIALOG_HEADER, PREVIOUS_DIALOG_MAX_CHARACTERS)
+    talk = keep_user_talk(dialog, with_interruptions=True)
+    return format_session_dialog(talk, transcript, USER_TALK_HEADER, PREVIOUS_DIALOG_MAX_CHARACTERS) if talk.turns or talk.unread else ""
 
 
 def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool, messages_that_could_wait: Iterable[Turn] = ()) -> tuple[SessionDialog, int]:
@@ -332,6 +372,19 @@ def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool
     else:
         dialog_file.unlink(missing_ok=True)
     return dialog, len(text)
+
+
+def write_talk_with_user(transcript: Path, talk_file: Path, previous_dialog: Path) -> bool:
+    """Write the running session's talk with the user to talk_file, or remove that file if the session has read nothing that the user typed; return whether it is there."""
+    dialog = read_session_dialog(transcript)
+    talk = keep_user_talk(replace(dialog, unread=[]), with_interruptions=True)  # Claude Code still delivers what the session hasn't read
+    if talk.turns:
+        earlier = previous_dialog if previous_dialog.exists() else None
+        text = format_session_dialog(talk, transcript, OWN_TALK_HEADER, TALK_FILE_MAX_CHARACTERS, is_own_talk=True, previous_dialog=earlier)
+        write_file_atomically(talk_file, text, 0o600)  # readable only by its owner, like the transcript that it comes from
+    else:
+        talk_file.unlink(missing_ok=True)
+    return bool(talk.turns)
 
 
 if __name__ == "__main__":

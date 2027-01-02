@@ -24,6 +24,19 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
+from nn.agent_systems.named_agents.tests.transcript_records__common import (
+    A_CALL,
+    A_SENT_MESSAGE,
+    AN_INTERRUPTION,
+    hears,
+    is_never_read,
+    is_read_at_work,
+    of_agent,
+    says,
+    types,
+    works,
+    writes,
+)
 from nn.agent_systems.named_agents.tests.waiting_messages_in_transcripts__common import deliver_at_a_prompt, keep, send_with_the_command
 from nn.agent_systems.tests.claude_terminals__common import (
     FIRST_ACCOUNT,
@@ -1568,12 +1581,6 @@ def without_times(text):
     return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T", "TIME", text)
 
 
-def says(content, stop_reason=None, **fields):
-    """A record of the agent's. Its turn goes on after a tool call, or with the stop_reason tool_use, and otherwise ends."""
-    stop_reason = stop_reason or ("tool_use" if any(block["type"] == "tool_use" for block in content) else "end_turn")
-    return {"type": "assistant", "message": {"role": "assistant", "content": content, "stop_reason": stop_reason}, **fields}
-
-
 def write_noted_transcript(box, session_id, note=NOTE, last_text=LAST_TEXT, after=()):
     """The transcript of a session, and its session handoff note. Without a note there is no file."""
     if note is None:
@@ -1828,18 +1835,6 @@ def test_what_comes_after_the_last_text_of_the_agent_itself_does_not_stand_in_fo
     assert LAST_TEXT in text and "NOT THE NOTE" not in text and "AN EARLIER MESSAGE" not in text
 
 
-def hears(text, sender="agy_manager", address="uds:/tmp/1.sock"):
-    """A message from another agent, as Claude Code records it. Without a sender's name it has only an address."""
-    from_name = f' from-name="{sender}"' if sender else ""
-    message = f'<cross-session-message from="{address}"{from_name} from-mode="bypass">\n{text}\n</cross-session-message>'
-    return {
-        "type": "user",
-        "message": {"role": "user", "content": f"Another Claude session sent a message:\n{message}"},
-        "origin": {"kind": "peer", "from": address, "body": text, **({"name": sender} if sender else {})},
-        "isMeta": True,
-    }
-
-
 def hears_joined(texts, sender):
     """Several messages of one sender that Claude Code joined into one record."""
     first, *more = (hears(text, sender) for text in texts)
@@ -1858,15 +1853,6 @@ def parks(number):
     return [says([call]), {"type": "user", "message": {"role": "user", "content": [result]}}]
 
 
-def writes(text, stop_reason="end_turn"):
-    return says([{"type": "text", "text": text}], stop_reason)
-
-
-def works(text):
-    """What the agent writes before it goes on with its turn."""
-    return writes(text, "tool_use")
-
-
 def test_the_previous_dialog_keeps_every_text_of_the_agent_in_order(box, start_and_read_prompt):
     """Three parks in one session, each with a note in the chat, as agents did before the note had a file."""
     records = [
@@ -1882,19 +1868,10 @@ def test_the_previous_dialog_keeps_every_text_of_the_agent_in_order(box, start_a
     assert places == sorted(places)
 
 
-def types(text):
-    return {"type": "user", "message": {"role": "user", "content": text}, "origin": {"kind": "human"}}
-
-
 def desktop_app_puts_in(text):
     """A text that the desktop app put into the session, although the record looks like one of the user's."""
     marks = {"turnOrigin": "host_synthetic", "promptSource": "sdk", "hostSaysNotTyped": True}
     return {"type": "user", "message": {"role": "user", "content": text}, **marks}
-
-
-def is_never_read(text):
-    """A message that Claude Code queued and never passed on to the session."""
-    return {"type": "queue-operation", "operation": "enqueue", "content": text}
 
 
 def message(number):
@@ -1918,21 +1895,8 @@ def read_dialog(box, start_and_read_prompt):
     return start_after
 
 
-def is_read_at_work(text):
-    """A message that the user typed while the agent worked, and that it got in the same turn."""
-    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": "human"}}}
-
-
-def of_agent(text):
-    """A message from another agent as it stands in the queue."""
-    return hears(text)["message"]["content"].split("\n", 1)[1]
-
-
-A_CALL = says([{"type": "tool_use", "name": "Bash", "input": {"command": "GONE"}}])
-A_SENT_MESSAGE = says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy_manager", "message": "GONE"}}])
 A_THOUGHT = says([{"type": "thinking", "thinking": "GONE"}])  # with end_turn, like the answer that follows it
 A_LOGIN = {**types("<command-message>login</command-message>\n<command-name>/login</command-name>\n<command-args></command-args>"), "origin": None}
-AN_INTERRUPTION = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
 A_REMARK = {"type": "user", "message": {"role": "user", "content": "Stop hook feedback:\nGONE"}, "isMeta": True}
 A_REPORT = {
     "type": "user",
@@ -2021,6 +1985,10 @@ def assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, record
         dialog = box.dialog.read_text()
         assert re.findall(r"KEPT \d|GONE", dialog) == [each[:6] for each in kept] and all(each in dialog for each in kept), dialog
         assert str(box.dialog) in text and str(transcript) in dialog
+        if AN_INTERRUPTION in records:  # what it stopped stands before it, and what the user typed then after it
+            [line] = AN_INTERRUPTION["message"]["content"]
+            assert dialog.count(line["text"]) == 1 and dialog.index("KEPT 2") < dialog.index(line["text"]) < dialog.index("KEPT 3"), dialog
+            assert re.search(r"\bUSER\b.*\n+" + re.escape(line["text"]), dialog), dialog
     else:
         assert not box.dialog.exists() and str(box.dialog) not in text and str(transcript) in text
         assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|nothing)\b|n't\b", line) for line in text.splitlines()), text
