@@ -173,6 +173,33 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
 
 
 @pytest.mark.parametrize(
+    ("reply", "answer"),
+    [
+        ('I read it.\n\n{"output_state": "ok", "note": "a } and a \\" and a {"}\n\nThat is all.', {"output_state": "ok", "note": 'a } and a " and a {'}),
+        ('First {"output_state": "draft"}, then {"output_state": "ok"}, as asked.', {"output_state": "ok"}),
+        ('{"output_state": "ok"}, unlike {"output_state": " "} or {"verdict": "no"} or {this}.', {"output_state": "ok"}),
+        ('The form {"output_state": ...} or {x} was asked for: {"output_state": "ok"}', {"output_state": "ok"}),
+        ('Here: {"output_state": "ok", "checks": [{"output_state": "no"}]}', {"output_state": "ok", "checks": [{"output_state": "no"}]}),
+        ('Here: {"checks": [{"output_state": "no"}], "last": {"output_state": "no"}}', None),
+        ('Here: [{"output_state": "draft"}, {"output_state": "ok"}].', {"output_state": "ok"}),
+        ('```json\n{"output_state": "ok"}\n```\nIt isn\'t {"output_state": "no"}.', {"output_state": "ok"}),
+    ],
+    ids=[
+        "sentences around it",
+        "the last of two",
+        "unusable ones after it",
+        "broken ones before it",
+        "others in it",
+        "only inside another",
+        "in a list",
+        "a block first",
+    ],
+)
+def test_parse_answer_finds_an_object_between_sentences(reply: str, answer: dict | None) -> None:
+    assert parse_mini_agent_answer(reply) == answer
+
+
+@pytest.mark.parametrize(
     ("files", "cache_ttl", "callers_cache_ttl"),
     [(["AGENTS.md"], None, None), ([], None, None), (None, None, None), (["AGENTS.md"], None, "1h"), (["AGENTS.md"], "1h", "5m")],
     ids=["a file", "an empty list", "no files key", "the default cache_ttl", "a cache_ttl of 1h"],
@@ -197,9 +224,11 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     assert ("Always use worktrees." in pack) is bool(files)
 
 
-@pytest.mark.parametrize("mark", ["json", ""])
-def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys, mark: str) -> None:
-    reply = f'## Question 1\n[s1]\n- says hello\n\n```{mark}\n{{"output_state": "answered", "findings": []}}\n```'
+@pytest.mark.parametrize(
+    ("before", "after"), [("```json\n", "\n```"), ("```\n", "\n```"), ("So: ", "\nThat is all.")], ids=["json block", "block", "sentences"]
+)
+def test_answered_keeps_the_reply_text_around_the_json_object(tmp_path: Path, capsys, before: str, after: str) -> None:
+    reply = f'## Question 1\n[s1]\n- says hello\n\n{before}{{"output_state": "answered", "findings": []}}{after}'
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output(reply)), capsys)
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert code == 0 and out["answer"] == saved["answer"] == {"output_state": "answered", "findings": []}
@@ -419,7 +448,7 @@ def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, mo
 RUN_LOG_FOLDER = Path(".local/state/NN_logs/agent_systems/mini_agent_runs")
 RUN_LOG_USAGE = {"input_tokens": 5, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 70, "output_tokens": 40}
 RUN_LOG_RESULT_FIELDS = {"kind", "model", "pack_sha256", "cost_usd", *RUN_LOG_USAGE, "output_state"}
-RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", "run", "session", "started_by", "checkout", "saved_request"}
+RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", "run", "session", "started_by", "checkout", "saved_request", "reply_end"}
 
 
 @pytest.fixture
@@ -472,7 +501,7 @@ def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_l
         assert started <= at <= ended and file_name == f"{at.date()}.jsonl"
         assert line["seconds"] >= 0 and line["seconds"] == round(line["seconds"], 1)
         assert (line["run"], line["session"], line["started_by"]) == ("run-1", "session-1", "trial_manager")
-        assert line["checkout"] == str(Path(__file__).resolve().parents[6])
+        assert line["checkout"] == str(Path(__file__).resolve().parents[6]) and line["reply_end"] is None
     pack = build_mini_agent_context_pack(read_mini_agent_setup(_setup(tmp_path)), tmp_path)
     expected = RUN_LOG_USAGE | {"cost_usd": 0.37, "effort": "high", "pack_sha256": hashlib.sha256(pack.text.encode()).hexdigest()}
     assert {name: lines[0][name] for name in expected} == expected
@@ -599,6 +628,18 @@ def test_a_run_without_a_usable_answer_is_saved_too(tmp_path: Path, run_log_home
         assert [(_saved_text(folder, line["pack"]), _saved_text(folder, line["brief"]))] == claude.got
     assert [line["answer"] for line, _ in lines] == [None, None, "Looks fine to me.\n"]
     assert [line["reasons"] for line, _ in lines[:2]] == [result["reasons"] for result in results[:2]] and all(line["reasons"] for line, _ in lines[:2])
+
+
+def test_the_log_keeps_the_end_of_a_reply_without_a_usable_answer(tmp_path: Path, run_log_home: Path) -> None:
+    token = "ghp_" + "a1B2c3D4e5F6" * 3  # put together here, so that no Git hook takes it for a real one
+    long_reply = " ".join(str(number) for number in range(1000)) + "\n"
+    cut_token = f"Words, then {token} {'and more ' * 54}"  # the last 500 characters begin inside the token
+    assert token not in cut_token[-500:] and token[-8:] in cut_token[-500:]
+    for reply in ("Looks fine, é.\n", f"It has {token} in it.", long_reply, cut_token):
+        assert _run_job(tmp_path, FakeClaude(reply))["output_state"] == "unparsed_answer"
+    ends = [line["reply_end"] for _, line in _logged(run_log_home)]
+    assert ends[:3] == ["Looks fine, é.\n", "It has [REDACTED] in it.", long_reply[-500:]]
+    assert len(ends) == 4 and token[-8:] not in ends[3] and ends[3].endswith("and more " * 50)
 
 
 @pytest.mark.parametrize("place", ["pack", "brief", "answer", "reasons"])

@@ -97,12 +97,34 @@ def test_a_send_without_a_message_wakes_no_one(sender, message):
     assert sender.decide(message=message) is None
 
 
-@pytest.mark.parametrize("content", [None, "{", "[]"])
-def test_without_a_readable_config_the_send_goes_ahead(sender, content):
+def test_without_a_config_the_send_goes_ahead_unchanged(sender):
     sender.box.config.unlink()
-    if content:
-        sender.box.config.write_text(content)
     assert sender.decide() is None
+
+
+UNREADABLE_CONFIGS = pytest.mark.parametrize("content", [b"{", b"[]", b"\xff\xfe", None], ids=["damaged", "a list", "no text", "a folder"])
+
+
+def make_config_unreadable(sender, content):
+    """Without content, a folder stands in its place."""
+    sender.box.config.unlink()
+    if content is None:
+        sender.box.config.mkdir()
+    else:
+        sender.box.config.write_bytes(content)
+
+
+def assert_says_that_no_agent_was_started(decision, config):
+    assert decision.keys() == {"additionalContext"}
+    assert str(config) in decision["additionalContext"] and "parked" in decision["additionalContext"]
+
+
+@UNREADABLE_CONFIGS
+def test_with_an_unreadable_config_the_send_goes_ahead_and_the_sender_is_told(sender, content):
+    make_config_unreadable(sender, content)
+    for to, mode in ((NAME, "default"), ("a subagent", "bypassPermissions")):  # it can't tell which of them is a named agent
+        assert_says_that_no_agent_was_started(sender.decide(to, mode=mode), sender.box.config)
+    assert sender.decide("main") is None and sender.decide(message="") is None
 
 
 @pytest.mark.parametrize("tool_input", [{}, None, {"message": "hi"}])
@@ -403,13 +425,18 @@ def test_wake_says_that_a_name_is_not_an_agents(command):
     assert (code, json.loads(out)["output_state"]) == (0, "not_a_named_agent") and "reasons" in json.loads(out)
 
 
-@pytest.mark.parametrize("content", [None, "{"])
-def test_wake_without_a_readable_config_knows_no_agents(sender, command, content):
+def test_wake_without_a_config_knows_no_agents(sender, command):
     sender.box.config.unlink()
-    if content:
-        sender.box.config.write_text(content)
     code, out = command("--wake", NAME)
     assert (code, json.loads(out)["output_state"]) == (0, "not_a_named_agent")
+
+
+@UNREADABLE_CONFIGS
+def test_wake_says_that_the_config_is_unreadable(sender, command, content):
+    make_config_unreadable(sender, content)
+    code, out = command("--wake", NAME)
+    output = json.loads(out)
+    assert (code, output["output_state"]) == (2, "config_unreadable") and str(sender.box.config) in " ".join(output["reasons"])
 
 
 def test_wake_says_that_it_was_refused_and_why(command):
@@ -659,7 +686,7 @@ class NedBox:
 
     def answers_with(self, state, *reasons, **fields) -> None:
         self.stdout = json.dumps({"output_state": state, "reasons": list(reasons), **fields})
-        self.exit_code = {"refused": 1, "error": 2}.get(state, 0)
+        self.exit_code = {"refused": 1, "error": 2, "config_unreadable": 2}.get(state, 0)
 
     def run(self, command, **options):
         assert command[0] == "ssh", command
@@ -710,6 +737,12 @@ def test_the_mac_denies_a_send_that_ned_box_refuses(ned_box, mode, state):
     decision = ned_box.decide(mode=mode)
     assert_denied(decision)
     assert "The cap." in decision["permissionDecisionReason"] and "No tmux." in decision["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_mac_tells_the_sender_when_ned_box_cannot_read_its_config(ned_box, mode):
+    ned_box.answers_with("config_unreadable", "/home/someone/nn-agents.json can't be read.")
+    assert_says_that_no_agent_was_started(ned_box.decide(mode=mode), "/home/someone/nn-agents.json")
 
 
 def fails_with(error):
