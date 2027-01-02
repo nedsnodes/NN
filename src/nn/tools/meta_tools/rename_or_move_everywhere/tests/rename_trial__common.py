@@ -132,6 +132,7 @@ class RenameTrial:
                 "fail_as": "error",
                 "changed_before_a_write": {},
                 "not_found_by_search": [],
+                "frozen": {},  # the ID of each frozen doc -> its page's file, or null
                 "refused_changes": {},
                 "accounts": [],
             }

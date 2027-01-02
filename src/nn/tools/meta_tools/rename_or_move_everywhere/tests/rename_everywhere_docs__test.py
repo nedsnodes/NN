@@ -93,6 +93,67 @@ def test_the_path_of_a_kept_file_of_the_checkout_stays_in_docs(docs: RenameTrial
     assert docs.links("page") == [("the record", address)]
 
 
+@pytest.fixture
+def frozen(docs: RenameTrial) -> Path:
+    """A frozen doc with an old text, and its page's file, whose first line says what the file is. Put the page's text below it."""
+    docs.write_names([NAME, AGENT])
+    docs.add_doc("frozen", "frozen__page", "Google still says red_car.")
+    file = put(docs.folder / "pages/frozen__page.md", "(The home of the page red_car is elsewhere.)\n\n")
+    docs.change_docs(frozen={"frozen": str(file)})
+    return file
+
+
+def _left_of_the_frozen_page(result: dict) -> list[str]:
+    return [str(entry) for entry in result["left"] if "frozen__page" in str(entry)]
+
+
+def test_a_frozen_page_with_an_old_name_is_listed_with_its_places_and_stays(docs: RenameTrial, frozen: Path) -> None:
+    decisions = [{"find": "Red_Car then", "new": None, "why": "what it was"}]
+    docs.write_names([NAME, AGENT], decisions=decisions)
+    text = frozen.read_text() + "## On red_car\n\nSee red_car. Red_Car then, red-car now.\n"  # two sure places, a kept one and an undecided one
+    frozen.write_text(text)
+    before = docs.contents()
+    for options in (["--dry-run"], []):
+        result = docs.texts("all", *options, exit_code=1)
+        (entry,) = _left_of_the_frozen_page(result)
+        assert result["output_state"] == "partly_applied"
+        assert re.search(r"\b3\b", entry), entry
+        assert docs.contents() == before or not options
+    assert frozen.read_text() == text
+    assert "frozen" not in docs.written
+    assert docs.text("third") == "Only blue_van here."
+
+
+@pytest.mark.parametrize("why", ["no_old_name", "kept", "not_in_docs", "alone_in_docs"])
+def test_a_frozen_page_with_nothing_to_change_is_not_mentioned(docs: RenameTrial, frozen: Path, why: str) -> None:
+    frozen.write_text(frozen.read_text() + ("On red_car.\n" if why in ("kept", "not_in_docs") else "On blue_van.\n"))
+    if why == "kept":
+        docs.write_names([NAME, AGENT], keep={"doc:frozen__page": "a record"})
+    result = docs.texts({"not_in_docs": "third", "alone_in_docs": "frozen"}.get(why, "all"))
+    assert (result["output_state"], _left_of_the_frozen_page(result)) == ("applied", [])
+    assert "frozen" not in str(result["warnings"])
+
+
+@pytest.mark.parametrize("has_path", [True, False], ids=["file_is_gone", "no_file_is_known"])
+def test_a_frozen_page_whose_file_cannot_be_read_is_listed(docs: RenameTrial, frozen: Path, *, has_path: bool) -> None:
+    frozen.unlink()
+    if not has_path:
+        docs.change_docs(frozen={"frozen": None})
+    result = docs.texts(exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert len(_left_of_the_frozen_page(result)) == 1
+    assert docs.text("third") == "Only blue_van here."
+
+
+def test_decisions_that_clash_in_the_file_of_a_frozen_page_stop_the_run_before_the_first_write(docs: RenameTrial, frozen: Path) -> None:
+    decisions = [{"find": "Red_Car", "new": "Blue_Van", "why": "a title"}, {"find": "Red_Car was red_car then", "new": None, "why": "what it was"}]
+    docs.write_names([NAME, AGENT], decisions=decisions)
+    frozen.write_text(frozen.read_text() + "Red_Car was red_car then.\n")
+    before = docs.contents()
+    result = docs.texts(exit_code=2)
+    assert (result["output_state"], result["changed"], docs.contents(), docs.written) == ("error", False, before, set())
+
+
 def test_the_old_place_of_a_moved_folder_is_a_stand_in_when_a_kept_link_is_there(docs: RenameTrial) -> None:
     docs.write_names([NAME], keep={"src/red_car": "a link for old paths until nobody uses them"})
     put(docs.repo / "src/blue_van/run.sh", "echo\n")

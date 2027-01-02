@@ -133,7 +133,7 @@ class FakeNnGdocs:
         texts = arguments[arguments.index("--") + 1 :]
         docs = []
         for doc_id, doc in self.state["docs"].items():
-            if doc["mime_type"] != GOOGLE_DOC or "archived" in doc["folder"].split("/"):
+            if doc["mime_type"] != GOOGLE_DOC or "archived" in doc["folder"].split("/") or doc_id in self.state["frozen"]:
                 continue
             mode = "SUGGEST" if doc["suggest"] and option(arguments, "--mode", "auto") == "auto" else "EDIT"
             title_matches = [t for t in texts if t.lower() in doc["title"].lower()]
@@ -151,7 +151,14 @@ class FakeNnGdocs:
             if title_matches or exported or link_hits:
                 fields = {"document_id": doc_id, "title": doc["title"], "url": self.url(doc_id), "revision_id": self.revision(doc), "write_mode": mode}
                 docs.append(fields | {"title_matches": title_matches, "hits": hits, "link_hits": link_hits})
-        return {"output_state": "found" if docs else "not_found", "docs": docs, "reasons": [] if docs else ["nothing found"], "warnings": []}
+        left_out = [{"document_id": doc_id, "title": self.state["docs"][doc_id]["title"], "file": file} for doc_id, file in self.state["frozen"].items()]
+        return {
+            "output_state": "found" if docs else "not_found",
+            "docs": docs,
+            "docs_left_out": left_out,
+            "reasons": [] if docs else ["nothing found"],
+            "warnings": [],
+        }
 
     def hits(self, tab_id: str, tab: Tab, mode: str, texts: list[str]) -> list[tuple[int, int, Json]]:
         hits = []
@@ -188,6 +195,8 @@ class FakeNnGdocs:
 
     def doc_change_list_apply(self, doc_id: str, arguments: list[str]) -> Json:
         doc = self.state["docs"][doc_id]
+        if doc_id in self.state["frozen"]:
+            return {"output_state": "refused", "changed": False, "document_id": doc_id, "reasons": ["the page is kept elsewhere"]}
         if doc_id in self.state["changed_before_a_write"]:  # by somebody else, after the search
             doc["tabs"]["t.0"] = [[self.state["changed_before_a_write"].pop(doc_id), "plain", None]]
             self.save()
