@@ -134,7 +134,8 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # Claude Code logs these as a config reject, but no permission check refused the call: a tool whose backend is offline, and a review that doesn't
 # count, after which the same call is reviewed again.
 _NOT_REFUSED = re.compile(r"^(?:Browser extension is not connected\b|This is not a judgement against )")
-_HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n(?:.*?\n)??\s*\1\b", re.DOTALL)
+# It ends at a line with nothing but the end word: a line of its text can begin with that word.
+_HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n(?:.*?\n)??\s*\3[ \t]*$", re.DOTALL | re.MULTILINE)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
@@ -218,7 +219,7 @@ def excerpt(value: Any, limit: int = 240) -> str:
 
 def strip_heredocs(command: str) -> str:
     """The command with each heredoc body removed, keeping the line that opens it."""
-    return _HEREDOC.sub(r"<<\1\2", command)
+    return _HEREDOC.sub(r"\1", command)
 
 
 def _raw_command_lines(command: str) -> list[str]:

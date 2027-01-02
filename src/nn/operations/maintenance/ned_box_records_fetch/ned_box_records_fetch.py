@@ -20,6 +20,7 @@ from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.file_lock__common import refuse_second_writer
+from nn.operations.maintenance.files_keep__common import AGENT_STATE_LEFT_OUT
 
 _TOOL_NAME = "ned_box_records_fetch"
 NED_BOX = "ned-box"
@@ -35,8 +36,7 @@ CHANGING_FOLDERS: dict[str, tuple[str, ...]] = {
     ".local/state": ("NN_logs", "nn-agents"),
     # Hard links to the sessions of .claude/projects, and of the Mac, which has its own.
     ".local/state/NN_logs": ("agent_systems/session_records",),
-    # Temporary files, what the Mac sent, and sign-in files, which can be made again.
-    ".local/state/nn-agents": ("claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
+    ".local/state/nn-agents": (*sorted(AGENT_STATE_LEFT_OUT), "claude.json*"),
     # NN's pages, each folder a Git repository. The Mac also fetches them every minute (mac_files_push), but only this copy goes on to the cloud.
     "NN-pages": (),
     "NN-closed-pages": (),

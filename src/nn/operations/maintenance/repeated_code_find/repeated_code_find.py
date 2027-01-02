@@ -90,8 +90,14 @@ def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
     return {"group": group.id, "repeats": repeats}
 
 
-def show_pace(record: ReviewedItems) -> dict[str, Any]:
-    next_round = record.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
+def _find_next_round_time(project: Project, record: ReviewedItems, tests: bool) -> datetime | None:
+    if tests and project.tests_wait:
+        return record.find_next_round_time(shortest_wait=project.tests_wait, first_wait=project.tests_wait, longest_wait=project.tests_wait)
+    return record.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
+
+
+def show_pace(project: Project, record: ReviewedItems, tests: bool) -> dict[str, Any]:
+    next_round = _find_next_round_time(project, record, tests)
     return {"next_round_at": next_round.isoformat() if next_round else None, "empty_rounds": record.count_empty_rounds()}
 
 
@@ -108,9 +114,10 @@ def find_due_round(project: Project, now: datetime, *, tests: bool) -> DueRound 
     After an empty round, the wait holds however many are due, because the search then finds little that is worth a round."""
     record = _open_record(project, tests)
     due_repeats = sum(len(group.repeats) for group in find_due_groups(project, record, tests))
-    next_round = record.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
+    next_round = _find_next_round_time(project, record, tests)
     wait_is_over = next_round is None or now >= next_round
-    if not due_repeats or not (wait_is_over or (due_repeats >= MANY_REPEATS and not record.count_empty_rounds())):
+    may_start_early = due_repeats >= MANY_REPEATS and not record.count_empty_rounds() and not (tests and project.tests_wait)
+    if not due_repeats or not (wait_is_over or may_start_early):
         return None
     last_round_at = max((past.ended_at for past in record.rounds.values()), default=None)
     options = ("" if project.name == NN else f" --project {project.name}") + (" --tests" if tests else "")
@@ -123,7 +130,7 @@ def list_due(project: Project, record: ReviewedItems, tests: bool) -> dict[str, 
         "output_state": "due_listed" if groups else "nothing_due",
         "groups": [show_group(group, record) for group in groups],
         "files_not_searched": count_files_not_searched(project.repo, has_typescript=project.typescript is not None),
-        **show_pace(record),
+        **show_pace(project, record, tests),
     }
 
 
@@ -156,7 +163,7 @@ def record_verdicts(project: Project, record: ReviewedItems, tests: bool, verdic
     left = len(groups) - len(verdicts)
     result: RoundResult = "found" if any(item["verdict"] == "merge" for item in verdicts.values()) else "cut_off" if left else "empty"
     record.set_round_result(now.isoformat(), result, now)
-    return {"output_state": "recorded", "changed": True, "round_result": result, "groups_left": left, **show_pace(record)}
+    return {"output_state": "recorded", "changed": True, "round_result": result, "groups_left": left, **show_pace(project, record, tests)}
 
 
 def _build_parser() -> ToolArgumentParser:

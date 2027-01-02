@@ -12,6 +12,8 @@ from pathlib import Path
 
 from nn.common.file_lock__common import refuse_second_writer
 
+# In ~/.local/state/nn-agents: temporary files and the tar files of them, what the Mac sent, and sign-in files, which can be made again.
+AGENT_STATE_LEFT_OUT = frozenset({"claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app"})
 FOLDERS_NOT_KEPT = {".git", "node_modules", "__pycache__", ".cache", ".pytest_cache", ".ruff_cache"}
 _SIGN_IN_FILE = re.compile(r"\.credentials\.json|auth\.json|\.?claude\.json.*|.*\.(pem|key)")
 # Compressed at level 1: 5 to 10 times as fast as the default, 9, for files about 20% larger. An agent's call waits for session_state_save_hook.
