@@ -14,6 +14,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import combinations
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from nn.operations.maintenance.repeated_code_find.typescript_syntax_read import 
 MIN_FUNCTION_NODES = 28  # smaller functions aren't compared
 RUN_LENGTH = 5  # nodes in a row that are compared as one
 COMMON_RUN_FUNCTIONS = 40  # a run that is in more functions than this says nothing
-CONTAINED_SHARE, CONTAINED_NODES = 0.8, 80  # or this share of the smaller function's runs, if it has at least so many nodes
+CONTAINED_SHARE, CONTAINED_NODES = 0.8, 80  # instead of Limits.similarity: this share of the smaller function's runs, if it has at least so many nodes
 MAX_BLOCK_STATEMENTS = 12
 MIN_SHARED_CALLS = 0.5  # of the functions that a block's copies call
 GIT_TIMEOUT_S = 60
@@ -61,12 +62,23 @@ class Function:
     line: int
     end: int
     shape: tuple[str, ...]
-    runs: frozenset[tuple[str, ...]]
+
+    @property
+    def name(self) -> str:
+        return self.id.partition("::")[2]
+
+    @property
+    def place(self) -> str:
+        return f"{self.path}:{self.line}-{self.end} {self.name}"
+
+    @cached_property
+    def runs(self) -> frozenset[tuple[str, ...]]:
+        return frozenset(self.shape[i : i + RUN_LENGTH] for i in range(len(self.shape) - RUN_LENGTH + 1))
 
 
 @dataclass(frozen=True)
 class Repeat:
-    """Two similar functions, or one block of statements in several places. key names them without line numbers, so that it lasts."""
+    """Two similar functions, one block of statements in several places, or functions of one name. key names them without line numbers, so that it lasts."""
 
     key: str
     content_hash: str
@@ -145,14 +157,14 @@ def _find_same_names(functions: list[Function]) -> Iterator[Repeat]:
     """Functions outside classes and other functions that have the same name in several files, whatever their code."""
     named: dict[str, list[Function]] = defaultdict(list)
     for function in functions:
-        name = function.id.partition("::")[2].partition("#")[0]
+        name = function.name.partition("#")[0]
         if "." not in name and not _NAME_WITHOUT_HINT.fullmatch(name):
             named[name].append(function)
     for name, same in named.items():
         if len({function.path for function in same}) > 1:
             ids = tuple(sorted({f"{function.path}::{name}" for function in same}))
             # The hash leaves out the code: a name was judged as a hint, which a change in one of the functions doesn't make new.
-            places = tuple(_describe_place(function) for function in sorted(same, key=lambda function: function.id))
+            places = tuple(function.place for function in sorted(same, key=lambda function: function.id))
             yield Repeat(f"name {name}: {' | '.join(ids)}", hash_content(*ids), ids, places, None, "same_name")
 
 
@@ -164,7 +176,7 @@ def _read_python(repo: Path, paths: list[str]) -> tuple[list[Function], list[_St
         syntax: _SyntaxByNode = {}
         for node, name in _walk_with_names(path, tree):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                functions.append(_make_function(name, path, node.lineno, node.end_lineno or node.lineno, _list_shape(node)))
+                functions.append(Function(name, path, node.lineno, node.end_lineno or node.lineno, _list_shape(node)))
             if isinstance(node, ast.Module | ast.ClassDef):
                 continue
             for field in ("body", "orelse", "finalbody"):
@@ -178,16 +190,11 @@ def _read_typescript(repo: Path, paths: list[str], typescript: Path) -> tuple[li
     statement_lists: list[_StatementList] = []
     for path, syntax in read_typescript_syntax(repo, paths, typescript).items():
         for item in syntax["functions"]:
-            functions.append(_make_function(f"{path}::{item['name']}", path, item["line"], item["end"], tuple(item["shape"])))
+            functions.append(Function(f"{path}::{item['name']}", path, item["line"], item["end"], tuple(item["shape"])))
         for item in syntax["statement_lists"]:
             statements = [_Statement(s["line"], s["end"], s["shape"], frozenset(s["calls"])) for s in item["statements"]]
             statement_lists.append(_StatementList(f"{path}::{item['function']}", path, statements))
     return functions, statement_lists
-
-
-def _make_function(name: str, path: str, line: int, end: int, shape: tuple[str, ...]) -> Function:
-    runs = frozenset(shape[i : i + RUN_LENGTH] for i in range(len(shape) - RUN_LENGTH + 1))
-    return Function(name, path, line, end, shape, runs)
 
 
 def _walk_with_names(path: str, tree: ast.Module) -> list[tuple[ast.AST, str]]:
@@ -240,10 +247,6 @@ def _list_shape(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, 
     return tuple(shape)
 
 
-def _describe_place(function: Function) -> str:
-    return f"{function.path}:{function.line}-{function.end} {function.id.partition('::')[2]}"
-
-
 def _find_similar_functions(functions: list[Function], limits: Limits) -> Iterator[Repeat]:
     holders: dict[tuple[str, ...], list[int]] = defaultdict(list)
     for number, function in enumerate(functions):
@@ -264,7 +267,7 @@ def _find_similar_functions(functions: list[Function], limits: Limits) -> Iterat
                 key=f"{one.id} | {other.id}",
                 content_hash=hash_content(*one.shape, "|", *other.shape),
                 functions=(one.id, other.id),
-                places=(_describe_place(one), _describe_place(other)),
+                places=(one.place, other.place),
                 similarity=round(similarity, 2),
                 found_by="similar_functions",
             )

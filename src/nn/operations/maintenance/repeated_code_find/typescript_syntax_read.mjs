@@ -41,7 +41,9 @@ function childrenOf(node) {
 function nameOfCalled(node) {
   let called = node.expression ?? node.tagName;
   while (called && TRANSPARENT.has(kindOf(called))) called = called.expression;
-  return called && kindOf(called) === "PropertyAccessExpression" ? textOf(called.name) : called && kindOf(called) === "Identifier" ? textOf(called) : "?";
+  if (!called) return "?";
+  if (kindOf(called) === "PropertyAccessExpression") return textOf(called.name);
+  return kindOf(called) === "Identifier" ? textOf(called) : "?";
 }
 
 function kindWithOperator(node) {
@@ -74,10 +76,10 @@ function listShape(functionNode) {
 const syntaxByNode = new Map();
 function findSyntax(node) {
   if (!syntaxByNode.has(node)) {
-    const children = childrenOf(node).map(findSyntax);
-    const shapes = childrenOf(node).map((child, i) => (isReturnedByArrow(child, node) ? `ReturnStatement(${children[i].shape})` : children[i].shape));
+    const children = childrenOf(node);
+    const shapes = children.map((child) => (isReturnedByArrow(child, node) ? `ReturnStatement(${findSyntax(child).shape})` : findSyntax(child).shape));
     const inside = shapes.filter(Boolean).join(",");
-    const calls = new Set(children.flatMap((child) => [...child.calls]));
+    const calls = new Set(children.flatMap((child) => [...findSyntax(child).calls]));
     if (CALLS.has(kindOf(node))) calls.add(nameOfCalled(node));
     syntaxByNode.set(node, { shape: TRANSPARENT.has(kindOf(node)) ? inside : `${kindWithOperator(node)}(${inside})`, calls });
   }
