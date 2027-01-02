@@ -1,6 +1,7 @@
 """Tests what section 12 of agent_systems__contract promises: after a compaction, a named agent gets its current instructions and its talk with the user."""
 
 import dataclasses
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook
 from nn.agent_systems.named_agents.named_agent_standing_text_hook import run_standing_text_hook
 from nn.agent_systems.named_agents.named_agent_start import start_named_agent
 from nn.agent_systems.named_agents.tests.transcript_records__common import (
@@ -309,23 +311,37 @@ def test_when_the_talk_cannot_be_given_the_line_names_the_transcript_and_the_ins
     assert "THE CHANGED PART." in printed and not session.talk.is_file()
 
 
-@pytest.mark.parametrize(("entrypoint", "gets_it"), [("claude-desktop", True), ("sdk-cli", False)], ids=["the app", "claude -p"])
-def test_nn_leader_in_the_desktop_app_gets_only_its_talk(box, entrypoint, gets_it):
-    """No tool started its session, so it has no session record and no NN_AGENT_NAME."""
-    paths = dataclasses.replace(box.start_paths, worktrees_folder=box.folder / "NN-worktrees")
-    folder = paths.worktrees_folder / "nn-leader"
-    folder.mkdir(parents=True)
-    box.session_id = "11111111-2222-4333-8444-555555555555"
-    has_in_its_transcript(box, types("Go."), writes("Done."))
-    hook_input = {"session_id": box.session_id, "transcript_path": str(box.transcript), "cwd": str(folder)}
-    environment = {"HOME": str(box.folder), "CLAUDE_PROJECT_DIR": str(folder), "CLAUDE_CODE_ENTRYPOINT": entrypoint}
-    printed = run_standing_text_hook({**hook_input, **COMPACTED}, environment, paths, run=box.run)
-    talk = paths.state_folder / "nn-leader" / "talk_with_user.md"
-    if gets_it:
-        assert str(talk) in printed and len(printed.strip().splitlines()) == 1 and "Done." in talk.read_text()
-    else:
-        assert printed is None and not talk.exists()
-    assert run_standing_text_hook({**hook_input, **COMPACTS_SOON}, environment, paths, run=box.run) is None
+def test_nn_leaders_newest_session_in_the_desktop_app_gets_only_its_talk(box):
+    """No tool started it, so it has no session record and no NN_AGENT_NAME. An old chat stays open there after a hand-off."""
+    home = box.folder / "mac"
+    folder, state_folder = home / "NN-worktrees" / "nn-leader", home / ".local" / "state" / "nn-agents"
+    for each in (folder, state_folder, home / ".config" / "nn-agents"):
+        each.mkdir(parents=True)
+    (home / ".config" / "nn-agents" / "nn-agents.json").write_text("{}")
+    paths = dataclasses.replace(box.start_paths, worktrees_folder=folder.parent, state_folder=state_folder)
+    talk = state_folder / "nn-leader" / "talk_with_user.md"
+    old, new = "11111111-2222-4333-8444-555555555555", "66666666-2222-4333-8444-555555555555"
+
+    def run_in(session_id, run_hook, entrypoint="claude-desktop"):
+        box.session_id = session_id
+        has_in_its_transcript(box, types("Go."), writes("Done."))
+        hook_input = {"session_id": session_id, "transcript_path": str(box.transcript), "cwd": str(folder)}
+        return run_hook(hook_input, {"CLAUDE_PROJECT_DIR": str(folder), "CLAUDE_CODE_ENTRYPOINT": entrypoint})
+
+    def prompt(hook_input, environment):  # the hook that notes which session is the newest
+        named_agent_context_handoff_hook.main(io.StringIO(json.dumps(hook_input)), io.StringIO(), environment, home, box.run, platform="darwin")
+
+    def compact(event):
+        return lambda hook_input, environment: run_standing_text_hook({**hook_input, **event}, environment, paths, run=box.run, home=home, platform="darwin")
+
+    for session_id in (old, new):
+        run_in(session_id, prompt)
+    box.commands.clear()
+    assert run_in(old, compact(COMPACTED)) is None
+    assert run_in(new, compact(COMPACTED), entrypoint="sdk-cli") is None and not talk.exists()
+    printed = run_in(new, compact(COMPACTED))
+    assert str(talk) in printed and len(printed.strip().splitlines()) == 1 and "Done." in talk.read_text()
+    assert run_in(new, compact(COMPACTS_SOON)) is None
     assert box.commands == []  # no export of the instructions, and no move of the worktree
 
 
