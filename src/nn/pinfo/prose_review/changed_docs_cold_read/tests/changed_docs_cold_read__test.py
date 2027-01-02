@@ -44,6 +44,7 @@ def lines(label: str, words: int) -> str:
 
 
 def words_changed(old: str, new: str) -> int:
+    """The fewest words added, removed or replaced, for texts like the ones here, in which the words that stay keep their order."""
     steps = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
     return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in steps if kind != "equal")
 
@@ -460,13 +461,13 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     [cases_file] = keep_cases(world.home, "a__notes")
     assert world.command("run")[0] == 0 and world.reads == []
 
-    (code_of_b, output_of_b), (code, output) = world.run_next_day_and_each_hour(2)
+    (code, output), (code_of_b, output_of_b) = world.run_next_day_and_each_hour(2)
 
     numbers = ["queue_length", "docs_held_back_by_owner_limit", "reads_per_run", "reads_left_out_because"]
-    assert code_of_b == 0 and output_of_b["sent"] == [] and [output_of_b[number] for number in numbers] == [1, 0, 1, None]
+    assert code_of_b == 0 and output_of_b["sent"] == [] and [output_of_b[number] for number in numbers] == [0, 0, 1, None]
     assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 11}]
-    assert [output[number] for number in numbers] == [0, 0, 1, None]
-    assert world.reads == [("b__notes", "fast"), ("a__notes", "fast")]  # first the one with more changed words
+    assert [output[number] for number in numbers] == [1, 0, 1, None]
+    assert world.reads == [("a__notes", "fast"), ("b__notes", "fast")]  # by title, though b__notes has more changed words
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_findings_taken ID-a__notes --taken_numbers" in notice and "--real_fault_numbers" in notice
     assert "b__notes" not in notice
@@ -580,8 +581,8 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     code, plan = world.command("run", "--dry_run")
     assert code == 1 and plan["to_send"] == ["b__notes"]
     assert [plan[number] for number in ("queue_length", "docs_held_back_by_owner_limit", "reads_per_run")] == [2, 0, 1]
-    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["queue"]] == [("a__notes", "fast", 120), ("c__HLD", "full", 148)]
-    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]] == [("a__notes", "fast", 120)]
+    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["queue"]] == [("a__notes", "fast", 101), ("c__HLD", "full", 101)]
+    assert [(doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]] == [("a__notes", "fast", 101)]
     assert world.reads == world.notices == []
     assert {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
 
@@ -599,6 +600,9 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
 PRESENT = f"{OLD_LINE}\n{lines('new', 120)}"
 NEARLY = f"{OLD_LINE}\n{lines('new', 28)}"  # 92 words less
 OTHER = "Another text."
+NEW_LINES = lines("new", 120).splitlines()
+# 98 words away from PRESENT, though few of its words stand in the same order: three lines have moved, and the others have three other words each
+REARRANGED = "\n".join([OLD_LINE, *NEW_LINES[-3:], *(line.replace("New line new", "Some words here") for line in NEW_LINES[:-3])])
 
 
 @pytest.mark.parametrize(
@@ -607,6 +611,7 @@ OTHER = "Another text."
         ("both__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, None, "full"),
         ("since_full__HLD", {"text": PRESENT, "full_read_text": OLD_LINE}, None, "full"),
         ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
+        ("rearranged__HLD", {"text": PRESENT, "full_read_text": REARRANGED}, OTHER, None),
         ("by_full__HLD", {"text": NEARLY, "readers": FULL}, OTHER, "full"),
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
         ("day_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, OTHER, "full"),
@@ -655,11 +660,11 @@ def add_doc_due_for_full_only(world: World, name: str = "only_full__HLD") -> str
 
 @pytest.mark.parametrize("uses", ["known", "no file", "not JSON"])
 def test_of_the_docs_that_wait_since_one_day_those_that_agents_read_most_often_go_first(world, uses: str):
-    """If nobody knows how often agents read them, the docs with the most changed words do."""
+    """If nobody knows how often agents read them, their titles do, and never the number of changed words."""
     names = [f"both_{number}__HLD" for number in range(5)]
-    for number, name in enumerate(names):
-        world.add_doc(name, 160 - 4 * number, full_read_text=OLD_LINE)
-    world.save_uses(dict(zip(names, (0, 1, 2, 2, 99), strict=True)))  # of the two that are read equally often, the one with more changed words goes first
+    for number, name in reversed([*enumerate(names)]):
+        world.add_doc(name, 140 + 4 * number, full_read_text=OLD_LINE)
+    world.save_uses(dict(zip(names, (0, 1, 2, 2, 99), strict=True)))  # of the two that are read equally often, the first by title goes first
     if uses == "no file":
         for path in world.uses_folder.iterdir():
             path.unlink()
@@ -1102,7 +1107,7 @@ def test_since_when_a_doc_waits(world):
         ("fast_since__HLD", "full", settled_at),
         ("second_day__notes", "fast", second_day),
     ]
-    assert queue[0]["words_changed"] == 120
+    assert queue[0]["words_changed"] == 101  # counting stops there
     assert sorted((entry["doc"], entry["read"], entry["waiting_since"]) for entry in queue[2:]) == [
         ("edited__HLD", "full", third_day),
         ("full_since__HLD", "full", third_day),
@@ -1444,7 +1449,7 @@ def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_code
         [entry] = [entry for entry in plan["queue"] if entry["doc"] == waiting[0]]
         return entry["read"], datetime.fromisoformat(entry["waiting_since"])
 
-    world.add_doc("a__notes", 120)
+    world.add_doc("z__notes", 120)
     world.add_doc("both__HLD", 160, full_read_text=OLD_LINE)
     waiting = [add_doc_due_for_full_only(world), "never__HLD", "never_and_busy__HLD"]
     add_never_read(world, *waiting[1:])
@@ -1455,9 +1460,9 @@ def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_code
     assert world.reads == [("both__HLD", "fast")] and world.without_codex == ["both__HLD"]
     settled_at = world.now
     plan = start(48, "--dry_run")
-    assert [(doc["doc"], doc["read"]) for doc in plan["to_read"]] == [("a__notes", "fast")] and place_of_full_only(plan) == ("full", settled_at)
+    assert [(doc["doc"], doc["read"]) for doc in plan["to_read"]] == [("z__notes", "fast")] and place_of_full_only(plan) == ("full", settled_at)
     start(48)
-    assert world.reads == [("a__notes", "fast")] and world.without_codex == ["a__notes"]
+    assert world.reads == [("z__notes", "fast")] and world.without_codex == ["z__notes"]
     for hours_before_the_end in (47, 4):
         assert start(hours_before_the_end)["reads_left_out_because"] == "nothing_to_read" and world.reads == []
     assert place_of_full_only(start(0, "--dry_run")) == ("full", settled_at)
