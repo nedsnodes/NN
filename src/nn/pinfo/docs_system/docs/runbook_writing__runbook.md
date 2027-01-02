@@ -30,4 +30,4 @@ When a step is mechanical (no judgment), move it into a tool or skill ([tool\_an
 
 ## Gotchas
 
-Two runbooks for one task drift apart; merge them into one, change every link to the other so that it goes to the one you keep, move the other to the Drive trash as [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says, and tell docs\_manager, who takes its copy out of Git.
+Two runbooks for one task drift apart; merge them into one, change every link to the other so that it goes to the one you keep, and move the other, unless it is tagged `#archived`, to the Drive trash as [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says, and tell docs\_manager, who takes its copy out of Git.

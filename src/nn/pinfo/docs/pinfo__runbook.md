@@ -91,7 +91,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 
 ## Put Something in Its Place
 
-1. Look for it first, as described in "Find Something". If it is already written down, change that text in its canonical place, and the copies that disagree with it, or suggest the change if the doc is `#suggest` and the change isn't `PAC`. On AGENTS, suggest `PAC` too. New words for the `user`'s biography never go into its published tab, but into a separate draft (the table below). Repeat it elsewhere only when necessary, and cite the canonical place. Then you are done.
+1. Look for it first, as described in "Find Something". If it is already written down, change that text in its canonical place, and the copies that disagree with it, or suggest the change if the doc is `#suggest` and the change isn't `PAC`. On AGENTS, suggest `PAC` too. A change that needs the `user`'s yes before it takes effect, and new words for their biography, go into a separate draft instead (the table below). Repeat it elsewhere only when necessary, and cite the canonical place. Then you are done.
 2. If it is in the table below, put it where the table says.
 3. Otherwise, find the subsystem it is about. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) explains how to choose when it is about several.
 4. In that subsystem, put it in the section of the subsystem's page that fits, or in that section's own doc if it has moved to one. Some things are always files of their own, such as a skill, a contract or a test plan. [NN\_glossary](../glossaries/docs/NN_glossary.md) lists the kinds of file, and [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where they go.
