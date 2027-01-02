@@ -13,11 +13,13 @@ from typing import Any
 
 from nn.code_to_design.design_code_differences_find.texts_to_compare import (
     CODE_FOLDER,
+    CODE_SUFFIXES,
     CompareInputError,
     ContractSection,
     find_code_files,
     find_contract_title,
     find_program_files,
+    is_test,
     pick_sections,
 )
 
@@ -49,14 +51,9 @@ def find_programs(repo: Path, contracts: Mapping[str, list[ContractSection]]) ->
         except CompareInputError:
             continue
         programs.append(Program(name, frozenset(map(str, files)), frozenset(section.heading for section in sections)))
-    return [program for program in programs if not any(takes_the_place_of(other, program) for other in programs)]
-
-
-def takes_the_place_of(one: Program, other: Program) -> bool:
-    """Whether only one of the two is compared, and it is this one: the larger, unless its own sections leave out those of the smaller."""
-    if one.files > other.files:
-        return one.sections >= other.sections
-    return one.files < other.files and not one.sections <= other.sections
+    # A larger program goes if a smaller one in it has a section that its own leave out; then each smaller one goes that is part of a larger one.
+    whole = [program for program in programs if not any(other.files < program.files and not other.sections <= program.sections for other in programs)]
+    return [program for program in whole if not any(other.files > program.files for other in whole)]
 
 
 def count_changed_lines(numstat: str) -> dict[str, int]:
@@ -72,6 +69,11 @@ def count_changed_lines(numstat: str) -> dict[str, int]:
             path = next(fields)
         lines[path] = 0 if added == "-" else int(added) + int(deleted)
     return lines
+
+
+def is_code_of(program: Program, path: Path) -> bool:
+    """Whether the file is or was code of the program: one that has been deleted isn't among its files any more."""
+    return path.suffix in CODE_SUFFIXES and not is_test(path) and (path.stem == program.name or program.name in path.parent.parts)
 
 
 def find_due_programs(
@@ -99,7 +101,7 @@ def find_due_programs(
             numstat = diff_since(commit)
             counts[commit] = None if numstat is None else count_changed_lines(numstat)
         changed = counts[commit]
-        lines = None if changed is None else sum(changed.get(file, 0) for file in program.files)
+        lines = None if changed is None else sum(count for file, count in changed.items() if is_code_of(program, Path(file)))
         if lines is None or lines > LINES_LIMIT:
             due.append(DueProgram(program.name, lines))
     return sorted(due, key=lambda program: (program.lines is not None, -(program.lines or 0), program.name))
