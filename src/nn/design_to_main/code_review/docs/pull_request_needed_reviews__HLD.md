@@ -87,5 +87,5 @@ A round is one reviewed commit.
 
 ## Decisions
 
-- **A later round reads the whole PR again.** New findings on code that an earlier round had read are usually real bugs. A round that reads only the changes costs 43% less, but in a replay of 9 later rounds, one run each, it missed 4 of the 6 known bugs that the full rounds reported, and found 2 others (later-rounds-replay-2026-12-28). codex's short repeat reviews ([code\_review\_\_HLD](./code_review__HLD.md), "codex and agy") break this rule while codex is spared. Claude and agy keep it.
+- **A later round reads the whole PR again.** New findings on code that an earlier round had read are usually real bugs. A round that reads only the changes costs 43% less, but in a replay of 9 later rounds, one run each, it missed 4 of the 6 known bugs that the full rounds reported, and found 2 others (later-rounds-replay-2026-12-28). In all that is 6 bugs against 4, which is within chance, so how much such a round misses is open. codex's short repeat reviews ([code\_review\_\_HLD](./code_review__HLD.md), "codex and agy") break this rule while codex is spared. Claude and agy keep it.
 - **No fresh agent that looks for where else a reported bug appears.** It was tried and missed its mark (2026-12-30).

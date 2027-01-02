@@ -8,30 +8,31 @@ To change how code\_to\_design itself works (its rules, code or tests), also rea
 
 # code\_to\_design: what it is for, how to get a design of existing code, and its limits
 
-Writes an up-to-date design from code that exists. It is a lasting part of `NN`, with two uses:
+It keeps the three texts on a part of a program true: its technical design (HLD), its contract and its test design, each made from the one before. While a part is built and repaired, what we learn often ends up only in the code. `code_to_design` reads the code, and writes what the part must do into the HLD and the contract, as rules, without the false starts and patches. From these two, the part's test\_manager then brings the test design up to date. From texts that are true, agents who never see the old code can also build the part anew. Use it in these cases:
 
-- Before a new feature. Once code exists, it is the main source for what the program does, and its old design may be out of date. So `code_to_design` writes the design anew from the code, and the feature is added to that design. Then agents change the existing code to match, through `design_to_main`. They don't build the program again.
-- Before a rewrite of a whole project, ours or someone else's, that we want to improve and whose architecture is worth keeping. Whoever orders the rewrite judges that first, or asks an agent to. If it is, `code_to_design` writes the design, and the improvements are added to it. If it isn't, don't use `code_to_design`: write a new architecture design and UI design, with the features taken from the old program, its code included, and from the manuals and screens of other good ones. In both cases, agents then build the project again through `design_to_main`.
+- After a larger piece of work on a part, or when its HLD or contract is missing or out of date. Nobody writes a test design for a part before its HLD and contract are there and true.
+- Before a part, or a whole project, ours or somebody else's, is built anew. Improvements that you want are added to the design before the building starts. If the old code divides the work badly, the design divides it better.
+- Before a new feature in code whose design is missing or out of date. The HLD then describes the code as it is divided today, the feature is added to it, and agents change the existing code only as far as the feature needs. What the code does besides, they leave alone, also if no text names it.
 
 ## Get a Design
 
 No tool writes a design yet (code\_to\_design\_program\_plan (Drive only) is the plan for one), and no rule asks you to use it before a feature. If you want a design of existing code, message code\_to\_design\_manager, who makes it by hand. Say:
 
 - where the code is
-- whether it is for a new feature or a rewrite, and which feature, or what the rewrite should make better
+- what it is for: to bring the texts up to date after work on the part, a new feature, or building the part anew. Name the feature, or what the new version should do better
 - if there are any: its old design, its other records, such as issues and pull requests, and people who know the code
 
-You get links to a set of docs that say what the project does, with every public interface, what its parts are, and why it is built that way.
+You get links to two docs and two lists, one of faults and one of what was left out. The test design isn't among them: once the HLD and the contract are right, ask the part's test\_manager for it.
 
-- What the design says about behavior comes from the code. A reason comes with a quote from a record, or the design says "reason unknown". If your work depends on an unknown reason, ask code\_to\_design\_manager. If nobody knows, tell your `user` or manager about the risk.
-- Each behavior is marked as meant, accident or not known. Someone may depend on an accident too, so in a rewrite too, keep every behavior that the design describes. The exceptions are what your feature, or the improvement for which the rewrite was ordered, needs changed, and changes that have been approved.
-- The design describes the code's faults too. A list of open points names the probable ones, and the places where docs and code disagree. Unless one of the exceptions above applies, keep the behavior as it is until somebody has decided the point. Who decides isn't settled yet, so ask code\_to\_design\_manager.
-- For a feature, add it to the design. Then go on with [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md).
+- The HLD, as [HLD\_writing\_\_runbook](../pinfo/docs_system/docs/HLD_writing__runbook.md) describes it: the parts, who may use whom, the questions that several parts must answer alike, and the decisions. Odd behavior and faults don't stand in it. Faults that the code still has stand in the list of faults. You decide on each before the building starts. If callers depend on the faulty behavior, the contract's owner decides with you. If no record gives the reason for a decision, it says "reason unknown". If your work depends on such a reason, ask code\_to\_design\_manager. If nobody knows, tell your `user` or manager about the risk.
+- The contract: everything that callers and people depend on, which the new code must keep. Where a fault was once found and repaired, it promises the right behavior. A promise changes only if the feature or the improvement that was ordered can't be built otherwise, or if the contract's owner, the manager of the part's subsystem, wants it. In both cases, ask that manager, who changes the contract before anybody changes the code. A broad aim, such as simpler code, is no reason.
+- The list of what was left out on purpose: behavior of the old code that nobody seems to depend on. It counts only where code is built anew: if you only change the code, these behaviors stay as they are. Read it before the building starts. If you know of somebody who depends on one of these, tell code\_to\_design\_manager, and wait until it stands in the contract.
+- For a feature or an improvement, add it to the HLD, and to the contract if callers will notice it. Then, and also if the part is to be built anew, go on with [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md).
 - If the design turns out to be wrong, or misses something that you need, tell code\_to\_design\_manager, and don't build that part until it is corrected.
 
 ## Compare a Program with Its Contract
 
-design\_code\_differences\_find lists where the code of an `NN` program and its contract disagree, with the words of each side and a case in which it matters. It doesn't say which side is right: the program's manager decides that. [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md) says when to run it. Run it on ned-box, from the top of the `NN` worktree that has the code. PROGRAM is the name of its folder or file, such as docs\_export:
+design\_code\_differences\_find lists where the code of an `NN` program disagrees with its contract or, if it has one of its own, its HLD, with the words of each side and a case in which it matters. It doesn't say which side is right: the program's manager decides that. [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md) says when to run it. Run it on ned-box, from the top of the `NN` worktree that has the code. PROGRAM is the name of its folder or file, such as docs\_export:
 
 uv run python -m nn.code\_to\_design.design\_code\_differences\_find compare PROGRAM
 

@@ -88,7 +88,7 @@ The four logs are in /var/lib/nn-merge-gate/code-review/ on ned-box. Git has non
 - **codex and agy post a request for changes as a comment.** As a real request on GitHub, it would block every merge until the same reviewer approves, also after agy or nn-leader has decided for the author.
 - **No lighter review for small changes,** which managers proposed on 2026-12-26, except in the trial of the short way: 20 changes of at most 30 lines of code, with nothing that could do lasting harm. The \`user\` agreed to it on 2027-01-01. Its plan is in external\_benchmarks\_\_AA (Drive only), section 4. Otherwise we make the rounds faster, or put small tasks into one PR.
 - **No long-running agent that manages reviews, no new agent for each round of fixes, no pass that grades other reviews.** Each would cost more than it saves.
-- **No reviewer that stays with a PR through all its rounds.** Claude was 63% cheaper that way, but found 4 of the known bugs where fresh reviewers found 6. codex was only 6% cheaper (13 later rounds replayed, 2026-12-28).
+- **No reviewer that stays with a PR through all its rounds.** Claude was 63% cheaper that way, but found 4 of the known bugs where fresh reviewers found 6. codex was only 6% cheaper (13 later rounds replayed, 2026-12-28). 4 against 6 is within chance ([review\_passes\_\_HLD](./review_passes__HLD.md), "What a change must pass"), so whether Claude really finds less that way is open.
 - **None of Anthropic's own reviewers on GitHub.** Claude Approvals, Code Review and those of Claude Ship need a Team or Enterprise plan, and our agents' accounts were on Max (2026-12-13). Claude Approvals also can't require one approval per company, and needs a person to approve changes to its rules.
 - **Only the Unix `user` nn-merge-gate holds \`nn-review1\`'s key on ned-box.** That keeps an agent from approving as \`nn-review1\` by accident. It doesn't stop a determined one, because agents have passwordless sudo.
 
@@ -130,7 +130,7 @@ Both of codex's run at high effort, except as "Temporary limits" says. Sol makes
 
 **Decisions.**
 
-- codex's medium effort cost half as much on five PRs with known faults, and Astra's second pass kept 6 of 7 serious findings. What the two passes find when both run at medium wasn't judged then, so a test decides, and code\_review\_system\_manager sets the effort that wins (nn-leader, 2026-12-31). If medium wins, the code must be changed before the date in "Temporary limits", or high comes back.
+- High effort for codex, and medium only while its weekly limit doesn't allow more. On 14 past PRs, each reviewed at both, medium posted 7 real serious faults and high 12, for half the price and time (codex-medium-effort-2027-01-01). Until the limit starts anew, codex therefore reviews at high where a fault does lasting harm, and at medium elsewhere (nn-leader, 2027-01-01). Only a program's path decides: a word such as send stands in the text of most programs, and the short way's list of places would put 72% of the reviews at high, this one about half.
 - The \`user\` agreed to agy's trial of medium effort on 2026-12-31. Medium on all PRs needs a new yes. If it clearly misses more serious bugs, high comes back for all at once (plan: medium-effort-2027-01-04/PLAN.md).
 - codex's fast speeds are off for good, because they use up its weekly limit faster.
 - When that limit is used up, codex goes on with the account's credits. Only when those are gone does it fail, and agy takes its place.
@@ -150,7 +150,7 @@ Each limit on codex's or agy's use ends by itself, at a time in the code.
 | --- | --- | --- |
 | agy is spared: it skips most first reviews and waits for Claude's approval ([pull\_request\_needed\_reviews\_\_HLD](./pull_request_needed_reviews__HLD.md)) | 2027-01-04 21:40 | agy\_sparing\_\_common |
 | codex is spared: it makes short repeat reviews ("codex and agy"), and agy reviews PRs of plain pages (docs other than prompts, skills, instructions and the reviewers' own rules) in its place | 2027-01-06 01:48 | codex\_sparing\_\_common |
-| codex runs at medium effort, for a test against high | The test's result, when code\_review\_system\_manager sets the effort that wins, by a change of the code. At the latest 2027-01-08 08:00, when the code goes back to high by itself | codex\_sparing\_\_common |
+| codex runs at medium effort, except on PRs that change a program where a fault does lasting harm: review, merge, Git and identity programs, and those whose path says that they delete, send, publish, write to others' pages or handle keys | 2027-01-08 08:00, or earlier, by a change of the code, once the weekly limit allows high for all | codex\_sparing\_\_common |
 | agy runs at medium effort on PRs whose number leaves 1 or 2 when divided by 4, for a test against high | from 2027-01-04 21:40 to 2027-01-18 21:40 | agy\_medium\_trial\_\_common |
 
 ## The jail
