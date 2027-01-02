@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -287,6 +288,30 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     assert (world.outcomes(), world.writes) == ([outcome], [])
     _, output = world.daily()
     assert (output["output_state"], world.messages) == ("nothing_to_send", [])
+
+
+class WorldWithReaderAnswers(World):
+    """The second reader gives one answer after the other."""
+
+    reader_answers: list[str]
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        if "--system-prompt-file" in command:
+            self.reader_answer = self.reader_answers.pop(0)
+        return super().run(command, **options)
+
+
+def test_a_second_reader_without_a_usable_answer_is_asked_once_more(tmp_path: Path) -> None:
+    world = WorldWithReaderAnswers(tmp_path)
+    world.set_config()
+    world.add_page(NOTES)
+    world.reader_answers = ["It looks right to me.", verdict("right")]
+
+    _, output = world.propose(proposal(NOTES))
+
+    [line] = world.log("proposal")
+    assert (line["outcome"], line["cost_usd"], "failure" in line, output["warnings"]) == ("changed", 1.0, False, [])
+    assert (len(world.briefs), len(set(world.briefs))) == (2, 1)
 
 
 @pytest.mark.parametrize(

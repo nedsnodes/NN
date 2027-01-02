@@ -52,25 +52,25 @@ def test_a_fact_is_kept_for_the_owner_and_told_once(world: World) -> None:
 
 
 @pytest.mark.parametrize(
-    ("owner", "reader_answer", "outcome"),
+    ("owner", "reader_answer", "outcome", "times_asked"),
     [
-        ("demo_manager", verdict("known"), "known"),
-        ("demo_manager", verdict("needless"), "needless"),
-        ("demo_manager", verdict("wrong"), "wrong"),
-        ("demo_manager", verdict("unknown"), "unknown"),
-        ("demo_manager", "It looks right to me.", "unknown"),
-        ("demo_manager", verdict("tells_other_side"), "unknown"),
-        ("demo_test_manager", verdict("tells_other_side"), "tells_other_side"),
+        ("demo_manager", verdict("known"), "known", 1),
+        ("demo_manager", verdict("needless"), "needless", 1),
+        ("demo_manager", verdict("wrong"), "wrong", 1),
+        ("demo_manager", verdict("unknown"), "unknown", 1),
+        ("demo_manager", "It looks right to me.", "unknown", 2),
+        ("demo_manager", verdict("tells_other_side"), "unknown", 2),
+        ("demo_test_manager", verdict("tells_other_side"), "tells_other_side", 1),
     ],
 )
-def test_a_fact_that_the_second_reader_turns_down_is_not_told(world: World, owner: str, reader_answer: str, outcome: str) -> None:
+def test_a_fact_that_the_second_reader_turns_down_is_not_told(world: World, owner: str, reader_answer: str, outcome: str, times_asked: int) -> None:
     world.add_page(NOTES, owner=owner)
     world.reader_answer = reader_answer
 
     world.find_out(found_fact(NOTES))
     _, output = world.daily()
 
-    assert (world.fact_outcomes(), len(world.briefs)) == ([outcome], 1)
+    assert (world.fact_outcomes(), len(world.briefs)) == ([outcome], times_asked)
     assert (output["output_state"], world.messages) == ("nothing_to_send", [])
 
 
