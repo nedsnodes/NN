@@ -6,7 +6,7 @@ Usage (from .claude/settings.json, .codex/hooks.json and .agents/hooks.json; std
     python3 ~/NN/src/nn/design_to_main/git_and_github/agent_tool_call_check/agent_tool_call_check.py
 
 It runs ~/NN's copy, so a branch can't change its own check. It looks at shell commands and at file-edit tools, and refuses:
-  - a change to a file in ~/NN, the shared checkout;
+  - a change to a file in ~/NN, the shared checkout, but not in the worktrees that Claude Code makes for subagents in ~/NN/.claude/worktrees;
   - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, or -n on commit);
   - in any folder, rm $VAR/*, or another wildcard, a brace list or a whole name from a second variable ($VAR/$NAME) right after $VAR/.
     Claude Code refuses most of these itself, but only after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
@@ -102,25 +102,34 @@ class Checkouts:
         self.home = home
         self.shared = home / "NN"
         self.worktrees = home / "NN-worktrees"
+        self.subagent_worktrees = self.shared / ".claude/worktrees"  # Claude Code makes those of isolated subagents here
         self.me = agent_name or next(filter(None, map(self.worktree_folder, map(Path, session_folders))), "AGENT")
+        self.own_worktree = next(filter(None, map(self.subagent_worktree, map(Path, session_folders))), self.worktrees / self.me)
+
+    def subagent_worktree(self, path: Path) -> Path | None:
+        inside = self.subagent_worktrees in path.parents
+        return self.subagent_worktrees / path.relative_to(self.subagent_worktrees).parts[0] if inside else None
 
     def worktree_folder(self, path: Path) -> str | None:
         return path.relative_to(self.worktrees).parts[0] if self.worktrees in path.parents else None
 
+    def is_in_shared_folder(self, path: Path) -> bool:
+        return path == self.shared or self.shared in path.parents
+
     def is_shared(self, path: Path) -> bool:
-        if path != self.shared and self.shared not in path.parents:
-            return False
-        return path.relative_to(self.shared).parts[:1] not in ((".venv",), (".git",))
+        """Whether this is a file of the shared checkout itself."""
+        other_folders = (self.shared / ".venv", self.shared / ".git", self.subagent_worktrees)
+        return self.is_in_shared_folder(path) and not any(folder == path or folder in path.parents for folder in other_folders)
 
     def is_nn(self, path: Path) -> bool:
-        return self.is_shared(path) or self.worktree_folder(path) is not None
+        return self.is_in_shared_folder(path) or self.worktree_folder(path) is not None
 
     def file_refusal(self, path: Path) -> str | None:
         """Why this file must not be changed, or None."""
         if not self.is_shared(path):
             return None
         return fill_message(
-            "change_in_shared_checkout", file=path, shared=self.shared, own_copy=self.worktrees / self.me / path.relative_to(self.shared), agent=self.me
+            "change_in_shared_checkout", file=path, shared=self.shared, own_copy=self.own_worktree / path.relative_to(self.shared), agent=self.me
         )
 
 
