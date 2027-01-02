@@ -82,14 +82,16 @@ def find_due_programs(
     programs: Sequence[Program],
     comparisons: Sequence[Mapping[str, Any]],
     findings: Sequence[Mapping[str, Any]],
-    diff_since: Callable[[str], str | None],
+    diffs_since: Callable[[str], list[str]],
 ) -> list[DueProgram]:
     """The due programs, those never compared first, then by changed lines, most first.
 
-    diff_since: git diff --numstat -z from a commit to now, or None if Git doesn't have the commit."""
+    diffs_since: from a commit to now, git diff --numstat -z of the two states, and of what main changed since the commit's branch left it. None of
+    them if Git doesn't have the commit. A comparison made on a branch is why there are two: before its merge only the second leaves out the
+    branch's own lines, and after it only the first."""
     last = {comparison["program"]: comparison for comparison in comparisons}
     undecided = {(finding["program"], finding["found_at"]) for finding in findings if finding["answer"] is None}
-    counts: dict[str, dict[str, int] | None] = {}
+    counts: dict[str, list[dict[str, int]]] = {}
     due = []
     for program in programs:
         comparison = last.get(program.name)
@@ -100,10 +102,9 @@ def find_due_programs(
             continue
         commit = comparison["commit"]
         if commit not in counts:
-            numstat = diff_since(commit)
-            counts[commit] = None if numstat is None else count_changed_lines(numstat)
-        changed = counts[commit]
-        lines = None if changed is None else sum(count for file, count in changed.items() if is_code_of(program, Path(file)))
+            counts[commit] = [count_changed_lines(numstat) for numstat in diffs_since(commit)]
+        sums = [sum(count for file, count in changed.items() if is_code_of(program, Path(file))) for changed in counts[commit]]
+        lines = min(sums, default=None)
         if lines is None or lines > LINES_LIMIT:
             due.append(DueProgram(program.name, lines))
     return sorted(due, key=lambda program: (program.lines is not None, -(program.lines or 0), program.name))

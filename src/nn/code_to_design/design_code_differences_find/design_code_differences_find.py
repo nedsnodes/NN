@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -340,13 +340,13 @@ def find_due_now(paths: DesignCodeDifferencesPaths, doc_ids: dict[str, str], now
     """The due programs in their order, and those of them that compare_due passes over because they failed in the last 24 hours."""
     contracts = {title: split_contract(read_doc(doc_id, run)["text"])[1] for title, doc_id in doc_ids.items() if title.endswith("__contract")}
 
-    def diff_since(commit: str) -> str | None:
+    def diffs_since(commit: str) -> list[str]:
         git = ["git", "-C", str(paths.repo)]
         if run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False).returncode != 0:
-            return None
-        return run_git(paths.repo, ["diff", "-M", "--numstat", "-z", commit, "HEAD", "--", str(CODE_FOLDER)], run)
+            return []
+        return [run_git(paths.repo, ["diff", "-M", "--numstat", "-z", span, "--", str(CODE_FOLDER)], run) for span in (f"{commit}..HEAD", f"{commit}...HEAD")]
 
-    due = find_due_programs(find_programs(paths.repo, contracts), read_JSON_lines(paths.comparisons_file), read_findings(paths), diff_since)
+    due = find_due_programs(find_programs(paths.repo, contracts), read_JSON_lines(paths.comparisons_file), read_findings(paths), diffs_since)
     failed = {name for name, at in read_failed(paths).items() if now - datetime.fromisoformat(at) < PASS_OVER_FAILED}
     return [program for program in due if program.name not in failed], [program for program in due if program.name in failed]
 
@@ -424,9 +424,10 @@ def compare_due(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, 
 
 def run_compare_due(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now: datetime, run: Runner) -> dict[str, Any]:
     output: dict[str, Any] = {"output_state": "error", "program": None, "lines": None, "due": [], "findings": [], "sent_to": None, "cost_usd": 0.0}
-    output |= {"reasons": [], "changed": False}
+    output |= {"reasons": [], "changed": False} | ({"dry_run": True} if options.dry_run else {})
     try:
-        with hold_lock(paths.state_folder / "compare_due.lock") as is_held:
+        # A dry run writes nothing, not even the lock's file.
+        with nullcontext(True) if options.dry_run else hold_lock(paths.state_folder / "compare_due.lock") as is_held:
             if is_held:
                 compare_due(paths, options, now, run, output)
             else:
