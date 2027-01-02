@@ -34,15 +34,15 @@ To tidy your scratch folder, name the files and folders in it that you made, suc
 
 ## rm_corrected
 
-NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. The corrected command is the one that ran, although your call still shows your own text.
+NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. If the call ran, it ran the corrected command, although your call still shows your own text.
 If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable in the same command when you run it again, because the next call doesn't keep it.
 From now on, write the :? yourself.
 
 ## approval_question_of_subagent
 
 NN's agent_tool_call_check refused this {tool} call, and nothing was run: Claude Code wanted a person's approval for it, and nobody sees such a question from a subagent.
-If it was an rm, you may try once more with the full path of each file or folder written out, without cd, variables or wildcards. Claude Code checks that command too.
-Don't get around the check in any other way, such as with a script or another program. If the call is still refused, or wasn't an rm, do the rest of your job without it, and say in your report what was refused and what is left to do or delete.
+If it had an rm, run the call's other commands without the rm. If you made all the files that the rm would delete yourself in this task, you may try the rm once more by itself, with the full path of each file or folder written out, without cd, variables or wildcards. Claude Code checks that command too.
+Don't get around the check in any other way, such as with a script or another program. Do the rest of your job without what is still refused, and say in your report what that was and what is left to do or delete.
 
 ## transcript_search_reminder
 
