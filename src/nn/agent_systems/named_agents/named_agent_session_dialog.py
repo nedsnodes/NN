@@ -69,7 +69,7 @@ USER_TALK_HEADER = (
 )
 OWN_TALK_HEADER = (
     "What the user and you said to each other in this session of yours, {session}, word for word, written by a program from {transcript}, "
-    "because your conversation was compacted. Don't do again what you have already done of it. "
+    "because your conversation was compacted. Don't do again what you have already done of it: if you aren't sure whether something was done, check first. "
     "Your last turn may have been unfinished when the conversation was compacted.\n"
     "It holds what the user typed, where the user interrupted you, your answer, which is the last text of your turn, and your text before it that the "
     "user may be answering. Don't go on with work that the user stopped, unless they then told you to.\n"
