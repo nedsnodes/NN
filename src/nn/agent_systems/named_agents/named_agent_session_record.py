@@ -4,7 +4,7 @@ named_agent_start writes NAME/session_record.json once NAME's tmux session has s
 before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed,
 unless it says "parked": true. named_agent_park writes that for a coder whose context still has room or who is in the middle of a
 job, so that the next start reopens the session, with all that it knows of the code (coders_and_test_managers__HLD, section 2).
-See named_agent_lifecycle__HLD, section 5.
+See named_agent_start__HLD.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
 """

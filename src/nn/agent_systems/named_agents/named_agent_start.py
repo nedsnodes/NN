@@ -84,7 +84,6 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
-from nn.agent_systems.named_agents.named_agent_advisor_trial import find_advisor_trial_half, read_is_advisor_trial_on
 from nn.agent_systems.named_agents.named_agent_github_app import NamedAgentGitHubAppError, named_agent_github_app_role, prepare_named_agent_github_app
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
@@ -226,9 +225,8 @@ def start_named_agent(
     gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.nn_agents_config)
     result.gets_start_docs = gets_start_docs and not session.is_resume
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
-    _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
     _, trial_warnings = read_trial_percentages(paths.nn_agents_config)
-    result.warnings += filter(None, [*account_warnings, start_docs_warning, *claude_settings_warnings, advisor_trial_warning, *trial_warnings])
+    result.warnings += filter(None, [*account_warnings, start_docs_warning, *claude_settings_warnings, *trial_warnings])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -241,7 +239,7 @@ def start_named_agent(
     except InstructionsExportError as error:
         result.warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
     try:
-        result.standing_text_written = write_named_agent_standing_text(name, paths, session.session_id)
+        result.standing_text_written = write_named_agent_standing_text(name, paths)
     except (OSError, ValueError) as error:
         result.warnings.append(
             f"could not write {paths.standing_text(name)}, so {name} starts with {paths.instructions(name)} as its whole instructions: {error}"
@@ -294,7 +292,6 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
     try:
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
-        half = None if session.is_resume else find_advisor_trial_half(name, session.session_id, paths.nn_agents_config, paths.instructions(name))
         percentages, _ = read_trial_percentages(paths.nn_agents_config)
         trials = {
             trial: {"percentage": percentage, "is_in": find_trial_number(trial, session.session_id) < percentage} for trial, percentage in percentages.items()
@@ -305,7 +302,6 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
             session_id=session.session_id,
             resumed=session.is_resume,
             previous_session_id=previous_session_id,
-            **({"advisor_trial_half": half} if half else {}),
             **({"trials": trials} if trials else {}),
         )
     except OSError as error:
