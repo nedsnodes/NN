@@ -72,6 +72,11 @@ class CostMachine(Machine):
         self.git(self.other_clone, "commit", "-q", "-m", "A change (#1)", at=at)
         self.git(self.other_clone, "push", "-q", "origin", "main")
 
+    def add_mac_transcript(self, agent: str, file: str, lines: list[JSONObject]) -> None:
+        """A transcript that was copied from the Mac, where the home folder has another name."""
+        folder = f".local/state/nn-agents/mac-transcripts/-Users-someone-NN-worktrees-{agent.replace('_', '-')}"
+        self.write(self.home / folder / f"{file}.jsonl", "".join(json.dumps(line) + "\n" for line in lines))
+
     def set_changed(self, agent: str, file: str, day: int) -> None:
         changed = datetime(2026, 12, day, 12, tzinfo=UTC).timestamp()
         os.utime(self.home / f".claude/projects/{self.project_folder(agent)}/{file}.jsonl", (changed, changed))
@@ -136,6 +141,11 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     machine.add_transcript("efficiency_manager", "s3", request("efficiency", 16, noon))
     home_folder = str(machine.home).replace("/", "-")
     machine.write_transcript(f"{home_folder}/s4.jsonl", "s4", request("no-agent", 32, noon))
+    machine.add_transcript("nn_create_trial", "s5", request("trial", 64, noon))
+    machine.add_transcript("tools_test_manager", "s6", request("test-manager", 128, noon))
+    machine.add_mac_transcript("nn_leader", "s7", request("on-mac", 256, noon))
+    machine.add_mac_transcript("nn_leader", "s7/subagents/agent-x", request("subagent-on-mac", 512, noon))
+    machine.add_mac_transcript("nn_lifecycle_trial", "s8", request("trial-on-mac", 1024, noon))
     review = {"number": 1, "wall_s": 60.0, "verdict": "approve", "input_tokens": 1, "output_tokens": 1}
     machine.write_log(
         machine.gate_logs / "pull_request_mini_agent_review.jsonl",
@@ -184,12 +194,12 @@ def test_each_finished_pacific_day_is_logged_once_with_its_costs_and_merged_line
     assert (on_14th["pull_requests"], on_14th["lines"], on_14th["dollars_per_100_lines"]) == (1, 0, None)
     assert (on_15th["pull_requests"], on_15th["lines"]) == (1, 50)
     assert (on_15th["dollars_of_sessions"], on_15th["dollars_of_reviews"], on_15th["dollars_of_studies"]) == pytest.approx((1, 64, 0), abs=0.01)
-    sessions = 2 + price_turn(MODEL, with_advisor)
+    sessions = 2 + price_turn(MODEL, with_advisor) + 128 + 256 + 512
     reviews = 0.5 + 0.1 * 8 + 0.01 * 40
     assert (on_16th["pull_requests"], on_16th["lines"], on_16th["median_lines_per_pull_request"]) == (3, 210, 10)  # of 198, 2 and 10
     assert (on_16th["lines_of_programs"], on_16th["lines_of_tests"], on_16th["lines_of_texts"]) == (130, 50, 30)
     assert (on_16th["dollars_of_sessions"], on_16th["dollars_of_reviews"], on_16th["dollars_of_studies"]) == pytest.approx(
-        (sessions, reviews, 8 + 16 + 32), abs=0.01
+        (sessions, reviews, 8 + 16 + 32 + 64 + 1024), abs=0.01
     )
     figures = (on_16th["dollars_per_100_lines"], on_16th["dollars_per_pull_request"])
     assert figures == pytest.approx(((sessions + reviews) / 2.1, (sessions + reviews) / 3), abs=0.01)
