@@ -27,6 +27,7 @@ from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.transcript_read__common import LAUNCH_OPENING, hide_secrets
 from nn.pinfo.docs_system.citation_check.citation_check__common import Findings
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE, SessionFolders, list_records
+from nn.pinfo.user_talk__common import holds_quote
 
 TOOL_NAME = "user_dialog_search"
 LEADER = "nn-leader"
@@ -151,12 +152,6 @@ def search_session(record: Path, agent: str, pattern: re.Pattern[str]) -> tuple[
     return list(find_exchanges(dialog, agent, session, pattern)), list(find_passed_on_quotes(dialog, agent, session, pattern)), unread
 
 
-def is_said_in(quote: str, said: str) -> bool:
-    """Whether every part of a quote is in what the user said. A quote may leave out words, which it marks with ... or [...]."""
-    parts = [" ".join(part.split()).casefold() for part in re.split(r"\[?(?:\.\.\.|…)\]?", quote)]
-    return all(part in said for part in parts)
-
-
 def search_user_dialogs(home: Path, agent: str, topics: list[str], unread: list[str]) -> list[Exchange]:
     """The exchanges, oldest first. What couldn't be read is added to unread."""
     folders = SessionFolders(
@@ -179,11 +174,11 @@ def search_user_dialogs(home: Path, agent: str, topics: list[str], unread: list[
         found = list(pool.map(search_session, *zip(*jobs, strict=True), [pattern] * len(jobs), chunksize=4))
     # A resumed session repeats what the one before it holds, and nn-leader's quotes are mostly from its own chat.
     exchanges = {(exchange.when, exchange.user_text): exchange for spoken, _, _ in found for exchange in spoken}
-    said = " ".join(" ".join(exchange.user_text.split()).casefold() for exchange in exchanges.values())
+    said = [exchange.user_text for exchange in exchanges.values()]
     unread += [missed for _, _, missed in found if missed]
     for _, quotes, _ in found:
         for quote in quotes:
-            if not is_said_in(quote.user_text, said):
+            if not any(holds_quote(text, quote.user_text) for text in said):
                 exchanges.setdefault((quote.when, quote.user_text), quote)
     return sorted(exchanges.values())
 

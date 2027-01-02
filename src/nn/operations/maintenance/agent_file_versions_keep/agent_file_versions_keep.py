@@ -17,13 +17,11 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
+from nn.operations.maintenance.files_keep__common import AGENT_STATE_LEFT_OUT, KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
 _TOOL_NAME = "agent_file_versions_keep"
 VERSION_MAX_BYTES = 1_000_000
 ALL_FILES_EVERY = timedelta(days=7)
-# claude_tmp and the tar files themselves, what the Mac sent, and sign-in files.
-ENTRIES_LEFT_OUT = {"claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app"}
 
 
 def find_newest_tar_time(folder: Path) -> datetime:
@@ -40,12 +38,12 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
     save_all = now - all_files_time > ALL_FILES_EVERY
     kept = all_files_folder if save_all else changes_folder
     since = 0.0 if save_all else max(all_files_time, find_newest_tar_time(changes_folder)).timestamp()
-    names = {entry.name for entry in state.iterdir() if entry.is_dir() and not entry.is_symlink()} - ENTRIES_LEFT_OUT
+    names = {entry.name for entry in state.iterdir() if entry.is_dir() and not entry.is_symlink()} - AGENT_STATE_LEFT_OUT
     names_file = state / "maintenance_manager" / "agent-file-versions-folders.json"
     # A renamed folder's files don't count as changed, so all files of a folder whose name is new are saved.
     old_names = set(json.loads(names_file.read_text(encoding="utf-8"))) if names_file.exists() else None
     new_names = set() if save_all or old_names is None else names - old_names
-    files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, ENTRIES_LEFT_OUT | new_names)
+    files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, AGENT_STATE_LEFT_OUT | new_names)
     for name in sorted(new_names):
         for all_found, found in zip((files, unreadable), list_files_to_keep(state / name, VERSION_MAX_BYTES), strict=True):
             all_found += found
