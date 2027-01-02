@@ -34,7 +34,7 @@ _BUILDS_PARSER = re.compile(r"build_\w*parser(?:#\d+)?$")  # option parsers look
 _NAME_WITHOUT_HINT = re.compile(r"main|build_parser|test_.*|.*_callback|anonymous")
 _TEST_FILE = re.compile(r"(^|/)tests?/|__test\.py$|(^|/)conftest\.py$|\.test\.[a-z]+$")
 TYPESCRIPT_FILES = ("*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs")
-OTHER_CODE_FILES = ("*.sh", "*.css", "*.html", "*.sql")  # never searched
+OTHER_CODE_FILES = ("*.sh", "*.css", "*.html", "*.sql", "*.gs")  # never searched
 
 
 @dataclass(frozen=True)

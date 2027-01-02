@@ -368,7 +368,7 @@ def run_maintenance_jobs_check_cli(
         description=(
             f"Look on ned-box for maintenance jobs and system updates that have silently stopped, and tell {RECIPIENT} each problem once, and again after "
             f"{REPORTED_KEEP.days} days if it is still there. Also tell {RECIPIENT}, or {TESTS_RECIPIENT} for tests, when a round of "
-            f"repeated_code_find is due, and {NN_LEADER} when ned-box has long needed a restart. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
+            f"repeated_code_find is due for NN, and another project's judge when one is due there or couldn't be done, and {NN_LEADER} when ned-box has long needed a restart. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="only print the problems: send nothing and remember nothing")

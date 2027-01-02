@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,3 +50,8 @@ def find_project(home: Path, name: str) -> Project:
     if name not in projects:
         raise ProjectError(f"no project {name}. There are: {', '.join(projects)}. Others are added in {home / PROJECTS_FILE}. {WHAT_TO_DO}")
     return projects[name]
+
+
+if __name__ == "__main__":
+    print("repeated_code_find: Run the package instead: uv run python -m nn.operations.maintenance.repeated_code_find", file=sys.stderr)
+    sys.exit(2)

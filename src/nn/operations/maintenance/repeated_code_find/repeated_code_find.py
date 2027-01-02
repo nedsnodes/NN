@@ -166,7 +166,7 @@ def _build_parser() -> ToolArgumentParser:
         description=(
             "List code that stands in several places of a project and that nobody has judged yet, and keep the verdicts. It reads Python, and "
             "JavaScript and TypeScript (.js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts) if projects.json names a TypeScript package for the project, and "
-            "compares each of the two only with itself. It reads no shell, CSS, HTML or SQL: files_not_searched in the output of list counts what "
+            "compares each of the two only with itself. It reads no shell, CSS, HTML, SQL or Google Apps Script: files_not_searched in the output of list counts what "
             "was left out. It calls no AI model: whoever runs it reads the places and judges. Exit 0 if nothing is due or the verdicts are recorded, 1 if list has due groups or "
             "record_verdicts was refused, 2 if it couldn't tell."
         ),
