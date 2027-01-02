@@ -36,7 +36,7 @@ If you change the prompt, the model or the effort of an existing kind, test that
 
 ## Test a Change to a Mini-Agent's Prompt, Pack or Model
 
-Some kinds already have checks: see the section above and, for the cold read, [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md), section 3. benchmark\_systems\_manager helps with a larger test.
+Some kinds already have checks: see the section above and, for the cold read, [run\_cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/run_cold_read__HLD.md), "Changing a prompt, a model or the pack". benchmark\_systems\_manager helps with a larger test.
 
 1. Before the first run, write down what changes, the cases, the score, the pass mark and the most that it may cost. Change one thing at a time: the prompt, the pack, the model or the effort.
 2. Take real past jobs as cases, with an answer that is known: a defect that was fixed later, or something that the user decided. Invent a mistake only for a kind of which there is no real case. Add cases in which there is nothing to find, because they show false alarms: findings that are wrong, or about a case that nobody can show to happen.

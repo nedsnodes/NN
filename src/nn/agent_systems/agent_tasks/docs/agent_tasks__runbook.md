@@ -21,7 +21,7 @@ Read this page for a larger task; read the introduction of agent\_tasks\_\_list 
 First check that the task belongs on this list:
 
 - A job of a few minutes that waits for nobody: just do it, without a row.
-- Scratch work for one session: use the task list that your `agent_binary` keeps ([named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md), section 7).
+- Scratch work for one session: use the task list that your `agent_binary` keeps ([session\_handoff\_\_HLD](../../named_agents/docs/session_handoff__HLD.md)).
 - A question, a decision, a review or a job for the `user`: put it on user\_tasks\_\_list (Drive only). If work of yours waits for it, that work also gets a row on agent\_tasks\_\_list (Drive only), with `user` in `#blocked_by`.
 - Everything else: use agent\_tasks\_\_list (Drive only), one row per task.
 

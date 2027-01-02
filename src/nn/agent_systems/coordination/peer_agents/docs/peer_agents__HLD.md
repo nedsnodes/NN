@@ -28,8 +28,8 @@ Each line says what codex has today.
 
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: nn-codex. Today only the merge gate can read its token, to post codex's reviews, so a codex peer would need its own way to sign in.
-- A way to hear about work: codex has none.
-- A way to save its state, such as a session handoff note ([named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md), section 4), so it can be stopped and restored: codex has no handoff. It does save its sessions, and an agent can resume one by its ID ([coordination\_\_AA](../../coordination__AA.md)).
+- A way to send messages and to hear about work: codex can message a Claude agent with send\_named\_agent\_message, but nothing wakes codex. To ask it something, run it from a shell (models\_\_AA (Drive only)).
+- A way to save its state, such as a session handoff note ([session\_handoff\_\_HLD](../../../named_agents/docs/session_handoff__HLD.md)), so it can be stopped and restored: codex has no handoff. It does save its sessions, and an agent can resume one by its ID ([coordination\_\_AA](../../coordination__AA.md)).
 
 ## 4. Testing It on Real History
 
@@ -51,5 +51,3 @@ The ranked lists live together in one place in the code, beside the mini-agent s
 ## 6. Open Questions
 
 Open question (#open-question): who starts a Codex peer session: the user by hand, or a watcher that launches codex when a message comes for it?
-
-How messages work today: NN's Claude agents message each other with Claude Code's own messaging ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md)). Its session names get mixed up when the user switches accounts (checked 2026-12-08). codex and agy reach a Claude agent with send\_named\_agent\_message. Nothing wakes codex: to ask it something, run it from a shell (models\_\_AA (Drive only)).
