@@ -72,7 +72,7 @@ def test_the_owner_gets_one_message_and_no_second_until_all_is_answered(zoo: Zoo
     [(recipient, text)] = fake.messages
     assert recipient == "zoo_manager"
     places = [f"{FEED}:2", f"{FEED}:3", "zoo_park__contract", "2. zoo_feed: what goes in"]
-    rules = ["test_manager", "test_coder", "pull request", *(f"record_answer {finding_id}" for finding_id in out["findings"])]
+    rules = ["test_manager", "test_coder", "pull request", "repo", "open pull request", *(f"record_answer {finding_id}" for finding_id in out["findings"])]
     words = [value for sent in (both, code_only) for value in sent.values() if value]
     assert [part for part in [*words, *places, *rules] if part not in text] == []
 
@@ -127,6 +127,16 @@ def test_a_moved_file_counts_no_lines(zoo: Zoo) -> None:
     zoo.git("mv", LONG, PARK + "zoo_feed/zoo_sub/zoo_long.py")
     zoo.commit({})
     _check_nothing_due(zoo)
+
+
+def test_an_unanswered_finding_of_an_earlier_comparison_does_not_block(zoo: Zoo) -> None:
+    """D14"""
+    assert zoo.compare(model_difference("Herons"))[0]["output_state"] == "found"
+    zoo.now += timedelta(hours=1)
+    assert zoo.compare()[0]["output_state"] == "none_found"
+    zoo.commit({FEED: FEED_TEXT + _lines(401)})
+    out, _ = zoo.compare_due()
+    assert (out["output_state"], out["program"]) == ("none_found", "zoo_feed")
 
 
 def test_a_program_is_due_when_git_has_lost_the_commit(zoo: Zoo) -> None:

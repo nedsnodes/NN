@@ -124,14 +124,15 @@ def test_compare_the_usual_way(zoo: Zoo) -> None:
     three_lines = FEED_THIRD[FEED_THIRD.index("first =") : FEED_THIRD.index("    return")].strip()
     last_two_lines = "return [first, second, third, bowl_fill(2)]\n" + added
     both, code_only = model_difference("Herons", code=three_lines), model_difference("Snacks", design=None, code=last_two_lines)
-    out, _ = zoo.compare(both, code_only)
+    out, fake = zoo.compare(both, code_only)
+    assert fake.messages == []
 
     assert (out["output_state"], out["dropped"], out["cost_usd"]) == ("found", 0, 0.3)
     compared = out["compared"]
     assert (compared["files"], compared["contract"], compared["hld"], compared["left_out"]) == ([FEED], "zoo_park__contract", "zoo_feed__HLD", [])
     assert [str(number) for number in compared["sections"]] == ["2", "3"]
 
-    for named in ("test_manager", "test_coder", "pull request", r"\brepo"):  # Who may not see the findings, and where they may not go.
+    for named in ("test_manager", "test_coder", "pull request", r"\brepo", "open pull request"):  # Who may not see the findings, and where they may not go.
         assert re.search(named, out["what_to_do"])
 
     findings = {finding["title"]: finding for finding in out["findings"]}
