@@ -19,6 +19,7 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import read_JSON_lines
 from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
 
 LATE_AGY_FINDING_ALERT_TOOL_NAME = "late_agy_finding_alert"
@@ -54,12 +55,6 @@ class AlertPaths:
     agents_file: Path = AGENTS_FILE
 
 
-def read_log(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-
 def find_commit(entry: dict) -> str:
     return f"{entry['repo']}#{entry['number']}@{entry['head_sha']}"
 
@@ -79,12 +74,12 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
     output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "sent": [], "reasons": []}
     # Commits that are done with, each with the time of its line in the log.
     done: dict[str, str] = json.loads(paths.state_file.read_text(encoding="utf-8")) if paths.state_file.exists() else {}
-    recent = [c for c in read_log(paths.not_awaited_log) if now - datetime.fromisoformat(c["at"]) < GIVE_UP_AFTER]
+    recent = [c for c in read_JSON_lines(paths.not_awaited_log) if now - datetime.fromisoformat(c["at"]) < GIVE_UP_AFTER]
     waiting = {find_commit(c): c for c in recent if find_commit(c) not in done}
     if not waiting:
         return output
     answers: dict[str, dict] = {}
-    for review in read_log(paths.review_log):
+    for review in read_JSON_lines(paths.review_log):
         if review["family"] == "gemini" and review["output_state"] in ("approve", "request_changes"):
             answers.setdefault(find_commit(review), review)  # its first review of a commit: run_reviews waits for a second look
     for key in waiting.keys() & answers.keys():

@@ -385,7 +385,10 @@ def review_pull_request_with_mini_agent(
             result.reasons += problems
             result.output_state = "replayed" if state == "answered" and not problems else "error"
             if result.output_state == "replayed":
-                result.replay["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=description)
+                label = job.focus.failure_quote_label
+                result.replay["dropped"] = drop_findings_without_evidence(
+                    answer, head_dir=head_dir, pack_text=pack.text, description=description, failure_label=label
+                )
             return result
         text_record, text_pass_records = text_review or ({}, [])
         costs = [one["cost_usd"] for one in (record, text_record) if one.get("cost_usd") is not None]
@@ -546,7 +549,7 @@ def run_pull_request_mini_agent_review_cli(
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
-            "an approval, which every merge needs, besides codex's or agy's except on the short way, or a change request."
+            "an approval, which every merge needs, or a change request."
         ),
     )
     parser.add_argument("number", type=int, help="PR number")

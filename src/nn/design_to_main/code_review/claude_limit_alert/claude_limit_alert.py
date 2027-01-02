@@ -3,7 +3,7 @@
 Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.claude_limit_alert [--dry-run]
 
 pull_request_mini_agent_review writes claude's words into its log, in usage_limit, when a review fails because of the limit. This tool reads that
-log and sends one message for each limit, not one for each review. It uses no model until there is something to send. A systemd timer on
+log and sends one message for each limit, not one for each review. It uses no model. A systemd timer on
 ned-box starts it every 2 minutes.
 """
 
