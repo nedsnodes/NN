@@ -125,10 +125,10 @@ class Project:
         require(listed["files_not_searched"] == {}, f"every file to be searched, but not searched: {listed['files_not_searched']}")
         return listed
 
-    def places(self, *, block: bool = False, tests: bool = False) -> list[list[str]]:
-        """FILE:LINE-END of the copies of each due pair of functions, or of each due block."""
+    def places(self, found_by: str = "similar_functions", *, tests: bool = False) -> list[list[str]]:
+        """FILE:LINE-END of the copies of each due repeat of one kind."""
         repeats = [repeat for group in self.list(*["--tests"] * tests)["groups"] for repeat in group["repeats"]]
-        return sorted(sorted(place.split()[0] for place in repeat["places"]) for repeat in repeats if (repeat["similarity"] is None) == block)
+        return sorted(sorted(place.split()[0] for place in repeat["places"]) for repeat in repeats if repeat["found_by"] == found_by)
 
     def judge_all(self) -> None:
         verdicts = [{"group": group["group"], "verdict": "leave_apart", "reason": "They change apart."} for group in self.list()["groups"]]
@@ -181,7 +181,7 @@ def test_callbacks_and_blocks(project: Project) -> None:
     project.judge_all()
     project.write("c.ts", f"function findMiddle(text) {{\n  const source = text.split(',');{BLOCK}  return middle;\n}}\n")
     project.write("d.js", f"function show(path, width) {{\n  using(path);\n  const source = path.rows;{BLOCK}  while (width--) print(middle);\n}}\n")
-    blocks = [[place.split(":")[0] for place in block] for block in project.places(block=True)]
+    blocks = [[place.split(":")[0] for place in block] for block in project.places("block")]
     require(blocks == [["c.ts", "d.js"]], f"the block in c.ts and d.js, but got {blocks}")
 
 
@@ -202,3 +202,14 @@ def test_tests_and_other_code_are_kept_apart(project: Project) -> None:
     code, tests = ([[place.split(":")[0] for place in pair] for pair in project.places(tests=flag)] for flag in (False, True))
     require(code == [["a.ts", "b.ts"]], f"only a.ts and b.ts as other code, but got {code}")
     require(tests == [["a.test.ts", "test/helper.js"], ["a.test.ts", "tests/b.tsx"], ["test/helper.js", "tests/b.tsx"]], f"the three tests, but got {tests}")
+
+
+def test_functions_with_equal_names_are_one_repeat(project: Project) -> None:
+    project.write("a.ts", "export function findPage(name: string): string {\n  return name;\n}\n")
+    project.write("b.js", "function findPage() {\n  log(1);\n  log(2);\n}\n")
+    project.write("c.ts", "export class Book {\n  findPage() {\n    return 1;\n  }\n}\n")
+    project.write("d.py", "def findPage():\n    pass\n")
+    for name in ("e.ts", "f.ts"):
+        project.write(name, f"{name[0]}.forEach((item) => {{\n  show(item);\n}});\n")  # callbacks without a name
+    names = project.places("same_name")
+    require(names == [["a.ts:1-3", "b.js:1-4"]], f"findPage in a.ts and b.js as the only equal name, but got {names}")

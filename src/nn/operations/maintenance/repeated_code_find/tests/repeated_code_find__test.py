@@ -127,16 +127,21 @@ class Checkout:
         assert (code, listed["output_state"]) == ((1, "due_listed") if listed["groups"] else (0, "nothing_due"))
         assert self.run("list", *arguments) == (code, listed)
         assert self.files() == before
+        repeats = [repeat for group in listed["groups"] for repeat in group["repeats"]]
+        assert all((repeat["similarity"] is None) == (repeat["found_by"] in ("block", "same_name")) for repeat in repeats)
         return listed
 
     def repeats(self, *arguments: str) -> list[Json]:
         return [repeat for group in self.list(*arguments)["groups"] for repeat in group["repeats"]]
 
     def pairs(self, *arguments: str) -> list[Json]:
-        return [repeat for repeat in self.repeats(*arguments) if repeat["similarity"] is not None]
+        return [repeat for repeat in self.repeats(*arguments) if repeat["found_by"] == "similar_functions"]
 
     def blocks(self) -> list[Json]:
-        return [repeat for repeat in self.repeats() if repeat["similarity"] is None]
+        return [repeat for repeat in self.repeats() if repeat["found_by"] == "block"]
+
+    def equal_names(self, *arguments: str) -> list[Json]:
+        return [repeat for repeat in self.repeats(*arguments) if repeat["found_by"] == "same_name"]
 
     def record(self, verdicts: object, *arguments: str) -> tuple[int, Json]:
         path = self.home / "verdicts.json"
@@ -228,7 +233,7 @@ def test_a_block_is_listed_though_a_larger_one_around_it_calls_other_functions(c
     ends = {"a.py": "    return middle\n", "b.py": "    print(middle * 2)\n"}
     for name, functions in different_calls.items():
         calls = "".join(f"    {function}(rows)\n" for function in functions)
-        checkout.write(name, f"def work(rows):\n{calls}{BLOCK.strip(chr(10)).format(source='rows')}\n{ends[name]}")
+        checkout.write(name, f"def work_{name[0]}(rows):\n{calls}{BLOCK.strip(chr(10)).format(source='rows')}\n{ends[name]}")
     [block] = checkout.blocks()
     assert get_files(block) == ["a.py", "b.py"]
     block_start = (checkout.repo / "a.py").read_text().splitlines().index("    kept = []") + 1
@@ -247,6 +252,40 @@ def test_a_block_starts_below_the_docstring(checkout: Checkout) -> None:
         checkout.write(name, f'def work_{name[0]}(rows):\n    """{docstring}"""{BLOCK.format(source="rows")}{end}')
     [block] = checkout.blocks()
     assert sorted(place.split("-")[0] for place in block["places"]) == ["a.py:3", "b.py:3", "c.py:3"]
+
+
+def test_functions_with_equal_names_are_one_repeat(checkout: Checkout) -> None:
+    checkout.write("a.py", "def find_page(name):\n    return name\n")
+    checkout.write("b.py", "import os\n\n\nasync def find_page():\n    print(1)\n    print(2)\n")
+    checkout.write("src/c.py", "def find_page(a, b):\n    raise ValueError(a)\n")
+    [names] = checkout.repeats()
+    places = sorted(names["places"])
+    assert [place.split()[0] for place in places] == ["a.py:1-2", "b.py:4-6", "src/c.py:1-2"] and all("find_page" in place for place in places)
+    assert (names["found_by"], names["why_due"], names["similarity"]) == ("same_name", "new", None)
+    checkout.judge_all()
+    checkout.edit("a.py", "return name", "return open(name).read()")
+    assert checkout.repeats() == []
+    checkout.write("d.py", "def find_page():\n    pass\n")
+    [names] = checkout.repeats()
+    assert get_files(names) == ["a.py", "b.py", "d.py", "src/c.py"]
+    assert names["why_due"] == "new" and "earlier_verdict" not in names
+    checkout.judge_all("merge")
+    checkout.edit("b.py", "find_page", "find_sheet")
+    [names] = checkout.repeats()
+    assert get_files(names) == ["a.py", "d.py", "src/c.py"]
+    assert names["why_due"] == "new" and "earlier_verdict" not in names
+
+
+def test_names_that_are_no_hint(checkout: Checkout) -> None:
+    functions = "def main():\n    pass\n\n\ndef build_parser():\n    pass\n\n\ndef test_page():\n    pass\n"
+    method = "\n\nclass Page{0}:\n    def find_page(self):\n        pass\n\n\ndef outer_{0}():\n    def find_line():\n        pass\n\n    return find_line\n"
+    for name in ("a", "b"):
+        checkout.write(f"{name}.py", functions + method.format(name))
+    checkout.write("c.py", "def find_page():\n    pass\n\n\ndef find_line():\n    pass\n")
+    checkout.write("twice.py", "def load():\n    pass\n\n\ndef load():\n    pass\n")  # one file only
+    checkout.write("tests/c.py", "def load():\n    pass\n")
+    assert checkout.repeats() == []
+    assert checkout.equal_names("--tests") == []
 
 
 def test_what_is_no_repeat(checkout: Checkout) -> None:
