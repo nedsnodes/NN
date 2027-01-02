@@ -984,7 +984,7 @@ def test_the_command_in_tmux_runs_claude_for_the_session_that_the_start_reported
     session = options["session"]
     assert arguments[:2] == (NAME, ACCOUNT) and (session.session_id, session.is_resume) == (result.session.session_id, case == "resumed")
     assert str(session.crashed_transcript) == (str(transcript) if case == "soon ended again" else "None")
-    assert str(session.previous_transcript) == (str(transcript) if case == "after a hand-off" else "None")
+    assert str(session.previous_transcript) == (str(transcript) if case in ("after a hand-off", "soon ended again") else "None")
 
 
 # --- what runs inside tmux, and the first prompt
@@ -1557,18 +1557,18 @@ def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_
     files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-worktrees-{agent}") for agent in agents]
 
     def check_link(expected):
-        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID}.jsonl"
-        assert start_again()[0] == [name]
+        [name] = start_again()[0]
         assert (box.start_paths.transcript_links_folder / name).samefile(files[expected])
+        return name
 
     changed_at = files[0].stat().st_mtime - 1000
     os.utime(files[1 - newer], (changed_at, changed_at))
     os.utime(files[newer], (changed_at + 100, changed_at + 100))
-    check_link(newer)
-    check_link(newer)
+    name = check_link(newer)
+    assert name in [LINK_NAME.replace("some_agent", agent) for agent in agents] and check_link(newer) == name
     with files[1 - newer].open("a") as stream:
         stream.write("WRITTEN LATER\n")
-    check_link(1 - newer)
+    assert check_link(1 - newer) == name  # the link keeps its name when it moves to the other file
 
 
 def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):

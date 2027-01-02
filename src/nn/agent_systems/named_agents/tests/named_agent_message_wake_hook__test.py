@@ -122,7 +122,7 @@ def assert_says_that_no_agent_was_started(decision, config):
 @UNREADABLE_CONFIGS
 def test_with_an_unreadable_config_the_send_goes_ahead_and_the_sender_is_told(sender, content):
     make_config_unreadable(sender, content)
-    for to, mode in ((NAME, "default"), ("a subagent", "bypassPermissions")):  # it can't tell which of them is a named agent
+    for to, mode in ((NAME, "default"), ("stranger", "bypassPermissions")):  # it can't tell which of them is a named agent
         assert_says_that_no_agent_was_started(sender.decide(to, mode=mode), sender.box.config)
     assert sender.decide("main") is None and sender.decide(message="") is None
 
