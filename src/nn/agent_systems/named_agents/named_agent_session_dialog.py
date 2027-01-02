@@ -75,9 +75,7 @@ OWN_TALK_HEADER = (
     "{previous}Left out: messages that you haven't got yet, messages between agents, everything else that you wrote, tool calls and results, thinking, "
     "task notifications, and what {subagent_calls} subagent and workflow calls were asked and reported. "
 )
-PREVIOUS_DIALOG_LINE = (
-    "{previous_dialog} holds the talk of the session before this one: look there if the first message below answers a question that isn't here.\n"
-)
+PREVIOUS_DIALOG_LINE = "{previous_dialog} holds the talk of an earlier session: look there if the first message below answers a question that isn't here.\n"
 WHOLE_DIALOG_HEADER = (
     "The dialog of session {session}, written by a program from {transcript}.\n"
     "Left out: tool calls and results, thinking, task notifications, messages from programs that could wait for a prompt, "

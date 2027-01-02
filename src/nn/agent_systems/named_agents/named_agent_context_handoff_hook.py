@@ -223,11 +223,6 @@ def find_project_folder(hook_input: Mapping[str, Any], environment: Mapping[str,
     return Path(environment.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
 
 
-def is_nn_leader_folder(project_dir: Path, worktrees_folder: Path, environment: Mapping[str, str]) -> bool:
-    """Whether the session is nn-leader's by its folder, as in the desktop app, where no session record names it; not a claude -p that it runs there."""
-    return project_dir == worktrees_folder / waiting_messages.NN_LEADER and environment.get("CLAUDE_CODE_ENTRYPOINT") != HEADLESS_ENTRYPOINT
-
-
 def is_own_session(session_id: object, session_record: Path) -> bool:
     """Whether NAME's session record names this session."""
     try:
@@ -278,6 +273,16 @@ def note_newest_session(session_list: Path, session_id: str) -> bool:
     return True
 
 
+def is_newest_nn_leader_session(hook_input: Mapping[str, Any], environment: Mapping[str, str], home: Path, platform: str) -> bool:
+    """Whether this is nn-leader's newest session on the Mac, also in the desktop app, where no session record names it; not a claude -p that it runs."""
+    nn_leader, session_id = waiting_messages.NN_LEADER, hook_input.get("session_id")
+    if platform != "darwin" or find_project_folder(hook_input, environment) != home / "NN-worktrees" / nn_leader:
+        return False
+    if environment.get("CLAUDE_CODE_ENTRYPOINT") == HEADLESS_ENTRYPOINT or not session_id:
+        return False
+    return note_newest_session(home / NN_AGENTS_STATE_FOLDER / nn_leader / "prompted_sessions.txt", session_id)
+
+
 def fetch_nn_leader_messages(home: Path, room: int, run: Runner) -> waiting_messages.PromptDelivery | None:
     """Take nn-leader's waiting messages on ned-box, and save here those that come as a path; None if the config doesn't name ned-box."""
     config = json.loads((home / ".config/nn-agents/nn-agents.json").read_text(encoding="utf-8"))
@@ -311,22 +316,16 @@ def log_problem(home: Path, problem: str) -> None:
         pass
 
 
-def deliver_waiting_messages(
-    hook_input: Mapping[str, Any], environment: Mapping[str, str], project_dir: Path, home: Path, room: int, run: Runner, platform: str
-) -> str | None:
+def deliver_waiting_messages(hook_input: Mapping[str, Any], environment: Mapping[str, str], home: Path, room: int, run: Runner, platform: str) -> str | None:
     """The messages that waited for this prompt, in at most room characters, or None. They then wait no longer."""
-    session_id = hook_input.get("session_id")
     state_folder = home / NN_AGENTS_STATE_FOLDER
     if platform == "darwin":
-        nn_leader = waiting_messages.NN_LEADER
-        if not is_nn_leader_folder(project_dir, home / "NN-worktrees", environment):
-            return None
-        if not session_id or not note_newest_session(state_folder / nn_leader / "prompted_sessions.txt", session_id):
+        if not is_newest_nn_leader_session(hook_input, environment, home, platform):
             return None
         delivery = fetch_nn_leader_messages(home, room, run)
     else:
         name = environment.get("NN_AGENT_NAME")
-        if not name or not is_own_session(session_id, find_session_record(state_folder, name)):
+        if not name or not is_own_session(hook_input.get("session_id"), find_session_record(state_folder, name)):
             return None
         delivery = waiting_messages.deliver_at_prompt(state_folder, name, room)
     if delivery is None:
@@ -345,7 +344,7 @@ def build_added_texts(
         lambda: build_park_waits_reminder(hook_input, environment, ParkStatePaths(home / NN_AGENTS_STATE_FOLDER), run),
         lambda: reminder_or_none(hook_input, environment, project_dir, home / "NN-worktrees", home / HOOK_STATE_FOLDER),
         # Last, because it gets the room that the others leave.
-        lambda: deliver_waiting_messages(hook_input, environment, project_dir, home, room, run, platform),
+        lambda: deliver_waiting_messages(hook_input, environment, home, room, run, platform),
     ]
     for build in builders:
         try:
