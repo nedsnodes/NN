@@ -763,6 +763,18 @@ def test_a_round_is_due_when_its_time_has_come_or_after_many_new_repeats(box: Ne
     check_round(box, 19, is_told=True)
 
 
+def test_many_new_repeats_in_the_tests_of_NN_wait_30_days(box: NedBox) -> None:
+    box.add_code("orders", "a", "b", file="tests/a.py")
+    box.judge("merge", "--tests")
+    box.add_code("orders", *"cdefgh", file="tests/a.py")
+    assert sum(len(group["repeats"]) for group in box.find_repeats("--tests")) >= 15
+    assert box.new_problems() == []
+    for wait, is_told in ((30 * DAY - timedelta(minutes=1), False), (timedelta(minutes=1), True)):
+        box.now += wait
+        box.refresh()
+        assert [ROUND_FOR_TESTS in problem for problem in box.new_problems()] == [True] * is_told
+
+
 def test_a_few_repeats_wait_until_the_ordinary_wait_is_over(box: NedBox) -> None:
     box.add_code("orders", "a", "b")
     box.add_code("settings", "c", "d")

@@ -706,6 +706,7 @@ def _unsent(agent, reason):
         (("git push", "Exit code 2 ⏎ one"), ("export A=1; timeout 60 env B=2 git push; sleep 5", "Exit code 2 ⏎ two"), False),
         (("timeout 60s git push", "Exit code 2 ⏎ one"), ("timeout -k 5s 1m git push", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("git fetch", "Exit code 2 ⏎ one"), True),
+        (("python3 - <<'EOF'\nEOF = 1\ngit push\nEOF", "Exit code 2 ⏎ one"), ("python3 a.py", "Exit code 2 ⏎ two"), False),
         (("git push; gh pr view 1", "Exit code 2 ⏎ one"), ("gh pr view 2", "Exit code 2 ⏎ two"), False),
         (("cd a && cat b", "Exit code 2 ⏎ one"), ("cat c", "Exit code 2 ⏎ two"), False),
         (("cd a && cat b", "Exit code 2 ⏎ one"), ("cd a && grep x b", "Exit code 2 ⏎ one"), True),
@@ -726,6 +727,18 @@ def _unsent(agent, reason):
         (
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --x"),
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),
+            True,
+        ),
+        # a command whose name alone is longer than the 40 characters
+        (
+            (
+                "python -m nn.operations.maintenance.transcript_sweep_timer_run",
+                "Exit code 2 ⏎ python -m nn.operations.maintenance.transcript_sweep_timer_run: error: unrecognized arguments: --x",
+            ),
+            (
+                "python -m nn.operations.maintenance.transcript_sweep_timer_run",
+                "Exit code 2 ⏎ python -m nn.operations.maintenance.transcript_sweep_timer_run: error: the following arguments are required: FILE",
+            ),
             True,
         ),
         (("rm a", f"{NN_REFUSAL}if $S were empty, this rm could delete from /."), ("rm a", f"{NN_REFUSAL}this would change PATH"), True),

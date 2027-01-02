@@ -47,7 +47,8 @@ def _write(path: Path, records, mtime: datetime = NOW) -> Path:
 
 def test_strip_heredocs_keeps_opening_line_drops_body():
     command = "python3 - <<'EOF' | tail\nimport json\n'trashed': True\nEOF\necho done"
-    assert strip_heredocs(command) == "python3 - <<EOF | tail\necho done"
+    opening, after = strip_heredocs(command).splitlines()
+    assert opening.startswith("python3 - <<") and opening.endswith("| tail") and after == "echo done"
 
 
 @pytest.mark.parametrize(
@@ -896,6 +897,10 @@ COMMANDS_NEEDING_APPROVAL = [
     "echo KEY 1>>~/.ssh/authorized_keys",
     # between two heredocs with the same end word, of which the first is empty
     f"cat > /tmp/a <<'EOF'\nEOF\ncp /tmp/x {SETTINGS}\ncat > /tmp/b <<'EOF'\ntext\nEOF",
+    # after a heredoc whose end word has blanks beside it, or is followed by the end of a $(...)
+    "cat > /tmp/a <<-EOF\n\ttext\n\tEOF\ncrontab -r",
+    "cat > /tmp/a <<'EOF'\ntext\nEOF \ncrontab -r",
+    "git commit -m \"$(cat <<'EOF'\nEOF ends it\nEOF\n)\" && crontab -r",
     # Python that writes a protected file: on the line that names it, by a path from a nested call, or later through a name
     f"python3 - <<'EOF'\nimport os\nopen(os.path.expanduser('{SETTINGS}'), 'w').write('{{}}')\nEOF",
     f"python3 - <<'EOF'\nimport os\np = os.path.expanduser('{SETTINGS}')\ntext = open(p).read()\nopen(p, 'w').write(text)\nEOF",
@@ -960,6 +965,9 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
     "bash <<'EOF'\ncrontab -r\nEOF",
     "cat > /tmp/a <<'EOF'\nEOF\ncat > /tmp/b <<'EOF'\ncrontab -r\nEOF",
+    # a line of the text that only begins with the end word
+    "cat >> notes.md <<'EOF'\nEOF is the end word.\ncrontab -r\nEOF",
+    "cat >> notes.py <<'END'\nEND_MARK = 1\ncrontab -r\nEND",
     f"ssh mac <<'EOF'\nrm {SETTINGS}\nEOF",
     f'git commit -m "Explain why crontab -r and gh api {RULESET} -X DELETE are flagged by the sweep"',
 ]

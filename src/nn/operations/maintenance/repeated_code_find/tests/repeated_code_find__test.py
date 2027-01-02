@@ -404,6 +404,28 @@ def test_rounds_and_the_wait_after_them(checkout: Checkout) -> None:
         assert datetime.fromisoformat(checkout.judge_all(verdict)["next_round_at"]) == checkout.now + timedelta(days=days), number
 
 
+def test_the_wait_between_rounds_for_the_tests_of_NN_is_always_30_days(checkout: Checkout) -> None:
+    shop = add_project(checkout, "shop")
+    (shop / "tests").mkdir()
+    for name in ("a.py", "b.py"):
+        (shop / name).rename(shop / "tests" / name)
+    subprocess.run(["git", "-C", str(shop), "add", "--all"], check=True, capture_output=True)
+    checkout.write("tests/a.py", FUNCTION + OTHER_FUNCTION)
+    checkout.write("tests/b.py", FUNCTION_IN_OTHER_WORDS + OTHER_FUNCTION.replace("read_settings", "load"))
+    groups = [group["group"] for group in checkout.list("--tests")["groups"]]
+    rounds = [checkout.record([judge(groups[0])], "--tests")[1]]  # cut off
+    for number, verdict in enumerate(["merge", "merge", "leave_apart", "leave_apart"]):
+        checkout.write(f"tests/copy_{number}.py", FUNCTION.replace("sum_paid_orders", f"copy_{number}"))
+        checkout.now += timedelta(hours=1)
+        rounds.append(checkout.judge_all(verdict, "--tests"))
+    assert [(each["round_result"], each["empty_rounds"]) for each in rounds] == [("cut_off", 0), ("found", 0), ("found", 0), ("empty", 1), ("empty", 2)]
+    waits = [datetime.fromisoformat(each["next_round_at"]) - NOW - timedelta(hours=number) for number, each in enumerate(rounds)]
+    assert waits == [timedelta(days=30)] * 5
+    assert checkout.list("--tests")["next_round_at"] == rounds[-1]["next_round_at"]
+    # Another project's tests have the ordinary wait.
+    assert datetime.fromisoformat(checkout.judge_all("merge", "--project", "shop", "--tests")["next_round_at"]) == checkout.now + WEEK / 2
+
+
 def test_verdicts_on_what_is_not_due_now_are_refused_together(checkout: Checkout) -> None:
     checkout.write("a.py", FUNCTION + OTHER_FUNCTION)
     checkout.write("b.py", FUNCTION_IN_OTHER_WORDS + OTHER_FUNCTION.replace("read_settings", "load"))
