@@ -27,6 +27,7 @@ from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__
     head_of,
     marker,
     merged_sha_of,
+    nn_gdocs_result,
     review,
 )
 from nn.design_to_main.merge.short_way_check import short_way_check
@@ -253,6 +254,12 @@ NOT_GOOD = WITHOUT_THE_LINE | {
     "code that the merge program imports": {"files": [change("src/nn/common/project_settings__common.py")]},
     "code that several programs use": {"files": [change("src/nn/pinfo/doc_header__common.py")]},
     "rules that the merge gate loads by name": {"files": [change("src/nn/pinfo/directory_structure/path_rules/path_rules.py")]},
+    "a program of nn_gdocs": {
+        "files": [change("src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/google_docs_client.py")],
+        "comments": [nn_gdocs_result(sha=head_of(7))],
+    },
+    "a program that changes pages": {"files": [change("src/nn/pinfo/docs_system/page_change/page_change.py")]},
+    "a program that pushes": {"files": [change("src/nn/operations/maintenance/mac_files_push/mac_files_push.py")]},
     "a test in a risky place": {"files": [change(), change("src/nn/design_to_main/merge/tests/line_count__test.py")]},
     "a conftest.py": {"files": [change(), change("src/nn/tools/line_count/tests/conftest.py")]},
     "moved out of a risky place": {"files": [change(status="renamed", previous="src/nn/operations/backup/line_count.py")]},
