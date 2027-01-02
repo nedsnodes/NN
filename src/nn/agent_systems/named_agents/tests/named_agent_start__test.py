@@ -27,6 +27,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
 from nn.agent_systems.named_agents.tests.transcript_records__common import (
     A_CALL,
     A_SENT_MESSAGE,
+    AN_INTERRUPTION,
     hears,
     is_never_read,
     is_read_at_work,
@@ -1896,7 +1897,6 @@ def read_dialog(box, start_and_read_prompt):
 
 A_THOUGHT = says([{"type": "thinking", "thinking": "GONE"}])  # with end_turn, like the answer that follows it
 A_LOGIN = {**types("<command-message>login</command-message>\n<command-name>/login</command-name>\n<command-args></command-args>"), "origin": None}
-AN_INTERRUPTION = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
 A_REMARK = {"type": "user", "message": {"role": "user", "content": "Stop hook feedback:\nGONE"}, "isMeta": True}
 A_REPORT = {
     "type": "user",

@@ -49,6 +49,7 @@ def of_agent(text):
 
 A_CALL = says([{"type": "tool_use", "name": "Bash", "input": {"command": "GONE"}}])
 A_SENT_MESSAGE = says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy_manager", "message": "GONE"}}])
+AN_INTERRUPTION = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
 
 
 def is_compacted(summary):

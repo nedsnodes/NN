@@ -17,6 +17,7 @@ from nn.agent_systems.named_agents.named_agent_start import start_named_agent
 from nn.agent_systems.named_agents.tests.transcript_records__common import (
     A_CALL,
     A_SENT_MESSAGE,
+    AN_INTERRUPTION,
     hears,
     is_compacted,
     is_never_read,
@@ -274,11 +275,14 @@ def test_a_long_talk_loses_its_oldest_messages_until_the_file_has_50000_characte
 
 
 def test_the_users_newest_message_and_what_follows_it_stay_whole_however_long_they_are(session, hook):
+    """What follows it is the agent's answer, and the line that says that the user then interrupted the agent, which isn't a typed message."""
     newest, answer = "<ä" + "ä" * 30_000 + ">", "<ö" + "ö" * 30_000 + ">"
-    has_in_its_transcript(session, types(message(0)), writes(message(1)), types(newest), writes(answer))
+    [interruption] = AN_INTERRUPTION["message"]["content"]
+    has_in_its_transcript(session, types(message(0)), writes(message(1)), types(newest), works(answer), A_CALL, AN_INTERRUPTION)
     hook(COMPACTED)
     talk = session.talk.read_text()
-    assert newest in talk and answer in talk and "é" not in talk
+    places = [talk.find(text) for text in (newest, answer, interruption["text"])]
+    assert -1 not in places and places == sorted(places) and "é" not in talk
     assert_says_how_much_is_left_out(talk, session, 2)
 
 
