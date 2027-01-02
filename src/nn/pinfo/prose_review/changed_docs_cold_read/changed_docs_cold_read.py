@@ -337,9 +337,7 @@ def run_reads(outside: Outside, dry_run: bool, without_codex: bool) -> dict[str,
     try:
         uses = read_doc_use_counts(outside.home)
     except DocUseCountsError as error:
-        output["warnings"].append(
-            f"how often agents read each doc isn't known: {error}. So of the docs of one day, those with the most changed words go first."
-        )
+        output["warnings"].append(f"how often agents read each doc isn't known: {error}. So the docs of one day go in the order of their titles.")
     agents = read_nn_agents_config(nn_agents_config_path(outside.home))["agents"]
     plan = QueuePlan({doc.doc_id: doc for doc in due}, agents, uses, without_codex, open_at_start)
     reads_per_run = read_reads_per_run(outside.home)
@@ -613,7 +611,12 @@ def build_parser() -> ToolArgumentParser:
         metavar="TIME",
         help="until this time, in UTC, such as 2027-01-06T01:48Z, make the fast reads without codex and no full ones, and don't read a doc that needs a full read and was never read. After it, the option changes nothing",
     )
-    run.add_argument("--dry_run", action="store_true", help="list the queue, and the docs that a run would read now; read, save and send nothing")
+    run.add_argument(
+        "--dry_run",
+        action="store_true",
+        help="list the queue, and the docs that a run would read now; read, save and send nothing. words_changed stops at 101, which means more than 100, "
+        "or that the text of the last read isn't known",
+    )
     changed_paragraphs_parser = commands.add_parser(
         "run_changed_paragraphs_cold_reads",
         help="read what changed a little in docs that have been quiet for an hour, and all changes in contracts after 20 quiet minutes, and send the findings",

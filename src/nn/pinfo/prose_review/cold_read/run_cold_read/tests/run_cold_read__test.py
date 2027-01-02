@@ -1019,6 +1019,8 @@ CONTRACT_LINKS = f"[tusk__contract]({DOCS}/ID1/edit) · [blubber__contract]({DOC
     [
         pytest.param("doc", CONTRACT_LINKS, f"[flipper__contract]({DOCS}/ID3/edit)", False, id="a doc"),
         pytest.param("file", "[[tusk__contract]]", "nothing", False, id="a file, whose link has no address"),
+        pytest.param("doc", f"[[tusk__contract]] · [blubber__contract]({DOCS}/ID2/edit)", "nothing", False, id="a doc with a title before a link"),
+        pytest.param("doc", f"[tusk__contract]({DOCS}/ID1/edit) · [[blubber__contract]]", "nothing", False, id="a doc with a title after a link"),
         pytest.param("doc", f"[seal__AA]({DOCS}/ID4/edit)", f"[tusk__contract]({DOCS}/ID1/edit)", False, id="a link only below the header"),
         pytest.param("doc", CONTRACT_LINKS, "nothing", True, id="the contract can't be read"),
     ],

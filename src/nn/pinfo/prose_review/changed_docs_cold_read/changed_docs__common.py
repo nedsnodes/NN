@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import difflib
 import json
 import os
 import re
@@ -229,13 +228,6 @@ def list_docs(outside: Outside) -> list[dict[str, Any]]:
         and not _LEFT_OUT_FOLDER.match(file["folder"])
         and not _LEFT_OUT_NAME.fullmatch(file["name"])
     ]
-
-
-def count_words_changed(old: str, new: str) -> int:
-    if old == new:
-        return 0
-    changes = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
-    return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in changes if kind != "equal")
 
 
 def find_doc_owner(doc: dict[str, Any]) -> str:

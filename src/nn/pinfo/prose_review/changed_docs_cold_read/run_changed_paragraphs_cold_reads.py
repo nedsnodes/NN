@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.changed_words_count__common import count_words_changed
 from nn.common.json_file__common import append_json_line
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     ACCOUNT,
@@ -42,7 +43,6 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     KeptText,
     Outside,
     Records,
-    count_words_changed,
     describe_failed_command,
     find_doc_owner,
     list_docs,
@@ -55,7 +55,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import CONTRACT_ENDING, has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text
-from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_UNREAD
+from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_CHANGED, MAX_WORDS_UNREAD
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "changed_paragraphs_cold_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
@@ -78,7 +78,7 @@ class SlightlyChangedDoc:
     doc_id: str
     name: str
     text: str
-    words: int  # changed, and seen by no reader
+    words: int  # changed, and seen by no reader; 101 means more than 100
     by_user: bool  # whether the user has changed it since its last read
     last_activity: datetime | None  # None if nn-gdocs doesn't know it
     text_changed_at: datetime | None  # likewise; unlike last_activity, it leaves out the user's comments
@@ -154,7 +154,7 @@ def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, 
     is_counted_last = counted is not None and datetime.fromisoformat(counted.since) > last_read
     if counted and is_counted_last:
         old_text, last_read = counted.text, datetime.fromisoformat(counted.since)
-    words = count_words_changed(old_text, check["text"])
+    words = count_words_changed(old_text, check["text"], limit=MAX_WORDS_CHANGED)
     if is_counted_last and words <= MAX_WORDS_UNREAD:  # check_cold_read doesn't know the counted read
         return True, None
     by_user = by_user_at is not None and by_user_at > last_read

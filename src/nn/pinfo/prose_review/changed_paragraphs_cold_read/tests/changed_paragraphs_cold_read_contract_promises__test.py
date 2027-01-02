@@ -1,6 +1,7 @@
 """contract_promise_checker, which reads the changed promises of a contract (prose_review__contract, section 5, Changed promises)."""
 
 import json
+import re
 import subprocess
 
 import pytest
@@ -107,24 +108,26 @@ def test_when_it_does_not_run(tool, title, old):
 
 
 @pytest.mark.parametrize(
-    ("link", "read", "answer"),
+    ("links", "read", "answer"),
     [
-        pytest.param("tusk__HLD", "tusk__HLD", design("tusk__HLD"), id="linked in the header"),
-        pytest.param("tusk__AA", "walrus__HLD", design("walrus__HLD"), id="by the contract's title"),
-        pytest.param("tusk__AA", "walrus__HLD", None, id="no doc has that title"),
-        pytest.param("tusk__HLD", "tusk__HLD", subprocess.TimeoutExpired("nn-gdocs", 60), id="its read takes too long"),
+        pytest.param(f"[tusk__HLD]({DOCS}/ID1/edit)", "tusk__HLD", design("tusk__HLD"), id="linked in the header"),
+        pytest.param(f"[[tusk__HLD]] · [flipper__HLD]({DOCS}/ID2/edit)", "tusk__HLD", design("tusk__HLD"), id="a title in the header, before a link"),
+        pytest.param(f"[tusk__AA]({DOCS}/ID1/edit)", "walrus__HLD", design("walrus__HLD"), id="by the contract's title"),
+        pytest.param(f"[tusk__AA]({DOCS}/ID1/edit)", "walrus__HLD", None, id="no doc has that title"),
+        pytest.param(f"[tusk__HLD]({DOCS}/ID1/edit)", "tusk__HLD", subprocess.TimeoutExpired("nn-gdocs", 60), id="its read takes too long"),
     ],
 )
-def test_which_design_it_gets(tool, link, read, answer):
+def test_which_design_it_gets(tool, links, read, answer):
     """Without one it reads the contract all the same, and warnings and stderr say so."""
 
-    def page(paragraphs, link):
-        header = f"Parent: herd__AA · Status: #live\nRead to change: {link}"
+    def page(paragraphs, links):
+        header = f"Parent: herd__AA · Status: #live\nRead to change: {links}"
         return header, f"{header}\n\n---\n\n{join(paragraphs)}"
 
-    tool.header, tool.read_text = page(FIRST, f"[{link}]({DOCS}/ID1/edit)")
-    tool.doc |= {"title": "walrus__contract", "text": page(FIRST, link)[1]}
-    save_snapshot(tool, text=page(BASE, link)[1])
+    tool.header, tool.read_text = page(FIRST, links)
+    words = re.sub(r"\[+(\w+)\]+(\(\S+\))?", r"\1", links)  # as check_cold_read gives the header
+    tool.doc |= {"title": "walrus__contract", "text": page(FIRST, words)[1]}
+    save_snapshot(tool, text=page(BASE, words)[1])
     tool.designs = {read: answer} if answer else {}
     tool.design_fails = not isinstance(answer, dict)
     tool.promise_answer = lambda brief, start: answered(promise("The first change", "missing"))
