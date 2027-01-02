@@ -24,6 +24,7 @@ from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_l
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, FileHomeRefusedError, RenameRefusedError, WriteUnconfirmedError
+from nn_gdocs.pages_kept_elsewhere import find_titles_in_frozen_page, is_frozen
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.plan_doc_changes__common import plan_doc_changes
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _load_json_list, _print_json, _print_reasons
@@ -96,8 +97,16 @@ def _spans_with_suggestion(node: Any, field_name: str) -> list[tuple[int, int, s
 
 def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _Titles], report: _LinkReport, *, dry_run: bool) -> None:
     doc_id = file["id"]
-    raw = client.get_raw_doc(doc_id, include_comments=False)
     about_doc = {"document_id": doc_id, "doc_title": file["name"], "url": doc_url(doc_id)}
+    new_titles = {t.old: t.new for t in titles.values()}
+    if (in_file := find_titles_in_frozen_page(doc_id, new_titles)) is not None:
+        why = why_text_stays(doc_id)
+        report.left += [
+            {**about_doc, "words": old, "new_title": new_titles[old], "context": text_snippet(page.markdown, pos, len(old)), "why": why}
+            for page, old, pos in in_file
+        ]
+        return
+    raw = client.get_raw_doc(doc_id, include_comments=False)
     requests: list[dict[str, Any]] = []
     left = []
     count = 0
@@ -146,6 +155,8 @@ def _fix_links(client: GoogleDocsClient, titles: dict[str, _Titles], folder: str
     report = _LinkReport()
 
     def needs_a_read(file: dict[str, Any]) -> bool:
+        if is_frozen(file["id"]):
+            return True
         try:
             return _may_show_old_title(client.export_html(file["id"]), titles)
         except (RuntimeError, httpx.HTTPError):  # Drive doesn't export a doc with big pictures

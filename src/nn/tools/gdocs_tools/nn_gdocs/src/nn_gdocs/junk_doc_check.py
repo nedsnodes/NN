@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from nn_gdocs.doc_activity__common import list_thread_posts
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
+from nn_gdocs.pages_kept_elsewhere import read_frozen_page
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -36,12 +37,17 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
 
     Reads Drive's exports, because reading every doc with the Docs API uses up the quota that all the Claude agents share.
     An export leaves out a link that is only a pending suggestion.
+    Of a frozen doc, whose text in Google is out of date, it reads the page's file, where a link to a page is [[TITLE]].
     Leaves out what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
     """
     in_address = re.compile(rf'href="[^"]*{re.escape(doc_id)}')  # an export also holds the text of open comments, which don't count
-    docs = [file for file in docs_to_search(client, folder_id) if file["id"] != doc_id]
+    listed = docs_to_search(client, folder_id)
+    docs = [file for file in listed if file["id"] != doc_id]
+    own_titles = [file["name"] for file in listed if file["id"] == doc_id]
 
     def links_to_it(file: dict[str, Any]) -> bool:
+        if page := read_frozen_page(file["id"]):
+            return doc_id in page.markdown or any(f"[[{title}]]" in page.markdown for title in own_titles)
         try:
             return in_address.search(client.export_html(file["id"])) is not None
         except RuntimeError:  # Drive doesn't export a doc with big pictures

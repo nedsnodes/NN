@@ -90,7 +90,18 @@ from nn_gdocs.nn_gdocs_errors import (
 )
 from nn_gdocs.numbered_lines import settle_insertion, settle_whole_text
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
-from nn_gdocs.pages_kept_elsewhere import kept_elsewhere_warnings, refuse_if_kept_elsewhere
+from nn_gdocs.pages_kept_elsewhere import (
+    UNDECIDED_TEXT_IN_FILE,
+    kept_elsewhere_warnings,
+    page_file_of,
+    read_frozen_page,
+    refuse_if_kept_elsewhere,
+    revision_of,
+    text_from,
+    with_page_file,
+    with_text_of_file,
+    with_times_of_files,
+)
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, refuse_if_home_is_file
 from nn_gdocs.parse_new_text__common import heading_lines_after_write, parse_new_text
 from nn_gdocs.plan_replacement__common import plan_replacement
@@ -191,7 +202,8 @@ class WriteResult:
     def to_dict(self) -> dict[str, Any]:
         """The result as commands print it and MCP tools return it."""
         without = {"how_to_change", "is_agent_settled", *(name for name in ("page_words", "page_growth") if getattr(self, name) is None)}
-        return {name: value for name, value in dataclasses.asdict(self).items() if name not in without}
+        shown = {name: value for name, value in dataclasses.asdict(self).items() if name not in without}
+        return {**shown, "revision_id": revision_of({"documentId": self.document_id, "revisionId": self.revision_id})}
 
 
 _NO_NN_FOLDER = (
@@ -459,7 +471,12 @@ class GoogleDocsClient:
         extra_fields: dict[str, Any] = {}
         applied_suggestion_ids: list[str] | None = None
         warnings: list[str] = []
-        if pending_suggestions == "apply":
+        frozen = read_frozen_page(doc_id)
+        if frozen:
+            raw = with_text_of_file(with_page_file(self.get_raw_doc(doc_id, include_comments=False), frozen))
+            applied_suggestion_ids = [] if pending_suggestions == "apply" else None
+            extra_fields |= text_from(raw)
+        elif pending_suggestions == "apply":
             settled = self._get_raw_doc_with_suggestions_settled(doc_id, effective_tab, tab_id_only, lambda: "apply", include_comments=False)
             if settled.shown is None:
                 raise _changed_twice(doc_id)
@@ -468,10 +485,11 @@ class GoogleDocsClient:
             applied_suggestion_ids = settled.pending_ids
         else:
             raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
+        warnings += [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions == "exclude" else []
         warnings += kept_elsewhere_warnings()
         drop_notified_entry(raw)
         rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        markdown = rendered.markdown
+        markdown = frozen.markdown if frozen else rendered.markdown
         export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
         extra_fields["pending_suggestions"] = pending_suggestions
         extra_fields["tab_id"] = rendered.tab_id
@@ -688,6 +706,7 @@ class GoogleDocsClient:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
                         next_level.append(item["id"])
             level = next_level
+        files = with_times_of_files(files)
         return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True), {folder: path for folder, path in paths.items() if path}
 
     def _list_folder_children(self, folder_ids: list[str], page_size: int, more_fields: str, *, only_folders: bool) -> list[dict[str, Any]]:
@@ -813,7 +832,11 @@ class GoogleDocsClient:
                 file, _ = ask_drive().result()
                 return "apply" if file is None or _is_open_to_anyone(file) is False else "exclude"
 
-            if pending_suggestions == "mark":
+            frozen = read_frozen_page(doc_id)
+            if frozen:
+                raw = with_page_file(self.get_raw_doc(doc_id, include_comments=True), frozen)
+                settled = _SettledDoc(raw, with_text_of_file(raw), [], [])
+            elif pending_suggestions == "mark":
                 raw = self.get_raw_doc(doc_id, include_comments=True)
                 settled = _SettledDoc(raw, None, [], [])
             else:
@@ -830,6 +853,8 @@ class GoogleDocsClient:
         short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
         shown = raw if settled.shown is None else settled.shown
         out = render_document_markdown(shown, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
+        if frozen:
+            out |= {"text": frozen.markdown, "header_before_first_hr": frozen.header, "links": frozen.links, **text_from(raw)}
         if settled.settled_as:
             out = {"pending_suggestions_note": _pending_suggestions_note(len(settled.pending_ids), settled.settled_as), **out}
         if settled.shown is not None:
@@ -844,8 +869,10 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         out["cold_read"] = cold_read_line(raw)
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
-        if of_list := page_list_warnings():
-            out["warnings"] = [*out.get("warnings", []), *of_list]
+        # A caller that asks for the marks, or for the text without suggestions, wants to know what the user has decided on.
+        of_file = [UNDECIDED_TEXT_IN_FILE] if frozen and pending_suggestions in ("mark", "exclude") else []
+        if more_warnings := [*of_file, *page_list_warnings()]:
+            out["warnings"] = [*out.get("warnings", []), *more_warnings]
         return {**out, **values}
 
     def get_drive_values(self, doc_id: str) -> DriveValues:
@@ -890,7 +917,7 @@ class GoogleDocsClient:
         ``with_activity`` adds ``activity``, when the doc was last changed and commented on (see ``read_doc_activity``).
         """
         doc_id = extract_doc_id(doc_id_or_url)
-        raw = self.get_raw_doc(doc_id, include_comments=True)
+        raw = with_page_file(self.get_raw_doc(doc_id, include_comments=True))
 
         def in_nn_folder() -> bool | None:
             if not folder_id_or_url:
@@ -903,7 +930,8 @@ class GoogleDocsClient:
             **check_cold_read(raw, in_nn_folder=in_nn_folder),
             "doc_id": doc_id,
             "title": raw.get("title"),
-            "revision_id": raw.get("revisionId"),
+            "revision_id": revision_of(raw),
+            **text_from(raw),
             "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
         if warnings := kept_elsewhere_warnings():
@@ -913,6 +941,8 @@ class GoogleDocsClient:
         if with_activity:
             result["activity"], why_unknown = read_doc_activity(self, doc_id, raw.get("suggestions") or [], agent_account_matcher)
             result["reasons"] = [*result["reasons"], *why_unknown]
+            if frozen := page_file_of(raw):
+                result["activity"]["text_changed_at"] = frozen.written_at.strftime("%Y-%m-%dT%H:%M:%SZ")
         return result
 
     def _folder_of(self, doc_id: str) -> str:

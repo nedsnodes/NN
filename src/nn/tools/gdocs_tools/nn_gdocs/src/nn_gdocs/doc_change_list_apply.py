@@ -57,7 +57,7 @@ from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, FileHomeRefusedError, Rev
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, list_items
 from nn_gdocs.page_words__common import PageBeforeChange, TextEdit, WordChange, count_words, words_replaced
-from nn_gdocs.pages_kept_elsewhere import read_pages_kept_elsewhere
+from nn_gdocs.pages_kept_elsewhere import read_pages_kept_elsewhere, revision_of, with_page_file_if_there
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, read_why_text_stays, refuse_if_home_is_file
 from nn_gdocs.plan_doc_changes__common import ChangesPlan, changes_text, plan_doc_changes
 from nn_gdocs.suggestion_answers_note import NOTE_ANSWER, CheckedAnswers, answers_a_comment, check_answers, note_answers
@@ -240,7 +240,7 @@ def _conflict(doc_id: str, raw: dict[str, Any] | None = None) -> RevisionConflic
 
 
 def _check_revision(doc_id: str, raw: dict[str, Any], expected_revision_id: str | None) -> None:
-    if expected_revision_id is not None and raw.get("revisionId") != expected_revision_id:
+    if expected_revision_id is not None and (not raw.get("revisionId") or revision_of(raw) != expected_revision_id):
         raise _conflict(doc_id, raw)
 
 
@@ -270,7 +270,7 @@ def _apply_in_one_mode(
     """
     for attempt in (1, 2):
         if raw is None or attempt == 2:
-            raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
+            raw = with_page_file_if_there(client.get_raw_doc(doc_id, include_comments=_needs_comments(changes)))
         _check_revision(doc_id, raw, expected_revision_id)
         answers = check_answers(raw, changes)
         plan = plan_doc_changes(
@@ -313,7 +313,7 @@ def _apply_in_one_mode(
                 ) from None
 
     written = not dry_run and bool(plan.requests)
-    new_revision = plan.revision_id
+    read_revision = new_revision = revision_of(raw)
     warnings: list[str] = []
     is_as_planned = True
     expected, where = _predict_text(plan)
@@ -321,18 +321,19 @@ def _apply_in_one_mode(
     reread_failed = False
     latest = raw
     if written:
+        revision_after_write = revision_of({**raw, "revisionId": write_result.revision_id})  # with the page's file as it was read, not as it is by now
         try:
             after = client.get_raw_doc(doc_id, include_comments=False)
             after_text = _visible_text(after, tab_id, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
         except Exception as exc:  # noqa: BLE001 - the write already landed, so the caller must hear that, not only this error
             reread_failed = True
-            new_revision = write_result.revision_id
+            new_revision = revision_after_write
             warnings.append(
                 f"The write went through, but the read to check it failed ({type(exc).__name__}: {' '.join(str(exc).split())}); "
                 "read the doc before sending any of these changes again, or they may be made twice."
             )
         else:
-            new_revision = after.get("revisionId") or new_revision if expected_revision_id is None else write_result.revision_id
+            new_revision = revision_of({**raw, "revisionId": after.get("revisionId")}) or new_revision if expected_revision_id is None else revision_after_write
             latest = after
     whole_doc_matches = after_text == expected
     suggestions: _NewSuggestions | None = None
@@ -429,7 +430,7 @@ def _apply_in_one_mode(
         "url": doc_url(doc_id),
         "write_mode": plan.write_mode,
         "mode_reason": plan.mode_reason,
-        "read_revision_id": plan.revision_id,
+        "read_revision_id": read_revision,
         "revision_id": new_revision,
         "changes": plan.results,
         "reasons": reasons,
@@ -510,7 +511,7 @@ def apply_doc_changes(
     refusable = {
         str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and reply_refusal_reason(str(c.get("text") or ""))
     }
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or refusable) or _needs_comments(changes))
+    raw = with_page_file_if_there(client.get_raw_doc(doc_id, include_comments=bool(to_resolve or refusable) or _needs_comments(changes)))
     _check_revision(doc_id, raw, expected_revision_id)
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []

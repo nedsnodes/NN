@@ -122,6 +122,7 @@ def trim_doc_read(
                 "tab_id",
                 "tabs",
                 "url",
+                "text_from",
                 "cold_read",
                 "pending_suggestions_note",
                 "applied_suggestion_ids",

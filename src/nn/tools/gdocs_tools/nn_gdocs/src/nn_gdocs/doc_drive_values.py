@@ -18,6 +18,7 @@ from typing import Any
 from nn_gdocs.cold_read_check import cold_read_text, first_tab_header_text
 from nn_gdocs.doc_header_edit import doc_owner, notified_agents
 from nn_gdocs.nn_agents_config import is_same_agent
+from nn_gdocs.pages_kept_elsewhere import with_text_of_file
 
 FAST_REVIEW = "fast_review"  # only in headers
 OWNER, OWNER_IS_CHOSEN, FULL_REVIEW, USER_APPROVAL = "nn_owner", "nn_owner_is_chosen", "nn_last_full_review", "nn_user_approval"
@@ -133,9 +134,16 @@ def all_notified_agents(raw: dict[str, Any], drive: DriveValues) -> list[str]:
 
 
 def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str | None = None) -> dict[str, Any]:
-    """What a read says: each value from Drive, or from the header if Drive has none or an earlier date. Without an answer from Drive, all are None, with the error."""
+    """What a read says: each value from Drive, or from the header if Drive has none or an earlier date. Without an answer from Drive, all are None, with the error.
+
+    For a frozen doc, the header is the one in the page's file. Only the notified agents come from Google's, because the file doesn't have them.
+    """
     if drive is None:
         return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "notified_agents": None, "drive_values_error": error}
+
+    notified = all_notified_agents(raw, drive)
+    owner = drive.owner or doc_owner(with_text_of_file(raw, for_owner=True))
+    raw = with_text_of_file(raw)
 
     def shown(in_drive: DatedValue | None, name: str) -> dict[str, Any] | None:
         value = date_on_record(raw, in_drive, name)
@@ -145,13 +153,12 @@ def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str 
         text_changed = text_fingerprint(raw, suggestions_accepted=name == FULL_REVIEW) != value.fingerprint if is_known else None
         return {"time": value.time, "text_changed": text_changed, "from": "drive" if value is in_drive else "header"}
 
-    owner = drive.owner or doc_owner(raw)
     return {
         "owner": owner,
         "owner_from": "drive" if drive.owner else "header" if owner else None,
         "last_full_review": shown(drive.last_full_review, FULL_REVIEW),
         "user_approval": shown(drive.user_approval, USER_APPROVAL),
-        "notified_agents": all_notified_agents(raw, drive),
+        "notified_agents": notified,
     }
 
 

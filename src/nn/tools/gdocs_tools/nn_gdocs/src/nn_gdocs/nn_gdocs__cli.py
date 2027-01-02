@@ -129,12 +129,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     in_section = f"section {args.section!r} of " if args.section else ""
                     words = " or ".join(map(repr, args.lines_with))
                     raise TargetNotFoundError(
-                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {result.get('pending_suggestions_note', '')}".rstrip()
+                        f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}. {' '.join(filter(None, [result.get('pending_suggestions_note'), *result.get('warnings', ())]))}".rstrip()
                     )
                 _say_that_lines_are_plain_text(args)
                 _print_notes_on_text(result)
                 if args.format == "json":
-                    of_doc = {key: result[key] for key in ("document_id", "title", "tab_id")}
+                    of_doc = {key: result[key] for key in ("document_id", "title", "tab_id", "text_from", "warnings") if key in result}
                     section = {"section": args.section} if args.section else {}
                     _print_json({"output_state": "ok", **of_doc, **section, "lines": found, "text": "\n".join(shown)})
                 else:

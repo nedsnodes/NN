@@ -54,11 +54,13 @@ from nn_gdocs.doc_header_edit import (
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.pages_kept_elsewhere import UNDECIDED_TEXT_IN_FINGERPRINT, page_file_of, revision_of, text_from, with_page_file_if_there, with_text_of_file
 from nn_gdocs.pages_with_file_as_home import page_list_warnings, why_text_stays
 from nn_gdocs.print_cli_result__common import DOC_HELP, CommandList, _print_json, _print_reasons
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
+_ABOUT_THE_TEXT = ("doc_full_review_record", "doc_approval_record")
 
 FindHeaderEdits = Callable[[], list[HeaderEdit]]  # raises HeaderEntryError if the header can't be changed
 # From a read of the doc and its values in Drive: the values as they should be, and what finds the edits of the header.
@@ -141,6 +143,15 @@ def build_header_requests(raw: dict[str, Any], edits: list[tuple[int, int, str]]
     return requests
 
 
+def _with_header_of_file(raw: dict[str, Any], command: str) -> dict[str, Any]:
+    """For a frozen doc, whose header in Google is out of date, the doc with the text of the page's file. The names of notified agents are only in Google's header."""
+    if command not in _ABOUT_THE_TEXT:
+        raw = with_page_file_if_there(raw)
+        if command == "notified_agents_change" or not page_file_of(raw):
+            return raw
+    return with_text_of_file(raw, for_owner=command == "doc_owner_set")
+
+
 def _change(
     client: GoogleDocsClient,
     doc_id_or_url: str,
@@ -156,15 +167,18 @@ def _change(
     doc_id = extract_doc_id(doc_id_or_url)
     for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
         old = client.get_drive_values(doc_id)  # before the doc, so that an agent noted after the read of the doc isn't taken away
-        raw = client.get_raw_doc(doc_id, include_comments=False)
-        revision = raw.get("revisionId")
+        raw = _with_header_of_file(client.get_raw_doc(doc_id, include_comments=False), command)
+        revision = revision_of(raw)
 
-        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision}
+        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision, **text_from(raw)}
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         new, find_header_edits = plan(raw, old)
         header_is_left = why_text_stays(doc_id)
         warnings = page_list_warnings()
+        approval = new.user_approval
+        if command == "doc_approval_record" and page_file_of(raw) and approval and approval.fingerprint and approval != old.user_approval:
+            warnings.append(UNDECIDED_TEXT_IN_FINGERPRINT)
         try:
             edits = find_header_edits()
             check_header_edits(raw, edits, may_have_breaks=may_have_breaks)
@@ -246,6 +260,8 @@ def set_doc_owner(
         in_header = doc_owner(raw)
 
         def find_header_edits() -> list[HeaderEdit]:
+            if in_header and in_header != agent and page_file_of(raw):  # nothing is written there, so the line needn't be one that can be edited
+                raise HeaderEntryError(f"Owner in the page's file is {in_header!r}, not {agent!r}")
             return [plan_header_value(raw, "Owner", OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
 
         return replace(old, owner=agent, owner_is_chosen=bool(owner)), find_header_edits
@@ -343,7 +359,7 @@ def change_notified_agents(
     if if_revision_id and not agent and done["changed"] and not dry_run:
         failure: Exception | None = None
         try:
-            has_changed = client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"]
+            has_changed = revision_of(client.get_raw_doc(done["document_id"], include_comments=False)) != done["revision_id"]
         except (RuntimeError, httpx.HTTPError) as exc:
             has_changed, failure = True, exc
         if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
@@ -432,7 +448,8 @@ def add_drive_values_commands(sub: CommandList) -> None:
         "doc_approval_record",
         help="Record that the user approved a doc, or that they no longer do.",
         description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
-        f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
+        f"a fingerprint of the text (without pending suggestions) in Drive. For a page whose text comes from its file, the fingerprint covers the whole file, with changes on which the user hasn't decided, and which it doesn't mark: "
+        f"ask the page's owner which there are. Unless you know that the user approved all of that text, first tag the parts that they didn't approve #not_user_approved in the page, and then give --time, which records no fingerprint. #last_user_approval {old_field}. {how_values_end}",
     )
     da.add_argument("doc", help=DOC_HELP)
     da_what = da.add_mutually_exclusive_group(required=True)
