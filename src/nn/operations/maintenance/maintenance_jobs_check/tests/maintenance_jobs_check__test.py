@@ -104,6 +104,7 @@ class NedBox:
         self.next_run_is_0: set[str] = set()  # the other way in which systemctl says that a timer has no next run
         self.running: set[str] = set()  # the timers whose job is running now
         self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, systemctl's show or git's prune, and how it fails
+        self.judges: dict[str, str] = {}  # of the projects other than NN
         self.messages: dict[str, str] = {}  # what each agent was sent, or would have been if sending had worked
         shutil.copytree(NN_template, self.repo)
         self.refresh()
@@ -311,6 +312,18 @@ class NedBox:
         self.write(self.repo / "block.py", f"{reads}\n\n{prints}")
         run_git(self.repo, "add", "block.py")
 
+    def add_project(self, name: str, judge: str, *functions: str) -> Path:
+        """Add a project to projects.json, with a checkout that has one repeat in code for each function, and as many in tests."""
+        repo = self.home / "Projects" / name
+        shutil.copytree(self.repo, repo)
+        for file in ("code.py", "tests/a.py"):
+            self.write(repo / file, *[f"def {function}_{copy}(given):{FUNCTIONS[function]}" for function in functions for copy in "ab"])
+        run_git(repo, "add", ".")
+        self.judges[name] = judge
+        projects = {each: {"repo": f"Projects/{each}", "typescript": None, "judge": its_judge} for each, its_judge in self.judges.items()}
+        self.write(self.own / "repeated_code_find/projects.json", json.dumps(projects))
+        return repo
+
     def find_repeats(self, *arguments: str) -> list[dict[str, Any]]:
         """The groups that repeated_code_find lists as due."""
         run_repeated_code_find_cli(["list", *arguments], home=self.home, now=lambda: self.now)
@@ -409,6 +422,9 @@ class NedBox:
 
     def receiver(self, problem: str) -> str:
         """Whom a problem is for. A part that can't be looked at is for maintenance_manager, also if it is about a restart."""
+        for project, judge in self.judges.items():
+            if project in problem:
+                return judge
         if ROUND_FOR_TESTS in problem:
             return "test_systems_manager"
         restart_was_read = " restart" in problem and "stat" not in self.failures and "ivepatch" not in problem
@@ -792,3 +808,48 @@ def test_a_due_round_for_tests_goes_to_test_systems_manager_alone(box: NedBox, f
     assert box.new_problems() == []
     box.judge("leave_apart", "--tests")  # a round for tests leaves the one for code as it is
     assert box.new_problems() == [] and len(box.check()[1]["problems"]) == 2
+
+
+def test_a_due_round_of_another_project_goes_to_its_judge(box: NedBox) -> None:
+    box.add_code("orders", "a", "b")
+    box.add_project("shop", "shop_manager", "settings")
+    box.add_project("garden", "shop_manager", "orders", "pages")  # two projects with one judge
+    box.failures["send to shop_manager"] = (2, "")
+    code, output = box.check()
+    assert (code, output["output_state"], len(output["new_problems"])) == (2, "error", 5)
+    program = "uv run --project ~/NN python -m nn.operations.maintenance.repeated_code_find"
+    commands = [line.strip() for line in box.messages["shop_manager"].splitlines() if program in line]
+    ends = {f"--project {name}{tests}" for name in ("shop", "garden") for tests in ("", " --tests")}
+    expected = {frozenset(f"{program} {action} {end}".split()) for action in ("list", "record_verdicts FILE") for end in ends}
+    assert len(commands) == 8 and {frozenset(command.split()) for command in commands} == expected
+    assert "--project " not in box.messages["maintenance_manager"].replace("--project ~/NN", "")
+    box.failures.clear()
+    assert len(box.new_problems()) == 4 and set(box.messages) == {"shop_manager"}
+    box.judge("leave_apart", "--project", "shop")  # the other three rounds and NN's stay due
+    assert box.new_problems() == [] and len(box.check()[1]["problems"]) == 4
+
+
+@pytest.mark.parametrize("broken", ["shop", "NN"])
+def test_a_project_that_cannot_be_searched_does_not_hide_the_others(box: NedBox, broken: str) -> None:
+    box.add_code("orders", "a", "b")
+    shop = box.add_project("shop", "shop_manager", "settings")
+    box.add_project("garden", "garden_manager", "pages")
+    if broken == "shop":
+        shutil.rmtree(shop)
+    else:
+        box.add_code("orders", "a", "(", file="broken.py")
+    problems = box.new_problems()
+    listing = [problem for problem in problems if "repeated_code_find list" in problem]
+    told = {receiver: sum(box.receiver(problem) == receiver for problem in listing) for receiver in ("maintenance_manager", "shop_manager", "garden_manager")}
+    assert told == {"maintenance_manager": broken != "NN", "shop_manager": 2 * (broken != "shop"), "garden_manager": 2}
+    unsearched = [problem for problem in problems if problem not in listing]
+    assert unsearched and {box.receiver(problem) for problem in unsearched} == {"shop_manager" if broken == "shop" else "maintenance_manager"}
+    assert box.new_problems() == []
+
+
+def test_a_damaged_list_of_projects_is_a_problem_for_maintenance_manager(box: NedBox) -> None:
+    box.add_code("orders", "a", "b")
+    box.write(box.own / "repeated_code_find/projects.json", "{half")
+    problems = box.new_problems()
+    assert set(box.messages) == {"maintenance_manager"}
+    assert any("projects.json" in problem for problem in problems)

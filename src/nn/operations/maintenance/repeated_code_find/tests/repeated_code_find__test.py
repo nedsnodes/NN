@@ -265,15 +265,15 @@ def test_what_is_no_repeat(checkout: Checkout) -> None:
 
 
 def test_tests_and_other_code_are_kept_apart(checkout: Checkout) -> None:
-    tests = ["conftest.py", "src/a__test.py", "src/tests/helper.py"]
-    code = ["src/a.py", "src/tests_of_speed.py", "src/run_combined_test.py"]
+    tests = ["conftest.py", "src/a__test.py", "src/tests/helper.py", "src/test/helper.py", "src/page.test.py"]
+    code = ["src/a.py", "src/tests_of_speed.py", "src/run_combined_test.py", "src/latest/a.py", "src/contest.py"]
     for name in tests + code:
         checkout.write(name, FUNCTION)
     assert {file for repeat in checkout.repeats() for file in get_files(repeat)} == set(code)
     assert {file for repeat in checkout.repeats("--tests") for file in get_files(repeat)} == set(tests)
     checkout.judge_all()
     assert (checkout.records / "code.jsonl").exists() and not (checkout.records / "tests.jsonl").exists()
-    assert len(checkout.pairs("--tests")) == 3
+    assert len(checkout.pairs("--tests")) == 10
     checkout.judge_all("leave_apart", "--tests", "--repo", str(checkout.repo))
     assert (checkout.records / "tests.jsonl").exists()
 
@@ -427,3 +427,81 @@ def test_what_cannot_be_read_is_named(checkout: Checkout, tmp_path: Path) -> Non
     record.write_text(f"{record.read_text()}{{half\n")
     code, result = checkout.run("list")
     assert code == 2 and str(record) in " ".join(result["reasons"])
+
+
+def add_project(checkout: Checkout, name: str, **changes: Any) -> Path:
+    """Add a project to projects.json, with a checkout of its own that holds one repeat. A key whose change is ... is left out."""
+    repo = checkout.home / "Projects" / name
+    subprocess.run(["git", "init", "--quiet", str(repo)], check=True, capture_output=True)
+    for file, text in (("a.py", FUNCTION), ("b.py", FUNCTION_IN_OTHER_WORDS)):
+        (repo / file).write_text(text)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    project = {"repo": f"Projects/{name}", "typescript": None, "judge": f"{name}_manager"} | changes
+    path = checkout.records / "projects.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    projects = json.loads(path.read_text()) if path.exists() else {}
+    path.write_text(json.dumps(projects | {name: {key: value for key, value in project.items() if value is not ...}}))
+    return repo
+
+
+def test_each_project_has_its_own_code_and_record(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)  # the same repeat as in the two projects
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS)
+    add_project(checkout, "shop")
+    garden = add_project(checkout, "garden", repo=str(checkout.home / "Projects/garden"))
+    (garden / "a.py").rename(garden / "c.py")
+    subprocess.run(["git", "-C", str(garden), "add", "--all"], check=True, capture_output=True)
+    assert [get_files(pair) for pair in checkout.pairs("--project", "garden")] == [["b.py", "c.py"]]
+    checkout.judge_all("merge", "--project", "shop")
+    assert (checkout.records / "projects/shop/code.jsonl").exists() and not (checkout.records / "code.jsonl").exists()
+    for others in ((), ("--project", "garden")):
+        listed = checkout.list(*others)
+        assert len(listed["groups"]) == 1 and listed["next_round_at"] is None
+    checkout.judge_all()
+    assert len(checkout.list("--project", "garden")["groups"]) == 1
+    assert checkout.list("--project", "shop")["next_round_at"] != checkout.list("--project", "NN")["next_round_at"]
+    # Another checkout of the project has the project's verdicts, not those of NN, whose code it is.
+    (checkout.repo / "c.py").write_text(FUNCTION.replace("sum_paid_orders", "third"))
+    checkout.git("add", "c.py")
+    assert len(checkout.pairs("--project", "shop", "--repo", str(checkout.repo))) == 2
+
+
+def test_the_files_that_are_not_searched_are_counted_by_ending(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)
+    assert checkout.list()["files_not_searched"] == {}
+    endings = {".sh": 2, ".css": 1, ".html": 1, ".sql": 3, ".js": 1, ".jsx": 1, ".mjs": 1, ".cjs": 1, ".ts": 2, ".tsx": 1, ".mts": 1, ".cts": 1}
+    for ending, count in endings.items():
+        for number in range(count):
+            checkout.write(f"{'tests' if number else 'src'}/{number}{ending}", "")
+    checkout.write("notes.md", "")
+    checkout.write("data.json", "{}")
+    (checkout.repo / "not_in_git.sh").write_text("")
+    assert checkout.list()["files_not_searched"] == endings
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "named"),
+    [
+        ("garden", {}, "garden"),
+        ("shop", {"repo": ...}, "repo"),
+        ("shop", {"typescript": ...}, "typescript"),
+        ("shop", {"judge": ...}, "judge"),
+        ("shop", {"repo": "Projects/gone"}, "Projects/gone"),
+        ("shop", {"typescript": "node_modules/typescript"}, "node_modules/typescript"),
+    ],
+    ids=["unknown", "no repo", "no typescript", "no judge", "no checkout", "no TypeScript package"],
+)
+def test_a_project_that_cannot_be_searched_is_an_error(checkout: Checkout, name: str, changes: Json, named: str) -> None:
+    repo = add_project(checkout, "shop", **changes)
+    (repo / "page.ts").write_text("export const a = 1;\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    code, result = checkout.run("list", "--project", name)
+    assert code == 2 and named in " ".join(result["reasons"])
+    if ... not in changes.values():  # else projects.json itself is wrong
+        assert checkout.list()["output_state"] == "nothing_due"  # NN can still be searched
+
+
+def test_without_projects_json_there_is_only_NN(checkout: Checkout) -> None:
+    code, result = checkout.run("list", "--project", "shop")
+    assert code == 2 and "shop" in " ".join(result["reasons"])
+    assert checkout.run("list", "--project", "NN")[0] == 0
