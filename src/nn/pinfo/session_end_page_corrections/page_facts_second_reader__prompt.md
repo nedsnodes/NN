@@ -3,11 +3,11 @@ An agent of a software project, NN, has found out something in its work, and say
 Your working folder is a checkout of the project's repo. Programs, with their --help and messages, are in src/nn/, and skills in .claude/skills/. Many pages also stand there as exports, which can be older than the lines below. You can only read.
 
 Give one verdict, the first that fits:
-- "known": the page below, another page, a skill, a program's --help, or the message that an agent gets in this very case already says it, or a fact sent before does, also in other words.
-- "wrong": it is false, or it has been mended since.
+- "wrong": it is false, or what it warns of has been mended since.
+- "known": a text that agents read already says it, also in other words: the page below, another page, a skill, a prompt or an instruction, a program's --help, the message that an agent gets when the fact matters to it, or a fact sent before.
 - "needless": it is true, but the next agent would see it at once, as from the error message that it gets, or it holds only for the job of that session.
 - "right": it is true, and no text that agents read has it. Code or a comment that one has to search for doesn't count as such a text. Don't turn a fact down because it seems rare: you can't see how often it happens, and the owner decides that.
-- "unknown": the files can't show whether it is true, and the evidence doesn't either.
+- "unknown": you can't tell whether it is true. Where no file can show it, as with what an outside program did, go by the evidence: a clear output of something that the agent ran is enough.
 {other_side}
 
 Answer only with this JSON object:
