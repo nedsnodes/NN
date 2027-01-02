@@ -391,9 +391,18 @@ def test_case_picks_the_cases_that_run(folder, start) -> None:
         ({"output_state": "yes", "n": 3}, False),
         ({"output_state": "yes", "n": "2"}, False),
         ({"n": 2}, False),
-        ([{"output_state": "yes", "n": 2}], False),
+        ([{"output_state": "yes", "n": 2}], True),
+        ({"answers": [{"output_state": "yes", "n": 2}]}, False),
     ],
-    ids=["all fields and one more", "a field missing", "a field unequal", "a field of another type", "no output_state", "a list"],
+    ids=[
+        "all fields and one more",
+        "a field missing",
+        "a field unequal",
+        "a field of another type",
+        "no output_state",
+        "in a list",
+        "in a list in another object",
+    ],
 )
 def test_answer_fields_are_compared_without_a_second_model(folder, start, answer, right) -> None:
     folder.cases(_case(right_if={"output_state": "yes", "n": 2}))
@@ -430,19 +439,31 @@ FENCED_YES, FENCED_NO = f"```json\n{YES}\n```", f"```\n{NO}\n```"
         (f"{FENCED_NO}\nNo, rather:\n{FENCED_YES}", True),
         (f"{FENCED_YES}\nNo, rather:\n{FENCED_NO}", False),
         (f"{FENCED_YES}\nand a list\n```\n[1]\n```", True),
-        (f"Here it is: {YES}", False),
+        (f"Not {NO} but {YES}, I think.", True),
+        (f"Not {YES} but {NO}, I think.", False),
+        (f"{FENCED_YES}\nI first had {NO}.", True),
     ],
-    ids=["one block", "the last block is right", "the last block is wrong", "the last block holds no object", "prose and no fence"],
+    ids=[
+        "one block",
+        "the last block is right",
+        "the last block is wrong",
+        "the last block holds no object",
+        "the last between sentences is right",
+        "the last between sentences is wrong",
+        "a block counts before a later object between sentences",
+    ],
 )
-def test_an_answer_may_stand_in_a_fenced_block(folder, start, answer, right) -> None:
+def test_which_object_in_an_answer_counts(folder, start, answer, right) -> None:
     folder.cases(_case())
     _, out = start(FakeClaude(_reply(answer)), "--runs", "1")
     assert out["cases"]["a"]["right"] == int(right) and out["cases"]["a"]["wrong"] == int(not right), out
 
 
-def test_the_second_models_verdict_may_stand_in_a_fenced_block(folder, start) -> None:
+@pytest.mark.parametrize("before, after", [("\n```json\n", "\n```"), (" ", " That is all.")], ids=["a fenced block", "between sentences"])
+def test_the_second_models_verdict_may_have_text_around_it(folder, start, before, after) -> None:
     folder.cases(_case(right_if=RULE))
-    code, out = start(FakeClaude(judge=_reply('I checked.\n```json\n{"output_state": "right", "reason": "x"}\n```')), "--runs", "1")
+    verdict = '{"output_state": "right", "reason": "x"}'
+    code, out = start(FakeClaude(judge=_reply(f"I checked.{before}{verdict}{after}")), "--runs", "1")
     assert code == 0 and out["cases"]["a"]["right"] == 1, out
 
 
