@@ -5,6 +5,7 @@ Everything here only reads: the worktree, its Git history, and the texts and rec
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -42,9 +43,10 @@ class DueProgram:
 def find_programs(repo: Path, contracts: Mapping[str, list[ContractSection]]) -> list[Program]:
     """The programs that compare finds by their name alone. contracts: the sections of each contract, by its title."""
     code_files = find_code_files(repo)
-    names = {path.stem for path in code_files} | {path.parent.name for path in code_files}
+    names = {path.stem for path in code_files} | {name for path in code_files for name in path.relative_to(CODE_FOLDER).parent.parts}
+    in_headings = {word for sections in contracts.values() for section in sections for word in re.findall(r"\w+", section.heading)}
     programs = []
-    for name in sorted(names):
+    for name in sorted(names & in_headings):
         try:
             files = find_program_files(name, code_files)
             sections = pick_sections(name, contracts[find_contract_title(files, contracts)], None)
