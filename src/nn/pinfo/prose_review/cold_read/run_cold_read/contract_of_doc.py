@@ -2,7 +2,7 @@
 contract's changed promises were checked.
 
 A test plan gives each expected result in short, and a design says how something is built and why. Both leave the exact promises to the contract of
-their subsystem. A reader without that contract asks for what it says (cold_read__HLD, section 1).
+their subsystem. A reader without that contract asks for what it says (run_cold_read__HLD, What a reader gets).
 """
 
 from __future__ import annotations

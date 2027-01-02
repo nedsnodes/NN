@@ -21,7 +21,12 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import MESSAGE_HEADING
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import (
+    FENCED_BLOCK_OR_LINE,
+    HEADING_MARK,
+    accepted_visible_text,
+    words_without_marks,
+)
 from nn.pinfo.prose_review.nn_gdocs_check__common import run_nn_gdocs_or_check
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
@@ -49,6 +54,7 @@ class DocChange:
     headings: frozenset[str]
     message_headings: frozenset[str]  # those of them that start a message, if the doc is a file of messages
     page_text: str  # as nn-gdocs read gives it, with table rows, and with every pending suggestion accepted
+    has_text_from_file: bool  # a page kept elsewhere, whose page_text is the Markdown of its file, while text has only its words
     header_before_rule: str | None  # what stands above its first horizontal rule, as nn-gdocs read gives it
     owner: str | None
     owner_problem: str | None  # why Drive didn't give the owner
@@ -93,9 +99,10 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         title=check["title"],
         text=check["text"],
         old_text=snapshot.get("text_at_changed_paragraphs_cold_read", snapshot["text"]),
-        headings=find_headings(page),
-        message_headings=find_headings(page, MESSAGE_HEADING),
+        headings=find_headings(page, check["text"]),
+        message_headings=find_headings(page, check["text"], MESSAGE_HEADING),
         page_text=accept_suggestions(page["text"], None if page.get("suggestions") is None else [suggestion["text"] for suggestion in page["suggestions"]]),
+        has_text_from_file="text_from" in page,
         header_before_rule=page.get("header_before_first_hr") or None,  # empty if the doc has a typed line in place of Google's own
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
@@ -106,14 +113,18 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
     )
 
 
-def find_headings(page: dict[str, Any], mark: str = "") -> frozenset[str]:
-    """The headings in what nn-gdocs read gave, as they stand in check_cold_read's text. mark: only those that start with it, such as "## "."""
+def find_headings(page: dict[str, Any], checked_text: str, mark: str = "") -> frozenset[str]:
+    """The headings in what nn-gdocs read gave, as they stand in checked_text, which check_cold_read gave. mark: only those that start with it, such as "## "."""
     # A code block that Google itself makes has no fence in the text; read gives its place instead.
     code_blocks = page.get("code_blocks") or []
     parts = [part for part in FENCED_BLOCK_OR_LINE.finditer(page["text"]) if not any(start <= part.start() < end for start, end in code_blocks)]
     lines = [part[0] for part in parts if HEADING_MARK.match(part[0]) and part[0].startswith(mark)]
     shown, _ = accepted_visible_text("\n".join(lines), page.get("suggestions"))
-    return frozenset(heading for line in shown.splitlines() if (heading := line.strip()))
+    headings = frozenset(heading for line in shown.splitlines() if (heading := line.strip()))
+    if "text_from" not in page:
+        return headings
+    words = {words_without_marks(heading) for heading in headings} - {""}
+    return frozenset(HEADING_MARK.sub("", line).strip() for line in checked_text.splitlines() if words_without_marks(HEADING_MARK.sub("", line)) in words)
 
 
 def note_changed_paragraphs_cold_read(change: DocChange) -> str | None:

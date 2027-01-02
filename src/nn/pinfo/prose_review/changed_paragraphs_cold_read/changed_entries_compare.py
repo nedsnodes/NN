@@ -19,6 +19,7 @@ from nn.pinfo.glossaries.glossary_conflict_check.glossary_conflict_check import 
 from nn.pinfo.glossaries.glossary_conflict_check.glossary_entries import GlossaryEntry, read_entries
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_changed_paragraphs import DocChange
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.text_change_find import Change, words_to_compare
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import words_without_marks
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import list_lines_with_rows, show_link_words
 from nn.pinfo.prose_review.glossary_read__common import Glossary
 
@@ -139,7 +140,8 @@ def find_entries_to_compare(title: str, text: str, doc: DocChange | None, change
     texts = [(glossary.name, glossary.text if glossary.name != title else doc.page_text if doc else text) for glossary in glossaries]
 
     def words_of(line: str) -> str:
-        return words_to_compare(show_link_words(line), in_code=False)  # the rows are read without the links' addresses
+        words = words_to_compare(show_link_words(line), in_code=False)  # the rows are read without the links' addresses
+        return words_without_marks(words) if doc and doc.has_text_from_file else words
 
     to_compare = find_changed_entries(
         title,
