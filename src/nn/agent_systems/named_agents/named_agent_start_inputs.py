@@ -66,6 +66,10 @@ class NamedAgentStartPaths:
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / name / "previous_dialog.md"
 
+    def talk_with_user(self, name: str) -> Path:
+        """The talk of NAME's own session, which named_agent_standing_text_hook writes after a compaction."""
+        return self.state_folder / name / "talk_with_user.md"
+
     def last_agent_messages(self, name: str) -> Path:
         return self.state_folder / name / "last_agent_messages.md"
 
