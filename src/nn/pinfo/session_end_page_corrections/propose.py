@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -294,6 +294,15 @@ class Proposing:
         return self._ask_reader(brief, FACT_TURNED_DOWN, crosses)
 
     def _ask_reader(self, brief: str, turned_down: tuple[str, ...], crosses: bool) -> Verdict:
+        """The second reader's verdict. It is asked once more if its first answer isn't usable."""
+        first = self._ask_reader_once(brief, turned_down, crosses)
+        if not first.failure:
+            return first
+        second = self._ask_reader_once(brief, turned_down, crosses)
+        cost = None if first.cost_usd is None or second.cost_usd is None else first.cost_usd + second.cost_usd
+        return replace(second, cost_usd=cost)
+
+    def _ask_reader_once(self, brief: str, turned_down: tuple[str, ...], crosses: bool) -> Verdict:
         setup = read_mini_agent_setup(READER_SETUP_FILE)
         checkout = self.home / "NN"
         record = run_mini_agent_job(

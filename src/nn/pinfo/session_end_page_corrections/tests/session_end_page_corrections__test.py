@@ -289,6 +289,26 @@ def test_the_second_reader_stops_a_proposal(world: World, owner: str, reader_ans
     assert (output["output_state"], world.messages) == ("nothing_to_send", [])
 
 
+def test_a_second_reader_without_a_usable_answer_is_asked_once_more(world: World) -> None:
+    world.add_page(NOTES)
+    world.first_reader_answers = ["It looks right to me."]
+
+    _, output = world.propose(proposal(NOTES))
+
+    [line] = world.log("proposal")
+    assert (line["outcome"], line["cost_usd"], "failure" in line, output["warnings"]) == ("changed", 1.0, False, [])
+    assert (len(world.briefs), len(set(world.briefs))) == (2, 1)
+
+
+def test_a_second_reader_is_not_asked_a_third_time(world: World) -> None:
+    world.add_page(NOTES)
+    world.reader_answer = "It looks right to me."
+
+    world.propose(proposal(NOTES))
+
+    assert (world.outcomes(), len(world.briefs)) == (["unknown"], 2)
+
+
 @pytest.mark.parametrize(
     ("agent", "title", "owner", "op"),
     [
