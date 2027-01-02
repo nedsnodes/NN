@@ -1,7 +1,8 @@
 """Log for each finished day what NN cost for each 100 merged lines and for each merged pull request, to show whether NN gets cheaper.
 
-The cost is the list price of the Claude sessions on this machine and of the code reviews. Studies are counted apart, as far as a rule can tell
-them: the sessions of STUDY_AGENTS and all runs outside a named agent's own session, such as claude -p. One day is noisy, so read three together.
+The cost is the list price of the Claude sessions, those copied from the Mac included, and of the code reviews. Studies are counted apart, as far as
+a rule can tell them: the sessions of STUDY_AGENTS and of trials, and all runs outside a named agent's own session, such as claude -p. One day is
+noisy, so read three together.
 A deleted line counts like an added one, so a day of much deleting looks as good as one of much writing.
 """
 
@@ -23,19 +24,20 @@ from zoneinfo import ZoneInfo
 import nn
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import Runner, run_command
 from nn.common.json_file__common import append_json_line, read_JSON_lines
+from nn.common.transcript_read__common import default_roots, read_worktree_name
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.mini_agent_uses import GATE_LOGS, list_mini_agent_uses
-from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_doc_use_summary import Runner
+from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import TRIAL_AGENT
 
 TOOL_NAME = "cost_per_merged_lines"
 LOG = ".local/state/NN_logs/operations/cost_per_merged_lines/days.jsonl"
 ZONE = ZoneInfo("America/Los_Angeles")
 MOST_DAYS = 7  # that one run catches up on
-STUDY_AGENTS = ("efficiency", "benchmark-systems", "external-benchmarks")
+STUDY_AGENTS = ("efficiency_", "benchmark_systems_", "external_benchmarks_")
 NOT_WRITTEN = ("package-lock.json", "uv.lock", "docs_export_manifest.json")
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 EXIT_CODES = {"logged": 0, "nothing_due": 0}
-_AGENT_FOLDER = re.compile(r"-NN-worktrees-(.+)")
 _RENAMED_PART = re.compile(r"\{.* => (.*)\}")  # git writes a renamed file as src/{old => new}/name.py, or as old.py => new.py
 _RETIRED_DOC = re.compile(r'^-\s+"(.+\.md)": \{', re.MULTILINE)  # a line that a change took out of the manifest
 
@@ -65,15 +67,15 @@ def read_transcript(path: Path) -> tuple[bool, dict[str, tuple[date, float]]]:
 
 def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     begin = datetime.combine(days[0], time(), ZONE).timestamp()
-    root = home / ".claude/projects"
-
-    changed_at = {}
-    for path in root.rglob("*.jsonl"):
-        with suppress(FileNotFoundError):  # deleted since it was listed
-            changed_at[path] = path.stat().st_mtime
+    changed_at, agents = {}, {}
+    for root in default_roots(home):
+        for path in root.path.rglob("*.jsonl"):
+            with suppress(FileNotFoundError):  # deleted since it was listed
+                changed_at[path] = path.stat().st_mtime
+                agents[path] = _find_agent(path.relative_to(root.path).parts[0])
 
     def rank(path: Path) -> tuple[bool, bool, float]:
-        return "subagents" in path.parts, _find_agent(root, path) is None, changed_at[path]
+        return "subagents" in path.parts, agents[path] is None, changed_at[path]
 
     # A request that stands in several files counts for the first: a session's own file goes before its subagents', a named agent's
     # before the copy that a fork leaves in another folder, and then the older one, from which a resumed session copied.
@@ -82,8 +84,8 @@ def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     seen: set[str] = set()
     with ProcessPoolExecutor(4) as pool:
         for path, (is_headless, requests) in zip(files, pool.map(read_transcript, files, chunksize=16), strict=True):
-            agent = _find_agent(root, path)
-            is_study = is_headless or agent is None or agent.startswith(STUDY_AGENTS)
+            agent = agents[path]
+            is_study = is_headless or agent is None or agent.replace("-", "_").startswith(STUDY_AGENTS) or bool(TRIAL_AGENT.search(agent))
             for request, (day, price) in requests.items():
                 if request not in seen:
                     costs[day]["studies" if is_study else "sessions"] += price
@@ -91,31 +93,31 @@ def sum_claude_cost(home: Path, days: list[date]) -> dict[date, Counter[str]]:
     return costs
 
 
-def _find_agent(root: Path, path: Path) -> str | None:
-    agent = _AGENT_FOLDER.search(path.relative_to(root).parts[0])
-    return agent[1] if agent else None
+def _find_agent(folder: str) -> str | None:
+    return read_worktree_name(folder) if "-NN-worktrees-" in folder else None
+
+
+def run_git(checkout: Path, run: Runner, *arguments: str) -> str:
+    return run_command(["git", "-C", str(checkout), *arguments], run, timeout=120, error=RuntimeError).stdout
 
 
 def list_exported_docs(checkout: Path, since: str, run: Runner) -> set[str]:
     """Those of now and those that left the manifest since then, because an export also deletes the files of retired pages."""
-    log = ["log", "origin/main", "--first-parent", "-p", "--format=", f"--since={since}", "--", EXPORT_MANIFEST]
-    manifest, changes = (
-        run(["git", "-C", str(checkout), *command], check=True, capture_output=True, text=True, timeout=120).stdout
-        for command in (["show", f"origin/main:{EXPORT_MANIFEST}"], log)
-    )
+    manifest = run_git(checkout, run, "show", f"origin/main:{EXPORT_MANIFEST}")
+    changes = run_git(checkout, run, "log", "origin/main", "--first-parent", "-p", "--format=", f"--since={since}", "--", EXPORT_MANIFEST)
     return {*json.loads(manifest)["files"], *_RETIRED_DOC.findall(changes)}
 
 
 def count_merges(checkout: Path, days: list[date], run: Runner, fetch: bool) -> dict[date, list[Counter[str]]]:
     """The changed lines, by kind, of each pull request merged into main on each day. Each is one commit. Lock files and exported docs don't count."""
     since = datetime.combine(days[0], time(), ZONE).isoformat()
-    command = ["git", "-C", str(checkout), "log", "origin/main", "--first-parent", "-M", "--numstat", "--format=commit %cI", f"--since={since}"]
     if fetch:
-        run(["git", "-C", str(checkout), "fetch", "--quiet", "origin", "main"], check=True, capture_output=True, text=True, timeout=120)
+        run_git(checkout, run, "fetch", "--quiet", "origin", "main")
     exported = list_exported_docs(checkout, since, run)
     merges: dict[date, list[Counter[str]]] = defaultdict(list)
     lines: Counter[str] = Counter()
-    for line in run(command, check=True, capture_output=True, text=True, timeout=120).stdout.splitlines():
+    log = run_git(checkout, run, "log", "origin/main", "--first-parent", "-M", "--numstat", "--format=commit %cI", f"--since={since}")
+    for line in log.splitlines():
         if line.startswith("commit "):
             lines = Counter()
             merges[find_day(line.removeprefix("commit "))].append(lines)
@@ -188,10 +190,7 @@ def run_cost_per_merged_lines_cli(
             output["output_state"] = "nothing_due"
     except Exception as error:  # noqa: BLE001
         output["output_state"] = "error"
-        cause = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else ""
-        output["reasons"].append(
-            f"{type(error).__name__}: {error} {cause} No day was logged. When the cause is gone, run {parser.prog} again: it does the same days."
-        )
+        output["reasons"].append(f"{type(error).__name__}: {error} No day was logged. When the cause is gone, run {parser.prog} again: it does the same days.")
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 
