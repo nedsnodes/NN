@@ -984,7 +984,7 @@ def test_the_command_in_tmux_runs_claude_for_the_session_that_the_start_reported
     session = options["session"]
     assert arguments[:2] == (NAME, ACCOUNT) and (session.session_id, session.is_resume) == (result.session.session_id, case == "resumed")
     assert str(session.crashed_transcript) == (str(transcript) if case == "soon ended again" else "None")
-    assert str(session.previous_transcript) == (str(transcript) if case == "after a hand-off" else "None")
+    assert str(session.previous_transcript) == (str(transcript) if case in ("after a hand-off", "soon ended again") else "None")
 
 
 # --- what runs inside tmux, and the first prompt
@@ -1405,6 +1405,7 @@ def start_again(box, start):
     return run_start
 
 
+MAIN_CHECKOUT = "projects/-home-someone-NN"  # no worktree, which would give a link its name
 UNSTAMPED = {"type": "summary"}
 LINK_NAMES = {
     "neither in the first line": ([UNSTAMPED, NAMED, STAMPED], "2026-12-26_0759__some_agent"),
@@ -1430,7 +1431,7 @@ LINK_NAMES = {
 
 @pytest.mark.parametrize(("records", "name"), LINK_NAMES.values(), ids=LINK_NAMES)
 def test_a_transcript_link_is_named_by_its_time_agent_and_session(box, start_again, records, name):
-    write_nn_transcript(box, *records)
+    write_nn_transcript(box, *records, folder=MAIN_CHECKOUT)
     names, output = start_again()
     assert names == [f"{name}__{OLD_ID}.jsonl"] and output["warnings"] == []
 
@@ -1443,9 +1444,36 @@ def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_aga
     assert start_again()[0] == [LINK_NAME]
 
 
+CHAT_TITLE = {**NAMED, "agentName": "Mend the links"}
+BY_A_PROGRAM, BY_A_PERSON = ({**STAMPED, "entrypoint": entrypoint} for entrypoint in ("sdk-cli", "cli"))
+WORKTREE_NAMES = {  # the folder, the records, and AGENT in the link's name
+    "a chat title": ("projects/-home-someone-NN-worktrees-tools-manager", [STAMPED, CHAT_TITLE], "tools_manager"),
+    "a name with nn-": ("state/mac-transcripts/-Users-someone-NN-worktrees-nn-leader", [BY_A_PERSON], "nn-leader"),
+    "no worktree": ("projects/-home-someone-NN-worktrees", [STAMPED, CHAT_TITLE], "unnamed"),
+    "a program's session": ("projects/-home-someone-NN-worktrees-tools-manager", [BY_A_PROGRAM, CHAT_TITLE, BY_A_PERSON], "unnamed"),
+    "a program's session with a name": ("projects/-home-someone-NN-worktrees-tools-manager", [BY_A_PROGRAM, NAMED], "some_agent"),
+    "a program came later": ("projects/-home-someone-NN-worktrees-tools-manager", [BY_A_PERSON, BY_A_PROGRAM], "tools_manager"),
+}
+
+
+@pytest.mark.parametrize(("folder", "records", "agent"), WORKTREE_NAMES.values(), ids=WORKTREE_NAMES)
+def test_a_session_without_a_usable_name_is_named_after_its_worktree(box, start_again, folder, records, agent):
+    """An older link called unnamed gets the name too. A link that has a name keeps it, whatever name its transcript gets later."""
+    file = write_nn_transcript(box, *records, folder=folder)
+    links = box.start_paths.transcript_links_folder
+    links.mkdir(parents=True)
+    (links / LINK_NAME.replace("some_agent", "unnamed")).hardlink_to(file)
+    name = LINK_NAME.replace("some_agent", agent)
+    names, output = start_again()
+    assert names == [name] and output["warnings"] == [] and (links / name).samefile(file)
+    with file.open("a") as stream:
+        stream.write(transcript_lines([{**NAMED, "agentName": "later"}]))
+    assert start_again()[0] == [name if agent != "unnamed" else LINK_NAME.replace("some_agent", "later")]
+
+
 @pytest.mark.parametrize("line_of_the_name", [2, 205])
 def test_a_link_called_unnamed_gets_the_name_that_its_transcript_gets_later(box, start_again, line_of_the_name):
-    file = write_nn_transcript(box, STAMPED)
+    file = write_nn_transcript(box, STAMPED, folder=MAIN_CHECKOUT)
     assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
     with file.open("a") as stream:
         stream.write(transcript_lines([UNSTAMPED] * (line_of_the_name - 2) + [NAMED]))
@@ -1529,18 +1557,18 @@ def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_
     files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-worktrees-{agent}") for agent in agents]
 
     def check_link(expected):
-        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID}.jsonl"
-        assert start_again()[0] == [name]
+        [name] = start_again()[0]
         assert (box.start_paths.transcript_links_folder / name).samefile(files[expected])
+        return name
 
     changed_at = files[0].stat().st_mtime - 1000
     os.utime(files[1 - newer], (changed_at, changed_at))
     os.utime(files[newer], (changed_at + 100, changed_at + 100))
-    check_link(newer)
-    check_link(newer)
+    name = check_link(newer)
+    assert name in [LINK_NAME.replace("some_agent", agent) for agent in agents] and check_link(newer) == name
     with files[1 - newer].open("a") as stream:
         stream.write("WRITTEN LATER\n")
-    check_link(1 - newer)
+    assert check_link(1 - newer) == name  # the link keeps its name when it moves to the other file
 
 
 def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):
@@ -1669,6 +1697,23 @@ def test_the_last_line_of_the_session_list_names_the_previous_session(stocked, s
     text = read_prompt(stocked.started()[-1])
     assert_holds_the_last_session(stocked, text)
     assert "THE NOTE OF AN OLDER SESSION" not in text
+
+
+@pytest.mark.parametrize("record", ["usable", "damaged"])
+def test_the_session_record_names_the_previous_session_before_the_session_list_does(stocked, start, read_prompt, record):
+    """After /clear, only the record has the ID of the session that runs."""
+    listed = start()[1]["session_id"]
+    previous, other = (OLD_ID, listed) if record == "usable" else (listed, OLD_ID)
+    write_noted_transcript(stocked, other, note="THE NOTE OF THE OTHER SESSION")
+    write_noted_transcript(stocked, previous)
+    stocked.write_record(OLD_ID)
+    if record == "damaged":
+        stocked.record.write_text("{damaged")
+    stocked.tmux.clear()
+    assert start("--fresh")[0] == 0
+    text = read_prompt(stocked.started()[-1])
+    assert_holds_the_last_session(stocked, text)
+    assert "THE NOTE OF THE OTHER SESSION" not in text and stocked.session_list()[-1]["previous_session_id"] == previous
 
 
 def test_previous_transcript_names_the_previous_session_instead(parked, start_and_read_prompt):

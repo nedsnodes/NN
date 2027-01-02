@@ -173,6 +173,33 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
 
 
 @pytest.mark.parametrize(
+    ("reply", "answer"),
+    [
+        ('I read it.\n\n{"output_state": "ok", "note": "a } and a \\" and a {"}\n\nThat is all.', {"output_state": "ok", "note": 'a } and a " and a {'}),
+        ('First {"output_state": "draft"}, then {"output_state": "ok"}, as asked.', {"output_state": "ok"}),
+        ('{"output_state": "ok"}, unlike {"output_state": " "} or {"verdict": "no"} or {this}.', {"output_state": "ok"}),
+        ('The form {"output_state": ...} or {x} was asked for: {"output_state": "ok"}', {"output_state": "ok"}),
+        ('Here: {"output_state": "ok", "checks": [{"output_state": "no"}]}', {"output_state": "ok", "checks": [{"output_state": "no"}]}),
+        ('Here: {"checks": [{"output_state": "no"}], "last": {"output_state": "no"}}', None),
+        ('Here: [{"output_state": "draft"}, {"output_state": "ok"}].', {"output_state": "ok"}),
+        ('```json\n{"output_state": "ok"}\n```\nIt isn\'t {"output_state": "no"}.', {"output_state": "ok"}),
+    ],
+    ids=[
+        "sentences around it",
+        "the last of two",
+        "unusable ones after it",
+        "broken ones before it",
+        "others in it",
+        "only inside another",
+        "in a list",
+        "a block first",
+    ],
+)
+def test_parse_answer_finds_an_object_between_sentences(reply: str, answer: dict | None) -> None:
+    assert parse_mini_agent_answer(reply) == answer
+
+
+@pytest.mark.parametrize(
     ("files", "cache_ttl", "callers_cache_ttl"),
     [(["AGENTS.md"], None, None), ([], None, None), (None, None, None), (["AGENTS.md"], None, "1h"), (["AGENTS.md"], "1h", "5m")],
     ids=["a file", "an empty list", "no files key", "the default cache_ttl", "a cache_ttl of 1h"],
@@ -197,9 +224,11 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     assert ("Always use worktrees." in pack) is bool(files)
 
 
-@pytest.mark.parametrize("mark", ["json", ""])
-def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys, mark: str) -> None:
-    reply = f'## Question 1\n[s1]\n- says hello\n\n```{mark}\n{{"output_state": "answered", "findings": []}}\n```'
+@pytest.mark.parametrize(
+    ("before", "after"), [("```json\n", "\n```"), ("```\n", "\n```"), ("So: ", "\nThat is all.")], ids=["json block", "block", "sentences"]
+)
+def test_answered_keeps_the_reply_text_around_the_json_object(tmp_path: Path, capsys, before: str, after: str) -> None:
+    reply = f'## Question 1\n[s1]\n- says hello\n\n{before}{{"output_state": "answered", "findings": []}}{after}'
     code, out = _run(tmp_path, FakeRunner(stdout=claude_output(reply)), capsys)
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert code == 0 and out["answer"] == saved["answer"] == {"output_state": "answered", "findings": []}

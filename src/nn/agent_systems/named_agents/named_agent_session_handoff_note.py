@@ -36,7 +36,7 @@ from nn.agent_systems.named_agents.named_agent_last_agent_messages import (
 )
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, format_previous_dialog, read_session_dialog, write_previous_dialog
-from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript, read_recorded_session_id
 from nn.agent_systems.named_agents.named_agent_start_context import (
     Runner,
     cut_to_utf8_bytes,
@@ -66,12 +66,16 @@ def add_session_list_line(session_list: Path, event: str, **fields: object) -> N
     append_json_line(session_list, {"event": event, "at": datetime.now(PACIFIC).isoformat(timespec="seconds"), **fields})
 
 
-def find_last_session_transcript(session_list: Path, claude_projects_folder: Path) -> Path | None:
-    """The transcript of the session that the list's last line names, or None if it names none."""
-    try:
-        session_id = json.loads(session_list.read_text(encoding="utf-8").splitlines()[-1])["session_id"]
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return None
+def find_last_session_transcript(session_record: Path, session_list: Path, claude_projects_folder: Path) -> Path | None:
+    """The transcript of the session that the record names or, without a usable record, as after a park, the list's last line; None if neither names one.
+
+    The record comes first, because only it has the new ID that a session gets after /clear."""
+    session_id = read_recorded_session_id(session_record)
+    if not session_id:
+        try:
+            session_id = json.loads(session_list.read_text(encoding="utf-8").splitlines()[-1])["session_id"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return None
     if not session_id:
         return None
     # A deleted transcript keeps its path here, so that the first prompt says it couldn't be read.

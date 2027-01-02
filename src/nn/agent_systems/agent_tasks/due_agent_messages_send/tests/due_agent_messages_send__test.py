@@ -325,12 +325,14 @@ def test_a_row_that_waits_for_tasks_is_due_when_all_of_them_are_done_dropped_or_
     assert [message.recipient for message in result.sent] == ["trial"] and machine.cell("kept-3") == "task-broken"
 
 
-def test_rows_whose_owner_is_not_in_the_config_go_to_agent_systems_manager_with_the_owners_name(machine):
+def test_rows_of_nn_leader_go_to_it_and_rows_without_a_known_owner_to_agent_systems_manager(machine):
     machine.add(Row("of-leader", COME, owner="nn-leader"), Row("of-nobody", COME, owner="unclaimed"), Row("of-manager", COME, owner="agent_systems_manager"))
     result = machine.check()
     assert result.state == ("told", 0) and result.rows("due") == result.rows("told") == result.rows("cleared") == sorted(machine.rows)
-    [message] = result.sent
-    assert message.recipient == "agent_systems_manager" and all(names(message.text, name) for name in (*machine.rows, "nn-leader", "unclaimed"))
+    sent = {message.recipient: message for message in result.sent}
+    told = {recipient: (rows_named(machine, message), message.can_wait) for recipient, message in sent.items()}
+    assert told == {"nn-leader": (["of-leader"], True), "agent_systems_manager": (["of-manager", "of-nobody"], False)}
+    assert names(sent["agent_systems_manager"].text, "unclaimed")
 
 
 # --- when something fails or somebody changes the cell
@@ -629,8 +631,8 @@ def test_the_reason_of_each_new_date_later_than_tomorrow_is_asked_for_once(machi
     sent = {message.recipient: (rows_named(machine, message), message.can_wait) for message in result.sent}
     assert sent == {
         "trial": (["due-row", "new-date"], False),
-        "nn-leader": (["of-leader"], True),
-        "agent_systems_manager": (["due-of-leader", "of-nobody"], False),
+        "nn-leader": (["due-of-leader", "of-leader"], True),
+        "agent_systems_manager": (["of-nobody"], False),
     }
 
     log = {line["row"]: line for line in machine.date_log()}

@@ -36,7 +36,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPORT_OPENING, was_put_in_by_app
+from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPORT_OPENING, join_text, was_put_in_by_app
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
@@ -55,7 +55,8 @@ INJECTED_TEXT_OPENINGS = (
     "[Cross-session ",  # delivery and idle notices
 )
 LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)+", re.DOTALL)
-IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # join_text's own, and Claude Code's
+IMAGE_MARK = "[image]"
+IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # IMAGE_MARK, and Claude Code's own
 BARE_SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 INTERRUPTION_OPENING = "[Request interrupted"
 # The question mark in a web address doesn't count.
@@ -104,21 +105,6 @@ class SessionDialog:
 
 def dict_or_empty(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def join_text(content: object) -> str:
-    """The text of a message's content, which is a string or a list of blocks; an image becomes "[image]"."""
-    if isinstance(content, str):
-        return content.strip()
-    if not isinstance(content, list):
-        return ""
-    texts = []
-    for block in map(dict_or_empty, content):
-        if block.get("type") == "text":
-            texts.append(str(block.get("text") or ""))
-        elif block.get("type") == "image":
-            texts.append("[image]")
-    return "\n".join(texts).strip()
 
 
 def is_interruption(turn: Turn) -> bool:
@@ -204,7 +190,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 if operation == "popAll":  # the user took their queued messages back into the input box
                     dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
                 if operation == "enqueue":
-                    queued_turns = read_incoming_turns(join_text(record.get("content")), timestamp)
+                    queued_turns = read_incoming_turns(join_text(record.get("content"), IMAGE_MARK).strip(), timestamp)
                     dialog.unread += queued_turns
                     queued_since_user_turn += queued_turns
                 continue
@@ -219,7 +205,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 origin = dict_or_empty(record.get("origin"))
             else:
                 continue
-            text = join_text(content)
+            text = join_text(content, IMAGE_MARK).strip()
             if text.startswith(INTERRUPTION_OPENING):  # the user stopped the agent, and may next answer what it last wrote
                 stopped = True
             elif stopped and text:  # also a program's text, such as a task notification, or what the agent then writes would pass for its answer to the user
@@ -260,7 +246,7 @@ def list_turns_by_time(dialog: SessionDialog) -> list[tuple[str, Turn]]:
 
 
 def add_agent_turns(dialog: SessionDialog, content: object, timestamp: str, peer_names: dict[str, str], agent_turn: int) -> None:
-    text = join_text(content)
+    text = join_text(content, IMAGE_MARK).strip()
     if text:
         dialog.turns.append(Turn("AGENT", text, timestamp, agent_turn))
     if not isinstance(content, list):

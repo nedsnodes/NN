@@ -97,13 +97,17 @@ def list_transcripts(roots: list[TranscriptRoot], since: datetime) -> Iterator[t
                     yield path, label_transcript(root.machine, root.path, path)
 
 
+def read_worktree_name(folder_name: str) -> str:
+    """The worktree of the sessions in one of Claude Code's folders, by the folder's name; "" for one of ~/NN."""
+    name = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder_name)
+    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", name):
+        return name.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
+    return name
+
+
 def label_transcript(machine: str, root: Path, path: Path) -> str:
     """The machine and the worktree, such as ned-box:tools_manager, or ned-box:NN for a session in ~/NN."""
-    folder = path.relative_to(root).parts[0]
-    agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
-    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", agent):
-        agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
-    label = f"{machine}:{agent}"
+    label = f"{machine}:{read_worktree_name(path.relative_to(root).parts[0]) or 'NN'}"
     if "subagents" in path.parts:
         label += f" subagent {shorten_session_id(path)}"
     return label
@@ -147,10 +151,11 @@ def hide_secrets(text: str, *, is_shell_command: bool = False) -> str:
     return _CREDENTIAL.sub(r"\1[REDACTED]", text)
 
 
-def join_text(content: Any) -> str:
-    """The text of a message's or a result's content, which is a string or a list of blocks."""
+def join_text(content: Any, image_mark: str = "") -> str:
+    """The text of a message's or a result's content, which is a string or a list of blocks. image_mark, if any, stands for each image."""
     if isinstance(content, list):
-        return "\n".join(str(block["text"]) for block in content if isinstance(block, dict) and block.get("text"))
+        texts = (image_mark if block.get("type") == "image" else block.get("text") for block in content if isinstance(block, dict))
+        return "\n".join(str(text) for text in texts if text)
     return str(content or "")
 
 

@@ -65,6 +65,7 @@ from nn.common.external_tool_wrapper__common import (
     read_external_tool_output,
 )
 from nn.common.installation_settings__common import PRIVATE_PROJECTS_FOLDERS
+from nn.common.json_file__common import find_JSON_objects
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -262,16 +263,20 @@ def build_claude_command(setup: MiniAgentSetup, pack_file: Path) -> list[str]:
 
 
 def parse_mini_agent_answer(result_text: str) -> dict | None:
-    """Return the answer's JSON object with a non-blank output_state: from the last fenced block that has one, else the whole text."""
+    """Return the answer's JSON object with a non-blank output_state: the last fenced block that is one, else the whole text, else the last one anywhere in it."""
+
+    def is_answer(value: object) -> bool:
+        return isinstance(value, dict) and isinstance(value.get("output_state"), str) and bool(value["output_state"].strip())
+
     fenced = re.findall(r"```(?:json)?[ \t]*\n(.*?)\n[ \t]*```", result_text, flags=re.DOTALL | re.IGNORECASE)
     for candidate in [*reversed(fenced), result_text]:
         try:
             value = json.loads(candidate.strip())
         except json.JSONDecodeError:
             continue
-        if isinstance(value, dict) and isinstance(value.get("output_state"), str) and value["output_state"].strip():
+        if is_answer(value):
             return value
-    return None
+    return next(filter(is_answer, reversed([*find_JSON_objects(result_text)])), None)
 
 
 @log_mini_agent_run("claude")
