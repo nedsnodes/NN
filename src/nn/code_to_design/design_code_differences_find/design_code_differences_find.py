@@ -3,11 +3,15 @@
 Usage, from the top of the worktree that has the code:
     uv run python -m nn.code_to_design.design_code_differences_find compare PROGRAM [--contract TITLE] [--sections N ...] [--files FILE ...] [--dry-run]
     uv run python -m nn.code_to_design.design_code_differences_find record_answer ID ANSWER --case_happened HAPPENED --reason TEXT
+    uv run --project ~/NN python -m nn.code_to_design.design_code_differences_find compare_due [--dry-run]
 
 compare never says which side is right: the program's manager decides that. It is run once for a new program or a large new section of a contract,
 when the code is complete and pushed and before the reviews (design_to_main__AA). code_to_design__contract lists all that it promises.
 
-~/.local/state/design_code_differences_find/findings.jsonl holds every finding. Contracts stand only in Drive, so nothing from there may go into the repo.
+compare_due is for programs that are on main, in ~/NN, wherever it is started: a timer starts it every hour. It compares one program that was never compared, or whose code
+has grown by more than LINES_LIMIT lines since, and sends the contract's owner the findings. due_programs.py says which one.
+
+~/.local/state/design_code_differences_find/findings.jsonl holds every finding, and comparisons.jsonl there a line for each comparison. Contracts stand only in Drive, so nothing from there may go into the repo.
 """
 
 from __future__ import annotations
@@ -18,16 +22,17 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MINI_AGENT_START_MODULE, read_mini_agent_setup
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.code_to_design.design_code_differences_find.due_programs import DueProgram, find_due_programs, find_programs
 from nn.code_to_design.design_code_differences_find.texts_to_compare import (
     CODE_FOLDER,
     CompareInputError,
@@ -46,14 +51,16 @@ from nn.code_to_design.design_code_differences_find.texts_to_compare import (
 )
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import run_command
 from nn.common.file_lock__common import hold_lock
+from nn.common.json_file__common import append_json_line, read_JSON_lines, write_state_file
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 
 TOOL_NAME = "design_code_differences_find"
 MODULE = "nn.code_to_design.design_code_differences_find"
-EXIT_CODES = {"found": 0, "none_found": 0, "would_compare": 0, "recorded": 0}
+EXIT_CODES = {"found": 0, "none_found": 0, "would_compare": 0, "recorded": 0, "nothing_due": 0, "message_sent": 0, "busy": 0}
 REPO_OF_THIS_CODE = Path(__file__).resolve().parents[4]
 SETUP_FILE = Path(__file__).with_name("design_code_differences_find__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("design_code_differences_find__prompt.md")
@@ -61,6 +68,8 @@ ANSWERS = ("code", "design", "declined")
 CASE_HAPPENED = ("yes", "no", "not_checked")
 GIT_TIMEOUT_S = 60
 LOCK_WAIT_S = 30
+PASS_OVER_FAILED = timedelta(hours=24)
+SENDER = "code_to_design_manager"
 WHAT_TO_DO = """\
 Before you decide, look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way.
 If you aren't the program's manager, give it the findings: it decides each one, by changing the code, changing the contract, or declining.
@@ -92,6 +101,18 @@ class DesignCodeDifferencesPaths:
     def findings_file(self) -> Path:
         return self.state_folder / "findings.jsonl"
 
+    @property
+    def comparisons_file(self) -> Path:
+        return self.state_folder / "comparisons.jsonl"
+
+    @property
+    def failed_file(self) -> Path:
+        return self.state_folder / "compare_due_failed.json"  # the time of the last failure of each program that compare_due passes over
+
+    @property
+    def unsent_message_file(self) -> Path:
+        return self.state_folder / "unsent_message.json"  # what the contract's owner hasn't been told yet
+
 
 @dataclass(frozen=True)
 class TextsToCompare:
@@ -107,56 +128,52 @@ class TextsToCompare:
 
 
 def run_git(repo: Path, arguments: Sequence[str], run: Runner) -> str:
-    done = run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
-    if done.returncode != 0:
-        raise CompareError(f"git {arguments[0]} exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
-    return done.stdout
+    return run_command(["git", "-C", str(repo), *arguments], run, timeout=GIT_TIMEOUT_S, error=CompareError).stdout
 
 
 def read_findings(paths: DesignCodeDifferencesPaths) -> list[Finding]:
-    if not paths.findings_file.exists():
-        return []
-    # Not splitlines: that also splits at the soft line breaks that a quote from a Google Doc can hold.
-    return [json.loads(line) for line in paths.findings_file.read_text(encoding="utf-8").split("\n") if line.strip()]
+    return read_JSON_lines(paths.findings_file)
 
 
 @contextmanager
 def change_findings(paths: DesignCodeDifferencesPaths) -> Iterator[list[Finding]]:
     """Yield all findings to change in place, and save them if they did change, while no other run changes them."""
     paths.state_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    give_up_at = time.monotonic() + LOCK_WAIT_S
-    while True:
-        with hold_lock(paths.state_folder / "lock") as is_held:
-            if is_held:
-                findings = read_findings(paths)
-                before = deepcopy(findings)
-                yield findings
-                if findings != before:
-                    write_file_atomically(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings), 0o600)
-                return
-        if time.monotonic() > give_up_at:
-            raise CompareError(f"another run has held {paths.state_folder / 'lock'} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")
-        time.sleep(0.2)
+    lock_file = paths.state_folder / "lock"
+    with hold_lock(lock_file, wait_s=LOCK_WAIT_S) as is_held:
+        if not is_held:
+            raise CompareError(f"another run has held {lock_file} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")
+        findings = read_findings(paths)
+        before = deepcopy(findings)
+        yield findings
+        if findings != before:
+            write_file_atomically(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings), 0o600)
+
+
+def list_NN_folder(paths: DesignCodeDifferencesPaths, run: Runner) -> list[dict[str, str]]:
+    folder_id = read_nn_agents_config(paths.config).get("folder_id")
+    if not folder_id:
+        raise CompareError(f"{paths.config} has no folder_id, the ID of the NN folder in Drive")
+    return run_nn_gdocs(["list-folder", folder_id], account="claude", run=run)["files"]
+
+
+def read_doc(doc_id: str, run: Runner) -> dict[str, Any]:
+    return run_nn_gdocs(["read", doc_id, "--pending_suggestions", "apply"], account="claude", run=run)
 
 
 def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, run: Runner, declined: list[Finding], files: list[Path]) -> TextsToCompare:
     """Read the code from the worktree and the contract from Google Docs, and build the model's brief."""
-
-    def nn_gdocs(*arguments: str) -> dict[str, Any]:
-        return run_nn_gdocs(arguments, account="claude", run=run)
-
-    folder_id = read_nn_agents_config(paths.config).get("folder_id")
-    if not folder_id:
-        raise CompareError(f"{paths.config} has no folder_id, the ID of the NN folder in Drive")
-    files_in_drive = nn_gdocs("list-folder", folder_id)["files"]
+    files_in_drive = list_NN_folder(paths, run)
     doc_ids = {file["name"]: file["id"] for file in files_in_drive}
     contract = options.contract or find_contract_title(files, doc_ids)
     if contract not in doc_ids:
         raise CompareInputError(f"the NN folder has no doc titled {contract}")
     if sum(file["name"] == contract for file in files_in_drive) > 1:
-        raise CompareInputError(f"the NN folder has several docs titled {contract}, so it isn't clear which one counts")
+        raise CompareInputError(
+            f"the NN folder has several docs titled {contract}, so it isn't clear which one counts; give all but one another title, or name another doc with --contract"
+        )
     hld = f"{options.program}__HLD" if f"{options.program}__HLD" in doc_ids else None
-    design = {title: nn_gdocs("read", doc_ids[title], "--pending_suggestions", "apply")["text"] for title in filter(None, (contract, hld))}
+    design = {title: read_doc(doc_ids[title], run)["text"] for title in filter(None, (contract, hld))}
     opening, sections = split_contract(design[contract])
     own = pick_sections(options.program, sections, options.sections)
     code_text, code, code_left_out = build_code_text(paths.repo, files, find_code_files(paths.repo))
@@ -294,6 +311,9 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
     differences, output["cost_usd"] = ask_model(paths, texts.brief, run)
     found = place_findings(paths, texts, differences, declined, run)
     output["findings"] = save_findings(paths, texts, found, commit, now)
+    if not (options.files or options.contract or options.sections):  # else it may have been only a part of the program
+        compared_at = now.isoformat(timespec="seconds")
+        append_json_line(paths.comparisons_file, {"program": texts.program, "commit": commit, "compared_at": compared_at, "cost_usd": output["cost_usd"]})
     output["dropped"] = len(differences) - len(found)
     output["changed"] = bool(found)
     output["output_state"] = "found" if found else "none_found"
@@ -301,11 +321,11 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
         output["what_to_do"] = build_what_to_do(output["findings"])
 
 
-def run_compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, run: Runner) -> dict[str, Any]:
+def run_compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now: datetime, run: Runner) -> dict[str, Any]:
     output: dict[str, Any] = {"output_state": "error", "findings": [], "dropped": 0, "compared": None, "what_to_do": None, "cost_usd": 0.0}
     output |= {"reasons": [], "changed": False} | ({"dry_run": True} if options.dry_run else {})
     try:
-        compare(paths, options, datetime.now(UTC), run, output)
+        compare(paths, options, now, run, output)
     except Exception as error:  # noqa: BLE001
         output |= {
             "output_state": "error",
@@ -313,6 +333,110 @@ def run_compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, 
         }
         if isinstance(error, CompareError) and error.cost_usd:
             output["cost_usd"] = error.cost_usd
+    return output
+
+
+def find_due_now(paths: DesignCodeDifferencesPaths, doc_ids: dict[str, str], now: datetime, run: Runner) -> tuple[list[DueProgram], list[DueProgram]]:
+    """The due programs in their order, and those of them that compare_due passes over because they failed in the last 24 hours."""
+    contracts = {title: split_contract(read_doc(doc_id, run)["text"])[1] for title, doc_id in doc_ids.items() if title.endswith("__contract")}
+
+    def diffs_since(commit: str) -> list[str]:
+        git = ["git", "-C", str(paths.repo)]
+        if run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False).returncode != 0:
+            return []
+        return [run_git(paths.repo, ["diff", "-M", "--numstat", "-z", span, "--", str(CODE_FOLDER)], run) for span in (f"{commit}..HEAD", f"{commit}...HEAD")]
+
+    due = find_due_programs(find_programs(paths.repo, contracts), read_JSON_lines(paths.comparisons_file), read_findings(paths), diffs_since)
+    failed = {name for name, at in read_failed(paths).items() if now - datetime.fromisoformat(at) < PASS_OVER_FAILED}
+    return [program for program in due if program.name not in failed], [program for program in due if program.name in failed]
+
+
+def read_failed(paths: DesignCodeDifferencesPaths) -> dict[str, str]:
+    return json.loads(paths.failed_file.read_text(encoding="utf-8")) if paths.failed_file.exists() else {}
+
+
+def build_message(program: str, compared: dict[str, Any], findings: list[Finding], what_to_do: str) -> str:
+    """What the contract's owner gets."""
+    lines = [
+        f"{program} and {compared['contract']} disagree in {len(findings)} place(s): please decide each one.",
+        "A job, compare_due of design_code_differences_find, compared them, because the code was never compared or has grown.",
+        "A model found these, and nobody has checked them. No answer to this message is needed.",
+    ]
+    for finding in findings:
+        design_at = finding["design_at"]
+        lines += [
+            f"\n{finding['id']}: {finding['title']}",
+            f"- Difference: {finding['difference']}",
+            f"- Case: {finding['case']}",
+            f"- {design_at['doc']}, {design_at['heading']}: {finding['design']}" if design_at else "- The contract and the HLD say nothing.",
+            f"- {finding['code_at']}, changed {finding['code_changed']}:\n{finding['code']}" if finding["code_at"] else "- The code has nothing.",
+        ]
+    return "\n".join([*lines, "\nWhat to do, from your worktree:", what_to_do])
+
+
+def send_message(paths: DesignCodeDifferencesPaths, doc_ids: dict[str, str], run: Runner, output: dict[str, Any]) -> None:
+    """Send the message in unsent_message_file to the owner that the contract has now, and delete the file once it has gone."""
+    message = json.loads(paths.unsent_message_file.read_text(encoding="utf-8"))
+    output |= {"program": message["program"], "findings": message["findings"]}
+    untold = f"nobody was told of {', '.join(message['findings'])}, and the next run tries again"
+    if message["contract"] not in doc_ids:
+        raise CompareError(f"the NN folder has no doc titled {message['contract']}, so {untold}")
+    doc = read_doc(doc_ids[message["contract"]], run)
+    if doc.get("drive_values_error"):  # else its owner would be taken for unknown
+        raise CompareError(f"the owner of {message['contract']} can't be read now ({doc['drive_values_error']}), so {untold}")
+    owner = doc.get("owner")
+    if not owner:
+        raise CompareError(f"{message['contract']} has no owner, so {untold}")
+    if problem := run_send_named_agent_message(SENDER, owner, message["text"], run, can_wait=True).problem:
+        raise CompareError(f"{untold}: {problem}")
+    paths.unsent_message_file.unlink()
+    output |= {"sent_to": owner, "changed": True}
+
+
+def compare_due(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now: datetime, run: Runner, output: dict[str, Any]) -> None:
+    """Send the message that an earlier run couldn't send, or else compare the first due program and tell the contract's owner. Fill in output."""
+    doc_ids = {file["name"]: file["id"] for file in list_NN_folder(paths, run)}
+    if paths.unsent_message_file.exists() and not options.dry_run:
+        send_message(paths, doc_ids, run, output)
+        output["output_state"] = "message_sent"
+        return
+    due, passed_over = find_due_now(paths, doc_ids, now, run)
+    output["due"] = [program.name for program in [*due, *passed_over]]
+    if not due:
+        output["output_state"] = "nothing_due"
+        return
+    program = due[0]
+    output |= {"program": program.name, "lines": program.lines}
+    if options.dry_run:
+        output["output_state"] = "would_compare"
+        return
+    compared = run_compare(paths, argparse.Namespace(program=program.name, contract=None, sections=None, files=None, dry_run=False), now, run)
+    output |= {"cost_usd": compared["cost_usd"], "changed": compared["changed"], "findings": [finding["id"] for finding in compared["findings"]]}
+    failed = {name: at for name, at in read_failed(paths).items() if name != program.name}
+    if compared["output_state"] == "error":
+        write_state_file(paths.failed_file, {**failed, program.name: now.isoformat()})
+        raise CompareError(f"{program.name}: {'; '.join(compared['reasons'])}")
+    write_state_file(paths.failed_file, failed)
+    if compared["findings"]:
+        text = build_message(program.name, compared["compared"], compared["findings"], compared["what_to_do"])
+        message = {"program": program.name, "contract": compared["compared"]["contract"], "findings": output["findings"], "text": text}
+        write_state_file(paths.unsent_message_file, message)
+        send_message(paths, doc_ids, run, output)
+    output["output_state"] = compared["output_state"]
+
+
+def run_compare_due(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now: datetime, run: Runner) -> dict[str, Any]:
+    output: dict[str, Any] = {"output_state": "error", "program": None, "lines": None, "due": [], "findings": [], "sent_to": None, "cost_usd": 0.0}
+    output |= {"reasons": [], "changed": False} | ({"dry_run": True} if options.dry_run else {})
+    try:
+        # A dry run writes nothing, not even the lock's file.
+        with nullcontext(True) if options.dry_run else hold_lock(paths.state_folder / "compare_due.lock") as is_held:
+            if is_held:
+                compare_due(paths, options, now, run, output)
+            else:
+                output["output_state"] = "busy"
+    except Exception as error:  # noqa: BLE001
+        output |= {"output_state": "error", "reasons": [str(error) if isinstance(error, CompareError) else f"{type(error).__name__}: {error}"]}
     return output
 
 
@@ -385,15 +509,30 @@ def build_parser() -> ToolArgumentParser:
         help="yes: it came up in real use, not only in a test; no: somebody looked and found none; not_checked: nobody looked",
     )
     recording.add_argument("--reason", required=True, type=non_empty, metavar="TEXT", help="why, in a sentence")
+    comparing_due = commands.add_parser(
+        "compare_due",
+        help="compare one program on main that was never compared, or whose code has grown, and tell the contract's owner",
+        description="It looks at ~/NN, wherever it is started; a timer starts it every hour. One JSON object on stdout. Exit 0, also if nothing is due; 2 if it failed: see reasons.",
+    )
+    comparing_due.add_argument("--dry-run", action="store_true", help="say which programs are due, but run no model, save nothing and send nothing")
     return parser
 
 
 def run_design_code_differences_find(
-    arguments: Sequence[str] | None = None, paths: DesignCodeDifferencesPaths | None = None, run: Runner = subprocess.run
+    arguments: Sequence[str] | None = None,
+    paths: DesignCodeDifferencesPaths | None = None,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     options = build_parser().parse_args(arguments)
-    used_paths = paths or DesignCodeDifferencesPaths()
-    output = run_compare(used_paths, options, run) if options.command == "compare" else record_answer(used_paths, options)
+    # compare_due is about main, wherever it is started; compare is about the worktree that it is started in.
+    used_paths = paths or (DesignCodeDifferencesPaths(repo=Path.home() / "NN") if options.command == "compare_due" else DesignCodeDifferencesPaths())
+    if options.command == "compare":
+        output = run_compare(used_paths, options, now().astimezone(UTC), run)
+    elif options.command == "compare_due":
+        output = run_compare_due(used_paths, options, now().astimezone(UTC), run)
+    else:
+        output = record_answer(used_paths, options)
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 

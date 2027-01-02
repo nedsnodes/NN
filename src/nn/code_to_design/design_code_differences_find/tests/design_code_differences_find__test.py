@@ -124,14 +124,15 @@ def test_compare_the_usual_way(zoo: Zoo) -> None:
     three_lines = FEED_THIRD[FEED_THIRD.index("first =") : FEED_THIRD.index("    return")].strip()
     last_two_lines = "return [first, second, third, bowl_fill(2)]\n" + added
     both, code_only = model_difference("Herons", code=three_lines), model_difference("Snacks", design=None, code=last_two_lines)
-    out, _ = zoo.compare(both, code_only)
+    out, fake = zoo.compare(both, code_only)
+    assert fake.messages == []
 
     assert (out["output_state"], out["dropped"], out["cost_usd"]) == ("found", 0, 0.3)
     compared = out["compared"]
     assert (compared["files"], compared["contract"], compared["hld"], compared["left_out"]) == ([FEED], "zoo_park__contract", "zoo_feed__HLD", [])
     assert [str(number) for number in compared["sections"]] == ["2", "3"]
 
-    for named in ("test_manager", "test_coder", "pull request", r"\brepo"):  # Who may not see the findings, and where they may not go.
+    for named in ("test_manager", "test_coder", "pull request", r"\brepo", "open pull request"):  # Who may not see the findings, and where they may not go.
         assert re.search(named, out["what_to_do"])
 
     findings = {finding["title"]: finding for finding in out["findings"]}
@@ -222,7 +223,7 @@ def test_no_contract_or_several_with_its_title_is_an_error(zoo: Zoo, docs: dict[
     zoo.docs = docs
     out, fake = zoo.compare(model_difference("Herons"), options=options)
     assert (out["output_state"], fake.briefs) == ("error", [])
-    assert options or "zoo_park__contract#2" in docs or "--contract" in " ".join(out["reasons"])
+    assert "--contract" in " ".join(out["reasons"])
 
 
 def test_sections_takes_exactly_those(zoo: Zoo) -> None:
@@ -329,18 +330,18 @@ def test_findings_that_were_answered(zoo: Zoo, answers: list[str], dropped: set[
 def test_a_failed_comparison_is_an_error(zoo: Zoo, record: Json | Exception) -> None:
     """D8"""
     zoo.compare(model_difference("Earlier"))
-    before = zoo.saved()
-    assert before
+    before = (zoo.saved(), zoo.comparisons())
+    assert before[0] and len(before[1]) == 1
     fake = FakeRun(zoo.docs, record)
     out = zoo.start(["compare", "zoo_feed"], fake)
     assert (out["output_state"], len(fake.briefs)) == ("error", 1)
-    assert zoo.saved() == before
+    assert (zoo.saved(), zoo.comparisons()) == before
 
 
 def test_dry_run_starts_no_model_and_saves_nothing(zoo: Zoo) -> None:
     """D9"""
     out, fake = zoo.compare(model_difference("Herons"), options=("--dry-run",))
-    assert (out["output_state"], out["dry_run"], fake.briefs, zoo.saved()) == ("would_compare", True, [], "")
+    assert (out["output_state"], out["dry_run"], fake.briefs, zoo.saved(), zoo.comparisons()) == ("would_compare", True, [], "", [])
     assert out["words"] > 0
 
 
