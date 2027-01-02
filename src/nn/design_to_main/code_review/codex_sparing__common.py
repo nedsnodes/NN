@@ -16,16 +16,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from nn.design_to_main.code_review.agy_sparing__common import changes_risky_program, is_program
+from nn.design_to_main.merge.short_way_check.short_way__common import LASTING_HARM_WORDS
 
 CODEX_SPARED_UNTIL = datetime(2027, 1, 6, 1, 48, tzinfo=UTC)
 CODEX_MEDIUM_EFFORT_UNTIL = datetime(2027, 1, 8, 8, 0, tzinfo=UTC)  # 00:00 PST
-# Besides RISKY_PATHS of agy: programs whose path says that they delete, send, publish, write to others' pages, or handle keys, rights or backups.
-# Only the path counts, because words like send_ stand in most programs. Put a program here that does such a thing and whose path doesn't say so.
-LASTING_HARM_WORDS = re.compile(
-    r"backup|cloud_copy|delet|sweep|cleanup|trash|send|push|mail|publish|website|from_files_update|page_change|rename_or_move|processes_stop|records_fetch"
-    r"|token|secret|credential|sign_in|login|oauth|permission|sudo|(^|[/_])keys?([/_.]|$)|/nn_gdocs/src/",
-    re.IGNORECASE,
-)
 WHOLE_REVIEWS_FIRST = 2  # before a new commit can get a short one: a second whole look finds real faults that the first one missed
 SHORT_REPEAT_MAX_LINES = 40  # added and removed, since codex's last review of the whole pull request
 SHORT_REPEAT_LINE = re.compile(r"<!-- short_repeat_review since=[0-9a-f]{40} -->")
@@ -47,7 +41,7 @@ def is_codex_spared(now: datetime) -> bool:
 
 
 def is_codex_at_medium_effort(now: datetime, changed: list[str] | None) -> bool:
-    """changed: the pull request's changed paths, old and new, or None if they can't be read."""
+    """changed: the pull request's changed paths, old and new, or None if they can't be read. Besides RISKY_PATHS of agy, LASTING_HARM_WORDS count."""
     if now >= CODEX_MEDIUM_EFFORT_UNTIL or changed is None or changes_risky_program(changed):
         return False
     return not any(is_program(path) and LASTING_HARM_WORDS.search(path) for path in changed)

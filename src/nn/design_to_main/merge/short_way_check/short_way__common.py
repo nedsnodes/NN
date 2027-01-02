@@ -37,12 +37,19 @@ REQUEST_LINE = re.compile(r'^\W*(Short way:\W*["“].*\w.*["”])\W*$', re.MULTI
 BATCH_LINE = re.compile(r"^\W*Short way batch:(.*)$", re.MULTILINE | re.IGNORECASE)
 CODE_ENDINGS = (".py", ".sh", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".css", ".html")
 TEST_PATH = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
-# Programs that decide what reaches main, with their tests and all that they load, which a test compares with this list; all shared code (__common, __init__);
-# what sets up many tests at once; and those whose path says that they delete, send, publish, or handle keys, rights or backups.
+# Words in the path of a program that deletes, sends, publishes, writes to others' pages, stops programs, or handles keys, rights or backups.
+# codex's effort goes by them too (codex_sparing__common). Only the path counts, because words like send_ stand in most programs. Put a program here
+# that does such a thing and whose path doesn't say so.
+LASTING_HARM_WORDS = re.compile(
+    r"backup|cloud_copy|delet|sweep|cleanup|trash|send|push|mail|publish|website|from_files_update|page_change|rename_or_move|processes_stop|records_fetch"
+    r"|token|secret|credential|sign_in|login|oauth|permission|sudo|(^|[/_])keys?([/_.]|$)|/nn_gdocs/src/",
+    re.IGNORECASE,
+)
+# Those, and programs that decide what reaches main, with their tests and all that they load, which a test compares with this list; all shared code
+# (__common, __init__); what sets up many tests at once; hooks; and what exports or advertises.
 RISKY_PLACES = re.compile(
     r"^\.github/|(^|/)(conftest|__init__)\.py$|__common\.py$|^src/nn/design_to_main/|^src/nn/identity_and_security/|^src/nn/(common/|test_systems/|agent_systems/mini_agents/|tools/changed_files_check/|pinfo/directory_structure/)"
-    r"|hook|backup|cloud_copy|delet|sweep|cleanup|trash|send|mail|publish|export|website|marketing|token|secret|credential|sign_in|login|oauth"
-    r"|permission|sudo|(^|[/_])keys?([/_.]|$)",
+    rf"|hook|export|marketing|{LASTING_HARM_WORDS.pattern}",
     re.IGNORECASE,
 )
 # Calls that do such things, looked for in the whole text of a changed program.
