@@ -299,8 +299,7 @@ class Proposing:
         if not first.failure:
             return first
         second = self._ask_reader_once(brief, turned_down, crosses)
-        cost = None if first.cost_usd is None or second.cost_usd is None else first.cost_usd + second.cost_usd
-        return replace(second, cost_usd=cost)
+        return replace(second, cost_usd=count_price(first.cost_usd) + count_price(second.cost_usd))
 
     def _ask_reader_once(self, brief: str, turned_down: tuple[str, ...], crosses: bool) -> Verdict:
         setup = read_mini_agent_setup(READER_SETUP_FILE)
