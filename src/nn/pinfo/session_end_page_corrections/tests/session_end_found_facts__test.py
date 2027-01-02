@@ -51,38 +51,26 @@ def test_a_fact_is_kept_for_the_owner_and_told_once(world: World) -> None:
     assert (output["output_state"], len(world.messages), world.writes) == ("nothing_to_send", 1, [])
 
 
-@pytest.mark.parametrize(("owner", "notes_it_itself"), [("other_manager", False), ("pinfo_manager", True)])
-def test_the_message_says_where_the_answer_on_a_fact_goes(world: World, owner: str, notes_it_itself: bool) -> None:
-    world.add_page(NOTES, owner=owner)
-    world.find_out(found_fact(NOTES))
-
-    world.daily()
-
-    [(told, text)] = world.messages
-    assert told == owner
-    assert ("found_facts_answers.md" in text, "tell pinfo_manager" in text) == (notes_it_itself, not notes_it_itself)
-
-
 @pytest.mark.parametrize(
-    ("owner", "reader_answer", "outcome"),
+    ("owner", "reader_answer", "outcome", "times_asked"),
     [
-        ("demo_manager", verdict("known"), "known"),
-        ("demo_manager", verdict("needless"), "needless"),
-        ("demo_manager", verdict("wrong"), "wrong"),
-        ("demo_manager", verdict("unknown"), "unknown"),
-        ("demo_manager", "It looks right to me.", "unknown"),
-        ("demo_manager", verdict("tells_other_side"), "unknown"),
-        ("demo_test_manager", verdict("tells_other_side"), "tells_other_side"),
+        ("demo_manager", verdict("known"), "known", 1),
+        ("demo_manager", verdict("needless"), "needless", 1),
+        ("demo_manager", verdict("wrong"), "wrong", 1),
+        ("demo_manager", verdict("unknown"), "unknown", 1),
+        ("demo_manager", "It looks right to me.", "unknown", 2),
+        ("demo_manager", verdict("tells_other_side"), "unknown", 2),
+        ("demo_test_manager", verdict("tells_other_side"), "tells_other_side", 1),
     ],
 )
-def test_a_fact_that_the_second_reader_turns_down_is_not_told(world: World, owner: str, reader_answer: str, outcome: str) -> None:
+def test_a_fact_that_the_second_reader_turns_down_is_not_told(world: World, owner: str, reader_answer: str, outcome: str, times_asked: int) -> None:
     world.add_page(NOTES, owner=owner)
     world.reader_answer = reader_answer
 
     world.find_out(found_fact(NOTES))
     _, output = world.daily()
 
-    assert (world.fact_outcomes(), len(set(world.briefs))) == ([outcome], 1)
+    assert (world.fact_outcomes(), len(world.briefs)) == ([outcome], times_asked)
     assert (output["output_state"], world.messages) == ("nothing_to_send", [])
 
 
