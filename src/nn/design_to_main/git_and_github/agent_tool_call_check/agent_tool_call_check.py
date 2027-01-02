@@ -102,7 +102,13 @@ class Checkouts:
         self.home = home
         self.shared = home / "NN"
         self.worktrees = home / "NN-worktrees"
+        self.subagent_worktrees = self.shared / ".claude/worktrees"  # Claude Code makes those of isolated subagents here
         self.me = agent_name or next(filter(None, map(self.worktree_folder, map(Path, session_folders))), "AGENT")
+        self.own_worktree = next(filter(None, map(self.subagent_worktree, map(Path, session_folders))), self.worktrees / self.me)
+
+    def subagent_worktree(self, path: Path) -> Path | None:
+        inside = self.subagent_worktrees in path.parents
+        return self.subagent_worktrees / path.relative_to(self.subagent_worktrees).parts[0] if inside else None
 
     def worktree_folder(self, path: Path) -> str | None:
         return path.relative_to(self.worktrees).parts[0] if self.worktrees in path.parents else None
@@ -111,11 +117,9 @@ class Checkouts:
         return path == self.shared or self.shared in path.parents
 
     def is_shared(self, path: Path) -> bool:
-        """Whether this is a file of the shared checkout itself. Claude Code puts the worktrees of isolated subagents in its .claude/worktrees."""
-        if not self.is_in_shared_folder(path):
-            return False
-        parts = path.relative_to(self.shared).parts
-        return parts[:1] not in ((".venv",), (".git",)) and parts[:2] != (".claude", "worktrees")
+        """Whether this is a file of the shared checkout itself."""
+        other_folders = (self.shared / ".venv", self.shared / ".git", self.subagent_worktrees)
+        return self.is_in_shared_folder(path) and not any(folder == path or folder in path.parents for folder in other_folders)
 
     def is_nn(self, path: Path) -> bool:
         return self.is_in_shared_folder(path) or self.worktree_folder(path) is not None
@@ -125,7 +129,7 @@ class Checkouts:
         if not self.is_shared(path):
             return None
         return fill_message(
-            "change_in_shared_checkout", file=path, shared=self.shared, own_copy=self.worktrees / self.me / path.relative_to(self.shared), agent=self.me
+            "change_in_shared_checkout", file=path, shared=self.shared, own_copy=self.own_worktree / path.relative_to(self.shared), agent=self.me
         )
 
 
