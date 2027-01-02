@@ -107,10 +107,10 @@ Once a week each rule's owner reads the new reasons. If several makers give the 
 | Merge check: check\_changes --base HEAD^, run by GitHub's CI and by the combined test before each merge ([merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md), section 2.5) | All | Those that the pull request adds, changes, moves or deletes | Fails, which blocks the merge |
 | check\_path PATH, a command | Whoever asks, before making a file | The one path | Says that it is right, or gives the rule, and the right path if one alone is right. Its list unchecked is for rules that need the file's text. It is always empty, because no such rule set names check\_path as a caller |
 
-- Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, on main for the merge check. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
-- What HEAD^ is. In the merge check, HEAD is the pull request merged into main, so HEAD^ is main. On a branch, the same command judges only the last commit.
+- Only new mistakes count, for every caller, with one exception: the hook's reminder about a long program file also comes when the file was long already, because it asks for no fix in this job. A changed or moved file passes if it broke the same rule before the change, at its old path: in the last commit for the commit check, in HEAD^ for the merge check. Otherwise an agent that fixes one line would be stopped by someone else's old mistake.
+- What HEAD^ is. In the merge check, HEAD is the pull request merged into its base branch, so HEAD^ is that branch: main, or the parent's branch when GitHub's CI checks a stacked pull request. On a topic branch, HEAD^ is only the commit before the last, so to judge the whole branch, give --base the commit where it left main (git merge-base origin/main HEAD).
 - **Every finding stops a commit,** because the maker can always answer it: put it right, or run keep\_file. A rule set that only suspects a mistake names the hook as its only caller (section 7).
-- **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge check runs the rules of the pull request combined with main, as all tests do. A pull request can therefore change a rule that judges it, and the reviewers see that.
+- **Whose rules.** The hook and the commit check run \~/NN's copy, which is main's, so a branch can't change its own check. The merge check runs the rules in the code that it judges, which is the pull request merged into its base branch. A pull request can therefore change a rule that judges it, and the reviewers see that.
 - **If the check itself fails,** the hook and the commit check say so in one line, and the work goes on. The merge check prints a warning and passes, because a bug in the check would otherwise stop every merge. The tool's tests catch most pull requests that would break the check; one that breaks it only for certain files can still get through, and the warning shows it.
 
 ## 7. Adding a rule set
@@ -151,7 +151,7 @@ Once a month tools\_manager runs rule\_counts and asks the owner about each rule
 
 1. **The shared part with path\_rules, for the hook, and check\_path.**
 2. set\_aside, keep\_file, rule\_counts, mark\_false\_alarm and the commit check, live since 2026-12-27 (`NN` PR 808). Git's pre-commit hook starts the commit check in git\_hook\_check.py, which git\_and\_github\_manager owns.
-3. The merge check, as one command in ci.yml and in the command list of pull\_request\_combined\_test, live since 2026-12-27 (`NN` PR 840).
+3. The merge check, as one command in ci.yml and under checks in project\_settings.json, which pull\_request\_combined\_test runs, live since 2026-12-27 (`NN` PR 840).
 
 4\. program\_file\_length, a second rule set, for the hook alone, live since 2026-12-28 (`NN` PR 1010): a reminder about a program file with over 800 lines (tools\_\_contract (Drive only), section 16).
 
