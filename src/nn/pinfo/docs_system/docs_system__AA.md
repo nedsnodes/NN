@@ -14,7 +14,7 @@ NN's docs system: what it is for, how to use it, and its limits
 
 This page says how docs link into one graph, what is in their header, how they are reviewed, how they get into Git, and whether a text is prose, code or data. How to edit a page is in [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), and the rules for glossaries are in [glossaries\_\_AA](../glossaries/glossaries__AA.md).
 
-When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies. The one exception is a page whose file in \~/NN-pages or \~/NN-closed-pages says in its first line that the file is its home: change that one with page\_change, as the line says.
+When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies. The one exception is a page whose file in \~/NN-pages or \~/NN-closed-pages says in its first line that its home isn't the Google Doc: change that one with the command in that line.
 
 [pinfo\_\_runbook](../docs/pinfo__runbook.md), "Put Something in Its Place", says where info goes. If several docs could hold it, choose its one primary place with care. If no doc fits, ask pinfo\_manager, who chooses the place. Put it in the best section, and take out the old info that it replaces. Most kinds of doc have, or should have, clearly defined sections. Other docs link to the info and don't repeat it, because copies teach agents to look in the wrong place.
 
