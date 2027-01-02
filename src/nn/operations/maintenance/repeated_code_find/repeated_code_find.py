@@ -11,7 +11,7 @@ import argparse
 import json
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +19,7 @@ from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.reviewed_items__common import ReviewedItems, RoundResult, hash_content
-from nn.operations.maintenance.repeated_code_find.project__common import NN, Project, ProjectError, find_project, list_projects
+from nn.operations.maintenance.repeated_code_find.project__common import NN, Project, ProjectError, find_project
 from nn.operations.maintenance.repeated_code_find.repeated_code import Repeat, count_files_not_searched, find_repeats
 
 TOOL_NAME = "repeated_code_find"
@@ -96,21 +96,13 @@ def show_pace(record: ReviewedItems) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class DueRound:
-    project: Project
     due_repeats: int
     last_round_at: datetime | None
     list_command: str
     record_command: str
 
 
-def find_due_rounds(home: Path, now: datetime, *, tests: bool) -> Iterator[DueRound]:
-    """The rounds that should start now, at most one for each project."""
-    for project in list_projects(home).values():
-        if due := _find_due_round(project, now, tests=tests):
-            yield due
-
-
-def _find_due_round(project: Project, now: datetime, *, tests: bool) -> DueRound | None:
+def find_due_round(project: Project, now: datetime, *, tests: bool) -> DueRound | None:
     """The round that should start now: when the wait is over and any repeat is due, or sooner if many are.
     After an empty round, the wait holds however many are due, because the search then finds little that is worth a round."""
     record = _open_record(project, tests)
@@ -121,7 +113,7 @@ def _find_due_round(project: Project, now: datetime, *, tests: bool) -> DueRound
         return None
     last_round_at = max((past.ended_at for past in record.rounds.values()), default=None)
     options = ("" if project.name == NN else f" --project {project.name}") + (" --tests" if tests else "")
-    return DueRound(project, due_repeats, last_round_at, f"{PROGRAM} list{options}", f"{PROGRAM} record_verdicts FILE{options}")
+    return DueRound(due_repeats, last_round_at, f"{PROGRAM} list{options}", f"{PROGRAM} record_verdicts FILE{options}")
 
 
 def list_due(project: Project, record: ReviewedItems, tests: bool) -> dict[str, Any]:

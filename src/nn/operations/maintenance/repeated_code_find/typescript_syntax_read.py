@@ -15,6 +15,8 @@ NODE_TIMEOUT_S = 300
 
 def read_typescript_syntax(repo: Path, paths: list[str], typescript: Path) -> dict[str, Any]:
     """By path: the functions and lists of statements in the file, in the form that typescript_syntax_read.mjs describes."""
+    if not (typescript / "package.json").is_file():
+        raise FileNotFoundError(f"there is no TypeScript package in {typescript}. Correct typescript in projects.json")
     absolute = {str(repo.absolute() / path): path for path in paths}
     command = ["node", str(NODE_SCRIPT), str(typescript.absolute())]
     printed = run_command(command, subprocess.run, timeout=NODE_TIMEOUT_S, error=RuntimeError, input=json.dumps(list(absolute))).stdout
