@@ -5,6 +5,7 @@ import io
 import json
 import re
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ CONFIG: dict[str, Any] = {
 SENTENCE = "Keep the list in the drawer."
 NEW_TEXT = "Keep the list in the cabinet."
 Proposal = dict[str, str]
+Fact = dict[str, Any]
 
 
 class ProgramStopped(BaseException):
@@ -48,8 +50,12 @@ def proposal(page: str, sentence: str = SENTENCE, new_text: str = NEW_TEXT, **fi
     return {"op": "change", "page": page, "sentence": sentence, "new_text": new_text, "problem": "The list has moved.", "evidence": "I looked."} | fields
 
 
-def copy_answer(*proposals: Proposal) -> str:
-    return json.dumps({"proposals": proposals, "stumbles": [], "not_followed": []})
+def found_fact(page: str, fact: str = "The list is locked at night.", **fields: Any) -> Fact:
+    return {"fact": fact, "page": page, "evidence": "I tried it.", "search_words": ["locked"]} | fields
+
+
+def copy_answer(*proposals: Proposal, found_out: Sequence[Fact] = ()) -> str:
+    return json.dumps({"proposals": proposals, "found_out": found_out, "not_followed": []})
 
 
 def verdict(word: str, why: str = "I checked it.") -> str:
@@ -101,6 +107,10 @@ class World:
         transcript.write_text(json.dumps(record) + "\n")
         return self.main("propose", "--agent", agent, "--transcript", str(transcript))
 
+    def find_out(self, *facts: Fact, agent: str = "demo_manager", session: str = session_id(1)) -> tuple[int, dict[str, Any]]:
+        """propose, with a first copy that gives only these facts and a second that gives nothing."""
+        return self.propose(agent=agent, session=session, answers=[copy_answer(found_out=facts), copy_answer()])
+
     def daily(self, *options: str) -> tuple[int, dict[str, Any]]:
         return self.main("daily", *options)
 
@@ -123,6 +133,9 @@ class World:
 
     def outcomes(self) -> list[str]:
         return [line["outcome"] for line in self.log("proposal")]
+
+    def fact_outcomes(self) -> list[str]:
+        return [line["outcome"] for line in self.log("fact")]
 
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         """Called like subprocess.run, in text mode."""

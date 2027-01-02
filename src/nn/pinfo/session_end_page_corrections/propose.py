@@ -1,4 +1,7 @@
-"""The command propose: ask two copies of an ended session, check what they propose, and change the pages, suggest it, or keep it for the owner."""
+"""The command propose: ask two copies of an ended session, check what they propose, and change the pages, suggest it, or keep it for the owner.
+
+It also checks what the session found out that no page says, and keeps that for the owner.
+"""
 
 from __future__ import annotations
 
@@ -30,11 +33,13 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     read_page,
     refuse_direct_run,
 )
+from nn.pinfo.session_end_page_corrections.found_facts import MAX_FACTS, build_fact_id, find_excerpts, is_usable_fact, list_page_lines
 from nn.pinfo.session_end_page_corrections.page_text__common import find_sentence, is_change_in_page, plan_plain_change
 from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
 
 READER_SETUP_FILE = Path(__file__).with_name("page_corrections_second_reader__mini_agent_setup.json")
 READER_PROMPT_FILE = Path(__file__).with_name("page_corrections_second_reader__prompt.md")
+FACT_READER_PROMPT_FILE = Path(__file__).with_name("page_facts_second_reader__prompt.md")
 OTHER_SIDE_PROMPT_FILE = Path(__file__).with_name("page_corrections_other_side__prompt.md")
 PACIFIC_TIME = ZoneInfo("America/Los_Angeles")
 COPIES = (1, 2)
@@ -42,6 +47,7 @@ OPS = ("change", "delete", "add")
 FIELDS = ("op", "page", "sentence", "new_text", "problem", "evidence")
 REACHED_THE_PAGE = ("changed", "suggested", "for_owner")
 TURNED_DOWN = ("needless", "wrong")
+FACT_TURNED_DOWN = ("known", *TURNED_DOWN)
 TELLS_OTHER_SIDE = "tells_other_side"
 # A wrong change in one of these changes at once what agents or tests do, and many lists hold live entries of others.
 ONLY_FOR_OWNER_ENDINGS = ("__prompt", "__instructions", "__contract", "__test_plan", "__list")
@@ -113,8 +119,25 @@ class Proposing:
                 spent += count_price(outcome.verdict.cost_usd)
                 if outcome.failure:
                     problems.append(f"proposal {number}/{position}: {outcome.failure}")
-        self.log.add("session_done", agent=self.agent, session_id=self.session_id, outcomes=dict(outcomes))
-        return {"output_state": "done", "outcomes": dict(outcomes), "failed_copies": failed_copies, "cost_usd": round(spent, 4), "warnings": problems}
+        fact_outcomes: Counter[str] = Counter()
+        found_out = next(answer.found_out for answer in answers if not answer.problem)
+        for position, answered in enumerate(found_out[:MAX_FACTS], start=1):
+            fact = {**answered, "page": self._find_skill_page(answered["page"])} if is_usable_fact(answered) else answered
+            outcome = self._handle_fact(fact)
+            self._log_fact(fact, outcome)
+            fact_outcomes[outcome.word] += 1
+            spent += count_price(outcome.verdict.cost_usd)
+            if outcome.failure:
+                problems.append(f"fact {position}: {outcome.failure}")
+        self.log.add("session_done", agent=self.agent, session_id=self.session_id, outcomes=dict(outcomes), fact_outcomes=dict(fact_outcomes))
+        return {
+            "output_state": "done",
+            "outcomes": dict(outcomes),
+            "fact_outcomes": dict(fact_outcomes),
+            "failed_copies": failed_copies,
+            "cost_usd": round(spent, 4),
+            "warnings": problems,
+        }
 
     def _ask_copy(self, number: int) -> CopyAnswer:
         answer = ask_session_copy(self.transcript, self.home, self.run)
@@ -125,7 +148,6 @@ class Proposing:
             number=number,
             cost_usd=answer.cost_usd,
             cache_was_warm=answer.cache_was_warm,
-            stumbles=answer.stumbles,
             not_followed=answer.not_followed,
             **({"problem": answer.problem} if answer.problem else {}),
         )
@@ -151,27 +173,39 @@ class Proposing:
         )
 
     def _name_skill_page(self, proposal: Any) -> Any:
-        """The proposal, with the page of the skill if it names one as agents see it, such as merge or call-agent."""
-        if not is_usable(proposal):
-            return proposal
-        skill_page = f"{proposal['page'].replace('-', '_')}_skill__instructions"
+        return {**proposal, "page": self._find_skill_page(proposal["page"])} if is_usable(proposal) else proposal
+
+    def _find_skill_page(self, title: str) -> str:
+        """The page of the skill if title is a skill's name as agents see it, such as merge or call-agent, and else title."""
+        skill_page = f"{title.replace('-', '_')}_skill__instructions"
         try:
-            is_skill = proposal["page"] not in self.pages and skill_page in self.pages
-        except NnGdocsError:  # _handle meets it too and logs it
-            return proposal
-        return {**proposal, "page": skill_page} if is_skill else proposal
+            return skill_page if title not in self.pages and skill_page in self.pages else title
+        except NnGdocsError:  # _open_page meets it too, and it is logged
+            return title
 
     def _handle(self, proposal: Any) -> Outcome:
         if not is_usable(proposal):
             return Outcome("unusable")
         if any(hide_secrets(proposal[name]) != proposal[name] for name in ("sentence", "new_text", "problem")):
             return Outcome("secret")
-        title = proposal["page"]
-        is_test_plan = title.endswith("__test_plan")
-        if is_test_plan and not may_read_test_plans(self.agent):
+        if is_test_plan(proposal["page"]) and not may_read_test_plans(self.agent):
             return Outcome("not_for_this_agent")
         if self._is_repeated(proposal):
             return Outcome("repeated")
+        page = self._open_page(proposal["page"])
+        if isinstance(page, Outcome):
+            return page
+        places = find_sentence(proposal["sentence"], page.text)
+        if len(places) != 1 or "\n" in places[0]:  # over the end of a paragraph, the change would join the two
+            return Outcome("sentence_not_found", page)
+        verdict = self._judge(proposal, page)
+        if verdict.word != "right":
+            return Outcome(verdict.word, page, verdict, failure=verdict.failure)
+        word, write_problem, failure = self._apply(proposal, page)
+        return Outcome(word, page, verdict, write_problem, failure)
+
+    def _open_page(self, title: str) -> Page | Outcome:
+        """The page as it is now, or why its owner can't be told of anything on it."""
         try:
             is_closed = self.pages.get(title)
             if is_closed is False:  # its pending suggestions can be anybody's
@@ -181,16 +215,45 @@ class Proposing:
             return Outcome("read_failed", failure=str(error))
         if page is None or page.title != title:
             return Outcome("page_not_found")
-        if is_test_plan and not may_read_test_plans(find_owner(page, self.settings.agents)):  # as when a subsystem has no test_manager yet
+        if is_test_plan(title) and not may_read_test_plans(find_owner(page, self.settings.agents)):  # as when a subsystem has no test_manager yet
             return Outcome("not_for_owner", page)
-        places = find_sentence(proposal["sentence"], page.text)
-        if len(places) != 1 or "\n" in places[0]:  # over the end of a paragraph, the change would join the two
-            return Outcome("sentence_not_found", page)
-        verdict = self._judge(proposal, page)
-        if verdict.word != "right":
-            return Outcome(verdict.word, page, verdict, failure=verdict.failure)
-        word, write_problem, failure = self._apply(proposal, page)
-        return Outcome(word, page, verdict, write_problem, failure)
+        return page
+
+    def _handle_fact(self, fact: Any) -> Outcome:
+        if not is_usable_fact(fact):
+            return Outcome("unusable")
+        if hide_secrets(fact["fact"]) != fact["fact"]:
+            return Outcome("secret")
+        if is_test_plan(fact["page"]) and not may_read_test_plans(self.agent):
+            return Outcome("not_for_this_agent")
+        earlier = [line for line in self.log.read() if line["kind"] == "fact"]
+        handled = ("for_owner", *FACT_TURNED_DOWN)
+        if any((line["page"], line["fact"]) == (fact["page"], fact["fact"]) and line["outcome"] in handled for line in earlier):
+            return Outcome("repeated")
+        page = self._open_page(fact["page"])
+        if isinstance(page, Outcome):
+            return page
+        owner = find_owner(page, self.settings.agents)
+        sent = [line["fact"] for line in earlier if line["outcome"] == "for_owner" and line["owner"] == owner]
+        verdict = self._judge_fact(fact, page, sent)
+        return Outcome("for_owner" if verdict.word == "right" else verdict.word, page, verdict, failure=verdict.failure)
+
+    def _log_fact(self, fact: Any, outcome: Outcome) -> None:
+        fields = fact if isinstance(fact, dict) else {}
+        owner = find_owner(outcome.page, self.settings.agents) if outcome.page else None
+        self.log.add(
+            "fact",
+            agent=self.agent,
+            session_id=self.session_id,
+            id=build_fact_id(fields),
+            **{name: fields.get(name) for name in ("page", "fact", "evidence", "search_words")},
+            owner=owner,
+            crosses_sides=crosses_sides(self.agent, owner) if owner else None,
+            outcome=outcome.word,
+            verdict_reason=outcome.verdict.why,
+            cost_usd=outcome.verdict.cost_usd,
+            **({"failure": outcome.failure} if outcome.failure else {}),
+        )
 
     def _is_repeated(self, proposal: dict[str, str]) -> bool:
         is_add = proposal["op"] == "add"
@@ -203,7 +266,6 @@ class Proposing:
         return False
 
     def _judge(self, proposal: dict[str, str], page: Page) -> Verdict:
-        setup = read_mini_agent_setup(READER_SETUP_FILE)
         crosses = crosses_sides(self.agent, find_owner(page, self.settings.agents))
         brief = read_prompt_file(
             READER_PROMPT_FILE,
@@ -211,9 +273,28 @@ class Proposing:
             after=", after which the new text goes" if proposal["op"] == "add" else "",
             agent=self.agent,
             page_text=page.text,
-            other_side=read_prompt_file(OTHER_SIDE_PROMPT_FILE) if crosses else "",
-            other_side_word=f' or "{TELLS_OTHER_SIDE}"' if crosses else "",
+            **describe_other_side(crosses),
         )
+        return self._ask_reader(brief, TURNED_DOWN, crosses)
+
+    def _judge_fact(self, fact: dict[str, Any], page: Page, sent: list[str]) -> Verdict:
+        crosses = crosses_sides(self.agent, find_owner(page, self.settings.agents))
+        words = fact["search_words"]
+        brief = read_prompt_file(
+            FACT_READER_PROMPT_FILE,
+            page=fact["page"],
+            fact=fact["fact"],
+            evidence=fact["evidence"],
+            agent=self.agent,
+            page_text=page.text,
+            other_pages=find_excerpts(list_page_lines(self.home, fact["page"]), words, 40),
+            sent_before=find_excerpts([("", text) for text in sent], words, 20),
+            **describe_other_side(crosses),
+        )
+        return self._ask_reader(brief, FACT_TURNED_DOWN, crosses)
+
+    def _ask_reader(self, brief: str, turned_down: tuple[str, ...], crosses: bool) -> Verdict:
+        setup = read_mini_agent_setup(READER_SETUP_FILE)
         checkout = self.home / "NN"
         record = run_mini_agent_job(
             setup,
@@ -227,7 +308,7 @@ class Proposing:
         word = answer.get("verdict")
         why = answer.get("why")
         has_why = isinstance(why, str) and bool(why.strip())
-        is_known = answer.get("output_state") == "judged" and has_why and word in ("right", *TURNED_DOWN, "unknown", *([TELLS_OTHER_SIDE] if crosses else []))
+        is_known = answer.get("output_state") == "judged" and has_why and word in ("right", *turned_down, "unknown", *([TELLS_OTHER_SIDE] if crosses else []))
         if is_known:
             return Verdict(word, why, record.get("cost_usd"))
         failure = "; ".join(record.get("reasons") or ["the second reader's answer has no verdict with a reason"])
@@ -281,6 +362,17 @@ def build_proposal_id(proposal: dict[str, Any]) -> str:
     """The same for the same correction, also from another session."""
     parts = [proposal.get(name) for name in ("op", "page", "sentence", "new_text")]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def is_test_plan(title: str) -> bool:
+    return title.endswith("__test_plan")
+
+
+def describe_other_side(crosses: bool) -> dict[str, str]:
+    """What the second reader's prompt says of the two sides of testing: nothing, unless the proposal or fact crosses sides."""
+    if not crosses:
+        return {"other_side": "", "other_side_word": ""}
+    return {"other_side": read_prompt_file(OTHER_SIDE_PROMPT_FILE), "other_side_word": f' or "{TELLS_OTHER_SIDE}"'}
 
 
 def is_usable(proposal: Any) -> bool:

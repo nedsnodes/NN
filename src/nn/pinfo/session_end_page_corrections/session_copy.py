@@ -1,4 +1,4 @@
-"""Ask a copy of an ended session which sentences on NN's pages are wrong. The copy can't use its tools, so it changes nothing."""
+"""Ask a copy of an ended session which sentences on NN's pages are wrong, and what it found out that no page says. The copy can't use its tools, so it changes nothing."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class CopyAnswer:
     cost_usd: float | None
     cache_was_warm: bool | None
     proposals: list[Any] = field(default_factory=list)
-    stumbles: list[Any] = field(default_factory=list)
+    found_out: list[Any] = field(default_factory=list)
     not_followed: list[Any] = field(default_factory=list)
     problem: str | None = None  # why there is no usable answer
 
@@ -73,7 +73,7 @@ def ask_session_copy(transcript: Path, home: Path, run: Runner) -> CopyAnswer:
     answer = parse_answer(output.get("result") or "")
     if answer is None:
         return CopyAnswer(cost, is_warm, problem="its answer isn't the JSON object that was asked for")
-    return CopyAnswer(cost, is_warm, answer["proposals"], _list_in(answer, "stumbles"), _list_in(answer, "not_followed"))
+    return CopyAnswer(cost, is_warm, answer["proposals"], _list_in(answer, "found_out"), _list_in(answer, "not_followed"))
 
 
 def _list_in(answer: dict[str, Any], key: str) -> list[Any]:
