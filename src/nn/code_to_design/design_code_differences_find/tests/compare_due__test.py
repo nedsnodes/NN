@@ -123,6 +123,21 @@ def test_a_comparison_with_options_is_not_one_of_the_whole_program(zoo: Zoo, opt
     assert zoo.comparisons() == []
 
 
+def test_the_lines_of_the_branch_that_was_compared_do_not_count(zoo: Zoo) -> None:
+    """D14"""
+    zoo.git("switch", "--quiet", "--create", "zoo_work")
+    zoo.commit({FEED: FEED_TEXT + _lines(450)})
+    zoo.compare()
+    zoo.git("switch", "--quiet", "zoo_branch")
+    _check_nothing_due(zoo)
+    zoo.git("merge", "--quiet", "--squash", "zoo_work")
+    zoo.commit({})
+    _check_nothing_due(zoo)
+    zoo.commit({LONG: _lines(901)})
+    out, _ = zoo.compare_due()
+    assert (out["output_state"], out["program"], out["lines"]) == ("none_found", "zoo_feed", 401)
+
+
 def test_a_moved_file_counts_no_lines(zoo: Zoo) -> None:
     """D14"""
     zoo.compare()
@@ -239,7 +254,7 @@ def test_dry_run_only_names_the_program(zoo: Zoo) -> None:
     """D19"""
     out, fake = zoo.compare_due(model_difference("Herons"), options=("--dry-run",))
     assert (out["output_state"], out["program"], out["due"], out["changed"]) == ("would_compare", "zoo_feed", ["zoo_feed"], False)
-    assert (fake.briefs, fake.messages, zoo.saved(), zoo.comparisons()) == ([], [], "", [])
+    assert (out["dry_run"], fake.briefs, fake.messages, list(zoo.state.rglob("*"))) == (True, [], [], [])
 
 
 def test_a_second_run_at_the_same_time_does_nothing(zoo: Zoo, tmp_path: Path) -> None:
