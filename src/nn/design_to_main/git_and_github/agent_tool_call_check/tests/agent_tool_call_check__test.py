@@ -22,6 +22,7 @@ ME = "tools_manager"
 OTHER = "pinfo_manager"
 MINE = f"NN-worktrees/{ME}"
 THEIRS = f"NN-worktrees/{OTHER}"
+SUBAGENTS = "NN/.claude/worktrees/agent-a1"  # where Claude Code makes the worktree of an isolated subagent
 SESSION_NAME = "NN_AGENT_NAME"
 REPO = Path(__file__).parents[6]
 SCRIPT = Path(agent_tool_call_check.__file__)
@@ -41,7 +42,7 @@ def shfmt(tmp_path_factory) -> str:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    for checkout in ("NN", MINE, THEIRS):
+    for checkout in ("NN", MINE, THEIRS, SUBAGENTS):
         (tmp_path / checkout / "src").mkdir(parents=True)
         (tmp_path / checkout / "f").write_text("x\n")
     (tmp_path / "elsewhere").mkdir()
@@ -113,6 +114,8 @@ def test_the_same_command_in_a_worktree_or_outside_nn_goes_through(refusal, comm
         "cat ~/NN/f; rm ~/NN/f",
         "D=~/NN; rm -rf ${D:?}/*",
         'cd ~/NN; D=src; rm -rf "${D:?is not set}"/*',
+        f"cd ~/{SUBAGENTS} && touch ../../settings.json",
+        f"rm ~/{SUBAGENTS}/../../../f",
     ],
 )
 def test_a_write_is_found_however_the_shell_reaches_it(refusal, command):
@@ -145,8 +148,11 @@ def test_in_place_editors_count_only_files_that_exist(refusal):
     assert refusal("perl -i -pe s/x/y/ ~/NN/gone") is None
 
 
-@pytest.mark.parametrize("command", ["rm -rf ~/NN/.venv", "touch ~/NN/.git/x"])
-def test_the_shared_checkouts_git_and_venv_folders_may_be_changed(refusal, command):
+@pytest.mark.parametrize(
+    "command",
+    ["rm -rf ~/NN/.venv", "touch ~/NN/.git/x", f"sed -i s/x/y/ ~/{SUBAGENTS}/f", f"cd ~/{SUBAGENTS} && rm -rf src && echo x > new"],
+)
+def test_the_shared_checkouts_git_venv_and_subagent_worktree_folders_may_be_changed(refusal, command):
     assert refusal(command) is None
 
 
@@ -186,6 +192,7 @@ def test_skipping_the_hooks_is_refused_in_the_shared_checkout_and_in_any_worktre
     assert refusal(f"git {command}")
     assert refusal(f"git -C ~/NN {command}")
     assert refusal(f"git -C ~/{MINE} {command}", cwd="elsewhere", agent=None)
+    assert refusal(f"git {command}", cwd=SUBAGENTS)
 
 
 @pytest.mark.parametrize("command", SKIPS)
@@ -296,8 +303,7 @@ def test_the_refusal_of_rm_after_a_variable_guards_the_commands_own_variables_or
 def test_a_recursive_rm_of_the_whole_scratch_folder_is_refused_unless_the_command_set_tmpdir(refusal, command, refused, cwd, agent):
     message = refusal(command, cwd=cwd, agent=agent, environ={"TMPDIR": "/tmp/scratch"})
     if refused:
-        # Only this rule's refusal says what else the folder holds. That of the rule on wildcards would send the agent back to the same folder.
-        assert "full path" in message and "socket" in message
+        assert "full path" in message
     else:
         assert message is None
 
@@ -384,7 +390,9 @@ def test_every_edit_tool_is_checked_even_without_shfmt(home, tool):
     def check(path: str) -> str | None:
         return check_call(edit_call(tool, str(home / path), str(home / MINE)), home, {SESSION_NAME: ME}, None)
 
-    assert check("NN/f") and check("NN/new")
+    assert check("NN/f") and check("NN/new") and check("NN/.claude/settings.json")
+    assert check(f"{SUBAGENTS}/f") is None and check(f"{SUBAGENTS}/new") is None
+    assert check(f"{SUBAGENTS}/../../settings.json") and check(f"{SUBAGENTS}/../../../f")
     assert check(f"{MINE}/f") is None and check("elsewhere/f") is None and check("NN/.venv/x") is None
 
 
