@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.code_to_design.design_code_differences_find.design_code_differences_find import run_design_code_differences_find
 from nn.code_to_design.design_code_differences_find.tests.design_code_differences_find_fakes__common import (
     CODE,
     CONTRACT,
@@ -255,6 +256,26 @@ def test_dry_run_only_names_the_program(zoo: Zoo) -> None:
     out, fake = zoo.compare_due(model_difference("Herons"), options=("--dry-run",))
     assert (out["output_state"], out["program"], out["due"], out["changed"]) == ("would_compare", "zoo_feed", ["zoo_feed"], False)
     assert (out["dry_run"], fake.briefs, fake.messages, list(zoo.state.rglob("*"))) == (True, [], [], [])
+
+
+def test_it_compares_the_code_in_NN_wherever_it_is_started(
+    zoo: Zoo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D19"""
+    _add_sections(zoo, "zoo_den")
+    home = tmp_path / "home"
+    (home / ".config/nn-agents").mkdir(parents=True)
+    zoo.config.rename(home / ".config/nn-agents/nn-agents.json")
+    zoo.top.rename(home / "NN")
+    zoo.top.mkdir()  # A worktree with another program, in which the command is started.
+    zoo.git("init", "--quiet", "--initial-branch=zoo_branch")
+    zoo.commit({"src/nn/__init__.py": "", PARK + "zoo_den.py": "den = 1\n"})
+    monkeypatch.chdir(zoo.top)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("NN_GDOCS_BIN", "nn-gdocs")
+    exit_code = run_design_code_differences_find(["compare_due", "--dry-run"], run=FakeRun(zoo.docs, model_answer()))
+    out = json.loads(capsys.readouterr().out)
+    assert (exit_code, out["output_state"], out["due"]) == (0, "would_compare", ["zoo_feed"])
 
 
 def test_a_second_run_at_the_same_time_does_nothing(zoo: Zoo, tmp_path: Path) -> None:
