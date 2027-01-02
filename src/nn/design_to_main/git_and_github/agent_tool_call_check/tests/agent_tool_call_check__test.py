@@ -351,6 +351,22 @@ def test_the_refusal_to_change_a_shared_file_names_the_agents_copy_and_undoes_a_
     assert (checkouts / "NN/f").read_text() == "x\n" and not (checkouts / "NN/new").exists()
 
 
+@pytest.mark.parametrize(
+    ("cwd", "hook_folder"),
+    [(SUBAGENTS, ""), (f"{SUBAGENTS}/src", ""), ("elsewhere", SUBAGENTS)],
+    ids=["in its worktree", "deeper in it", "only the session is in it"],
+)
+def test_an_isolated_subagent_is_sent_to_the_same_file_in_its_own_worktree(refusal, home, shfmt, cwd, hook_folder):
+    environ = {"CLAUDE_PROJECT_DIR": str(home / "NN")}
+    started_in = str(home / hook_folder) if hook_folder else ""
+    edit = edit_call("Edit", str(home / "NN/src/new"), str(home / cwd))
+    for message in (
+        refusal("touch ~/NN/src/new", cwd=cwd, environ=environ, hook_folder=started_in),
+        check_call(edit, home, {SESSION_NAME: ME, **environ}, shfmt, started_in),
+    ):
+        assert str(home / SUBAGENTS / "src/new") in message and str(home / MINE) not in message
+
+
 def test_the_refusal_to_change_a_shared_file_says_how_to_list_and_then_delete_ignored_files(refusal, checkouts):
     (checkouts / "NN/.git/info/exclude").write_text("ignored/\n")
     for folder in ("ignored", "kept"):
