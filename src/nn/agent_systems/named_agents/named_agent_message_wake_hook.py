@@ -34,8 +34,8 @@ name: Claude Code's Remote Control list can still hold an ended session of the s
 after it was connected again. The hook doesn't change `to` there, because nn-leader doesn't run in bypassPermissions mode.
 If ssh fails, the send goes ahead, and SendMessage says itself whether NAME can be reached.
 
---wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1) or
-"error" (exit 2), with reasons. With --over-remote-control, can_receive also has bridge_session_id. The hook always exits 0.
+--wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1),
+"config_unreadable" or "error" (exit 2), with reasons. If nn-agents.json can't be read, the hook lets the send go and tells the sender. With --over-remote-control, can_receive also has bridge_session_id. The hook always exits 0.
 
 It is stdlib only and is run by path, so each worktree's settings and code match and no install step is needed.
 """
@@ -74,12 +74,17 @@ PARK_SESSION_SUFFIX = "-park"
 SCRIPT_ON_NED_BOX = "NN/src/nn/agent_systems/named_agents/named_agent_message_wake_hook.py"  # from the home folder, where ssh starts
 NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
 BRIDGE_PREFIX = "bridge:"
+CONFIG_UNREADABLE = "config_unreadable"  # output_state of --wake
 UNCONFIRMED_DELIVERY_NOTE = (
     "This message goes to a session on another machine. An unconfirmed delivery is normal there and no sign of failure, "
     "so don't send the message again by any route."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class ConfigUnreadableError(Exception):
+    """nn-agents.json is there but can't be used, so nobody knows who is a named agent; the message names the file."""
 
 
 @dataclass(frozen=True)
@@ -248,16 +253,17 @@ def wake_named_agent(
     )
 
 
-def is_named_agent(name: str, config: Path) -> bool:
-    return name in read_config(config).get("agents", {})
-
-
 def read_config(path: Path) -> dict:
+    """nn-agents.json, or {} without one, as on a machine with no named agents. Raises ConfigUnreadableError if it is there but can't be used."""
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}  # a machine with no named agents; named_agent_wake_daemon reports a broken config, but only when it starts
-    return config if isinstance(config, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise ConfigUnreadableError(f"{path} can't be read: {type(error).__name__}: {error}") from error
+    if not isinstance(config, dict):
+        raise ConfigUnreadableError(f"{path} holds no JSON object")
+    return config
 
 
 def read_recipient_name(to: object) -> str | None:
@@ -272,6 +278,8 @@ def decide_send_from_mac(name: str, sender: str, destination: str, run: Runner) 
     try:
         done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
         answer = json.loads(done.stdout)
+        if answer["output_state"] == CONFIG_UNREADABLE:
+            return build_unreadable_config_note(name, f"On ned-box, {' '.join(answer['reasons'])}")
         if answer["output_state"] in ("refused", "error"):
             return build_denial(" ".join(answer["reasons"]))
         session_id = answer.get("bridge_session_id")  # missing for an agent that isn't on ned-box, or if ned-box has older code
@@ -324,14 +332,17 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
     if name is None:
         return None
     sender = sender or Path(event.get("cwd") or "unknown").name
-    if platform == "darwin":
+    try:
         config = read_config(paths.config)
+    except ConfigUnreadableError as error:
+        return None if name == "main" else build_unreadable_config_note(name, str(error))
+    if platform == "darwin":
         destination = config.get("ned_box_ssh_destination")
         if name == "main" or not destination:
             return None
         return decide_send_from_mac(name, sender, destination, run)
-    if not is_named_agent(name, paths.config):
-        if name == NN_LEADER and read_config(paths.config).get(MAC_SSH_DESTINATION_KEY):
+    if name not in config.get("agents", {}):
+        if name == NN_LEADER and config.get(MAC_SSH_DESTINATION_KEY):
             return decide_nn_leader_send(tool_input, event.get("permission_mode"), run)
         return None
     try:
@@ -350,14 +361,27 @@ def build_denial(reason: str) -> dict:
     return {"permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
 
 
+def build_unreadable_config_note(name: str, problem: str) -> dict:
+    """What the sender must know of a send that goes ahead all the same, because the name may be a subagent's."""
+    return {
+        "additionalContext": f"{problem}. That file lists the named agents, so if {name} is one and is parked, it wasn't started and may not get this message. "
+        "Tell agent_systems_manager, or nn-leader if you send to agent_systems_manager, that the file must be repaired."
+    }
+
+
 def describe_failure(name: str, error: Exception) -> str:
     return f"{TOOL_NAME} failed while waking {name}: {type(error).__name__}: {error}. Tell coordination_manager."
 
 
 def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_control: bool) -> int:
-    if not is_named_agent(name, paths.config):
-        print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
-        return 0
+    try:
+        if name not in read_config(paths.config).get("agents", {}):
+            print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
+            return 0
+    except ConfigUnreadableError as error:
+        print(f"{TOOL_NAME}: {error}", file=sys.stderr)
+        print(json.dumps({"output_state": CONFIG_UNREADABLE, "reasons": [str(error)]}))
+        return 2
     try:
         result = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

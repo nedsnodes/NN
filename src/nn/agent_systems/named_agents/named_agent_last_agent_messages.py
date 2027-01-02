@@ -33,7 +33,6 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import (
     PEER_MESSAGE_PATTERN,
     Turn,
     format_transcript_time,
-    join_text,
     read_sent_time,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
@@ -47,7 +46,7 @@ from nn.agent_systems.named_agents.waiting_messages__common import (
     read_waiting_messages,
 )
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
+from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING, join_text
 
 MAX_MESSAGES = 40
 MAX_AGE_OF_EARLIER_SESSIONS_MESSAGES = timedelta(hours=24)  # counted back from the end of the previous session
@@ -158,14 +157,14 @@ class _TranscriptReader:
             return
         if record.get("type") == "attachment" and isinstance(attachment, dict):
             if attachment.get("type") == "queued_command":  # sent while the agent worked
-                self.read_incoming(join_text(attachment.get("prompt")), attachment.get("origin"), at)
+                self.read_incoming(join_text(attachment.get("prompt")).strip(), attachment.get("origin"), at)
             elif attachment.get("type") == "hook_additional_context":
                 self.read_hook_texts(attachment.get("content"))
         elif record.get("type") == "assistant" and isinstance(message, dict):
             self.read_calls(message.get("content"), at)
         elif record.get("type") == "user" and isinstance(message, dict):
             self.read_results(message.get("content"), record.get("toolUseResult"))
-            self.read_incoming(join_text(message.get("content")), record.get("origin"), at)
+            self.read_incoming(join_text(message.get("content")).strip(), record.get("origin"), at)
 
     def read_incoming(self, text: str, origin: object, at: datetime) -> None:
         kind = origin.get("kind") if isinstance(origin, dict) else None

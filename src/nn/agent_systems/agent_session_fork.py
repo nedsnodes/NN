@@ -58,6 +58,7 @@ from nn.agent_systems.named_agents.named_agent_session_record import find_claude
 from nn.common.claude_api_price__common import list_extra_requests, price_turn
 from nn.common.claude_failure__common import describe_claude_failure
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.command_run__common import run_command
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
@@ -171,15 +172,6 @@ def build_fork_claude_command(source_session: str, claude_arguments: Sequence[st
     return ["claude", "-p", "--resume", source_session, "--fork-session", "--output-format", "json", *claude_arguments]
 
 
-def run_git(command: list[str], run: Runner) -> None:
-    try:
-        done = run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise AgentSessionForkError(f"{' '.join(command)} failed to run: {error}") from error
-    if done.returncode != 0:
-        raise AgentSessionForkError(f"{' '.join(command)} exited {done.returncode}: {done.stderr.strip()[-300:]}")
-
-
 def fork_agent_session(
     transcript: Path,
     prompt: str,
@@ -224,7 +216,9 @@ def fork_agent_session(
     if throwaway and worktree.exists():
         raise AgentSessionForkError(f"{worktree} already exists: pass another --label, or remove it with git -C ~/NN worktree remove --force {worktree}")
     if throwaway:
-        run_git(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run)
+        run_command(
+            ["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run, timeout=GIT_TIMEOUT_S, error=AgentSessionForkError
+        )
     output["changed"] = True
     try:
         with tempfile.TemporaryDirectory() as empty_folder:
@@ -238,7 +232,9 @@ def fork_agent_session(
     finally:
         if throwaway and not keep:
             try:
-                run_git(["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run)
+                run_command(
+                    ["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run, timeout=GIT_TIMEOUT_S, error=AgentSessionForkError
+                )
                 output["fork_worktree_removed"] = True
             except AgentSessionForkError as error:  # a leftover worktree must not hide the fork's result
                 output["fork_worktree_removed"] = False

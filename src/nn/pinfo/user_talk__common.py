@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from collections.abc import Collection, Iterable
@@ -13,6 +12,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, keep_user_talk, list_turns_by_time, read_session_dialog, read_typed_text
 from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
+from nn.common.json_file__common import find_JSON_objects
 from nn.common.transcript_read__common import LAUNCH_OPENING, hide_secrets
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 
@@ -74,17 +74,7 @@ def holds_quote(text: str, quote: str) -> bool:
 
 def read_last_object(text: str, names: Collection[str]) -> dict[str, Any] | None:
     """The last JSON object in the text that has one of these fields: sentences, also with braces, can stand around it."""
-    found, start = None, text.find("{")
-    while start != -1:
-        try:
-            value, end = json.JSONDecoder().raw_decode(text, start)
-        except ValueError:
-            end = start + 1
-        else:
-            if any(name in value for name in names):
-                found = value
-        start = text.find("{", end)
-    return found
+    return next((value for value in reversed([*find_JSON_objects(text)]) if any(name in value for name in names)), None)
 
 
 if __name__ == "__main__":

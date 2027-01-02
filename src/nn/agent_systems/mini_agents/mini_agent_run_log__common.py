@@ -38,6 +38,7 @@ from nn.common.transcript_read__common import hide_secrets
 MINI_AGENT_RUNS_FOLDER = ".local/state/NN_logs/agent_systems/mini_agent_runs"
 SAVED_REQUESTS_FOLDER = ".local/state/nn-agents/agent_temp_files_kept/mini_agent_requests"
 GIT_TIMEOUT_S = 5
+REPLY_END_CHARACTERS = 500  # of a reply that held no usable answer, to show why
 # The first keeps a review log of its own, and both promise to log nothing when they replay the review of an old commit.
 UNLOGGED_PROGRAMS = ("pull_request_mini_agent_review", "pull_request_review_replay")
 _COPIED_FIELDS = ("kind", "model", "pack_sha256", "cost_usd", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
@@ -134,6 +135,7 @@ def write_mini_agent_run(record: dict[str, Any], effort: str | None, seconds: fl
         "session": os.environ.get(SESSION_VARIABLE, ""),
         "started_by": who_started_it(),
         "checkout": checkout_of_the_code(),
+        "reply_end": hide_secrets(record.get("result") or "")[-REPLY_END_CHARACTERS:] if record.get("output_state") == "unparsed_answer" else None,
         "saved_request": saved_request,
     }
     append_json_line(Path.home() / MINI_AGENT_RUNS_FOLDER / time.strftime("%Y-%m-%d.jsonl", now), line)
