@@ -168,6 +168,15 @@ def test_a_spot_names_its_speaker_and_only_user_keeps_the_users(sessions: Sessio
         assert sessions.state("No tool", source, only_user=True) == ("found" if speaker == "user" else "not_found")
 
 
+@pytest.mark.parametrize("mark", [{"hostSaysNotTyped": True}, {"turnOrigin": "host_synthetic"}], ids=["hostSaysNotTyped", "turnOrigin"])
+def test_a_text_that_the_desktop_app_put_into_the_chat_is_not_the_users(sessions: Sessions, mark: dict[str, Any]) -> None:
+    sessions.add(ONE, named(), user("No tool.", **mark), user("Every tool.", turnOrigin="human", hostSaysNotTyped=False))
+    for source in (ONE, AGENT):
+        assert all(spot["speaker"] != "user" for spot in sessions.check("No tool", source)["spots"])
+        assert sessions.state("No tool", source, only_user=True) == "not_found"
+        assert sessions.state("Every tool", source, only_user=True) == "found"
+
+
 def first_prompt(folder: Path, is_resume: bool = False, error: Exception | None = None) -> str:
     """The first prompt that named_agent_start really gives a session. Each program it starts fails, and nn-gdocs raises error if there is one."""
     names = ("worktrees_folder", "instructions_folder", "github_token_folder", "state_folder", "claude_projects_folder", "nn_gdocs_bin_folder")

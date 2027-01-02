@@ -23,6 +23,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.page_change import page_change
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
 from nn.pinfo.docs_system.pages_folder_update.pages_folder_update__cli import run_pages_folder_update_cli
+from nn.pinfo.docs_system.tests.moved_pages_fakes__common import Killed, git
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
 START = datetime(2026, 12, 30, 12, tzinfo=UTC)
@@ -41,10 +42,6 @@ class NotNewCode:
 
     def is_new_code_ready(self) -> bool:
         return False
-
-
-class Killed(BaseException):
-    """The program is killed at this point."""
 
 
 class Pages:
@@ -200,15 +197,14 @@ class Pages:
             ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *arguments],
             cwd=folder,
             capture_output=True,
-            text=True,
             check=True,
             env=os.environ | dates | {"GIT_OPTIONAL_LOCKS": "0"},  # so that a status only reads, and leaves the index as it is
-        )
+        ).stdout.decode()  # with each byte as it is, also a carriage return
         if look and folder_look(folder) == look:
-            self.statuses[question] = (look, done.stdout)
+            self.statuses[question] = (look, done)
         if self.around_git:
             self.around_git()
-        return done.stdout
+        return done
 
     def send(self, recipient: str, text: str, can_wait: bool) -> None:
         if self.undelivered:
@@ -322,10 +318,6 @@ def folder_look(folder: Path) -> list[tuple[str, int, int, int, int, int]]:
                 found = entry.stat(follow_symlinks=False)
                 look.append((entry.path, found.st_ino, found.st_mode, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
     return sorted(look)
-
-
-def git(folder: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(folder), *arguments], capture_output=True, text=True, check=True).stdout
 
 
 @pytest.fixture

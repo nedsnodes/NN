@@ -7,6 +7,7 @@ import json
 import shlex
 import stat
 from collections.abc import Callable
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,44 @@ def test_changes_arrive_within_5_seconds_while_it_runs(world: World) -> None:
 
     world.follow([write("Two.\n"), lambda: arrived("Two.\n"), write("Three.\n"), lambda: arrived("Three.\n")])
     assert world.history() == world.versions()
+
+
+@pytest.mark.parametrize("trouble", ["Git fails", "the server stops", "the lock is taken"])
+def test_a_later_copy_that_fails_once_is_made_in_the_next_round(world: World, trouble: str) -> None:
+    """In one run that has copied the page before, with the trouble at each call of a round in turn."""
+    world.add_moved()
+    world.server.write(PAGE, "First.\n")
+    lock = (world.folder / ".git/nn_pages_lock").open("a")
+    late: list[int] = []  # the calls at which the trouble held up the copy
+
+    def write_with_trouble(number: int) -> None:
+        world.server.write(PAGE, f"Text {number}.\n")
+        world.steps = 0
+        if trouble == "Git fails":
+            world.failing_git_call = number
+        elif trouble == "the lock is taken":
+            world.asks_without_lock = False
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            world.step = lambda step, what: setattr(world.server, "down", world.server.down or step == number)
+
+    def end_trouble(number: int) -> None:
+        if world.head_text() != f"Text {number}.\n":
+            late.append(number)
+        world.let_run()
+        world.server.down = False
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        world.asks_without_lock = True
+
+    def arrived(number: int) -> None:
+        assert world.head_text() == f"Text {number}.\n", f"{trouble} at call {number}"
+
+    events: list[Event] = [nothing]
+    for number in [1] if trouble == "the lock is taken" else range(1, 16):
+        events += [partial(step, number) for step in (write_with_trouble, end_trouble, arrived)]
+    with lock:
+        world.follow(events)
+    assert events == [] and late and world.history() == world.versions()
 
 
 def lost_text(world: World, title: str) -> None:
