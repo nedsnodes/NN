@@ -15,10 +15,11 @@ For whoever changes, reviews or tests our own tools, such as gdocs\_tools\_coder
 ## Rules for Changing the Code
 
 - Before you change a promise in tools\_\_contract (Drive only), or let an agent do something that neither the code nor the contract allows today, get tools\_manager's yes.
-- Add no Python package to the pyproject.toml at the top of the repo, not even to its dev group: use Python's standard library, and if that can't do the job, ask tools\_manager. The reason: the `merge gate` runs uv sync on `NN` as the Unix `user` that holds the signing keys, so a package's code could read them. You may add a package that the job needs to nn\_gdocs's own pyproject.toml, because `NN` doesn't install those.
+- Add no Python package to the pyproject.toml at the top of the repo, not even to its dev group: use Python's standard library, and if that can't do the job, ask tools\_manager. The reason: the `merge gate` runs uv sync on `NN` as the Unix `user` that holds the signing keys, so a package's code could read them. Ask tools\_manager too before you add one to nn\_gdocs's own pyproject.toml: the `merge gate` installs those only as the Unix `user` nn-merge-test, which has no keys, but on agents' machines they run as the agents' own Unix `user`, who can read key files there.
 - Run nn\_gdocs's tests in your own worktree, never in \~/NN: uv leaves a .venv there.
 - To run ruff and all tests that run by default on a worktree at once, usually in a minute or two, nn\_gdocs's tests included: \~/.local/state/nn-agents/tools-manager/tests\_parallel.sh WORKTREE on ned-box, where WORKTREE is a path there. It exits 0 only if all passed. With gdocs as a second argument, it runs only ruff and nn\_gdocs's tests.
 - Try a script that rewrites many docs on a throwaway doc first, one with bulleted, numbered and nested lists, and compare the lists before and after.
+- Don't build hints that reach a coder right after it has written its code: in a test on past pull requests (2027-01-01), about one in five of a program's hints was right, and a model that searched the project cost about as much as it saved.
 - When you change browser\_use\_runbook\_hook\_\_prompt (Drive only) or section 14 of tools\_\_contract (Drive only), check that the two still agree: no test checks that the prompt says to ask the `user` before using Chrome.
 
 ## Pages on How Our Tools Work
