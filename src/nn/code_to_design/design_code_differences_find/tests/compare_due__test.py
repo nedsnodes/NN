@@ -99,13 +99,16 @@ def test_the_owner_gets_one_message_and_no_second_until_all_is_answered(zoo: Zoo
         pytest.param({FEED: FEED_TEXT + _lines(401)}, 401, id="401 lines"),
         pytest.param({LONG: _lines(299) + _lines(201, "other")}, 402, id="201 lines replaced"),
         pytest.param({PARK + "zoo_feed/zoo_sub/zoo_new.py": _lines(401)}, 401, id="a new file"),
+        pytest.param({LONG: None}, 500, id="a deleted file"),
         pytest.param({PARK + "zoo_feed/tests/zoo_feed__test.py": _lines(900), NAP: _lines(900)}, None, id="tests and another program"),
     ],
 )
-def test_a_program_is_due_after_more_than_400_changed_lines(zoo: Zoo, files: dict[str, str], lines: int | None) -> None:
+def test_a_program_is_due_after_more_than_400_changed_lines(zoo: Zoo, files: dict[str, str | None], lines: int | None) -> None:
     """D14: the first comparison is one by hand"""
     zoo.compare()
-    zoo.commit(files)
+    for name in [name for name, text in files.items() if text is None]:
+        (zoo.top / name).unlink()
+    zoo.commit({name: text for name, text in files.items() if text is not None})
     if lines is None:
         _check_nothing_due(zoo)
     else:
@@ -158,6 +161,14 @@ def test_each_due_program_gets_its_turn(zoo: Zoo) -> None:
     zoo.commit({NAP: "nap = 1\n" + _lines(450), SWEEP: "echo sweep\n" + _lines(500)})
     out, _ = zoo.compare_due()
     assert (out["program"], out["lines"], out["due"]) == ("zoo_sweep", 500, ["zoo_sweep", "zoo_nap"])
+
+
+def test_a_program_with_code_only_in_subfolders_is_found(zoo: Zoo) -> None:
+    """D16"""
+    zoo.commit({PARK + "zoo_den/zoo_inner/zoo_dig.py": "dig = 1\n"})
+    _add_sections(zoo, "zoo_den")
+    out, _ = zoo.compare_due(options=("--dry-run",))
+    assert out["due"] == ["zoo_den", "zoo_feed"]
 
 
 @pytest.mark.parametrize("own_section", [False, True])
