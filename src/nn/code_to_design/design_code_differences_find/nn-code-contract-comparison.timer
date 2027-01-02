@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly, compare a program with its contract if its code has grown or it was never compared
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
