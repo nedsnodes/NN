@@ -46,7 +46,7 @@ def start_page_corrections_if_due(
         context_tokens = context_tokens_or_none(transcript)
         if context_tokens is None:
             raise ValueError(f"{transcript} doesn't say how large the context is")
-        if context_tokens < min_context_tokens or was_session_resumed(paths.session_list(name), transcript.stem):
+        if context_tokens < min_context_tokens or not was_session_started_new(paths.session_list(name), transcript.stem):
             return
         start_page_corrections(name, transcript, paths, start_program)
         log(f"started the check of Pinfo pages for session {transcript.stem}")
@@ -75,13 +75,11 @@ def find_smallest_checked_context(name: str, config: dict[str, Any]) -> int | No
     return tokens if is_on else None
 
 
-def was_session_resumed(session_list: Path, session_id: str) -> bool:
-    """Whether the session's last start resumed it."""
+def was_session_started_new(session_list: Path, session_id: str) -> bool:
+    """Whether the session's last start made it. False if the list has no start of it, as for a copy that the user made after a change of account."""
     records = map(read_record, session_list.read_text(encoding="utf-8", errors="replace").split("\n"))
     starts = [record for record in records if record.get("event") == "start" and record.get("session_id") == session_id]
-    if not starts:
-        raise ValueError(f"{session_list} has no start of session {session_id}")
-    return starts[-1].get("resumed") is not False
+    return bool(starts) and starts[-1].get("resumed") is False
 
 
 def start_page_corrections(name: str, transcript: Path, paths: NamedAgentParkPaths, start_program: ProgramStarter) -> None:

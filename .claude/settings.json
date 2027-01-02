@@ -149,7 +149,7 @@
           },
           {
             "type": "command",
-            "command": "[ -n \"$NN_AGENT_NAME\" ] && grep -qs '\"turn_end_reminder_agents\"' ~/.config/nn-agents/nn-agents.json || exit 0; ~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_turn_end_reminder_hook.py 2>/dev/null || true",
+            "command": "[ -n \"$NN_AGENT_NAME\" ] && grep -qs '\"agents\"' ~/.config/nn-agents/nn-agents.json || exit 0; ~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_turn_end_reminder_hook.py 2>/dev/null || true",
             "timeout": 10
           }
         ]

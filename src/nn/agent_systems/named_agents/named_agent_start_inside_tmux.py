@@ -26,7 +26,6 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
-from nn.agent_systems.named_agents.named_agent_standing_text_trials__common import find_trial_texts
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
 from nn.agent_systems.named_agents.named_agent_start_docs import build_start_docs_section, read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
@@ -117,7 +116,7 @@ def exec_named_agent_claude(
         first_prompt = build_named_agent_first_prompt(name, account, paths, session or SessionPlan(""), child_environment, run)
     system_prompt_addition = paths.standing_text(name)
     try:
-        write_named_agent_standing_text(name, paths, session.session_id if session else "")
+        write_named_agent_standing_text(name, paths)
     except (OSError, ValueError) as error:  # start_named_agent has warned its caller
         print_named_agent_start_note(f"standing text not written: {type(error).__name__}: {error}")
         system_prompt_addition = paths.instructions(name)
@@ -216,9 +215,8 @@ def build_named_agent_first_prompt(
         return build_session_handoff_note_fallback_prompt(name, session, note_file, opening, at_the_start, paths.instructions(name), provenance)
 
 
-def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, session_id: str) -> bool:
-    trial_texts = find_trial_texts(name, session_id, paths)
-    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), trial_texts)
+def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths) -> bool:
+    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name))
 
 
 def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str, object], list[str]]:
