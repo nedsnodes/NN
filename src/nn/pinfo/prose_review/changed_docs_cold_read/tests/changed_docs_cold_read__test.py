@@ -1488,7 +1488,7 @@ def test_until_a_given_time_no_full_read_is_started_and_the_fast_ones_spare_code
         ("a__HLD", {"full_read_text": PRESENT}, 2, True),
         ("a__HLD", {"full_read_text": PRESENT, "full_read_check_version": 2}, 2, False),
         ("a__HLD", {}, 2, False),
-        ("z__notes", {"full_read_text": PRESENT, "full_read_check_version": 1}, 2, False),
+        ("a__notes", {"full_read_text": PRESENT, "full_read_check_version": 1}, 2, False),
         ("a__HLD", {"full_read_text": PRESENT}, 1, False),
     ],
     ids=["a lower version", "no version", "the present version", "no full read known", "a doc that gets no full reads", "no version, and the first one now"],
