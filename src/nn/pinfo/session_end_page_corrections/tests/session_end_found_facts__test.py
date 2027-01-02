@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice, build_page_text, build_server_notice
 from nn.pinfo.session_end_page_corrections.tests.session_end_page_corrections__common import (
     World,
     copy_answer,
@@ -44,7 +45,7 @@ def test_a_fact_is_kept_for_the_owner_and_told_once(world: World) -> None:
     assert (exit_code, output["output_state"], output["owners"]) == (0, "sent", ["other_manager"])
     [(owner, text)] = world.messages
     assert owner == "other_manager"
-    assert all(part in text for part in ("It closes at noon.", NOTES, "demo_manager", "I stood there."))
+    assert all(part in text for part in ("It closes at noon.", NOTES, "demo_manager", "I stood there.", world.log("fact")[0]["id"]))
 
     _, output = world.daily()
     assert (output["output_state"], len(world.messages), world.writes) == ("nothing_to_send", 1, [])
@@ -184,8 +185,9 @@ def test_the_second_reader_sees_where_the_fact_may_stand_already(world: World) -
     world.add_page(OTHER_NOTES, owner="other_manager")
     pages = world.home / "NN-pages"
     pages.mkdir()
-    (pages / f"{NOTES}.md").write_text("It is locked, says ownfileword.\n")
-    (pages / f"{OTHER_NOTES}.md").write_text("It is LOCKED, says otherpageword.\nIt is open, says unmatchedword.\n")
+    files = {NOTES: "It is locked, says ownfileword.", OTHER_NOTES: "It is LOCKED, says otherpageword.\nIt is open, says unmatchedword."}
+    for title, text in files.items():
+        (pages / f"{title}.md").write_text(build_page_text(text, title, None, {}))
     world.find_out(
         found_fact(NOTES, "The gate is Locked, says sentbeforeword."),
         found_fact(OTHER_NOTES, "The gate is locked, says otherownerword."),
@@ -200,3 +202,32 @@ def test_the_second_reader_sees_where_the_fact_may_stand_already(world: World) -
     words = ("factword", "evidenceword", "currentword", "otherpageword", "sentbeforeword")
     words_to_leave_out = ("ownfileword", "unmatchedword", "otherownerword", "turneddownword")
     assert [word for word in words + words_to_leave_out if word in world.briefs[-1]] == list(words)
+
+
+def test_the_second_reader_sees_the_words_around_a_search_word_far_behind_in_a_line(world: World) -> None:
+    world.add_page(NOTES)
+    (world.home / "NN-pages").mkdir()
+    line = f"{'The day is long. ' * 100}It is beforeword locked afterword at night.{' The night is short.' * 100}"
+    (world.home / "NN-pages" / f"{OTHER_NOTES}.md").write_text(build_page_text(line, OTHER_NOTES, None, {}))
+
+    world.find_out(found_fact(NOTES))
+
+    assert "beforeword locked afterword" in world.briefs[0]
+
+
+def test_the_notices_of_the_page_files_do_not_crowd_out_the_line_with_the_fact(world: World) -> None:
+    world.add_page(NOTES)
+    pages = world.home / "NN-pages"
+    pages.mkdir()
+    for number in range(50):
+        for kind in ("copy", "home", "server"):
+            title = f"filler_{kind}_{number}__notes"
+            notice = {"home": build_home_notice(title), "server": build_server_notice(title, 3, "nn-gdocs on ned-box")}.get(kind)
+            (pages / f"{title}.md").write_text(f"{notice}\n\nNothing here.\n" if notice else build_page_text("Nothing here.", title, None, {}))
+    (pages / "zz__notes.md").write_text(build_page_text("On ned-box it closes, says factlineword.", "zz__notes", None, {}))
+
+    # The notices have more of the search words than the line with the fact.
+    world.find_out(found_fact(NOTES, search_words=["ned-box", "nn-gdocs", "Never edit", "Google Doc"]))
+
+    assert "factlineword" in world.briefs[0]
+    assert "filler_" not in world.briefs[0]

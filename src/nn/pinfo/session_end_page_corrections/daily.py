@@ -20,9 +20,6 @@ TOLD_OUTCOMES = {
     "suggested": "suggested in the page",
     "for_owner": "not made: you decide",
 }
-FACT_ANSWER_WANTED = (
-    "If it is true and worth a place, put it there, short. Either way, tell pinfo_manager in one line, which can wait: taken, or not taken and why."
-)
 LOOKS_BACK = timedelta(days=7)
 
 
@@ -115,8 +112,15 @@ def describe_fact(fact: dict[str, Any]) -> str:
             f"Found out by: {fact['agent']}",
             f"Fact:\n{quote(fact['fact'])}",
             describe_evidence(fact),
-            FACT_ANSWER_WANTED,
+            describe_answer_wanted(fact["id"]),
         ]
+    )
+
+
+def describe_answer_wanted(fact_id: str) -> str:
+    return (
+        "If it is true and worth a place, put it there, short. "
+        f"Either way, tell pinfo_manager in one line, which can wait: fact {fact_id} taken, or not taken and why."
     )
 
 
