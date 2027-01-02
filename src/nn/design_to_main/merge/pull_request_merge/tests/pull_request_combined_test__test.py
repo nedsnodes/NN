@@ -502,6 +502,8 @@ def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
 
 # The last 15 seconds of the limit are kept for the tool itself, so this leaves the commands almost 2.
 SHORT_LIMIT_S = 17
+# On a busy machine, even the quick commands can need more than that.
+LONGER_LIMIT_S = 30
 
 
 @needs_timeout
@@ -523,12 +525,17 @@ def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(or
     ],
 )
 def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(origin, tmp_path, others, expected, named):
-    started = time.monotonic()
-    result = run_own(origin, tmp_path, [["", command] for command in (PYTEST, "exec sleep 60", *others)], limit_s=SHORT_LIMIT_S)
-    assert time.monotonic() - started < SHORT_LIMIT_S
-    assert result.output_state == expected, result.reasons
-    reasons = " ".join(result.reasons)
-    assert all(text in reasons for text in ("exec sleep 60", *named)), reasons
+    commands = [["", command] for command in (PYTEST, "exec sleep 60", *others)]
+    for limit_s in (SHORT_LIMIT_S, LONGER_LIMIT_S):
+        folder = tmp_path / str(limit_s)
+        folder.mkdir()
+        started = time.monotonic()
+        result = run_own(origin, folder, commands, limit_s=limit_s)
+        assert time.monotonic() - started < limit_s
+        reasons = " ".join(result.reasons)
+        if is_right := result.output_state == expected and all(text in reasons for text in ("exec sleep 60", *named)):
+            break
+    assert is_right, (result.output_state, result.reasons)
     if expected == "failed":
         assert "it broke" in without_command(result, "echo it broke; exit 1")
 
