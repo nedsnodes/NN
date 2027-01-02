@@ -8,7 +8,7 @@ Usage, from the top of the worktree that has the code:
 compare never says which side is right: the program's manager decides that. It is run once for a new program or a large new section of a contract,
 when the code is complete and pushed and before the reviews (design_to_main__AA). code_to_design__contract lists all that it promises.
 
-compare_due is for programs that are on main: a timer starts it every hour in ~/NN. It compares one program that was never compared, or whose code
+compare_due is for programs that are on main, in ~/NN, wherever it is started: a timer starts it every hour. It compares one program that was never compared, or whose code
 has grown by more than LINES_LIMIT lines since, and sends the contract's owner the findings. due_programs.py says which one.
 
 ~/.local/state/design_code_differences_find/findings.jsonl holds every finding, and comparisons.jsonl there a line for each comparison. Contracts stand only in Drive, so nothing from there may go into the repo.
@@ -70,6 +70,7 @@ GIT_TIMEOUT_S = 60
 LOCK_WAIT_S = 30
 PASS_OVER_FAILED = timedelta(hours=24)
 SENDER = "code_to_design_manager"
+MAIN_CHECKOUT = Path.home() / "NN"
 WHAT_TO_DO = """\
 Before you decide, look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way.
 If you aren't the program's manager, give it the findings: it decides each one, by changing the code, changing the contract, or declining.
@@ -509,7 +510,7 @@ def build_parser() -> ToolArgumentParser:
     comparing_due = commands.add_parser(
         "compare_due",
         help="compare one program on main that was never compared, or whose code has grown, and tell the contract's owner",
-        description="A timer starts it every hour in ~/NN. One JSON object on stdout. Exit 0, also if nothing is due; 2 if it failed: see reasons.",
+        description="It looks at ~/NN, wherever it is started; a timer starts it every hour. One JSON object on stdout. Exit 0, also if nothing is due; 2 if it failed: see reasons.",
     )
     comparing_due.add_argument("--dry-run", action="store_true", help="say which programs are due, but run no model, save nothing and send nothing")
     return parser
@@ -522,7 +523,8 @@ def run_design_code_differences_find(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     options = build_parser().parse_args(arguments)
-    used_paths = paths or DesignCodeDifferencesPaths()
+    # compare_due is about main, wherever it is started; compare is about the worktree that it is started in.
+    used_paths = paths or (DesignCodeDifferencesPaths(repo=MAIN_CHECKOUT) if options.command == "compare_due" else DesignCodeDifferencesPaths())
     if options.command == "compare":
         output = run_compare(used_paths, options, now().astimezone(UTC), run)
     elif options.command == "compare_due":
