@@ -20,6 +20,9 @@ TOLD_OUTCOMES = {
     "suggested": "suggested in the page",
     "for_owner": "not made: you decide",
 }
+FACT_ANSWER_WANTED = (
+    "If it is true and worth a place, put it there, short. Either way, tell pinfo_manager in one line, which can wait: taken, or not taken and why."
+)
 LOOKS_BACK = timedelta(days=7)
 
 
@@ -37,7 +40,8 @@ class Telling:
         told = {proposal_id for line in lines if line["kind"] == "message" for proposal_id in line["proposal_ids"]}
         by_owner: dict[str, list[dict[str, Any]]] = {}
         for line in lines:
-            if line["kind"] == "proposal" and line["outcome"] in TOLD_OUTCOMES and line["id"] not in told:
+            is_told_kind = line["kind"] == "fact" and line["outcome"] == "for_owner" or line["kind"] == "proposal" and line["outcome"] in TOLD_OUTCOMES
+            if is_told_kind and line["id"] not in told:
                 by_owner.setdefault(line["owner"], []).append(line)
         messages = {owner: build_owner_message(proposals) for owner, proposals in by_owner.items()}
         reasons: list[str] = []
@@ -85,6 +89,8 @@ def build_owner_message(proposals: list[dict[str, Any]]) -> str:
 
 
 def describe_proposal(proposal: dict[str, Any]) -> str:
+    if proposal["kind"] == "fact":
+        return describe_fact(proposal)
     old = "Goes after this sentence" if proposal["op"] == "add" else "Old sentence"
     parts = [
         f"## {proposal['page']}: {proposal['op']}, {TOLD_OUTCOMES[proposal['outcome']]}",
@@ -95,13 +101,27 @@ def describe_proposal(proposal: dict[str, Any]) -> str:
         parts.append(f"New text:\n{quote(proposal['new_text'])}")
     if proposal["outcome"] == "for_owner":
         parts.append(f"Problem:\n{quote(proposal['problem'])}")
-    if proposal["crosses_sides"]:
-        parts.append(f"The evidence is left out; ask {proposal['agent']}")
-    elif proposal["outcome"] == "for_owner":
-        parts.append(f"Evidence:\n{quote(proposal['evidence'])}")
+    if proposal["crosses_sides"] or proposal["outcome"] == "for_owner":
+        parts.append(describe_evidence(proposal))
     if proposal.get("write_problem"):
         parts.append(proposal["write_problem"])
     return "\n".join(parts)
+
+
+def describe_fact(fact: dict[str, Any]) -> str:
+    return "\n".join(
+        [
+            f"## {fact['page']}: a fact that no page seems to have, {TOLD_OUTCOMES['for_owner']}",
+            f"Found out by: {fact['agent']}",
+            f"Fact:\n{quote(fact['fact'])}",
+            describe_evidence(fact),
+            FACT_ANSWER_WANTED,
+        ]
+    )
+
+
+def describe_evidence(line: dict[str, Any]) -> str:
+    return f"The evidence is left out; ask {line['agent']}" if line["crosses_sides"] else f"Evidence:\n{quote(line['evidence'])}"
 
 
 def quote(text: str) -> str:

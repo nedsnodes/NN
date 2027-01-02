@@ -12,9 +12,11 @@ Rules:
 - A deletion must lose nothing that a reader needs.
 - Propose at most one addition, and only if another agent would otherwise do the wrong thing.
 
-Say also where you stumbled over a page: you misread it, it sent you the wrong way, or you searched long for what it should have said. And say where you did not follow a page that you had read or were told to read, and which of you was wrong.
+Say also what you found out in this session that no page, skill or --help says, as far as you know, and that the next agent with such a job would have to find out again. Name at most two such facts, the most useful first, and only what stays true after today's job. "None" is a good answer here too.
+
+And say where you did not follow a page that you had read or were told to read, and which of you was wrong.
 
 Answer only with one JSON object, and leave a list empty if you have nothing for it:
 {{"proposals": [{{"op": "delete" or "change" or "add", "page": "title", "sentence": "the exact sentence to delete or change; for add, the sentence after which the new one goes", "new_text": "the new sentence; empty for delete", "problem": "what is wrong or useless about it", "evidence": "what in this session shows it, with a short exact quote"}}],
-"stumbles": [{{"page": "title", "what": "one sentence"}}],
+"found_out": [{{"fact": "one to three sentences that somebody understands who doesn't know this session", "page": "title of the page where the next agent would look for it", "evidence": "what in this session shows it, with a short exact quote", "search_words": ["two to four words or short strings that a text with this fact would have"]}}],
 "not_followed": [{{"page": "title", "rule": "the sentence that you didn't follow", "what": "what you did instead", "who_was_wrong": "agent" or "page"}}]}}
