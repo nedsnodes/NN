@@ -8,7 +8,7 @@ import sys
 
 from nn.pinfo.doc_header__common import is_header_line, remove_marks
 
-PARENT_LINE = re.compile(r"^\W*Parent(?: Doc)?:")
+PARENT_LINE = re.compile(r"^\W*Parent:")
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)

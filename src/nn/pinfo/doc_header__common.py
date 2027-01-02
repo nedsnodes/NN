@@ -1,8 +1,7 @@
 """Find a doc's header in its Markdown, and recognize a line of it that has no field, only tags, as in "#live · #suggest".
 
 nn_gdocs is a separate package, so it has its own copy: _FIELD_LINE_RE, _DOC_TAGS and is_tag_line in nn_gdocs/doc_header_lines__common.py.
-Change both together. Only Parent Doc, Children, Builds and Runbooks aren't in the copy: there, a field also lets agents edit its line directly in a
-#suggest doc.
+Change both together.
 """
 
 from __future__ import annotations
@@ -29,9 +28,7 @@ DOC_TAGS = (
 USE_LINE_START = r"Read to use|To use or change [^:\n]{1,60}, read"
 CHANGE_LINE_START = r"Read to change|To change how [^:\n]{1,60} itself works \(its rules, code or tests\), also read"
 LINK_LINE_STARTS = f"{USE_LINE_START}|{CHANGE_LINE_START}"
-_FIELD_LINE_RE = re.compile(
-    rf"^\W*(?:Parent|Parent Doc|Index|Children|Owner|Exports To|Status|Builds|Runbooks|Related|cold_read_frequency|{LINK_LINE_STARTS}):", re.IGNORECASE
-)
+_FIELD_LINE_RE = re.compile(rf"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|cold_read_frequency|{LINK_LINE_STARTS}):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 _MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")

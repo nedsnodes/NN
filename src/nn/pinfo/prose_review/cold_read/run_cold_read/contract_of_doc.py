@@ -26,6 +26,7 @@ from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 COLD_READ_DIR = Path(__file__).resolve().parents[1]
 TEST_PLAN_ENDING, DESIGN_ENDING, CONTRACT_ENDING = "__test_plan", "__HLD", "__contract"  # of the titles of a subsystem's docs
 PAGE_READ_TIMEOUT_S = 60
+PAGE_TITLE = re.compile(r"\[\[([^\[\]\n]+)\]\]")  # how a page kept elsewhere links to another page
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -63,7 +64,8 @@ def find_title_in_header(target: ColdReadTarget, ending: str) -> str | None:
     before_rule = None if target.before_rule is None else HEADING_MARK.sub("", accept_suggestions(target.before_rule))
     header = find_header(HEADING_MARK.sub("", target.text_with_links or target.text), before_rule) or ""
     if target.doc:
-        titles = [words.strip() for words in INLINE_LINK.findall(header)]
+        links = sorted([*INLINE_LINK.finditer(header), *PAGE_TITLE.finditer(header)], key=lambda link: link.start())
+        titles = [link[1].strip() for link in links]
     else:
         titles = re.findall(rf"(?<![\w/.-])\w[\w-]*{ending}(?![\w-]|\.\w)", LINK_TARGET.sub("]", header))
     return next((title for title in titles if title.endswith(ending)), None)
