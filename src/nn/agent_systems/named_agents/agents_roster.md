@@ -49,7 +49,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
 - When a named agent parks or hands off, it writes a session handoff note, which its next session gets at the start.
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a \_N suffix. (e.g., code\_review\_system\_manager\_2).
-- As `NN` expands we will add more subsystems each with their own named agents. When in doubt, choose more agents with narrow areas over fewer with broad ones, because a narrow agent can keep its whole subsystem in its context. Combine two areas only if they are tightly coupled.
+- As `NN` expands we will add more subsystems each with their own named agents. When in doubt, choose more agents with narrow areas over fewer with broad ones, because a narrow agent can keep its whole subsystem in its context. A manager also keeps `NN` organized: whatever belongs to its subsystem has one clear place to go and one agent who knows it. So a quiet manager stays, and having little to do is no reason to retire it. Combine two areas only if they are tightly coupled.
 - agent\_systems\_manager creates new named agents, once the `user` has approved their rows here.
 
 ---
