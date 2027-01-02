@@ -1985,6 +1985,10 @@ def assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, record
         dialog = box.dialog.read_text()
         assert re.findall(r"KEPT \d|GONE", dialog) == [each[:6] for each in kept] and all(each in dialog for each in kept), dialog
         assert str(box.dialog) in text and str(transcript) in dialog
+        if AN_INTERRUPTION in records:  # what it stopped stands before it, and what the user typed then after it
+            [line] = AN_INTERRUPTION["message"]["content"]
+            assert dialog.count(line["text"]) == 1 and dialog.index("KEPT 2") < dialog.index(line["text"]) < dialog.index("KEPT 3"), dialog
+            assert re.search(r"\bUSER\b.*\n+" + re.escape(line["text"]), dialog), dialog
     else:
         assert not box.dialog.exists() and str(box.dialog) not in text and str(transcript) in text
         assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|nothing)\b|n't\b", line) for line in text.splitlines()), text

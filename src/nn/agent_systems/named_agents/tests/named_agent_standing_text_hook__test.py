@@ -262,6 +262,7 @@ def assert_says_how_much_is_left_out(talk, box, gone):
 def test_a_long_talk_loses_its_oldest_messages_until_the_file_has_50000_characters(session, hook):
     messages = [message(number) for number in range(100)]
     has_in_its_transcript(session, *((types, writes)[number % 2](text) for number, text in enumerate(messages)))
+    session.write_state(session.dialog, "THE TALK OF AN EARLIER SESSION")
     hook(COMPACTED)
     talk = session.talk.read_text()
     first = next(number for number, text in enumerate(messages) if text in talk)
@@ -269,6 +270,7 @@ def test_a_long_talk_loses_its_oldest_messages_until_the_file_has_50000_characte
     assert -1 not in places and places == sorted(places) and talk.count("é") == 992 * (100 - first)
     assert 48_500 <= len(talk) <= 50_000  # one more message wouldn't fit
     assert_says_how_much_is_left_out(talk, session, first)
+    assert str(session.dialog) not in talk  # the first message here doesn't answer what stands at its end
 
 
 def test_the_users_newest_message_and_what_follows_it_stay_whole_however_long_they_are(session, hook):
