@@ -97,7 +97,7 @@ def assert_sends_to_the_file(printed, box):
 
 
 def assert_sends_to_the_talk(printed, box):
-    """What the hook prints begins with the line that gives the file."""
+    """What the hook prints begins with the line that gives the file, whatever comes after it about the instructions."""
     line = printed.splitlines()[0]
     assert str(box.talk) in line and re.search(r"\bread\b", line, re.IGNORECASE), printed
 
@@ -153,7 +153,9 @@ def test_an_older_sessions_standing_text_does_not_count_as_what_is_in_the_system
 
 def test_without_the_file_with_the_standing_text_the_text_is_printed(session, hook):
     session.standing_text.unlink()
+    has_in_its_transcript(session, types("Go."), writes("Done."))
     printed = hook(COMPACTED)
+    assert_sends_to_the_talk(printed, session)
     assert not session.standing_text.exists()
     assert_replaces(printed, standing_text_of_a_new_start(session))
 
@@ -180,7 +182,9 @@ def test_when_the_export_fails_it_says_so_and_goes_by_the_instructions_file(sess
     if file_changed:
         session.instructions.write_text(CHANGED)
     session.answers.append(fails(is_gdocs, error))
+    has_in_its_transcript(session, types("Go."), writes("Done."))
     printed = hook(COMPACTED)
+    assert_sends_to_the_talk(printed, session)
     assert re.search(SAYS_THAT_IT_FAILED, printed) and "UNREACHABLE" not in printed
     if file_changed:
         assert "THE CHANGED PART." in printed and f"FOR ALL AGENTS: you are {NAME}." in printed and re.search(r"\breplaces?\b", printed)
@@ -190,7 +194,10 @@ def test_when_the_export_fails_it_says_so_and_goes_by_the_instructions_file(sess
 
 def test_without_a_shared_text_it_says_so_and_sends_the_agent_to_the_instructions_file(session, hook):
     session.shared_text("named_agent").unlink()
+    has_in_its_transcript(session, types("Go."), writes("Done."))
     printed = hook(COMPACTED)
+    assert_sends_to_the_talk(printed, session)
+    assert "Done." in session.talk.read_text()
     assert session.shared_text("named_agent").name in printed or re.search(SAYS_THAT_IT_FAILED + r"|\bmissing\b", printed)
     assert_sends_to_the_file(printed, session)
 

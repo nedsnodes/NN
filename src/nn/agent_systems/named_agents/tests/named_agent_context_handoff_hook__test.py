@@ -132,15 +132,18 @@ def test_after_a_compaction_the_reminder_comes_again_once_the_context_is_large_a
         return [json.dumps({**record, "timestamp": time.isoformat().replace("+00:00", "Z")}) for record, time in records]
 
     now = datetime.now(UTC)
-    lines = [assistant(470_000), *compacted(now - timedelta(hours=1)), assistant(460_000)]
+    reminded = home / ".local" / "state" / "nn-agents" / "context-handoff-hook" / "s1.reminded"
+    lines = [assistant(470_000), *compacted(now - timedelta(hours=3)), assistant(460_000)]
     assert run(home, write_transcript(home, *lines)) != ""
+    os.utime(reminded, ((now - timedelta(hours=2)).timestamp(),) * 2)
     assert run(home, write_transcript(home, *lines)) == ""  # that compaction was before the reminder
-    lines += compacted(now + timedelta(hours=1))
-    assert run(home, write_transcript(home, *lines)) == ""  # the large context is from before the compaction
-    assert run(home, write_transcript(home, *lines, assistant(449_999))) == ""
-    assert run(home, write_transcript(home, *lines, assistant(449_999), assistant(450_000))) != ""
-    # In a session that was never reminded, a large context from before the compaction doesn't count either.
-    assert run(home, write_transcript(home, *lines), session="s2") == ""
+    lines += compacted(now - timedelta(hours=1))
+    for session in ("s1", "s2"):  # s2 was never reminded
+        assert run(home, write_transcript(home, *lines), session=session) == ""  # the large context is from before the compaction
+        assert run(home, write_transcript(home, *lines, assistant(449_999)), session=session) == ""
+        large_again = write_transcript(home, *lines, assistant(449_999), assistant(450_000))
+        assert run(home, large_again, session=session) != ""
+        assert run(home, large_again, session=session) == ""
 
 
 def test_sidechain_and_zero_usage_entries_are_skipped(home):
