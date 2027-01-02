@@ -6,23 +6,14 @@ import itertools
 import re
 import sys
 
-from nn.pinfo.doc_header__common import LINK_LINE_STARTS, is_tag_line
+from nn.pinfo.doc_header__common import is_header_line, remove_marks
 
-HEADER_LINE = re.compile(
-    rf"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|cold_read_frequency|{LINK_LINE_STARTS}):|this doc exports to\b)"
-)
 PARENT_LINE = re.compile(r"^\W*Parent(?: Doc)?:")
-EXPORT_MARKS = re.compile(r"[*`]|\\(?=#)|</?(?:strong|em)>")  # what an exported doc can have around or in a line of tags
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
-
-
-def is_header_line(line: str) -> bool:
-    """Whether a line starts with a header field or holds only tags, as in "#live · #suggest"."""
-    return HEADER_LINE.search(line) is not None or is_tag_line(EXPORT_MARKS.sub("", line))
 
 
 def find_header(text: str, before_rule: str | None = None) -> str | None:
@@ -35,12 +26,16 @@ def find_header(text: str, before_rule: str | None = None) -> str | None:
     if before_rule is None:
         rule = HORIZONTAL_RULE.search(text)
         before_rule = text[: rule.start()] if rule else ""
+
+    def is_in_header(line: str) -> bool:
+        return is_header_line(remove_marks(line))
+
     lines, above_rule = ([line.strip().replace("\\_", "_") for line in part.splitlines() if line.strip()] for part in (text, before_rule))
     if 0 < len(above_rule) <= HEADER_MAX_LINES:
-        header = list(itertools.dropwhile(lambda line: not is_header_line(line), above_rule))
+        header = list(itertools.dropwhile(lambda line: not is_in_header(line), above_rule))
     else:
-        rest = itertools.dropwhile(lambda line: not is_header_line(line), lines[:HEADER_SEARCH_LINES])
-        header = list(itertools.takewhile(is_header_line, rest))
+        rest = itertools.dropwhile(lambda line: not is_in_header(line), lines[:HEADER_SEARCH_LINES])
+        header = list(itertools.takewhile(is_in_header, rest))
     joined = "\n".join(header)
     names_owner_or_status = " · " in joined and re.search(r"\b(Owner|Status):", joined)
     names_parent = any(PARENT_LINE.match(line) for line in header)

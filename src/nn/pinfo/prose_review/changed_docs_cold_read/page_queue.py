@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nn.common.changed_words_count__common import count_words_changed
 from nn.common.json_file__common import append_json_line, read_JSON_lines
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
@@ -24,14 +25,13 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     KeptText,
     Outside,
     Records,
-    count_words_changed,
     find_doc_owner,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read
 from nn.pinfo.prose_review.cold_read.run_cold_read.contract_of_doc import has_unchecked_promises
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import find_last_full_read
+from nn.pinfo.prose_review.nn_gdocs_check__common import MAX_WORDS_CHANGED
 
-MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = (
     "__AA",
     "__best_practices",
@@ -66,7 +66,7 @@ class DueDoc:
     kind: str
     text: str
     old_text: str  # as the last read of any kind left it, or for a full read the last full one; empty if that isn't known or if all text counts as changed
-    words_changed: int
+    words_changed: int  # at most 101, which means more than 100 or that the old text isn't known
 
 
 @dataclass(frozen=True)
@@ -116,22 +116,23 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
     last_full = find_last_full_read(snapshot)
     gets_full_reads = file["name"].endswith(FULL_READ_KINDS)
 
-    def due_for(kind: str, old_text: str) -> DueDoc:
-        return DueDoc(file["id"], file["name"], kind, text, old_text, count_words_changed(old_text, text))
+    def due_for(kind: str, old_text: str | None) -> DueDoc:
+        words = MAX_WORDS_CHANGED + 1 if old_text is None else count_words_changed(old_text, text, limit=MAX_WORDS_CHANGED)
+        return DueDoc(file["id"], file["name"], kind, text, old_text or "", words)
 
     due = {}
     if state in ("changed", "never"):
-        due["fast"] = due_for("fast", snapshot["text"] if state == "changed" else "")
+        due["fast"] = due_for("fast", snapshot["text"] if state == "changed" else None)
     if gets_full_reads:
-        if kept is None or count_words_changed(kept.text, text) > MAX_WORDS_CHANGED:
+        if kept is None or count_words_changed(kept.text, text, limit=MAX_WORDS_CHANGED) > MAX_WORDS_CHANGED:
             kept = KeptText(text, now.isoformat())
         if now - datetime.fromisoformat(kept.since) >= A_DAY:
             old_text, fingerprint = last_full.get("full_read_text"), in_drive.get("fingerprint")
-            full = due_for("full", old_text or "")
+            full = due_for("full", old_text)
             # Through the module, so that a test can replace the version.
             if old_text is not None and last_full.get("full_read_check_version", 1) < run_cold_read.FULL_READ_CHECK_VERSION:
                 due["full"] = replace(full, old_text="")
-            elif (old_text is None or full.words_changed > MAX_WORDS_CHANGED) and (fingerprint is None or fingerprint != check["fingerprint"]):
+            elif full.words_changed > MAX_WORDS_CHANGED and (fingerprint is None or fingerprint != check["fingerprint"]):
                 due["full"] = full
     if not due:
         return kept if gets_full_reads else None, None
@@ -198,7 +199,7 @@ class QueuePlan:
         free = [queued for queued in waiting if queued.checked.doc_id not in open_docs and find_recipient(queued.checked.owner, self.agents) not in busy]
 
         def by_place(queued: QueuedDoc) -> tuple[Any, ...]:
-            return queued.waiting_since.astimezone(UTC).date(), -self.uses.get(queued.checked.name, 0), -queued.read.words_changed, queued.checked.name
+            return queued.waiting_since.astimezone(UTC).date(), -self.uses.get(queued.checked.name, 0), queued.checked.name
 
         return Queue(sorted(free, key=by_place), len(waiting) - len(free), busy)
 
