@@ -93,7 +93,8 @@ def assert_says_to_finish_the_task_first(reminder):
 def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home, tmux):
     transcript = write_transcript(home, assistant(470_000))
     reminder = json.loads(run(home, transcript, project="nn-leader", session="s7", tmux=tmux))["hookSpecificOutput"]["additionalContext"]
-    assert "47%" in reminder and "45%" in reminder and "named_agent_park" not in reminder
+    assert "47%" in reminder and "45%" in reminder
+    assert not re.search(r"named_agent_park nn-leader|python -m|--hand-off", reminder)  # it may say that the command doesn't work there
     assert_says_to_finish_the_task_first(reminder)
     note = str(home / ".local" / "state" / "nn-agents" / "nn-leader" / "session_handoff_notes" / "s7.md")
     assert note in reminder
