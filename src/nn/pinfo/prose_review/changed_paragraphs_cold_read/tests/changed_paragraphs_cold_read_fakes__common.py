@@ -193,6 +193,7 @@ class Tool:
         self.judge_fails = False  # both times, so that there is a warning
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
         self.read_text: str | None = None
+        self.text_from: str | None = None  # the file of a page kept elsewhere, whose read_text is Markdown, while doc has the words without the marks
         self.code_block = ""  # the text of the doc's one Google code block, whose place nn-gdocs read gives
         self.owner: str | None = None  # of the Google Doc, as nn-gdocs read gives it
         self.header: str | None = None  # what stands above its first rule, as nn-gdocs read gives it
@@ -222,6 +223,10 @@ class Tool:
         self.lock = threading.Lock()
         self.a_general_ended = threading.Condition()
 
+    def of_file(self):
+        """The field that nn-gdocs gives only for a page kept elsewhere."""
+        return {"text_from": self.text_from} if self.text_from else {}
+
     def runner(self, cmd, **kwargs):
         self.runner_calls.append(cmd)
         if cmd[0] == "git":
@@ -231,11 +236,11 @@ class Tool:
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
         if cmd[3] == "check_cold_read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--with_text"]:
-            return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
+            return nn_gdocs_result(cmd, self.doc | self.of_file(), int(self.doc["output_state"] not in ("current", "exempt")))
         if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == LINKS_AND_MARKS:
             text = self.read_text or self.doc["text"]
             start = text.index(self.code_block) if self.code_block else 0
-            read = {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner}
+            read = {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner} | self.of_file()
             read["header_before_first_hr"] = self.header
             return nn_gdocs_result(cmd, read | {"code_blocks": [[start, start + len(self.code_block)]] if self.code_block else []})
         if cmd[3] == "read" and cmd[4].endswith("__HLD"):

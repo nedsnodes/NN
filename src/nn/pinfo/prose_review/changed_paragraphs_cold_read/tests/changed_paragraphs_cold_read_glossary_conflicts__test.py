@@ -61,9 +61,12 @@ def plain(glossary):
     return "\n".join("\n".join(cell.strip() for cell in line.strip("|").split("|")) if line.startswith("|") else line for line in rows)
 
 
-def check_doc(tool, glossary):
+def check_doc(tool, glossary, is_kept_elsewhere=False):
     """Runs the command for walrus__glossary as a Google Doc whose last read saw OLD. Returns also what is then saved as read."""
     tool.doc |= {"title": NAME, "text": plain(glossary)}
+    if is_kept_elsewhere:  # read then gives Markdown, in which backticks are marks too
+        tool.doc["text"] = tool.doc["text"].replace("`", "")
+        tool.text_from = f"/home/walrus/NN-pages/{NAME}.md"
     tool.read_text = glossary
     tool.snapshot.parent.mkdir(parents=True)
     tool.snapshot.write_text(json.dumps({"doc_id": "DOC9", "title": NAME, "read_at": "2026-12-24T19:00:00+00:00", "text": plain(OLD)}))
@@ -96,12 +99,20 @@ def test_the_changed_entries_are_compared_with_all_glossaries_and_each_conflict_
     assert [f"{one} is taken for {other}." in problems[2] for one, other, _ in pairs] == [False, False, True]
 
 
-def test_the_changed_entry_of_a_doc_is_compared_with_its_suggestion_accepted(tool):
+@pytest.mark.parametrize(
+    ("text", "is_kept_elsewhere"),
+    [
+        pytest.param("It is long[+SUGGESTED_INS: and stiff].", False, id="with its suggestion accepted"),
+        pytest.param("It is `long` **and** stiff.", True, id="with marks, on a page kept elsewhere"),
+    ],
+)
+def test_the_changed_entry_of_a_doc_is_compared(tool, text, is_kept_elsewhere):
     tool.conflict_answer = lambda brief, start: compared(conflict(brief, "walrus_whisker", "heron_leg"))
-    ran, saved = check_doc(tool, small_glossary({"walrus_whisker": "It is long[+SUGGESTED_INS: and stiff]."}, SECOND_TABLE))
+    ran, saved = check_doc(tool, small_glossary({"walrus_whisker": text}, SECOND_TABLE), is_kept_elsewhere)
     [brief] = ran.conflict_calls
     assert ids_to_compare(brief) == [id_of(brief, "walrus_whisker")] and "SUGGESTED_" not in brief
-    assert entries_in(brief)[id_of(brief, "walrus_whisker")]["meaning"] == "It is long and stiff."
+    given = entries_in(brief)[id_of(brief, "walrus_whisker")]["meaning"]
+    assert (re.sub(r"[`*]", "", given) if is_kept_elsewhere else given) == "It is long and stiff."  # whether the marks stay isn't promised
     assert ran.code == 1 and [one["anchor"] for one in ran["findings"]] == ["walrus_whisker"] and saved == tool.doc["text"]
 
 

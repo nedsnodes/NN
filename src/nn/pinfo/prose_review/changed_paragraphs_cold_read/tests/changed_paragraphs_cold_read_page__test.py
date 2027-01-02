@@ -144,6 +144,28 @@ def test_what_a_changed_paragraphs_cold_read_of_a_doc_reads_and_saves(tool, monk
     assert after == others | changed_paragraphs_cold_read_fields(new, after["changed_paragraphs_cold_read_at"], "s2")
 
 
+@pytest.mark.parametrize("title", ["Sea page", "sea__messages"])
+def test_each_heading_of_a_page_kept_elsewhere_counts_as_one(tool, title):
+    """read gives its Markdown, and check_cold_read the words without the marks, except a mark that someone typed, as in the last heading."""
+    headings = {
+        "## The `lamp` **size**": "The lamp size",
+        "## Read [[Walrus page]] first": "Read Walrus page first",
+        "## Set `zebra_edit` in *lamps*": "Set `zebra_edit` in lamps",
+    }
+    sections = [[paragraph(number) for number in range(start, start + 4)] for start in (40, 44, 48)]
+    changed = [section[1] for section in sections]
+    plain = [text for heading, section in zip(headings.values(), sections, strict=True) for text in (heading, *section)]
+    tool.read_text = join([text for heading, section in zip(headings, sections, strict=True) for text in (heading, *section)])
+    tool.doc |= {"title": title, "text": join(plain)}
+    tool.text_from = f"/home/walrus/NN-pages/{title}.md"
+    save_snapshot(tool, text=edited(plain, *changed))
+    tool.answer = lambda brief, start: answered(*(finding(text) for text in changed if text in brief))
+    ran = tool.run_doc()
+    assert ran.code == 1 and ran.counts[:2] == (3, 3) and ran.marked([text for section in sections for text in section]) == changed
+    assert [(one["anchor"], one["section"]) for one in ran["findings"]] == list(zip(changed, headings.values(), strict=True))
+    assert [[heading for heading in headings.values() if heading in text] for text in ran.place_texts] == [[heading] for heading in headings.values()]
+
+
 @pytest.mark.parametrize(
     ("state", "code", "output_state", "is_prompt_in_tab"),
     [
