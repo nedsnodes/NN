@@ -54,7 +54,22 @@
     "src/nn/agent_systems/named_agents/agents_roster.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/named_agents/docs/named_agent_compaction__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/named_agents/docs/named_agent_park__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/named_agents/docs/named_agent_start__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/named_agents/docs/named_agents_reconnect_and_continue__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/named_agents/docs/session_handoff__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/benchmark_systems/benchmark_systems__AA.md": {
@@ -121,8 +136,14 @@
     },
     "src/nn/marketing/marketing__AA.md": {
       "applied_suggestion_ids": [
+        "suggest.3v9596wnl5g6",
         "suggest.aye5n0dbzgi",
+        "suggest.ef0soksdt2qr",
+        "suggest.ehs5h12upctl",
+        "suggest.lex33v37heq8",
         "suggest.pj2edqj6ybhj",
+        "suggest.q0hbqtkbmrah",
+        "suggest.x50mrs4bmzr",
         "suggest.z3ghi6rr0mne"
       ]
     },
@@ -212,7 +233,16 @@
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/pinfo/prose_review/cold_read/docs/changed_docs_cold_read__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/pinfo/prose_review/cold_read/docs/least_useful_lines_cut__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/pinfo/prose_review/cold_read/docs/run_cold_read__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/prose_review/prose_review__AA.md": {
@@ -231,6 +261,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/fast_test_runs__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/test_systems/docs/screen_checks_by_program__best_practices.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/test_deciding__runbook.md": {
