@@ -1441,12 +1441,17 @@ def test_with_a_state_file_that_cannot_be_used_nothing_is_written_or_sent(sweep:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any folder")
-def test_a_state_file_that_cannot_be_saved_is_an_error_and_the_output_is_true(sweep: Sweep, tmp_path: Path) -> None:
+@pytest.mark.parametrize("has_lock", [False, True], ids=["nor the lock beside it", "after the owners are written"])
+def test_a_state_file_that_cannot_be_saved_is_an_error_and_the_output_is_true(sweep: Sweep, tmp_path: Path, has_lock: bool) -> None:
     sweep.drive.has_wrong_owner("a__HLD")
     sweep.paths["state"] = tmp_path / "locked" / "state.json"
-    sweep.state.parent.mkdir(mode=0o555)
+    sweep.state.parent.mkdir()
+    if has_lock:
+        sweep.state.with_suffix(".lock").touch()  # an earlier run left it, so this one gets as far as saving
+    sweep.state.parent.chmod(0o555)
     code, output = sweep.apply()
     assert (code, titles(output.get("written", []))) == (2, sweep.drive.called("write"))
+    assert not has_lock or (sweep.drive.called("write"), output["changed"]) == (["a__HLD"], True)
 
 
 @pytest.mark.parametrize("first, second, waits", [((), (), True), (("--dry_run",), (), False), ((), ("--dry_run",), False)])

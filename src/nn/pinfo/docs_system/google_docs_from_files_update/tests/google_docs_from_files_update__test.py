@@ -21,6 +21,7 @@ import pytest
 from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.google_docs_from_files_update import google_docs_from_files_update as program
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_server_notice
+from nn.pinfo.docs_system.tests.moved_pages_fakes__common import Killed, git
 
 PAGE, PLAN = "a__contract", "tools__test_plan"
 COPY = "(A copy of the Google Doc {}. Never edit this file: change the doc, for example with nn-gdocs doc_change_list_apply {} --changes FILE.)"
@@ -41,15 +42,6 @@ Middle.
 
 Last rule.
 """
-
-
-class Killed(BaseException):
-    """The program is killed at this point."""
-
-
-def git(folder: Path, *arguments: str) -> str:
-    name = ["-c", "user.name=a_manager", "-c", "user.email=t@example.com"]
-    return subprocess.run(["git", *name, *arguments], cwd=folder, capture_output=True, text=True, check=True).stdout
 
 
 # The text of a fake doc is Markdown, as Google would format it: **bold**, `code`, nested items indented with their mark, [WORDS](ADDRESS).
@@ -279,7 +271,7 @@ class World:
             doc, folder = self.docs[target], Path(arguments[arguments.index("--dir") + 1])
             folder.mkdir(parents=True, exist_ok=True)
             assert any(stat.S_IMODE(place.stat().st_mode) == 0o700 for place in (folder, *folder.parents[:2])), "others can read the draft"
-            draft = folder / f"{doc['title']}.md"
+            draft = folder / f"{re.sub(r'[^\w.-]+', '_', doc['title'])}.md"
             assert not draft.exists(), "nn-gdocs refuses to save over a draft"
             text = as_draft(doc["text"]).replace(*self.draft_shows)
             draft.write_text(text, encoding="utf-8")

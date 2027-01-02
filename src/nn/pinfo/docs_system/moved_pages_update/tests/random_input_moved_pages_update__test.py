@@ -18,6 +18,9 @@ TEXTS = st.sampled_from(["", "One.\n", "Two.\n\nMore.", "\r\n é \\_\n", "# Rule
 STEPS = st.one_of(
     st.tuples(st.just("write"), st.sampled_from([PAGE, OTHER]), TEXTS, st.sampled_from(["a_writer", "Ann Lee", None])),
     st.tuples(st.just("write"), st.sampled_from([PAGE, OTHER]), TEXTS, st.sampled_from(["a_writer", "Ann Lee", None])),
+    st.tuples(st.just("move"), st.sampled_from([PAGE, OTHER]), TEXTS),
+    st.tuples(st.just("suggestion"), st.sampled_from([PAGE, OTHER]), st.sampled_from(["b_writer", "c_writer"])),
+    st.tuples(st.just("keep"), st.sampled_from([PAGE, OTHER]), TEXTS),
     st.tuples(st.just("other entry"), st.sampled_from([PAGE, OTHER]), st.sampled_from(["applied", "refused"])),
     st.tuples(st.just("killed run"), st.integers(1, 30)),
     st.tuples(st.just("run in which Git fails"), st.integers(1, 30)),
@@ -61,6 +64,17 @@ def test_no_gap_and_no_repeat(steps: list[tuple[object, ...]]) -> None:
             if what == "write":
                 title, text, by = more
                 world.server.write(str(title), str(text), by if by is None else str(by))
+                continue
+            if what == "move":
+                world.server.write(str(more[0]), str(more[1]), how="move")
+                continue
+            if what == "suggestion":
+                world.server.add_entry(str(more[0]), str(more[1]), suggestion="New words")
+                continue
+            if what == "keep":
+                suggestions = [entry["entry"] for entry in world.server.page(str(more[0]))["entries"] if "suggestion" in entry]
+                if suggestions:
+                    world.server.write(str(more[0]), str(more[1]), "Ann Lee", kind="keep", of=suggestions[-1])
                 continue
             if what == "other entry":
                 edits = {"edits": [{"start": 0, "end": 0, "find": "", "put": "x"}]} if more[1] == "refused" else {"comment": "A question"}

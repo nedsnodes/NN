@@ -21,22 +21,13 @@ import pytest
 
 from nn.pinfo.docs_system.page_change import page_change
 from nn.pinfo.docs_system.pages_folder_update.page_text import build_home_notice
+from nn.pinfo.docs_system.tests.moved_pages_fakes__common import Killed, git
 
 BODY = "# Rules\n\nFirst rule.\nSecond rule.\n\nMiddle.\n\nFourth rule.\nLast rule.\n"
 PLAN = "tools__test_plan"
 NOTICE = build_home_notice("a__contract") + "\n\n"
 TEXT = NOTICE + BODY
 Change = dict[str, Any]
-
-
-class Killed(BaseException):
-    """The program is killed at this point."""
-
-
-def git(folder: Path, *arguments: str) -> str:
-    return subprocess.run(
-        ["git", "-c", "user.name=pages_folder_update", "-c", "user.email=t@example.com", *arguments], cwd=folder, capture_output=True, text=True, check=True
-    ).stdout
 
 
 def replace(find: str, text: str) -> Change:
