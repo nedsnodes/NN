@@ -7,7 +7,7 @@ A compaction keeps the system prompt that the session started with. So this hook
   system prompt. It never changes NAME/standing_text.md: a second compaction drops what the hook printed after the first, so the
   comparison must stay with the system prompt;
 - after it, also writes the session's talk with the user, word for word, to NAME/talk_with_user.md, and tells the agent to read that file,
-  because the summary can lack what the user said. nn-leader's session in the Claude desktop app gets this too, and nothing else.
+  because the summary can lack what the user said. nn-leader's newest session in the Claude desktop app gets this too, and nothing else.
 
 .claude/settings.json runs ~/NN's copy, because ~/NN's named_agent_start wrote the text that it compares with. It isn't a command for agents.
 """
@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_project_folder, is_nn_leader_folder, is_own_session
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_newest_nn_leader_session, is_own_session
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_session_dialog import write_talk_with_user
 from nn.agent_systems.named_agents.named_agent_standing_text import build_standing_text, find_shared_texts
@@ -37,15 +37,21 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 
 def run_standing_text_hook(
-    hook_input: Mapping[str, object], environment: Mapping[str, str], paths: NamedAgentStartPaths, run: Runner = subprocess.run
+    hook_input: Mapping[str, object],
+    environment: Mapping[str, str],
+    paths: NamedAgentStartPaths,
+    run: Runner = subprocess.run,
+    *,
+    home: Path | None = None,
+    platform: str = sys.platform,
 ) -> str | None:
     """Do what the event asks for; return the text to print, or None."""
     name = environment.get("NN_AGENT_NAME")
     event = hook_input.get("hook_event_name")
     is_after_compaction = event == "SessionStart" and hook_input.get("source") == "compact"
-    if not name and is_after_compaction and is_nn_leader_folder(find_project_folder(hook_input, environment), paths.worktrees_folder, environment):
-        return describe_talk_with_user(hook_input, NN_LEADER, paths) or None  # in the desktop app, which sets no NN_AGENT_NAME
     if not name or not is_own_session(hook_input.get("session_id"), paths.session_record(name)):
+        if is_after_compaction and is_newest_nn_leader_session(hook_input, environment, home or Path.home(), platform):  # in the desktop app
+            return describe_talk_with_user(hook_input, NN_LEADER, paths) or None
         return None
     if is_after_compaction:
         talk = describe_talk_with_user(hook_input, name, paths)
@@ -105,7 +111,7 @@ def describe_current_standing_text(name: str, paths: NamedAgentStartPaths, run: 
         return f"{warning}Your instructions are unchanged: the ones in your system prompt are current."
     output = (
         f"{warning}Your instructions have changed: the text below replaces the instructions in your system prompt, so where they differ, follow this one. "
-        f"If your session is reopened later, its system prompt is newer again and counts instead of this text.\n\n{text}"
+        f"If your session is reopened later, its system prompt is newer again and counts instead of this text.\n\n{text.strip()}"
     )
     if len(output) <= max_characters:
         return output
