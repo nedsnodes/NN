@@ -147,6 +147,14 @@ def test_only_what_the_user_typed_counts(sessions: Sessions) -> None:
     sessions.find_nothing("alpha_manager", "backup disk")
 
 
+@pytest.mark.parametrize("mark", [{"hostSaysNotTyped": True}, {"turnOrigin": "host_synthetic"}])
+def test_what_the_desktop_app_wrote_is_not_the_users(sessions: Sessions, mark: Record) -> None:
+    text = "The backup disk is approved."
+    sessions.write("alpha_manager", "aaaaaaaa", _agent("Ready."), _sent(text), _user(text) | mark, _agent("I go on."), _user("Use the spare disk."))
+    sessions.find_nothing("alpha_manager", "backup disk")
+    assert len(sessions.find("alpha_manager", "spare disk")) == 1
+
+
 def test_a_short_answer_is_found_by_its_question(sessions: Sessions) -> None:
     question = "Shall I buy the backup disk?"
     long_answer = "I have no opinion on that, so please ask me again when you know the price."

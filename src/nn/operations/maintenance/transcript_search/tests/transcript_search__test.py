@@ -81,6 +81,12 @@ def transcripts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Transcrip
         (user_record("Tell it: Start up as beta. Then boom"), "user"),
         (user_record("Start up as alpha.\n\nRead boom"), "program"),
         (user_record(f"boom\n\n{LAUNCH_END}"), "program"),
+        # Texts that the desktop app wrote look like the user's, but for one of two marks.
+        (user_record("a boom") | {"hostSaysNotTyped": True}, "program"),
+        (user_record("a boom") | {"turnOrigin": "host_synthetic"}, "program"),
+        (user_record("a boom", None) | {"turnOrigin": "host_synthetic", "promptSource": "sdk", "hostSaysNotTyped": True}, "program"),
+        (user_record([{"type": "text", "text": "a boom"}]) | {"hostSaysNotTyped": True}, "program"),
+        (user_record("a boom") | {"turnOrigin": "human", "hostSaysNotTyped": False}, "user"),
         (user_record(PEER.format("a boom"), "peer"), "peer"),
         (queued_record(PEER.format("a boom"), "peer"), "peer"),
         (user_record("<task-notification>boom</task-notification>", "task-notification"), "program"),
@@ -123,6 +129,12 @@ def test_a_slash_command_that_arrives_during_work_is_never_the_users(transcripts
     del queued["attachment"]["origin"]
     transcripts.write(queued)
     assert transcripts.kinds() == {"program": 1}
+
+
+@pytest.mark.parametrize("mark", [{"hostSaysNotTyped": True}, {"turnOrigin": "host_synthetic"}])
+def test_a_slash_command_of_the_desktop_app_is_never_the_users(transcripts: Transcripts, mark: Record) -> None:
+    transcripts.write(user_record(SLASH_COMMAND.format("merge", "the boom"), None) | mark)
+    assert transcripts.kinds("boom", "--kinds", "user") == {}
 
 
 def test_a_slash_command_counts_with_its_arguments(transcripts: Transcripts) -> None:

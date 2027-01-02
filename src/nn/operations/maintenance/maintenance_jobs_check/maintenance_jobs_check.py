@@ -38,6 +38,7 @@ from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     read_unconfirmed_alerts,
 )
 from nn.operations.maintenance.maintenance_jobs_check.system_updates import read_kernel_needs_restart, read_pending_restart
+from nn.operations.maintenance.repeated_code_find.project__common import NN, Project, list_projects
 from nn.operations.maintenance.repeated_code_find.repeated_code_find import find_due_round
 from nn.operations.maintenance.reported_items__common import read_reported_items
 
@@ -260,17 +261,25 @@ class Check:
             yield Problem("stale worktrees", text)
 
     def find_due_rounds(self) -> Iterator[Problem]:
-        for tests, recipient in ((False, RECIPIENT), (True, TESTS_RECIPIENT)):
-            if due := find_due_round(self.paths.home, self.now, tests=tests):
+        for project in list_projects(self.paths.home).values():
+            try:
+                yield from self._find_due_rounds_of(project)
+            except Exception as error:  # noqa: BLE001 - such as a checkout that is gone, which must not hide the rounds of the others
+                text = f"Repeated code of {project.name} couldn't be searched for ({type(error).__name__}: {error})."
+                yield Problem(f"rounds of {project.name}", text, project.judge or RECIPIENT)
+
+    def _find_due_rounds_of(self, project: Project) -> Iterator[Problem]:
+        for tests, nn_judge in ((False, RECIPIENT), (True, TESTS_RECIPIENT)):
+            if due := find_due_round(project, self.now, tests=tests):
                 last = f"the last round was on {due.last_round_at.astimezone(PACIFIC):%Y-%m-%d}" if due.last_round_at else "there was no round yet"
-                what = "tests" if tests else "code"
+                what = ("tests" if tests else "code") + ("" if project.name == NN else f" of {project.name}")
                 text = (
                     f"A round of the search for repeated {what} is due: {due.due_repeats} repeats are new, or changed since they were judged, and {last}. "
                     f"List them, judge them, and record all verdicts in one call (maintenance__contract, section 27):\n"
                     f"    {due.list_command}\n    {due.record_command}"
                 )
                 # The time makes the next round a new problem, also if no run of this check falls between the two.
-                yield Problem(f"round {what} after {due.last_round_at}", text, recipient)
+                yield Problem(f"round {what} after {due.last_round_at}", text, project.judge or nn_judge)
 
     def find_failed_updates(self) -> Iterator[Problem]:
         result = self._run("systemctl", "show", "apt-daily-upgrade.service", "--property=Result", "--value").stdout.strip()
@@ -359,7 +368,7 @@ def run_maintenance_jobs_check_cli(
         description=(
             f"Look on ned-box for maintenance jobs and system updates that have silently stopped, and tell {RECIPIENT} each problem once, and again after "
             f"{REPORTED_KEEP.days} days if it is still there. Also tell {RECIPIENT}, or {TESTS_RECIPIENT} for tests, when a round of "
-            f"repeated_code_find is due, and {NN_LEADER} when ned-box has long needed a restart. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
+            f"repeated_code_find is due for NN, and another project's judge when one is due there or couldn't be done, and {NN_LEADER} when ned-box has long needed a restart. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="only print the problems: send nothing and remember nothing")
