@@ -16,12 +16,12 @@ Google Drive and the repo use one tree, with the same directories and names. Dri
 
 Ask what the file is part of, not who uses it. If we deleted a subsystem and the file would go with it, the file is part of that subsystem. If it would stay because it also belongs to another, it is part of both. Then put it in the lowest directory that covers everything it is part of.
 
-- Part of one subsystem: in that subsystem's directory. A subsystem inside another one is a subdirectory of it.
+- Part of one subsystem: in that subsystem's directory. A subsystem inside another one is a subdirectory of it, and so is each `NN_module` with several files. A smaller `NN_module` inside that one is a subdirectory of it in turn.
 - Part of several subsystems inside a larger one: in the larger one's directory.
-- Part of several top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/.
+- Part of several top-level subsystems, or of smaller ones inside different top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/, unless it is an `end_to_end_test` (see below).
 - Part of no subsystem, such as pyproject.toml: at the top of the repo, or of the `NN` folder in Drive. maintenance\_manager says whether it belongs there.
 
-In that directory, code, data and five kinds of prose (prompts, messages, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. Prose of other kinds, such as designs, contracts and runbooks, goes in docs/. An `agent_eval`'s JSON file goes beside its prompt. An `end_to_end_test` is a tool of test\_systems. Other tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. A Python file of code that several files use has the \_\_common subtype.
+In that directory, code, data and five kinds of prose (prompts, messages, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. Prose of other kinds, such as designs, contracts and runbooks, goes in docs/. An `agent_eval`'s JSON file goes beside its prompt. An `end_to_end_test` is a tool of test\_systems, so it goes in src/nn/test\_systems/, whatever it tests. Other tests and their data go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. The directory of an `NN_module`, such as a tool with several files, is named after it and laid out in the same way, with its own docs/ and tests/. An `NN_module` with a single code file gets none: its prose and tests go where those of the `NN_module` or subsystem around it go. Move old code into such directories only with its next larger job. A Python file of code that several files use has the \_\_common subtype.
 
 To check a path before you make the file, run this in your worktree, with the PATH from the repo's top, such as src/nn/tools/NAME.py: uv run python -m nn.tools.changed\_files\_check check\_path PATH. It names each rule that the path breaks, and the right path if only one is possible. It can't tell whether you chose the right subsystem. If a rule seems wrong for your file, follow it and tell directory\_structure\_manager.
 
@@ -33,7 +33,7 @@ The manager of the lowest subsystem whose directory it is in, or for tests/ that
 
 What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 
-- \~/.config/: settings and secrets. Secrets never go in the repo or in Drive.
+- \~/.config/: settings and secrets. Secrets never go in the repo or in Drive. Personal details never go in the repo, which is public, or in a doc that is exported there.
 - \~/.local/state/NN\_logs/: logs and records to keep for good, in the same folders as src/nn/, such as NN\_logs/tools/gdocs\_tools/.
 - \~/.local/state/TOOL/: what a tool must remember between runs.
 - \~/.local/state/nn-agents/NAME: an agent's own files that must outlive its worktree.
