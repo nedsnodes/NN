@@ -204,15 +204,22 @@ def test_the_second_reader_sees_where_the_fact_may_stand_already(world: World) -
     assert [word for word in words + words_to_leave_out if word in world.briefs[-1]] == list(words)
 
 
-def test_the_second_reader_sees_the_words_around_a_search_word_far_behind_in_a_line(world: World) -> None:
+@pytest.mark.parametrize(
+    ("beginning", "stretch"),
+    [
+        ("", "beforeword locked afterword"),
+        ("It was locked once. ", f"gate {'and so on ' * 30}key"),  # one search word alone, and far behind it two within 400 characters
+    ],
+)
+def test_the_second_reader_sees_the_part_of_a_long_line_with_the_most_search_words(world: World, beginning: str, stretch: str) -> None:
     world.add_page(NOTES)
     (world.home / "NN-pages").mkdir()
-    line = f"{'The day is long. ' * 100}It is beforeword locked afterword at night.{' The night is short.' * 100}"
+    line = f"{beginning}{'The day is long. ' * 100}It is {stretch} at night.{' The night is short.' * 100}"
     (world.home / "NN-pages" / f"{OTHER_NOTES}.md").write_text(build_page_text(line, OTHER_NOTES, None, {}))
 
-    world.find_out(found_fact(NOTES))
+    world.find_out(found_fact(NOTES, search_words=["locked", "gate", "key"]))
 
-    assert "beforeword locked afterword" in world.briefs[0]
+    assert stretch in world.briefs[0]
 
 
 def test_the_notices_of_the_page_files_do_not_crowd_out_the_line_with_the_fact(world: World) -> None:
@@ -239,9 +246,12 @@ def test_the_notices_of_the_page_files_do_not_crowd_out_the_line_with_the_fact(w
         ("gh", "After many calls GH fails, says factlineword.", "Put it right."),
         ("CI", "It fails in CI, says factlineword.", "Draw a circle and cite it."),  # a short word counts only as a whole word
         ("lock", "It is locked, says factlineword.", "It is blocked."),  # a longer one also as the beginning of a word
+        ("filler", "The filler is oil, says factlineword.", "Nothing here.\n\nNor here."),  # the other pages have it only in their titles
     ],
 )
-def test_a_search_word_inside_other_words_does_not_crowd_out_the_line_with_the_fact(world: World, search_word: str, line: str, other_line: str) -> None:
+def test_a_search_word_inside_other_words_or_in_titles_does_not_crowd_out_the_line_with_the_fact(
+    world: World, search_word: str, line: str, other_line: str
+) -> None:
     world.add_page(NOTES)
     pages = world.home / "NN-pages"
     pages.mkdir()

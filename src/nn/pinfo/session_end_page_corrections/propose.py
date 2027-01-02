@@ -33,7 +33,7 @@ from nn.pinfo.session_end_page_corrections.corrections__common import (
     read_page,
     refuse_direct_run,
 )
-from nn.pinfo.session_end_page_corrections.found_facts import MAX_FACTS, build_fact_id, find_lines_with_words, is_usable_fact, list_page_lines
+from nn.pinfo.session_end_page_corrections.found_facts import MAX_FACTS, build_fact_id, find_excerpts, is_usable_fact, list_page_lines
 from nn.pinfo.session_end_page_corrections.page_text__common import find_sentence, is_change_in_page, plan_plain_change
 from nn.pinfo.session_end_page_corrections.session_copy import CopyAnswer, ask_session_copy
 
@@ -287,8 +287,8 @@ class Proposing:
             evidence=fact["evidence"],
             agent=self.agent,
             page_text=page.text,
-            other_pages=find_lines_with_words(list_page_lines(self.home, fact["page"]), words, 40),
-            sent_before=find_lines_with_words(sent, words, 20),
+            other_pages=find_excerpts(list_page_lines(self.home, fact["page"]), words, 40),
+            sent_before=find_excerpts([("", text) for text in sent], words, 20),
             **describe_other_side(crosses),
         )
         return self._ask_reader(brief, FACT_TURNED_DOWN, crosses)
