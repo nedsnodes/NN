@@ -38,6 +38,12 @@ NN's agent_tool_call_check corrected this command and didn't stop it: its rm now
 If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable in the same command when you run it again, because the next call doesn't keep it.
 From now on, write the :? yourself.
 
+## approval_question_of_subagent
+
+NN's agent_tool_call_check refused this {tool} call, and nothing was run: Claude Code wanted a person's approval for it, and nobody sees such a question from a subagent.
+If it was an rm, you may try once more with the full path of each file or folder written out, without cd, variables or wildcards. Claude Code checks that command too.
+Don't get around the check in any other way, such as with a script or another program. If the call is still refused, or wasn't an rm, do the rest of your job without it, and say in your report what was refused and what is left to do or delete.
+
 ## transcript_search_reminder
 
 transcript_search finds a word or phrase in past sessions in one call, also in the copies of the Mac's sessions: {command} (raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). If you need counts or raw records, go on by hand.
