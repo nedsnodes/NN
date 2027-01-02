@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,9 @@ from nn.code_to_design.design_code_differences_find.design_code_differences_find
 Json = dict[str, Any]
 
 BOWLS = "Bowls are round. mark_bowls"
-CONTRACT = f"""Covers: the zoo's park
+CONTRACT = f"""Owner: zoo_manager
+
+Covers: the zoo's park
 
 ## 1. For all commands
 
@@ -70,13 +73,15 @@ def model_answer(*differences: Json) -> Json:
 class FakeRun:
     """Takes the place of subprocess.run: passes git on, answers for nn-gdocs from docs, and for the model with record, which may be an exception.
 
-    A key of docs is a title. TITLE#2 is a second doc with the same title.
+    A key of docs is a title. TITLE#2 is a second doc with the same title. Sent messages are in messages, as (recipient, text).
     """
 
     def __init__(self, docs: dict[str, str], record: Json | Exception, before_answer: Callable[[], object] | None = None):
         self.docs = docs
         self.record = record
         self.before_answer = before_answer
+        self.message_exit_code = 0
+        self.messages: list[tuple[str, str]] = []
         self.briefs: list[str] = []
         self.unknown: list[list[str]] = []
 
@@ -86,6 +91,8 @@ class FakeRun:
             return subprocess.run(command, check=kwargs.pop("check", False), **kwargs)
         if "nn.agent_systems.mini_agents.mini_agent_start" in command:
             exit_code, answer = self._model(command)
+        elif "nn.agent_systems.named_agents.send_named_agent_message" in command:
+            exit_code, answer = self._message(command, kwargs["input"])
         else:
             exit_code, answer = self._gdocs(command)
         stdout: str | bytes = json.dumps(answer)
@@ -104,6 +111,14 @@ class FakeRun:
             raise self.record
         Path(options["--answer-file"]).write_text(json.dumps(self.record), encoding="utf-8")
         return (0 if self.record["output_state"] == "answered" else 2), self.record
+
+    def _message(self, command: list[str], text: str | bytes) -> tuple[int, Json]:
+        assert "--can_wait" in command and "--dry-run" not in command
+        recipient = command[command.index("--to") + 1]
+        if self.message_exit_code:
+            return self.message_exit_code, {"output_state": "not_sent", "kept": [], "reasons": [f"{recipient} is no receiver"]}
+        self.messages.append((recipient, text if isinstance(text, str) else text.decode()))
+        return 0, {"output_state": "kept", "kept": [recipient], "reasons": []}
 
     def _gdocs(self, command: list[str]) -> tuple[int, Json]:
         if "list-folder" in command and "zoo_folder" in command:
@@ -129,17 +144,26 @@ class Zoo:
         if not self.config.exists():  # The processes of D10 share one.
             self.config.write_text('{"folder_id": "zoo_folder"}', encoding="utf-8")
         self.docs = dict(DOCS)
+        self.now = datetime(2026, 4, 1, 12, tzinfo=UTC)
 
     def write(self, files: dict[str, str]) -> None:
         for name, text in files.items():
             (self.top / name).parent.mkdir(parents=True, exist_ok=True)
             (self.top / name).write_text(text, encoding="utf-8")
 
+    def commit(self, files: dict[str, str]) -> None:
+        self.write(files)
+        self.git("add", "--all")
+        self.git("-c", "user.name=zoo", "-c", "user.email=zoo@example.com", "commit", "--quiet", "--message", "Change the zoo")
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(["git", *arguments], cwd=self.top, check=True, capture_output=True, text=True).stdout.strip()
+
     def start(self, arguments: list[str], fake: FakeRun) -> Json:
         paths = DesignCodeDifferencesPaths(repo=self.top, config=self.config, state_folder=self.state)
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            exit_code = run_design_code_differences_find(arguments, paths, fake)
+            exit_code = run_design_code_differences_find(arguments, paths, fake, now=lambda: self.now)
         out: Json = json.loads(stdout.getvalue())
         assert not fake.unknown
         failed = out["output_state"] == "error"
@@ -153,6 +177,14 @@ class Zoo:
     def compare(self, *differences: Json, options: tuple[str, ...] = (), program: str = "zoo_feed") -> tuple[Json, FakeRun]:
         fake = FakeRun(self.docs, model_answer(*differences))
         return self.start(["compare", program, *options], fake), fake
+
+    def compare_due(self, *differences: Json, options: tuple[str, ...] = (), fake: FakeRun | None = None) -> tuple[Json, FakeRun]:
+        fake = fake or FakeRun(self.docs, model_answer(*differences))
+        return self.start(["compare_due", *options], fake), fake
+
+    def comparisons(self) -> list[Json]:
+        path = self.state / "comparisons.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def answer(self, finding_id: str, answer: str, reason: str = "seen at lunch", case_happened: str = "yes") -> Json:
         arguments = ["record_answer", finding_id, answer, "--case_happened", case_happened, "--reason", reason]
@@ -182,3 +214,10 @@ def answer_at_once(folder: Path, meet: Barrier, run: int, first_ids: list[str]) 
     meet.wait()
     for finding_id in first_ids[run::4]:
         assert zoo.answer(finding_id, "design", reason=f"reason for {finding_id}")["output_state"] == "recorded"
+
+
+def compare_due_in_a_process(folder: Path, docs: dict[str, str]) -> None:
+    zoo = Zoo(folder)
+    zoo.docs = docs
+    out, fake = zoo.compare_due(model_difference("Second run"))
+    (folder / "second_run.json").write_text(json.dumps([out, fake.briefs, fake.messages]), encoding="utf-8")
