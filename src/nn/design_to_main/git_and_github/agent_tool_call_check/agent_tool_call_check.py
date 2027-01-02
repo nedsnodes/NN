@@ -24,6 +24,10 @@ path that is only known when the command runs, or a command sent over ssh.
 Once per session, when an agent in Claude Code first searches past sessions' transcripts by hand with grep or rg, it names
 transcript_search beside the call's result. It never does so in Codex or Antigravity.
 
+Claude Code also runs it when a call needs a person's approval (PermissionRequest). If a subagent made the call and the session runs without
+approvals (bypassPermissions), it refuses the call at once: nobody would see the question, and the subagent would wait for hours. It leaves
+every other such question to the person, and never approves one.
+
 During the one-week trial reader_report, it also asks half of the named agents' sessions in Claude Code, once each, to report NN pages and code
 that send them the wrong way: when a session's shell commands have opened a third different one. The trial runs only between the start and the
 end in ~/.config/nn-agents/reader_report_trial.json. After the trial, its code goes out again:
@@ -557,6 +561,19 @@ def refuse(call: dict, reason: str) -> None:
         write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
 
 
+def answer_approval_question(call: dict, home: Path) -> int:
+    """Refuse a call for which Claude Code asks for approval, if a subagent made it in a session in which nobody expects such a question."""
+    if not call.get("agent_id") or call.get("permission_mode") != "bypassPermissions":
+        return 0
+    message = fill_message("approval_question_of_subagent", tool=call.get("tool_name"))
+    write_answer({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": message}}})
+    try:
+        write_log(home, log_entry("refused", call, message.splitlines()[0]))
+    except OSError as error:
+        log_failure(home, error)
+    return 0
+
+
 def log_entry(event: str, call: dict, reason: str) -> dict:
     return {"event": event, "agent": os.environ.get(AGENT_NAME_VARIABLE), "cwd": call.get("cwd"), "reason": reason}
 
@@ -574,6 +591,8 @@ def main() -> int:
     refusal = correction = shfmt = None
     try:
         call = json.load(sys.stdin)
+        if call.get("hook_event_name") == "PermissionRequest":
+            return answer_approval_question(call, home)
         local_shfmt = home / ".local" / "bin" / "shfmt"
         shfmt = shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None)
         refusal = check_call(call, home, os.environ, shfmt, os.getcwd())

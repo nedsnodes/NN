@@ -449,6 +449,14 @@ def bash(home: Path, command: str) -> dict:
     return {"tool_name": "Bash", "cwd": str(home / MINE), "tool_input": {"command": command}}
 
 
+SUBAGENT_WITHOUT_APPROVALS = {"agent_id": "a1", "permission_mode": "bypassPermissions"}
+
+
+def approval_question(call: dict, **fields: str) -> dict:
+    """What Claude Code sends when a call needs a person's approval."""
+    return call | {"hook_event_name": "PermissionRequest", "session_id": "s1"} | fields
+
+
 def log_lines(home: Path) -> list[dict]:
     log = home / ".local/state/nn-agents/agent_tool_call_check.jsonl"
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -492,6 +500,8 @@ def test_without_the_messages_file_what_is_refused_stays_refused_and_the_rest_go
     assert run_command(bash(home, "touch f"), script=script) is None
     corrected = run_command(bash(home, "rm -f $S/*"), script=script, environ={"CLAUDE_PROJECT_DIR": str(home / MINE)})["hookSpecificOutput"]
     assert corrected["updatedInput"]["command"] == "rm -f ${S:?}/*" and corrected.get("permissionDecision") != "deny"
+    decision = run_command(approval_question(bash(home, "touch f"), **SUBAGENT_WITHOUT_APPROVALS), script=script)["hookSpecificOutput"]["decision"]
+    assert decision["behavior"] == "deny" and all(part in decision["message"] for part in (MISSING, "Bash", "git_and_github_manager")), decision
 
 
 def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_call(run_command, home):
@@ -667,6 +677,52 @@ def test_claude_codes_first_search_of_past_transcripts_brings_the_tools_command_
     assert f"ssh nedlern@ned-box '{SEARCH_TOOL}'" in text("darwin")
     on_ned_box = text("linux")
     assert SEARCH_TOOL in on_ned_box and "ssh" not in on_ned_box
+
+
+# A question for a person's approval
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input"),
+    [("Bash", {"command": "rm -rf build/* # secret-word"}), ("Write", {"file_path": "secret-word", "content": "x"}), ("WebSearch", {"query": "secret-word"})],
+)
+def test_a_subagents_question_that_nobody_would_see_is_refused_for_any_tool_without_shfmt(run_command, home, tool, tool_input):
+    call = {"tool_name": tool, "cwd": str(home / MINE), "tool_input": tool_input}
+    answer = run_command(approval_question(call, **SUBAGENT_WITHOUT_APPROVALS), None, environ={"CLAUDE_PROJECT_DIR": str(home / MINE)})
+    message = answer["hookSpecificOutput"]["decision"]["message"]
+    assert answer["hookSpecificOutput"] == {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": message}}
+    assert tool in message
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert (line["event"], line["agent"], line["cwd"], line["reason"]) == ("refused", ME, str(home / MINE), message.splitlines()[0])
+    assert "secret-word" not in json.dumps(line)
+
+
+@pytest.mark.parametrize(
+    ("fields", "command"),
+    [
+        # Before a tool call, each of these commands would be refused, corrected or bring the reminder
+        ({"permission_mode": "bypassPermissions"}, "rm ~/NN/f"),
+        ({"permission_mode": "bypassPermissions", "agent_id": ""}, "rm -f $S/*"),
+        ({"permission_mode": "default", "agent_id": "a1"}, SEARCH),
+        ({"agent_id": "a1"}, "git commit --no-verify -m x"),
+    ],
+)
+def test_any_other_question_stays_with_the_person(run_in_claude_code, home, fields, command):
+    assert run_in_claude_code(approval_question(bash(home, command), **fields)) is None
+    assert log_lines(home) == []
+
+
+def test_a_subagents_call_that_asks_nobody_is_checked_as_before(run_in_claude_code, home):
+    fields = {**SUBAGENT_WITHOUT_APPROVALS, "hook_event_name": "PreToolUse"}
+    assert run_in_claude_code(bash(home, "touch f") | fields) is None
+    assert run_in_claude_code(bash(home, "rm ~/NN/f") | fields)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_claude_codes_settings_run_the_check_on_a_question_about_any_tool():
+    entries = json.loads((REPO / ".claude/settings.json").read_text())["hooks"]["PermissionRequest"]
+    for_any_tool = [hook["command"] for entry in entries if entry.get("matcher", "") in ("", "*") for hook in entry["hooks"]]
+    assert any(str(SCRIPT.relative_to(REPO)) in command for command in for_any_tool)
 
 
 # The reader_report trial, for one week: all of this goes out again with it
