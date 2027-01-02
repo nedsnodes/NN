@@ -31,8 +31,8 @@ UNDECIDED_TEXT_IN_FILE = (
     "needs the user's yes, ask the page's owner for an NN_citation of the user's words."
 )
 UNDECIDED_TEXT_IN_FINGERPRINT = (
-    "The fingerprint covers the whole text of the page's file, which can hold changes by agents on which the user hasn't decided. If the user didn't approve all of "
-    "that text, tag the parts that they didn't approve #not_user_approved in the page, and record the approval with --time instead, which records no fingerprint. "
+    "The fingerprint covers the whole text of the page's file, which can hold changes by agents on which the user hasn't decided. The file doesn't mark them: ask the "
+    "page's owner which there are. Unless you know that the user approved all of that text, tag the parts that they didn't approve #not_user_approved in the page, and record the approval with --time instead, which records no fingerprint. "
     "If this record is already written (not in a dry run), take it back first with --withdraw."
 )
 _KEPT_UP_TO_DATE, _FROZEN = "kept_up_to_date", "frozen"
@@ -220,7 +220,7 @@ def leave_out_frozen(files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     ]
     warnings = (
         [
-            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, or that you have found every place, but ask test_systems_manager to search a test plan or a list of risky cases that you may not read, or not yet."
+            f"{len(left_out)} frozen docs were left out, because their text is in files: docs_left_out names them. Search these files too before you conclude that a text is nowhere, or that you have found every place, but ask test_systems_manager to search a test plan or a list of risky cases that you may not read, or not yet. A link to an NN page is [[TITLE]] there, without its address."
         ]
         if left_out
         else []
