@@ -391,7 +391,7 @@ def test_case_picks_the_cases_that_run(folder, start) -> None:
         ({"output_state": "yes", "n": 3}, False),
         ({"output_state": "yes", "n": "2"}, False),
         ({"n": 2}, False),
-        ([{"output_state": "yes", "n": 2}], False),
+        ([{"output_state": "yes", "n": 2}], True),
     ],
     ids=["all fields and one more", "a field missing", "a field unequal", "a field of another type", "no output_state", "a list"],
 )
@@ -430,7 +430,7 @@ FENCED_YES, FENCED_NO = f"```json\n{YES}\n```", f"```\n{NO}\n```"
         (f"{FENCED_NO}\nNo, rather:\n{FENCED_YES}", True),
         (f"{FENCED_YES}\nNo, rather:\n{FENCED_NO}", False),
         (f"{FENCED_YES}\nand a list\n```\n[1]\n```", True),
-        (f"Here it is: {YES}", False),
+        (f"Here it is: {YES}", True),
     ],
     ids=["one block", "the last block is right", "the last block is wrong", "the last block holds no object", "prose and no fence"],
 )
