@@ -1118,13 +1118,16 @@ def test_since_when_a_doc_waits(world):
 def test_prompts_instructions_and_pages_that_nobody_has_read_wait_until_they_have_settled_and_then_go_first(world):
     names = ["never__HLD", "never__prompt", "nn-leader__instructions", "some__messages"]
     add_never_read(world, *names)
+    world.texts["never__HLD"] = OLD_LINE  # a short one counts as changed by more than 100 words too
     world.add_doc("a__notes", 120)
     for hours_later in (0, 1):
         world.start(hours_later)
         assert world.reads == [] and not {entry["doc"] for entry in world.queue()} & {*names}
     world.now += timedelta(hours=20)
     queue = world.queue()
-    assert sorted((entry["doc"], entry["read"], entry["waiting_since"]) for entry in queue[:-1]) == [(name, "full", NEVER_READ_SINCE) for name in names]
+    assert sorted((entry["doc"], entry["read"], entry["words_changed"], entry["waiting_since"]) for entry in queue[:-1]) == [
+        (name, "full", 101, NEVER_READ_SINCE) for name in names
+    ]
     assert queue[-1]["doc"] == "a__notes"
     reads = []
     for hours_later in (0, 1, 1, 1, 1, 1):
