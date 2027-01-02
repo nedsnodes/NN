@@ -254,13 +254,18 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
         raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be changed, because {why}")
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     # After such a change, a second run wouldn't find the decision's text any more, and would change what it keeps.
-    if lost := next((hit for hit, start, end in kept_finds for change in changes if change.start < end and start < change.end), None):
+    clashes = (
+        (hit, start <= change.start and change.end <= end) for hit, start, end in kept_finds for change in changes if change.start < end and start < change.end
+    )
+    if clash := next(clashes, None):
+        lost, holds_change = clash
         why = "a decision keeps it together with words around it, and an earlier decision changes some of them"
-        raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be kept, because {why}; put the longer one first")
+        advice = "put the longer one first" if holds_change else "they only overlap, so shorten the find of one of them"
+        raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be kept, because {why}; {advice}")
     for before, after in pairwise(changes):
         if after.start < before.end:
             name = next(hit for hit in hits if after.start <= hit.start < after.end)
-            why = "a decision overlaps another one, or cuts a name"
+            why = "a decision overlaps another one, or cuts a name; change its find so that it holds the whole name and no part of another decision's find"
             raise DecisionsClashError(f"{path}, line {_line_of(text, name.start)[0]}: {name.text!r} can't be changed, because {why}")
     return changes, open_hits
 

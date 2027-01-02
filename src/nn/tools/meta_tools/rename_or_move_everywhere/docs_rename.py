@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
@@ -22,6 +23,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import NameMatcher
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
     Change,
+    Decision,
     DecisionsClashError,
     Job,
     changes_in,
@@ -69,10 +71,13 @@ class Docs:
                 return error.output
             raise
 
-    def find(self, texts: Iterable[str], mode: str) -> list[dict[str, Any]]:
-        """Every doc that holds one of these texts, in any letter case. mode edit gives the places for direct edits in #suggest docs too."""
+    def find(self, texts: Iterable[str], mode: str) -> dict[str, Any]:
+        """docs: every doc that holds one of these texts, in any letter case. docs_left_out: the frozen docs, which weren't searched.
+
+        mode edit gives the places for direct edits in #suggest docs too.
+        """
         wanted = sorted({text.lower(): text for text in texts}.values())
-        return self.call("docs_text_find", "--mode", mode, "--", *wanted)["docs"]
+        return self.call("docs_text_find", "--mode", mode, "--", *wanted)
 
 
 def rename_titles(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
@@ -292,27 +297,59 @@ def _texts_to_find(job: Job, matcher: NameMatcher) -> list[str]:
     return [text for text in [*names, *decided] if text.strip() and "\n" not in text]
 
 
+def _places_in_frozen_page(page: dict[str, Any], title: str, matcher: NameMatcher, decisions: Sequence[Decision], what: str) -> str | None:
+    """What to report of a page whose text is in a file, because its Google Doc is frozen; None if no old name is to change there."""
+    if page["file"] is None:
+        return f"{title}: its Google Doc is frozen, and the page's file is missing, so nobody knows whether an old name is there; tell docs_manager"
+    try:
+        text = Path(page["file"]).read_text(encoding="utf-8").partition("\n")[2]  # the first line says what the file is
+    except (OSError, UnicodeDecodeError) as error:
+        return f"{title}: its Google Doc is frozen, and the page's file can't be read, so nobody knows whether an old name is there: {error}"
+    changes, open_hits = changes_in(title, text, matcher, decisions, is_code=False)
+    count = len(open_hits) + sum(what == ALL or change.is_sentence == (what == SENTENCES) for change in changes)
+    if not count:
+        return None
+    return (
+        f"{title}: {count} places stay, because its Google Doc is frozen and the page's text is kept in a file. The plan file lists them under places: "
+        "leave those whose decided starts with keep, and decide the undecided ones first. If it is a test plan or a list of risky cases that you may not read, "
+        "ask test_systems_manager to change them. Otherwise use the command that how_to_change names in the output of "
+        f"nn-gdocs read {page['document_id']} --pending_suggestions mark"
+    )
+
+
 def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
     matcher = NameMatcher(job.renames, job.files)
     report: dict[str, Any] = {"edits": {}, "kept": {}, "changed": False, "left": [], "seen": []}
     jobs: list[tuple[dict[str, Any], Job, dict[str, list[Edit]]]] = []
     # The names file knows the docs by their titles from before the rename.
     old_titles = {step["doc"]: step["before"] for step in docs.journal.steps.values() if step["kind"] == TITLE and step["state"] != "undone"}
-    found = docs.find(_texts_to_find(job, matcher), "edit" if scope.edits_suggest_docs else "auto")
+    searched = docs.find(_texts_to_find(job, matcher), "edit" if scope.edits_suggest_docs else "auto")
+    found = searched["docs"]
     ids = {doc["title"]: doc["document_id"] for doc in found}
     titles = {title for doc in found for title in (doc["title"], old_titles.get(doc["document_id"]) or doc["title"])}
     for decision in job.decisions:
         if "\n" in decision.find and any(fnmatch(title, decision.path) for title in titles):
             why = "spans paragraphs, which apply_text can't do; give it one for each paragraph, or the path of its file"
             raise DecisionsClashError(f"the decision on {decision.find!r} {why}")
-    for doc in found:
-        report["seen"].append(doc["document_id"])
+
+    def known_as(doc: dict[str, Any]) -> tuple[str, tuple[Decision, ...], str | None]:
+        """The doc's title from before the rename, the decisions as they count there, and why it is kept, if it is."""
         title_now = doc["title"]
-        doc["title"] = old_titles.get(doc["document_id"], title_now)
+        title = old_titles.get(doc["document_id"], title_now)
         # What was added to the names file since the title changed knows the doc by its new title.
         decisions = tuple(replace(decision, path="*") if fnmatch(title_now, decision.path) else decision for decision in job.decisions)
+        return title, decisions, why_kept(f"doc:{title}", job) or why_kept(f"doc:{title_now}", job)
+
+    for page in searched["docs_left_out"]:
+        report["seen"].append(page["document_id"])
+        title, decisions, why = known_as(page)
+        if not why and scope.allows(page["document_id"]) and (problem := _places_in_frozen_page(page, title, matcher, decisions, scope.what)):
+            report["left"].append(problem)
+    for doc in found:
+        report["seen"].append(doc["document_id"])
+        doc["title"], decisions, why = known_as(doc)
         job_here = replace(job, decisions=decisions)
-        if why := why_kept(f"doc:{doc['title']}", job) or why_kept(f"doc:{title_now}", job):
+        if why:
             report["kept"][doc["title"]] = f"{why} ({len(doc['hits'])} places)"
             continue
         if not scope.allows(doc["document_id"]):
@@ -424,7 +461,7 @@ def undo_doc_steps(docs: Docs, steps: Sequence[dict[str, Any]]) -> tuple[bool | 
             batch.setdefault((step["doc"], step["tab_id"]), step)
         waiting = [step for step in waiting if not any(step is taken for taken in batch.values())]
         texts = [edit[key] for step in batch.values() for edit in step["edits"] for key in ("new", "old")]  # an old text can be a doc's title
-        found = {doc["document_id"]: doc for doc in docs.find(texts, "edit")} if texts else {}
+        found = {doc["document_id"]: doc for doc in docs.find(texts, "edit")["docs"]} if texts else {}
         ids = {doc["title"]: document_id for document_id, doc in found.items()}
         for step in batch.values():
             has_changed, must_wait, more = _undo_doc_step(docs, step, found.get(step["doc"]), ids)
