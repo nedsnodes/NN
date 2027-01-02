@@ -24,7 +24,7 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import (
     read_typed_text,
 )
 from nn.common.command_frame__common import ToolArgumentParser
-from nn.common.transcript_read__common import hide_secrets
+from nn.common.transcript_read__common import LAUNCH_OPENING, hide_secrets
 from nn.pinfo.docs_system.citation_check.citation_check__common import Findings
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE, SessionFolders, list_records
 
@@ -40,7 +40,6 @@ SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the 
 NOT_SEARCHED = "It doesn't see what the user answered to the question tool or when they refused a tool call."
 SEARCH_THESE = "uv run --project ~/NN python -m nn.operations.maintenance.transcript_search {} --regex --kinds result,failed --days 30 --agent {}"
 WORKERS = 8  # half of ned-box's processors
-LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say that the user didn't type them.
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
 # "asked the user" and the like introduce the agent's own question.
 USER_QUOTE = re.compile(
@@ -109,7 +108,7 @@ def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.
     for timestamp, turn in list_turns_by_time(dialog):
         if turn.speaker == "AGENT" and (turn.timestamp, turn.agent_turn) in report_times:
             before.append(reports[turn.agent_turn].text)
-        typed = hide_secrets(read_typed_text(turn.text)) if turn.speaker == "USER" and not turn.text.startswith(LAUNCH_OPENING) else ""
+        typed = hide_secrets(read_typed_text(turn.text)) if turn.speaker == "USER" and not LAUNCH_OPENING.match(turn.text) else ""
         if not typed:
             continue
         may_answer, before = before, []  # a question that the user has answered isn't what the next message answers

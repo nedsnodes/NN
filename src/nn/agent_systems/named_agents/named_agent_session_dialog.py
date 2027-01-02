@@ -33,7 +33,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPORT_OPENING
+from nn.common.transcript_read__common import PROGRAM_TEXT_ENDING, SUBAGENT_REPORT_OPENING, was_put_in_by_app
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
@@ -138,11 +138,6 @@ def read_incoming_turns(text: str, timestamp: str, agent_turn: int = 0, *, is_hu
     if not text or PROGRAM_TEXT_ENDING.search(text) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
         return []
     return [Turn("USER", text, timestamp, agent_turn)]
-
-
-def was_put_in_by_app(record: dict[str, Any]) -> bool:
-    """Whether the desktop app, and not the user, wrote this record's text, such as the brief of a session that another one started."""
-    return record.get("hostSaysNotTyped") is True or record.get("turnOrigin") == "host_synthetic"
 
 
 def format_transcript_time(time: datetime) -> str:

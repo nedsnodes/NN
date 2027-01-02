@@ -83,6 +83,7 @@ def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
                 "why_due": record.why_due(repeat.key, repeat.content_hash, CHECK_VERSION),
                 "places": list(repeat.places),
                 "similarity": repeat.similarity,
+                "found_by": repeat.found_by,
                 **({"earlier_verdict": earlier.result} if earlier else {}),
             }
         )

@@ -57,14 +57,17 @@ function kindWithNames(node) {
   return isPlainCall ? `${kind}:${nameOfCalled(node)}` : kind;
 }
 
-function listShape(body) {
+// Whether node is y in x => y, which counts as x => { return y; }.
+const isReturnedByArrow = (node, parent) => kindOf(parent) === "ArrowFunction" && node === parent.body && kindOf(node) !== "Block";
+
+function listShape(functionNode) {
   const shape = [];
-  const add = (node) => {
+  const add = (node, parent) => {
+    if (isReturnedByArrow(node, parent)) shape.push("ReturnStatement");
     if (!TRANSPARENT.has(kindOf(node))) shape.push(kindWithNames(node));
-    childrenOf(node).forEach(add);
+    childrenOf(node).forEach((child) => add(child, node));
   };
-  if (kindOf(body) !== "Block") shape.push("ReturnStatement"); // x => y is x => { return y }
-  add(body);
+  add(functionNode.body, functionNode);
   return shape;
 }
 
@@ -72,7 +75,8 @@ const syntaxByNode = new Map();
 function findSyntax(node) {
   if (!syntaxByNode.has(node)) {
     const children = childrenOf(node).map(findSyntax);
-    const inside = children.map((child) => child.shape).filter(Boolean).join(",");
+    const shapes = childrenOf(node).map((child, i) => (isReturnedByArrow(child, node) ? `ReturnStatement(${children[i].shape})` : children[i].shape));
+    const inside = shapes.filter(Boolean).join(",");
     const calls = new Set(children.flatMap((child) => [...child.calls]));
     if (CALLS.has(kindOf(node))) calls.add(nameOfCalled(node));
     syntaxByNode.set(node, { shape: TRANSPARENT.has(kindOf(node)) ? inside : `${kindWithOperator(node)}(${inside})`, calls });
@@ -104,7 +108,7 @@ function readFile(file) {
       const times = (timesSeen.get(name) ?? 0) + 1;
       timesSeen.set(name, times);
       inFunction = times > 1 ? `${name}#${times}` : name;
-      functions.push({ name: inFunction, ...linesOf(node), shape: listShape(node.body) });
+      functions.push({ name: inFunction, ...linesOf(node), shape: listShape(node) });
     }
     if (node.statements && node !== file) {
       const statements = [...node.statements].filter((statement) => !isLeftOut(statement));

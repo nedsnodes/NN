@@ -154,6 +154,11 @@ def join_text(content: Any) -> str:
     return str(content or "")
 
 
+def was_put_in_by_app(record: dict[str, Any]) -> bool:
+    """Whether the desktop app, and not the user, wrote this record's text, such as the brief of a session that another one started."""
+    return record.get("hostSaysNotTyped") is True or record.get("turnOrigin") == "host_synthetic"
+
+
 def list_record_events(record: dict[str, Any]) -> list[TranscriptEvent]:
     """What one line of a transcript, read as JSON, says: often one event, several for an answer with parallel calls, or none."""
     attachment = record.get("attachment")
@@ -171,7 +176,10 @@ def list_record_events(record: dict[str, Any]) -> list[TranscriptEvent]:
         # Only here: in a queued message, words without an origin must not count as the user's.
         if origin is None and (command := _COMMAND.match(text)):
             text, origin = command[1], {"kind": "human"}
-        events.append(_read_incoming(text, origin))
+        event = _read_incoming(text, origin)
+        if event.kind == EventKind.USER and was_put_in_by_app(record):  # the app gives some of its own texts the origin human
+            event = TranscriptEvent(EventKind.PROGRAM, text, speaker="the desktop app")
+        events.append(event)
     elif texts:
         kind = EventKind.PROGRAM if message.get("model") == "<synthetic>" else EventKind.AGENT
         events.append(TranscriptEvent(kind, join_text(texts)))
