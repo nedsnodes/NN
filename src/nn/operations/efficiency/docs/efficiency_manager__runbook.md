@@ -47,14 +47,13 @@ For whoever changes a program that reads the logs.
 
 | **Harness** | **Source** | **Fields** |
 | --- | --- | --- |
-| Claude Code | Session transcript JSONL under \~/.claude/projects/ | Each assistant message's usage: input\_tokens, cache\_creation\_input\_tokens, cache\_read\_input\_tokens, output\_tokens. Lines with the same message id are one request: count only the last. Context filled = the sum of the three input fields on the last call. If its usage has iterations, take the last one of type message for this, because usage adds up all requests of that type. Requests of type advisor\_message are only in iterations, so add their tokens to what the call used |
+| Claude Code | Session transcript JSONL under \~/.claude/projects/ | Each assistant message's usage: input\_tokens, cache\_creation\_input\_tokens, cache\_read\_input\_tokens, output\_tokens. Lines with the same message id repeat one usage: count only the last. Context filled = the sum of the three input fields on the last call. If its usage has iterations, take the last one of type message for this, because usage adds up all requests of that type. Requests of type advisor\_message are only in iterations, so add their tokens to what the call used. Dollars of a session with its subagents: add up price\_turn (src/nn/common/claude\_api\_price\_\_common.py) over its requests in SESSION-ID.jsonl and SESSION-ID/subagents/\*\*/agent-\*.jsonl, each message id once over all these files. price\_turn already includes the requests of type advisor\_message. Mini-agents, such as cold reads, aren't in there: add cost\_usd of the lines with SESSION-ID in the field session, in \~/.local/state/NN\_logs/agent\_systems/mini\_agent\_runs/. In what claude -p --output-format json prints, usage has the totals, but its iterations only the last request: take the advisor\_message tokens and the context at the start (filled\_start) from the transcript, with read\_claude\_transcript\_usage (claude\_transcript\_usage\_read.py) |
 | Codex | Session rollout JSONL under \~/.codex/sessions/ | token\_count events: last\_token\_usage (input, cached input, output, reasoning) and model\_context\_window. Context filled = the last response's input\_tokens, which already include cached input |
 | agy | \~/.gemini/antigravity/brain/\<conv-id\>/.system\_generated/logs/transcript.jsonl (interactive) and agy --output-format stream-json (headless) | transcript.jsonl PLANNER\_RESPONSE events: model, input\_tokens (UNCACHED ONLY), cache\_read\_tokens, output\_tokens; stream-json result.usage adds thinking\_tokens and duration\_seconds. Context filled = input\_tokens + cache\_read\_tokens on the last step. |
 
 ## 4. Still to Measure
 
 - Warm-start choices per harness (system-prompt file, fork, stateless).
-- Advisor consults (/advisor-consult) and cold-read tiers.
 - How long an idea waits before its author starts on it, and how long test writing takes by itself.
 
 ## 5. Scripts Kept on ned-box
