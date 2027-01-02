@@ -310,8 +310,10 @@ def _places_in_frozen_page(page: dict[str, Any], title: str, matcher: NameMatche
     if not count:
         return None
     return (
-        f"{title}: {count} places stay, because its Google Doc is frozen and the page is kept elsewhere; "
-        f"change them with the command that how_to_change names in the output of nn-gdocs read {page['document_id']}"
+        f"{title}: {count} places stay, because its Google Doc is frozen and the page's text is kept in a file. The plan file lists them under places: "
+        "leave those whose decided starts with keep, and decide the undecided ones first. If it is a test plan or a list of risky cases that you may not read, "
+        "ask test_systems_manager to change them. Otherwise use the command that how_to_change names in the output of "
+        f"nn-gdocs read {page['document_id']} --pending_suggestions mark"
     )
 
 
