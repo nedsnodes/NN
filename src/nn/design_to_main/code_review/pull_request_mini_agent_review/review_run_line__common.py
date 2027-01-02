@@ -36,7 +36,7 @@ class ReviewPass:
     findings: int | None = None
 
 
-def count_changed_words(diff: str) -> int:
+def count_words_on_changed_lines(diff: str) -> int:
     """The words in the added and removed lines."""
     return sum(len(line[1:].split()) for line in diff.splitlines() if line.startswith(("+", "-")) and not line.startswith(("+++ ", "--- ")))
 
@@ -97,7 +97,9 @@ def log_code_review_run(
             run_id=new_run_id(now),
             at=now.isoformat(timespec="seconds"),
             kind="code_review",
-            target=ReviewTarget(type="pull_request", id=f"{repo}#{pr['number']}", title=pr["title"], version=head_sha, words=count_changed_words(diff)),
+            target=ReviewTarget(
+                type="pull_request", id=f"{repo}#{pr['number']}", title=pr["title"], version=head_sha, words=count_words_on_changed_lines(diff)
+            ),
             readers=[
                 ReviewReader(
                     reader=reader,
