@@ -25,18 +25,16 @@ Who you should be:
 | an unnamed Antigravity (agy) session | the nn-agy account; on ned-box you have no token |
 | a mini-agent, subagent, expert or other read-only agent | nobody: see "Mini-Agents and Read-Only Agents" below |
 
-No agent may act as nedlern, the `user`'s own account.
+No agent ever acts as nedlern, the `user`'s own account.
 
 How to check:
 
 - **You act as an account:** `gh api user --jq .login` prints the account.
 - **You act as an App:** the command above answers 403. Run `gh api installation/repositories --jq .total_count`, which must print a number. The number shows that the token is an App's, but not which App's. In a named agent's session, `NN_GITHUB_APP` holds the App's slug.
 
-A git push can use another identity than gh. So before a push, git remote get-url --push origin must print an address that starts with https://github.com/, and, unless NN\_GITHUB\_APP is set, git config --get-all credential.https://github.com.helper must print a line with gh auth git-credential; the next section says why.
+If the identity is wrong, don't push or post. Tell nn-leader.
 
-If one of these checks fails, or you have no token, don't push or post. Tell nn-leader.
-
-Your App stands for your role, not your model, so the PR text must record which model wrote the change.
+Your App stands for your role, not your model, so the PR text must record which model wrote it.
 
 When the `user` has said that our Claude agents can't work, agy and Codex follow claude\_down\_\_runbook (Drive only), which has an exception to the table.
 
@@ -45,32 +43,34 @@ When the `user` has said that our Claude agents can't work, agy and Codex follow
 `If NN_GITHUB_APP is set, your session acts as your own App. It has no GH_TOKEN, and doesn't use gh's saved sign-in: named_agent_start has set up gh and git push to get the App's token by themselves. For git push, this too works only over an HTTPS remote.`
 
 - `GH_TOKEN` controls `git push` only over an HTTPS remote (`https://github.com/nedsnodes/NN.git`, not SSH), on a machine where `gh auth setup-git` has run once. Without that setup, `git push` ignores `GH_TOKEN` and can fall back to a sign-in saved on that machine.
-- In any other session without GH\_TOKEN, gh uses its saved sign-in, and so does git push under the same two conditions. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there that act as an account get their token in `GH_TOKEN`.
+- In any other session without GH\_TOKEN, gh uses its saved sign-in, and so does git push under the same two conditions. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there get their token in `GH_TOKEN`.
 
-In nedsnodes/NN, force pushes are blocked on every branch, not only main.
+Force pushes are blocked on every branch, not only main.
 
 ## When Your PR Needs Reviews or a Merge
 
-Every PR of `NN`, whichever files it changes, needs the two approvals of its head below, unless short\_way\_check says that it may go the short way, a trial: then Claude's is enough. The merge skill says which PRs may try that, and how. In another project, Claude's is enough if the project\_settings.json on GitHub's default branch doesn't list codex\_or\_agy under reviewers.
+Every PR, whichever files it changes, needs two approvals of its head:
 
 - one from `nn-review1`, the Claude reviewer
 - one from nn-agy or nn-codex
 
-It also needs at least one check on its head, unless the project\_settings.json on GitHub's default branch says github\_checks none. Every check that there is must be green. What your own PR changes in that file counts only once it is merged. Your own verdict doesn't count as a review, and no person approves by hand.
+It also needs at least one check on its head, in every repo, and every check there must be green. Your own verdict doesn't count as a review, and no person approves by hand.
 
-Reviews and merges go through the `merge gate`'s launcher on ned-box. Without --repo, it takes the PR of `NN` with that number; with --dry-run, it posts and merges nothing. [git\_and\_github\_\_AA](../../design_to_main/git_and_github/git_and_github__AA.md) says what to run, in which order. Agents never merge by themselves: only the merge tool, which the launcher runs, may.
+Reviews and merges go through the `merge gate`'s launcher on ned-box. [git\_and\_github\_\_AA](../../design_to_main/git_and_github/git_and_github__AA.md) says what to run, in which order. Agents never merge by themselves: only the merge tool, which the launcher runs, may.
 
 `sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate VERB NUMBER [--repo OWNER/REPO] [--dry-run]`
 
 | **VERB** | **What it does** |
 | --- | --- |
-| `run_reviews` | runs every review that the PR needs now, each as a launcher run of its own; this is the one to start |
+| `run_reviews` | runs every review that the PR needs now, agy's included, each as a launcher run of its own; this is the one to start |
 | `claude_review` | runs the Claude reviewer, which posts as `nn-review1` |
-| `codex_review` | posts codex's review of the PR's head, as nn-codex. Refuses a repo that /etc/nn/installation\_settings.json doesn't open to openai |
-| `agy_review` | posts agy's review, as nn-agy. Refuses a repo that the same file doesn't open to google |
+| `codex_review` | posts codex's review of the PR's head, as nn-codex |
+| `agy_review` | posts agy's review, as nn-agy |
 | `merge` | merges the PR |
 
-On ned-box, every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-review, its merge log in /var/lib/nn-merge-gate/merge and its log of unusual events in /var/lib/nn-merge-gate/unusual\_events. Only the gate can write them.
+To measure the gate's reviewer on one commit, use the verb `review_replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log. It leaves out the second review that Claude makes of texts for agents when a PR changes them together with code: pull\_request\_review\_replay run --text\_beside\_code replays that one.
+
+Every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-review, its merge log in /var/lib/nn-merge-gate/merge and its log of unusual events in /var/lib/nn-merge-gate/unusual\_events. Only the gate can write them.
 
 ## When You Want to Know Whether agy Can Review
 
@@ -84,27 +84,27 @@ Any agent may run this on ned-box. It asks agy whether Google still accepts the 
 
 ## When You Change .github/workflows/
 
-Your token can't write there. Propose the workflow in your PR at `.github/workflows-staged/NAME.yml`. Once the PR has its approvals and green checks, run pull\_request\_workflow\_push, which moves the file into `.github/workflows/`. The new head is then reviewed again and merged as usual. The steps are in [git\_and\_github\_rules](../../design_to_main/git_and_github/git_and_github_rules.md).
+Your token can't write there. Propose the workflow in your PR at `.github/workflows-staged/NAME.yml`. Once the PR has its approvals and green checks, `pull_request_workflow_push` moves the file into `.github/workflows/`. The new head is then reviewed again and merged as usual. The steps are in [git\_and\_github\_rules](../../design_to_main/git_and_github/git_and_github_rules.md).
 
-This route adds or replaces a workflow. It can't delete or rename one, and no other route is set up for that: tell git\_and\_github\_manager.
+This route adds or replaces a workflow. It can't delete or rename one, and no other route is set up for that.
 
 ## When a Command Needs an App's Token
 
-`uv run --project ~/NN python -m nn.identity_and_security.github_token_mint ROLE [--repos ...] [--permissions ...] -- COMMAND` mints a one-hour token and hands it to COMMAND as `GH_TOKEN`. ROLE is the App's slug. The two options narrow the token, as in --repos `NN` --permissions contents=read. Without them, it has everything the App has. For nn-tools, always give --permissions, without workflows: only pull\_request\_workflow\_push may mint an nn-tools token with that permission, unless the `user` has approved it.
+`uv run python -m nn.identity_and_security.github_token_mint ROLE [--repos ...] [--permissions ...] -- COMMAND` mints a one-hour token and hands it to COMMAND as `GH_TOKEN`. ROLE is the App's slug. The two options narrow the token to fewer repositories or permissions.
 
 If it fails:
 
-- `GitHubUnavailableError`: GitHub couldn't be reached, broke off a successful answer, or answered HTTP 429 or 5xx. Nothing is known to be wrong with the App: try again in a few minutes.
-- `GitHubTokenMintError`: every other failure to mint, including any other HTTP error. Do what its message says; if that doesn't help, tell identity\_and\_security\_manager.
+- `GitHubUnavailableError`: GitHub couldn't be reached, broke off a successful answer, or answered HTTP 429 or 5xx. Nothing is known to be wrong with the App.
+- `GitHubTokenMintError`: every other failure, including any other HTTP error.
 
 ## Mini-Agents and Read-Only Agents
 
 - **Mini-agents and subagents** never hold a GitHub token. They return their output, and whoever started them acts on it under its own identity. Inside a meta-tool, that is the tool's App. If a named agent started them directly, it is that agent's identity.
-- **Experts and other read-only agents** get no token. `NN`'s repositories are public, and \~/NN-pages, a local copy of the pages, holds no login.
+- **Experts and other read-only agents** get no token. `NN`'s repositories are public, and documentation-expert reads \~/NN-pages, a local copy of the pages that holds no login.
 
 ## Never Do This with Keys and Tokens
 
-- Never pass a private key or a token through a chat, a doc, a PR or a model's context.
-- Never mint a token for nn-merge (the App that merges) or `nn-review1`, or read their keys, unless the `user` has approved it. Otherwise, only the merge and review tools do that.
+- Never pass a key through a chat, a doc, a PR or a model's context.
+- Never mint a token for nn-merge or `nn-review1`, or read their keys, unless the `user` has approved it. Only the merge and review tools do that.
 - Never run a command as nn-merge-gate other than its launcher, even where your sudo rights would allow it, unless the `user` has approved it. The launcher's verbs store\_codex\_token and store\_agy\_token are for the `user` only.
-- Never use an nn-tools token on .github/, not even to read. Only `pull_request_workflow_push` may.
+- Never use an nn-tools token on `.github/`. Only `pull_request_workflow_push` may.
