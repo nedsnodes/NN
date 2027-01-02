@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build_park_waits_reminder
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
+from nn.agent_systems.named_agents.tests.transcript_records__common import is_compacted
 
 LIMITS = {
     **dict.fromkeys(("trial-manager", "trial_coder", "trial_test_coder", "trial_coder_2", "nn-leader"), 45),
@@ -45,10 +47,10 @@ def write_transcript(home: Path, *lines: str) -> Path:
     return transcript
 
 
-def run(home: Path, transcript: Path, project: str = "trial-manager", session: str = "s1") -> str:
+def run(home: Path, transcript: Path, project: str = "trial-manager", session: str = "s1", tmux: str | None = "/tmp/tmux-1000/default,1,0") -> str:
     stdin = io.StringIO(json.dumps({"session_id": session, "transcript_path": str(transcript), "cwd": "/elsewhere"}))
     stdout = io.StringIO()
-    environ = {"CLAUDE_PROJECT_DIR": str(home / "NN-worktrees" / project)}
+    environ = {"CLAUDE_PROJECT_DIR": str(home / "NN-worktrees" / project)} | ({} if tmux is None else {"TMUX": tmux})
     assert hook.main(stdin, stdout, environ, home) == 0
     return stdout.getvalue()
 
@@ -68,6 +70,7 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     transcript = write_transcript(home, assistant((limit + 2) * 10_000))
     reminder = json.loads(run(home, transcript, project=agent))["hookSpecificOutput"]["additionalContext"]
     assert f"{limit + 2}%" in reminder and f"{limit}%" in reminder
+    assert "desktop app" not in reminder
     command = rf"named_agent_park {agent} \S+ --hand-off"
     assert re.search(command, reminder)
     # An agent with no work left leaves out --hand-off, and nn-leader keeps it. The exact words aren't promised.
@@ -78,16 +81,23 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     assert any(re.search(r"\b(keeps?|still|always)\b", sentence) for sentence in of_nn_leader) and not any(
         leaves_out.search(sentence) for sentence in of_nn_leader
     )
+    assert_says_to_finish_the_task_first(reminder)
+
+
+def assert_says_to_finish_the_task_first(reminder):
     assert re.search(r"\b[Ff]inish\b[^.]*\btask\b[^.]*\bfirst\b", reminder)
     assert any("compact" in sentence and re.search(r"\bgo(es)? on\b", sentence) for sentence in re.split(r"(?<=[.;])\s+", reminder))
 
 
-def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home):
-    reminder = json.loads(run(home, write_transcript(home, assistant(500_000)), project="nn-leader", session="s7"))["hookSpecificOutput"]["additionalContext"]
+@pytest.mark.parametrize("tmux", [None, ""], ids=["no TMUX", "empty TMUX"])
+def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home, tmux):
+    transcript = write_transcript(home, assistant(470_000))
+    reminder = json.loads(run(home, transcript, project="nn-leader", session="s7", tmux=tmux))["hookSpecificOutput"]["additionalContext"]
+    assert "47%" in reminder and "45%" in reminder and "named_agent_park" not in reminder
+    assert_says_to_finish_the_task_first(reminder)
     note = str(home / ".local" / "state" / "nn-agents" / "nn-leader" / "session_handoff_notes" / "s7.md")
     assert note in reminder
     text = reminder.replace(note, "THE-NOTE")
-    text = text[text.index("desktop app") :]  # what comes after that is about it
     assert re.search(r"\b[Ww]rites?\b[^.]*\bTHE-NOTE\b", text)
     assert re.search(r"\bstarts?\b[^.]*\b(next|new|fresh) (session|chat)\b", text)
     refused = text[re.search(r"\b(refus|den(y|ie))", text).start() :]  # what comes after that is about it
@@ -111,6 +121,25 @@ def test_past_threshold_reminds_once_per_session(home):
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
+
+
+def test_after_a_compaction_the_reminder_comes_again_once_the_context_is_large_again(home):
+    def compacted(at):
+        """Claude Code can make the summary some time before the compaction itself, and the summary keeps that time."""
+        times = [at, at, at - timedelta(hours=2)]
+        records = zip(is_compacted("The summary."), times, strict=True)
+        return [json.dumps({**record, "timestamp": time.isoformat().replace("+00:00", "Z")}) for record, time in records]
+
+    now = datetime.now(UTC)
+    lines = [assistant(470_000), *compacted(now - timedelta(hours=1)), assistant(460_000)]
+    assert run(home, write_transcript(home, *lines)) != ""
+    assert run(home, write_transcript(home, *lines)) == ""  # that compaction was before the reminder
+    lines += compacted(now + timedelta(hours=1))
+    assert run(home, write_transcript(home, *lines)) == ""  # the large context is from before the compaction
+    assert run(home, write_transcript(home, *lines, assistant(449_999))) == ""
+    assert run(home, write_transcript(home, *lines, assistant(449_999), assistant(450_000))) != ""
+    # In a session that was never reminded, a large context from before the compaction doesn't count either.
+    assert run(home, write_transcript(home, *lines), session="s2") == ""
 
 
 def test_sidechain_and_zero_usage_entries_are_skipped(home):
