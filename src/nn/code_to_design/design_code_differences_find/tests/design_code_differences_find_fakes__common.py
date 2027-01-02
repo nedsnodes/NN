@@ -24,9 +24,7 @@ from nn.code_to_design.design_code_differences_find.design_code_differences_find
 Json = dict[str, Any]
 
 BOWLS = "Bowls are round. mark_bowls"
-CONTRACT = f"""Owner: zoo_manager
-
-Covers: the zoo's park
+CONTRACT = f"""Covers: the zoo's park
 
 ## 1. For all commands
 
@@ -80,6 +78,7 @@ class FakeRun:
         self.docs = docs
         self.record = record
         self.before_answer = before_answer
+        self.owner: str | None = "zoo_manager"  # Of every doc.
         self.message_exit_code = 0
         self.messages: list[tuple[str, str]] = []
         self.briefs: list[str] = []
@@ -114,6 +113,7 @@ class FakeRun:
 
     def _message(self, command: list[str], text: str | bytes) -> tuple[int, Json]:
         assert "--can_wait" in command and "--dry-run" not in command
+        assert command[command.index("--from") + 1] == "code_to_design_manager"
         recipient = command[command.index("--to") + 1]
         if self.message_exit_code:
             return self.message_exit_code, {"output_state": "not_sent", "kept": [], "reasons": [f"{recipient} is no receiver"]}
@@ -129,7 +129,7 @@ class FakeRun:
                     if "--pending_suggestions apply" not in " ".join(command).replace("=", " "):
                         for word in (" dawn", " bite"):  # Each stands in a pending suggestion, which nn-gdocs otherwise shows as marks.
                             text = text.replace(word, f"[-SUGGESTED_DEL: sometimes][+SUGGESTED_INS:{word}]")
-                    return 0, {"text": text}
+                    return 0, {"text": text, "owner": self.owner}
         self.unknown.append(command)
         return 2, {"output_state": "error", "reasons": ["the fake doesn't know this command"]}
 

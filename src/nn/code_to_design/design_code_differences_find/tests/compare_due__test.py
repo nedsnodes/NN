@@ -78,7 +78,8 @@ def test_the_owner_gets_one_message_and_no_second_until_all_is_answered(zoo: Zoo
 
     [line] = zoo.comparisons()
     assert (line["program"], line["commit"], line["cost_usd"]) == ("zoo_feed", zoo.git("rev-parse", "HEAD"), 0.3)
-    assert datetime.fromisoformat(line["time"]) == zoo.now
+    assert datetime.fromisoformat(line["compared_at"]) == zoo.now
+    assert json.loads(zoo.saved_line(out["findings"][0]))["found_at"] == line["compared_at"]
 
     zoo.commit({FEED: FEED_TEXT + _lines(450)})
     _check_nothing_due(zoo)
@@ -110,6 +111,13 @@ def test_a_program_is_due_after_more_than_400_changed_lines(zoo: Zoo, files: dic
     else:
         out, _ = zoo.compare_due()
         assert (out["output_state"], out["program"], out["lines"]) == ("none_found", "zoo_feed", lines)
+
+
+@pytest.mark.parametrize("options", [("--files", FEED), ("--contract", "zoo_park__contract"), ("--sections", "2")])
+def test_a_comparison_with_options_is_not_one_of_the_whole_program(zoo: Zoo, options: tuple[str, ...]) -> None:
+    """D14"""
+    assert zoo.compare(options=options)[0]["output_state"] == "none_found"
+    assert zoo.comparisons() == []
 
 
 def test_a_moved_file_counts_no_lines(zoo: Zoo) -> None:
@@ -179,18 +187,31 @@ def test_a_failed_comparison_is_tried_again_after_a_day(zoo: Zoo, record: Json |
     _check_nothing_due(zoo)
 
 
-@pytest.mark.parametrize("owner", [True, False])
-def test_a_message_that_cannot_be_sent_is_an_error(zoo: Zoo, owner: bool) -> None:
+@pytest.mark.parametrize("owner", ["zoo_manager", None])
+def test_a_message_that_was_not_sent_goes_out_before_the_next_comparison(zoo: Zoo, owner: str | None) -> None:
     """D18"""
-    if not owner:
-        zoo.docs["zoo_park__contract"] = CONTRACT.replace("Owner: zoo_manager\n\n", "")
+    _add_sections(zoo, "zoo_nap")
     fake = FakeRun(zoo.docs, model_answer(model_difference("Herons")))
-    fake.message_exit_code = 1
-    out, _ = zoo.compare_due(fake=fake)
-    assert (out["output_state"], out["program"], out["sent_to"], out["changed"]) == ("error", "zoo_feed", None, True)
-    [finding_id] = out["findings"]
-    assert finding_id in " ".join(out["reasons"])
+    fake.owner, fake.message_exit_code = owner, 1
+    first, _ = zoo.compare_due(fake=fake)
+    assert (first["output_state"], first["program"], first["sent_to"], first["cost_usd"], first["changed"]) == ("error", "zoo_feed", None, 0.3, True)
+    [finding_id] = first["findings"]
     assert json.dumps(DESIGN) in zoo.saved_line(finding_id)
+
+    again, _ = zoo.compare_due(fake=fake)
+    assert (again["output_state"], len(fake.briefs), fake.messages) == ("error", 1, [])
+
+    fake.owner, fake.message_exit_code = "aquarium_manager", 0
+    sent, _ = zoo.compare_due(fake=fake)
+    expected = {"output_state": "message_sent", "program": "zoo_feed", "findings": [finding_id], "sent_to": "aquarium_manager", "changed": True}
+    assert {name: sent[name] for name in expected} == expected
+    [(recipient, text)] = fake.messages
+    assert recipient == "aquarium_manager"
+    assert DESIGN in text and CODE in text and f"record_answer {finding_id}" in text
+    assert len(fake.briefs) == 1
+
+    out, later = zoo.compare_due()
+    assert (out["output_state"], out["program"], later.messages) == ("none_found", "zoo_nap", [])
 
 
 def test_dry_run_only_names_the_program(zoo: Zoo) -> None:
