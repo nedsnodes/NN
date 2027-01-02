@@ -825,6 +825,15 @@ def test_only_a_forgotten_menu_that_holds_up_a_message_is_closed():
             assert (session.escapes, session.typed, result["menus_closed"], result["changed"]) == (0, [], [], False), case
             assert not is_named or list(result["waiting"]) == ["trial_manager"], case
 
+    reasons = []  # in a session that has to be reconnected too, a later step finds a reason of its own not to type
+    for fields in ({}, DISCONNECTED):
+        with claude_terminals() as machine:
+            session = machine.add("trial_manager", *A_MESSAGE_WAITS, **fields)
+            leave_a_menu_open(session)
+            session.in_mode = True
+            reasons.append(machine.check()["waiting"]["trial_manager"])
+    assert reasons[0] == reasons[1]
+
 
 # --- failures, a dry run, two runs at once, and the command
 

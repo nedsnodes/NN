@@ -19,16 +19,20 @@ from nn.common.json_file__common import read_JSON_file
 OWNER_LINE_TYPE = "session-owner"
 
 
+class NotSignedInError(ValueError):
+    """~/.claude.json names no account, as between a sign-out and the next sign-in."""
+
+
 def read_claude_json(claude_json: Path) -> dict[str, Any]:
     """Claude Code's settings and login. Raises OSError, ValueError or TypeError if they can't be read."""
     return read_JSON_file(claude_json, dict, "sign in to Claude Code again if it stays that way")
 
 
 def find_signed_in_account(settings: dict[str, Any]) -> dict[str, Any]:
-    """The account that this machine is signed in to, by its ~/.claude.json. Raises ValueError if there is none."""
+    """The account that this machine is signed in to, by its ~/.claude.json. Raises NotSignedInError if there is none."""
     account = settings.get("oauthAccount")
     if not isinstance(account, dict) or not account.get("accountUuid"):
-        raise ValueError("there is no accountUuid in oauthAccount")
+        raise NotSignedInError("there is no accountUuid in oauthAccount")
     return account
 
 
@@ -67,9 +71,11 @@ def may_go_on_with_account(transcript: Path, claude_json: Path) -> bool | None:
 
 
 def belongs_to_another_account(transcript: Path, claude_json: Path) -> bool:
-    """False also if the user told Claude Code not to ask again for this change of account, or if either account can't be read."""
+    """False also if the user told Claude Code not to ask again for this change of account, if this machine isn't signed in, or if either account can't be read."""
     try:
         return may_go_on_with_account(transcript, claude_json) is False
+    except NotSignedInError:
+        return False
     except (OSError, ValueError, TypeError) as error:
         log_unusual_event(
             "47706e75981772f51e55afb1c080ee0d",

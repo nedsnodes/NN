@@ -16,7 +16,6 @@ def test_a_closing_request_brings_one_reminder(box_without_git, tmp_path):
     box.worktree.mkdir(parents=True, exist_ok=True)
     box.start_session(sessionId=SESSION_ID)
     box.write_record(SESSION_ID)
-    box.write_config(turn_end_reminder_agents=["agy_manager", NAME])
 
     closed = datetime(2026, 12, 31, 20, tzinfo=UTC)
     call = {"type": "tool_use", "id": "toolu_1", "name": "SendMessage", "input": {"to": "agy_manager", "message": "It is reviewed."}}

@@ -8,7 +8,7 @@ machine in to another Claude account, each running session there stays off Remot
 the usage limit is reached, the running turns end, and the agents do nothing until something is typed. This program types both, into the
 tmux sessions of the named agents, and only into an empty prompt. It types into a session that is working only what Claude Code carries out
 without disturbing the turn: /remote-control and /rename. The promises are in agent_systems__contract, section 18, and the design in
-named_agent_lifecycle__HLD, section 5.
+named_agents_reconnect_and_continue__HLD.
 
 It also types /rename NAME where a session has another name, because the user can change it in the Claude app, and agents send messages to
 the name. Right after a reconnect, the app can show an agent under a wrong title until its next new session, so an idle agent is asked to park.
@@ -296,6 +296,7 @@ class ReconnectAndContinueRun:
     sleep: Callable[[float], None]
     output: dict[str, Any]
     state: RunState
+    open_menus: dict[str, str] = field(default_factory=dict)  # from agent to the reason why this run left a forgotten menu open
     enlarged: list[AgentSession] = field(default_factory=list)  # whose windows this run made larger
     at_question: list[str] = field(default_factory=list)  # the agents whose session this run saw at the account question
     started: float = field(default_factory=time.monotonic)
@@ -708,7 +709,7 @@ class ReconnectAndContinueRun:
             return
         obstacle = self.use_pane(session, find_obstacle)
         if obstacle:
-            self.output["waiting"][session.name] = obstacle
+            self.open_menus[session.name] = obstacle
         current = read_session(session.name, self.paths)
         is_still_open = current and (current.session_id, current.pane, current.dialog_open_since) == (
             session.session_id,
@@ -811,6 +812,7 @@ class ReconnectAndContinueRun:
                 self.tell_to_go_on(stopped)
         finally:
             self.give_sizes_back()
+            self.output["waiting"] |= self.open_menus  # last, because other steps name their own reasons for the same session
             self.report_questions(has_agents=bool(agents))
             if not self.output["dry_run"]:
                 self.save_state()

@@ -37,7 +37,6 @@ from nn.agent_systems.tests.claude_terminals__common import (
 )
 from nn.agent_systems.tests.nn_gdocs_read__common import without_mark_option
 from nn.common.trial_share__common import find_trial_number
-from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 
 @pytest.fixture
@@ -623,11 +622,10 @@ KINDS = {
 }
 
 
-def assert_is_standing_text(box, text, kind=None, durable=DURABLE, last_paragraphs=()):
+def assert_is_standing_text(box, text, kind=None, durable=DURABLE):
     """The parts follow each other with only blank space between them, and then comes the line about the hook."""
     shared = [box.shared_text(each).read_text().strip().replace("{name}", box.name) for each in (kind, "named_agent") if each]
-    assert all(f"\n\n{paragraph}\n\n" in text for paragraph in last_paragraphs), text
-    for part in (durable, *shared, *last_paragraphs):
+    for part in (durable, *shared):
         assert text.lstrip().startswith(part), text
         text = text.lstrip()[len(part) :]
     [line] = text.strip().splitlines()
@@ -2422,123 +2420,6 @@ def park_with_room(box):
 def assert_says_reopened(text):
     assert not text.startswith("Start up as") and "launch command" in text.splitlines()[-1]
     assert re.search(r"\bparked\b", text) and re.search(r"\breopened\b", text) and not re.search(r"\brestarted\b", text)
-
-
-ADVISOR_PARAGRAPH = "ASK THE STRONGER MODEL before you begin."
-
-
-@pytest.mark.parametrize(
-    ("agent_name", "trial_is_on", "instructions", "has_halves"),
-    [
-        (CODER, True, WITH_BOTH_PARTS, True),
-        (CODER, None, WITH_BOTH_PARTS, False),
-        (CODER, False, WITH_BOTH_PARTS, False),
-        ("trial", "true", WITH_BOTH_PARTS, False),
-        ("nn-leader", True, WITH_BOTH_PARTS, False),
-        ("trial", True, INTRODUCTION + START_PART + LAST_PART, False),
-    ],
-    ids=["on", "no key", "off", "a text as value", "nn-leader", "no durable part"],
-)
-def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_more_paragraph(box, start, read_command, trial_is_on, instructions, has_halves):
-    box.instruct(instructions)
-    box.write_config(advisor_trial_is_on=trial_is_on)  # None leaves the key out
-    (box.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(ADVISOR_PARAGRAPH + "\n")
-    seen = []  # the standing text at the moment when tmux starts the agent, not its helper
-    is_the_agent = lambda command: is_new_session(command) and command[command.index("-s") + 1] == box.name
-    box.answers.append(lambda command: seen.append(box.standing_text.read_text()) if is_the_agent(command) else None)
-
-    def start_and_check_text(*options):
-        """Returns the start's JSON object, its line in the session list, and whether the session's ID ends in an even digit."""
-        seen.clear()
-        box.tmux.clear()
-        code, output, _ = start(*options)
-        assert (code, output["output_state"]) == (0, "started")
-        [text], line = seen, box.session_list()[-1]
-        is_even = output["session_id"][-1] in "02468ace"
-        if instructions == WITH_BOTH_PARTS:
-            paragraphs = [ADVISOR_PARAGRAPH] if has_halves and is_even else []
-            assert_is_standing_text(box, text, "coder" if box.name == CODER else None, last_paragraphs=paragraphs)
-        else:
-            assert text.strip() == instructions.strip()
-        assert system_prompt_file(read_command(output["tmux_command"])).read_text() == text  # what claude itself gets
-        assert (line["event"], line["session_id"]) == ("start", output["session_id"])
-        return output, line, is_even
-
-    parities = set()
-    for _ in range(20):  # the start draws the ID of a new session
-        output, line, is_even = start_and_check_text("--fresh")
-        assert output["resumed"] is False
-        assert line.get("advisor_trial_half", "no key") == (("with_line" if is_even else "without_line") if has_halves else "no key")
-        if trial_is_on == "true":
-            assert any("advisor_trial_is_on" in warning for warning in output["warnings"])
-        else:
-            assert output["warnings"] == []
-        parities.add(is_even)
-        if len(parities) == 2:
-            break
-    assert parities == {True, False}
-
-    if box.name == CODER:
-        for digit in "08ae19bf" if has_halves else "a":
-            session_id = OLD_ID[:-1] + digit
-            box.write_record(session_id, parked=True)  # the session list has no line of it, as if it had started before the trial
-            write_noted_transcript(box, session_id)
-            output, line, _ = start_and_check_text()
-            assert (output["resumed"], output["session_id"]) == (True, session_id) and "advisor_trial_half" not in line
-
-
-READER_REPORT_PARAGRAPH = "SAY WHAT MISLED YOU before you park."
-
-
-@A_CODER
-def test_in_the_trial_of_reader_reports_only_sessions_in_half_b_get_its_paragraph(box, start):
-    box.instruct(WITH_BOTH_PARTS)
-    box.write_reader_report_window(-1, 1)
-    (box.start_paths.shared_texts / "reader_report_at_park__prompt.md").write_text(READER_REPORT_PARAGRAPH + "\n")
-    (box.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(ADVISOR_PARAGRAPH + "\n")
-    ids = [f"{OLD_ID[:-2]}{number:02x}" for number in range(256)]
-    in_a, in_b = (next(each for each in ids if half_of_session(each) == half and each[-1] in "02468ace") for half in "AB")
-
-    def start_and_read_text(*options):
-        box.tmux.clear()
-        code, output, _ = start(*options)
-        assert (code, output["output_state"], output["warnings"]) == (0, "started", [])
-        return output, box.standing_text.read_text()
-
-    def reopen(session_id):
-        box.write_record(session_id, parked=True)
-        write_noted_transcript(box, session_id)
-        output, text = start_and_read_text()
-        assert (output["resumed"], output["session_id"]) == (True, session_id)
-        return text
-
-    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH])
-    assert_is_standing_text(box, reopen(in_a), "coder")
-    box.write_config(advisor_trial_is_on=True)
-    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH, ADVISOR_PARAGRAPH])
-    box.write_config()
-
-    halves = set()
-    for _ in range(20):  # the start draws the ID of a new session
-        output, text = start_and_read_text("--fresh")
-        half = half_of_session(output["session_id"])
-        assert_is_standing_text(box, text, "coder", last_paragraphs=[READER_REPORT_PARAGRAPH] if half == "B" else [])
-        halves.add(half)
-        if len(halves) == 2:
-            break
-    assert halves == {"A", "B"}
-
-    settings = box.start_paths.reader_report_settings
-    for end_the_trial in (lambda: box.write_reader_report_window(-2, -1), settings.unlink, lambda: settings.write_text("{")):
-        end_the_trial()
-        assert_is_standing_text(box, reopen(in_b), "coder")
-    box.write_reader_report_window(-1, 1)
-    box.instruct(INTRODUCTION + START_PART + LAST_PART)  # no heading "Durable"
-    assert reopen(in_b).strip() == box.instructions.read_text().strip()
-
-    defaults = NamedAgentStartPaths()  # with another default, no session would get the paragraph, and nothing would say so
-    assert defaults.reader_report_settings == defaults.instructions_folder / "reader_report_trial.json"
-    assert defaults.instructions_folder.parts[-2:] == (".config", "nn-agents")
 
 
 @CODERS

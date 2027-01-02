@@ -1,11 +1,11 @@
 """Claude Code UserPromptSubmit hook: tell a named agent of the marker that ends a turn, if its last turn ended with a request only to close it.
 
 named_agent_turn_end_hook ends a turn at the marker, so that the agent sends no such request. This hook adds a short text on that to the agent's
-next prompt, so the text costs no turn of its own. The config's turn_end_reminder_agents names the agents that get it, each at most three times in
-a session. The rules are in agent_systems__contract, section 25.
+next prompt, so the text costs no turn of its own. Each agent under agents in the config gets it, at most three times in a
+session. The rules are in agent_systems__contract, section 25.
 
-.claude/settings.json runs ~/NN's copy at every prompt of every session, but starts Python only for a named agent, and only if the config holds
-turn_end_reminder_agents. It isn't a command for agents.
+.claude/settings.json runs ~/NN's copy at every prompt of every session, but starts Python only for a named agent, and only if the config has
+agents, which the Mac's hasn't. It isn't a command for agents.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agen
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.transcript_read__common import EventKind, join_text, list_record_events
 
-CONFIG_KEY = "turn_end_reminder_agents"
 REMINDER_FILE = Path(__file__).with_name("named_agent_turn_end_reminder__prompt.md")
 LOG_NAME = "turn_end_reminders.jsonl"
 MAX_REMINDERS_IN_A_SESSION = 3
@@ -132,9 +131,9 @@ def find_needless_closing_request(transcript: Path) -> list[dict[str, Any]] | No
 
 
 def gets_reminders(name: str, config_file: Path) -> bool:
-    agents = read_nn_agents_config(config_file).get(CONFIG_KEY, []) if config_file.exists() else []
-    if not isinstance(agents, list) or not all(isinstance(agent, str) for agent in agents):
-        raise NnAgentsConfigError(f"{CONFIG_KEY} in {config_file} isn't a list of names")
+    agents = read_nn_agents_config(config_file).get("agents", {}) if config_file.exists() else {}
+    if not isinstance(agents, dict):
+        raise NnAgentsConfigError(f"{config_file} has agents that aren't an object")
     return name in agents
 
 

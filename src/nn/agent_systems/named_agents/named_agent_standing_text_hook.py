@@ -22,7 +22,6 @@ from pathlib import Path
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_own_session
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_standing_text import build_standing_text, find_shared_texts
-from nn.agent_systems.named_agents.named_agent_standing_text_trials__common import find_trial_texts
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import GIT_WORKTREE_REFRESH_COMMAND_TIMEOUT_S, refresh_named_agent_worktree
 
@@ -41,7 +40,7 @@ def run_standing_text_hook(
         return None
     event = hook_input.get("hook_event_name")
     if event == "SessionStart" and hook_input.get("source") == "compact":
-        return describe_current_standing_text(name, str(hook_input["session_id"]), paths, run)
+        return describe_current_standing_text(name, paths, run)
     if event == "PreCompact" and is_head_detached(paths.worktree(name), run):
         refresh_named_agent_worktree(paths.worktree(name), run)
     return None
@@ -55,7 +54,7 @@ def is_head_detached(worktree: Path, run: Runner) -> bool:
         return False
 
 
-def describe_current_standing_text(name: str, session_id: str, paths: NamedAgentStartPaths, run: Runner) -> str:
+def describe_current_standing_text(name: str, paths: NamedAgentStartPaths, run: Runner) -> str:
     instructions_file = paths.instructions(name)
     warning = ""
     try:
@@ -63,8 +62,7 @@ def describe_current_standing_text(name: str, session_id: str, paths: NamedAgent
     except InstructionsExportError as error:
         warning = f"Your instructions doc could not be exported, so what follows is from {instructions_file} as it was: {error}\n\n"
     try:
-        trial_texts = find_trial_texts(name, session_id, paths)
-        text = build_standing_text(name, instructions_file, paths.shared_texts, trial_texts)
+        text = build_standing_text(name, instructions_file, paths.shared_texts)
     except (OSError, ValueError) as error:
         return cut_to_hook_limit(f"Your current instructions could not be put together. Read {instructions_file} before you go on.\n\nThe cause: {error}")
     try:
@@ -79,7 +77,7 @@ def describe_current_standing_text(name: str, session_id: str, paths: NamedAgent
     )
     if len(output) <= HOOK_OUTPUT_MAX_CHARACTERS:
         return output
-    shared = " and ".join(str(file) for file in find_shared_texts(name, paths.shared_texts, trial_texts))
+    shared = " and ".join(str(file) for file in find_shared_texts(name, paths.shared_texts))
     return cut_to_hook_limit(
         f"Your instructions have changed, and are too long to print here. Read {instructions_file} before you go on. "
         f'If it has the heading "Durable", only that part counts now, and with it {shared}: read those too. '
