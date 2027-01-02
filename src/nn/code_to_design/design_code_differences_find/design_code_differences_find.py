@@ -70,7 +70,6 @@ GIT_TIMEOUT_S = 60
 LOCK_WAIT_S = 30
 PASS_OVER_FAILED = timedelta(hours=24)
 SENDER = "code_to_design_manager"
-MAIN_CHECKOUT = Path.home() / "NN"
 WHAT_TO_DO = """\
 Before you decide, look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way.
 If you aren't the program's manager, give it the findings: it decides each one, by changing the code, changing the contract, or declining.
@@ -382,7 +381,10 @@ def send_message(paths: DesignCodeDifferencesPaths, doc_ids: dict[str, str], run
     untold = f"nobody was told of {', '.join(message['findings'])}, and the next run tries again"
     if message["contract"] not in doc_ids:
         raise CompareError(f"the NN folder has no doc titled {message['contract']}, so {untold}")
-    owner = read_doc(doc_ids[message["contract"]], run).get("owner")
+    doc = read_doc(doc_ids[message["contract"]], run)
+    if doc.get("drive_values_error"):  # else its owner would be taken for unknown
+        raise CompareError(f"the owner of {message['contract']} can't be read now ({doc['drive_values_error']}), so {untold}")
+    owner = doc.get("owner")
     if not owner:
         raise CompareError(f"{message['contract']} has no owner, so {untold}")
     if problem := run_send_named_agent_message(SENDER, owner, message["text"], run, can_wait=True).problem:
@@ -524,7 +526,7 @@ def run_design_code_differences_find(
 ) -> int:
     options = build_parser().parse_args(arguments)
     # compare_due is about main, wherever it is started; compare is about the worktree that it is started in.
-    used_paths = paths or (DesignCodeDifferencesPaths(repo=MAIN_CHECKOUT) if options.command == "compare_due" else DesignCodeDifferencesPaths())
+    used_paths = paths or (DesignCodeDifferencesPaths(repo=Path.home() / "NN") if options.command == "compare_due" else DesignCodeDifferencesPaths())
     if options.command == "compare":
         output = run_compare(used_paths, options, now().astimezone(UTC), run)
     elif options.command == "compare_due":
