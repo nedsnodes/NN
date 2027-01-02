@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     WAKE_DEADLINE_S,
@@ -98,6 +98,22 @@ class SendOutcome:
     @property
     def reached(self) -> bool:
         return bool(self.sent)
+
+
+class MessageRecipient(NamedTuple):
+    """Who gets a program's message, and whether it has to wait for that agent's next prompt (can_wait of run_send_named_agent_message)."""
+
+    name: str
+    can_wait: bool
+
+
+def choose_message_recipient(owner: str, agents: Container[str], fallback: str) -> MessageRecipient:
+    """Who gets a program's message that is meant for owner, such as the owner of a task row: fallback if owner is no agent in agents, those of the config.
+
+    nn-leader runs on the Mac, where a program on ned-box reaches it only at its next prompt."""
+    if owner == NN_LEADER:
+        return MessageRecipient(owner, can_wait=True)
+    return MessageRecipient(owner if owner in agents else fallback, can_wait=False)
 
 
 def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False, config: Path | None = None) -> SendOutcome:

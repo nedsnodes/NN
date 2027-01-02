@@ -3,7 +3,7 @@
 Claude Code calls a transcript SESSION-ID.jsonl and deletes it after some weeks. So each start of a named agent gives every
 transcript of an NN session that has no link yet a hard link in transcript_links_folder, such as
 2026-12-26_0759__pinfo_manager__SESSION-ID.jsonl: the Pacific time of its first entry, the agent's name on that day and its
-session ID. A link takes no space, follows the transcript while the session writes it, and outlives it.
+session ID. A chat whose title isn't a name, as in the desktop app, is named after its worktree. A link takes no space, follows the transcript while the session writes it, and outlives it.
 
 It covers this machine's sessions and, on ned-box, the copies of the Mac's. A session can have two files: a changed copy of
 the Mac's is a new file, and another project folder can hold a copy. The link leads to the one changed last.
@@ -22,6 +22,8 @@ from itertools import islice
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
+from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
+from nn.common.transcript_read__common import read_worktree_name
 
 # Claude Code's folders for ~/NN and ~/NN-worktrees, on ned-box and on the Mac. The user's other projects stay out.
 NN_PROJECT_PATTERN = re.compile(r"-(home|Users)-[^-]+-NN(-worktrees(-.*)?)?")
@@ -43,7 +45,7 @@ def link_transcripts(folders: Iterable[Path], transcript_links_folder: Path) -> 
             link = links.get(transcript.stem)
             if link and not needs_new_link(transcript, link):
                 continue
-            name = build_transcript_link_name(transcript)
+            name = link.name if link and not is_unnamed(link) else build_transcript_link_name(transcript)
             if name and not (link and link.name == name and link.samefile(transcript)):
                 if link:
                     link.unlink()
@@ -54,11 +56,16 @@ def link_transcripts(folders: Iterable[Path], transcript_links_folder: Path) -> 
 def needs_new_link(transcript: Path, link: Path) -> bool:
     """Whether link was made before the transcript had its agent's name, or leads to an older file of the same session."""
     if link.samefile(transcript):
-        return f"__{UNNAMED}__" in link.name
+        return is_unnamed(link)
     return transcript.stat().st_mtime_ns > link.stat().st_mtime_ns
 
 
+def is_unnamed(link: Path) -> bool:
+    return f"__{UNNAMED}__" in link.name
+
+
 def build_transcript_link_name(transcript: Path) -> str | None:
+    """None if the transcript has no time yet."""
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         head = "".join(islice(lines, TRANSCRIPT_HEAD_LINES))
         started = TIMESTAMP_PATTERN.search(head)
@@ -66,7 +73,11 @@ def build_transcript_link_name(transcript: Path) -> str | None:
             return None
         agent = AGENT_NAME_PATTERN.search(head) or next(filter(None, map(AGENT_NAME_PATTERN.search, lines)), None)
     time = datetime.fromisoformat(started.group(1)).astimezone(PACIFIC).strftime("%Y-%m-%d_%H%M")
-    return f"{time}__{agent.group(1) if agent else UNNAMED}__{transcript.stem}.jsonl"
+    if agent:
+        name = agent.group(1)
+    else:  # a claude -p that an agent started in its worktree isn't a chat with that agent
+        name = "" if was_started_by_program(transcript) else read_worktree_name(transcript.parent.name)
+    return f"{time}__{name or UNNAMED}__{transcript.stem}.jsonl"
 
 
 if __name__ == "__main__":

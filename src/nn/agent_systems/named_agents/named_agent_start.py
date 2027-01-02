@@ -37,7 +37,7 @@ starts in its place, as with --previous_transcript (named_agent_session_account.
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's talk with the user, from a file that this tool writes if there was any
 (named_agent_session_dialog.py). If the old session left a note, the prompt also names a file with the beginnings of the last messages between NAME and
-other agents, which Claude Code then attaches (named_agent_last_agent_messages.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
+other agents, which Claude Code then attaches (named_agent_last_agent_messages.py). The previous session is the one in NAME's session record or, without one, the last in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh. If start_docs_agents in nn-agents.json names the agent, the prompt also names copies of the
 pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
 
@@ -213,7 +213,9 @@ def start_named_agent(
         ) from error
 
     if not session.is_resume:
-        previous_transcript = previous_transcript or find_last_session_transcript(paths.session_list(name), paths.claude_projects_folder)
+        previous_transcript = previous_transcript or find_last_session_transcript(
+            paths.session_record(name), paths.session_list(name), paths.claude_projects_folder
+        )
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     result = NamedAgentStartResult(
         session=session,

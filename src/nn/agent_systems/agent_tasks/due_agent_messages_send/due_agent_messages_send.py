@@ -42,7 +42,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_table__common import (
 )
 from nn.agent_systems.agent_tasks.due_agent_messages_send.task_date_reasons import NewDate, build_date_question, find_new_date, log_new_date
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import NN_GDOCS_DEFAULT_BIN
-from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.agent_systems.named_agents.send_named_agent_message import MessageRecipient, choose_message_recipient, run_send_named_agent_message
 from nn.agent_systems.named_agents.waiting_messages__common import (
     AFTER_A_DAY_INTRODUCTION,
     AGENTS_STATE_FOLDER,
@@ -61,7 +61,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 TOOL_NAME = "due_agent_messages_send"
 EXIT_CODES = {"told": 0, "would_tell": 0, "nothing_to_do": 0}
-FALLBACK_RECIPIENT = "agent_systems_manager"  # for a row whose owner no program can message, such as nn-leader on the Mac
+FALLBACK_RECIPIENT = "agent_systems_manager"  # for a row whose owner is no agent, such as an unclaimed one
 REPOSITORY = "nedsnodes/NN"
 GH_TIMEOUT_S = 30
 WAIT_AFTER_FAILED_MESSAGE = timedelta(hours=1)
@@ -183,8 +183,8 @@ class CheckRun:
     def save_state(self) -> None:
         write_state_file(self.paths.state_file, asdict(self.state))
 
-    def find_recipient(self, name: str) -> str:
-        return name if name in self.agents else FALLBACK_RECIPIENT
+    def find_recipient(self, name: str) -> MessageRecipient:
+        return choose_message_recipient(name, self.agents, FALLBACK_RECIPIENT)
 
     def may_message(self, recipient: str, about: str) -> bool:
         """Whether no message to recipient failed in the last hour; if one did, warn that what about names waits."""
@@ -271,18 +271,17 @@ class WaitsCheck:
 
         return {blocker: describe(blocker) for blocker in task.blocked_by}
 
-    def record_dates_without_question(self) -> dict[str, list[NewDate]]:
+    def record_dates_without_question(self) -> dict[MessageRecipient, list[NewDate]]:
         """Record each new date that needs no question, and return the others, by recipient. The first run asks about none."""
         is_first_run = self.state.row_dates is None
         row_dates = self.state.row_dates = self.state.row_dates or {}
-        questions: dict[str, list[NewDate]] = {}
+        questions: dict[MessageRecipient, list[NewDate]] = {}
         for task in self.open_rows:
             new_date = None if task.blocker_errors else find_new_date(task, row_dates.get(task.task_id, []), self.check_run.now)
             if new_date is None:
                 continue
             if new_date.needs_question and not is_first_run:
-                recipient = NN_LEADER if task.owner == NN_LEADER else self.check_run.find_recipient(task.owner)
-                questions.setdefault(recipient, []).append(new_date)
+                questions.setdefault(self.check_run.find_recipient(task.owner), []).append(new_date)
                 continue
             row_dates[task.task_id] = new_date.dates
             if new_date.is_worth_a_look and not is_first_run:
@@ -297,8 +296,8 @@ class WaitsCheck:
         self.forget_what_is_over()
         to_judge = [task for task in self.open_rows if task.task_id not in self.state.cells_to_clear]
         pull_requests = self.ask_pull_request_states(to_judge)
-        due: dict[str, list[AgentTask]] = {}  # by recipient
-        wrong: dict[str, dict[str, list[str]]] = {}  # by recipient, then by task ID
+        due: dict[MessageRecipient, list[AgentTask]] = {}
+        wrong: dict[MessageRecipient, dict[str, list[str]]] = {}  # then by task ID
         for task in to_judge:
             numbers = [number for blocker in dict.fromkeys(task.blocked_by) if (number := read_pull_request_blocker(blocker)) is not None]
             if any(number not in pull_requests for number in numbers):
@@ -326,7 +325,8 @@ class WaitsCheck:
             self.tell(recipient, due.get(recipient, []), wrong.get(recipient, {}), questions.get(recipient, []), pull_requests)
         self.clear_cells()
 
-    def tell(self, recipient: str, due: list[AgentTask], wrong: dict[str, list[str]], questions: list[NewDate], pull_requests: dict[int, str]) -> None:
+    def tell(self, to: MessageRecipient, due: list[AgentTask], wrong: dict[str, list[str]], questions: list[NewDate], pull_requests: dict[int, str]) -> None:
+        recipient = to.name
         task_ids = list(dict.fromkeys([*(task.task_id for task in due), *wrong, *(question.task.task_id for question in questions)]))
         about = ", ".join(task_ids)
         if not self.check_run.may_message(recipient, about):
@@ -337,7 +337,7 @@ class WaitsCheck:
             return
         rows = {task.task_id: task for task in self.rows}
         text = build_message(recipient, {task.task_id: self.describe_ended_waits(task, pull_requests) for task in due}, wrong, questions, rows)
-        is_sent = self.check_run.send(recipient, about, text, can_wait=recipient == NN_LEADER)
+        is_sent = self.check_run.send(recipient, about, text, can_wait=to.can_wait)
         if is_sent:
             self.state.cells_to_clear |= {task.task_id: task.blocked_by_cell for task in due}
             for task_id in wrong:
@@ -419,12 +419,12 @@ def send_waiting_messages(check_run: CheckRun, agents_state_folder: Path) -> Non
     """Send each agent on ned-box its waiting messages, if one has waited a day."""
     due: dict[str, list[WaitingMessage]] = {}  # by recipient
     for folder in sorted((agents_state_folder / WAITING_MESSAGES_FOLDER_NAME).glob("*")):
-        if folder.name == NN_LEADER:  # no program can message it, and it gets prompts all day
+        if folder.name == NN_LEADER:  # its messages wait for its next prompt, however long that takes
             continue
         messages, problems = read_waiting_messages(agents_state_folder, folder.name)
         check_run.output["warnings"] += problems
         if any(check_run.now - message.kept_at >= LONGEST_WAIT_FOR_A_PROMPT for message in messages):
-            due.setdefault(check_run.find_recipient(folder.name), []).extend(messages)
+            due.setdefault(check_run.find_recipient(folder.name).name, []).extend(messages)
     if not check_run.dry_run:
         check_run.save_state()  # before a message goes out, as for the task rows
     for recipient, messages in due.items():

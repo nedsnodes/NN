@@ -21,8 +21,8 @@ from typing import Any
 from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_own_session
 from nn.agent_systems.named_agents.named_agent_park_helper import NAMED_AGENT_PARK_TOOL_NAME, did_user_write_lately
-from nn.agent_systems.named_agents.named_agent_park_turn_end_hook import find_JSON_objects
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
+from nn.common.json_file__common import find_JSON_objects
 from nn.common.transcript_read__common import EventKind, TranscriptEvent, list_record_events
 
 MARKER_COMMAND = "echo named_agent_turn_end"

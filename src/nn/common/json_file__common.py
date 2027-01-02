@@ -1,11 +1,12 @@
-"""How NN programs add a record to a log of JSON lines, read such a log, write their state as a JSON file, and read a JSON file that they or a person wrote."""
+"""How NN programs add a record to a log of JSON lines, read such a log, write their state as a JSON file, read a JSON file that they or a person wrote,
+and find the JSON objects in a text."""
 
 from __future__ import annotations
 
 import fcntl
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -54,3 +55,15 @@ def read_JSON_file(path: Path, shape: type[list | dict], what_to_do: str) -> Any
     if not isinstance(data, shape):
         raise TypeError(f"{path} is not a JSON {'list' if shape is list else 'object'}; {what_to_do}")
     return data
+
+
+def find_JSON_objects(text: str) -> Iterator[dict[str, Any]]:
+    """The JSON objects in a text that may hold anything else too, without those inside another one."""
+    start = text.find("{")
+    while start != -1:
+        try:
+            found, end = json.JSONDecoder().raw_decode(text, start)
+            yield found
+        except ValueError:
+            end = start + 1
+        start = text.find("{", end)

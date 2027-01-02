@@ -14,7 +14,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,20 +22,9 @@ from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_own_session
 from nn.agent_systems.named_agents.named_agent_park_helper import NAMED_AGENT_PARK_TOOL_NAME, did_user_write_lately
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
+from nn.common.json_file__common import find_JSON_objects
 
 END_THE_TURN = json.dumps({"continue": False, "stopReason": "parked"})
-
-
-def find_JSON_objects(text: str) -> Iterator[dict[str, Any]]:
-    """The JSON objects in a text that may hold anything else too, without those inside another one."""
-    start = text.find("{")
-    while start != -1:
-        try:
-            found, end = json.JSONDecoder().raw_decode(text, start)
-            yield found
-        except ValueError:
-            end = start + 1
-        start = text.find("{", end)
 
 
 def has_parked(name: str, session_id: str, stdout: str) -> bool:
