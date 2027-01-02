@@ -18,7 +18,7 @@ There are two suites: named\_agent\_lifecycle\_end\_to\_end\_test, for the life 
 
 A plain Python program, called the driver below, runs every step, checks the result and writes the report. No model does any of that, so a run costs little, always follows the same steps, and doesn't depend on an agent remembering to do it.
 
-A model runs only as part of what is being tested. In this suite that is mainly a trial agent, nn-lifecycle-trial: it is set up like any named agent, but exists only for the test. NN's tool for sending messages also uses a small model, in the two steps that send the agent a message. Once a run that hasn't passed is over, maintenance\_manager reads the report and decides what to do, because that needs judgment.
+A model runs only as part of what is being tested. In this suite that is only a trial agent, nn-lifecycle-trial: it is set up like any named agent, but exists only for the test. Once a run that hasn't passed is over, maintenance\_manager reads the report and decides what to do, because that needs judgment.
 
 ## 2. What the Lifecycle Suite Does
 
@@ -43,7 +43,7 @@ Each run, except a dry run and one that reports busy (section 4), adds one line 
 
 Only after a result other than pass, the driver sends one message to maintenance\_manager, with the step, the reason and where to find the report, a file in \~/.local/state/nn-tests/alerts/. If the driver is killed, it sends nothing. When the standard exercises started the run ([test\_systems\_\_HLD](./test_systems__HLD.md), section 5) and it gives no result three days in a row, they tell test\_systems\_manager. If the message can't be sent, the report and systemd's log of failed jobs are still on ned-box, and maintenance\_manager looks through that log once a week. maintenance\_manager passes each failure to the agent who can fix it or, if only the `user` can act, adds it to user\_tasks\_\_list (Drive only).
 
-A suite that silently stopped running would look like one that always passes. No program notices that: maintenance\_manager looks at the last run of every timer once a week.
+A suite that silently stopped running would look like one that always passes. maintenance\_jobs\_check looks once a day for a timer that has stopped, but not for a run that left no report.
 
 ## 4. How a Test Stays Away From Real Agents
 
@@ -55,7 +55,7 @@ A test must never wake a real agent, change a real agent's state or alert the us
 4. ned-box only. A second session with the same name is refused only on the same machine, so a trial agent must live on one machine. This also avoids the notification that a failed park shows on a Mac.
 5. One run at a time. The driver holds a lock file, so a run by hand and the daily run can't overlap: the second one reports busy and does nothing.
 6. An end to every run. However a run ends once its first step has begun, the driver then ends the tmux sessions of the trial agent, its park helper and the test's wake daemon, so that nothing keeps running or spending. If the driver itself is killed, the next run finds the leftover session, stops with error, and names the command that ends it.
-7. Its own checkout, \~/NN-test. The driver moves it to the commit to test, which is the newest on main unless --sha names another, and the NN tools that start, park and wake the trial agent run from there. It never touches \~/NN, because real agents run their tools from there. The trial agent's own worktree doesn't move with it: each new session's start moves that to the newest main, unless it has uncommitted or untracked files, or a commit that hasn't reached main, directly or in a merged pull request. The driver doesn't check for that. So with --sha, only those tools and send\_named\_agent\_message come from the commit named. The agent's skills, project settings and most of its hooks come from its worktree, two hooks (agent\_tool\_call\_check and browser\_use\_runbook\_hook) from \~/NN, the driver's own code from the checkout it was started from, which is \~/NN for the timer, and nn-gdocs from its installed copy.
+7. Its own checkout, \~/NN-test. The driver moves it to the commit to test, which is the newest on main unless --sha names another, and the NN tools that start, park and wake the trial agent run from there. It never touches \~/NN, because real agents run their tools from there. The trial agent's own worktree doesn't move with it: each new session's start moves that to the newest main, unless it has uncommitted or untracked files, or a commit that hasn't reached main, directly or in a merged pull request. The driver doesn't check whether it moved. So with --sha, only those tools and send\_named\_agent\_message come from the commit named, and a run proves nothing about a change of the other parts. The agent's skills, project settings and a few of its hooks come from its worktree, most of its hooks from \~/NN (.claude/settings.json gives each one's path), the driver's own code from the checkout it was started from, which is \~/NN for the timer, and nn-gdocs from its installed copy.
 
 One shared file needs care: \~/.claude.json, which Claude Code and every agent's start may write. A start writes it only if the agent isn't in it yet. So the driver first asks named\_agent\_start whether it would write the file, and stops with error if it would. Someone then has to start the trial agent once by hand.
 
