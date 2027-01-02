@@ -283,9 +283,10 @@ def insert_by_time(dialog: SessionDialog, added: Iterable[Turn]) -> SessionDialo
     return replace(dialog, turns=list(turns))
 
 
-def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
-    """The dialog with only what the user typed, where the user interrupted the agent, the agent's answers, what the user may be answering, and the
-    messages that were never read. Without anything typed in dialog.turns, it has no interruptions either."""
+def keep_user_talk(dialog: SessionDialog, *, with_interruptions: bool = False) -> SessionDialog:
+    """The dialog with only what the user typed, the agent's answers, what the user may be answering, and the messages that were never read.
+
+    with_interruptions: also where the user interrupted the agent, if the user typed anything that the session read."""
     closing_texts = {turn.agent_turn: index for index, turn in enumerate(dialog.turns) if turn.speaker == "AGENT"}  # the last text of each turn
     kept: dict[int, Turn] = {}  # by index in dialog.turns
     typed_in: list[float] = [-1]  # the agent's turns in which it got what the user typed, after a start before all turns
@@ -303,7 +304,7 @@ def keep_user_talk(dialog: SessionDialog) -> SessionDialog:
         newest_first = [index for agent_turn, index in reversed(closing_texts.items()) if after < agent_turn < before]
         asking = [index for index in newest_first if QUESTION_PATTERN.search(dialog.turns[index].text)]
         agent_texts += newest_first[:1] + asking[:1]
-    if kept:
+    if kept and with_interruptions:
         kept |= {index: turn for index, turn in enumerate(dialog.turns) if is_interruption(turn)}
     kept |= {index: dialog.turns[index] for index in agent_texts}
     return replace(dialog, turns=[kept[index] for index in sorted(kept)])
@@ -358,7 +359,7 @@ def format_previous_dialog(dialog: SessionDialog, transcript: Path, *, has_note:
     """The text of the previous dialog's file: the whole dialog if its session left no handoff note, else the user's talk with the agent, or "" if there was none."""
     if not has_note:
         return format_session_dialog(dialog, transcript, WHOLE_DIALOG_HEADER, PREVIOUS_DIALOG_MAX_CHARACTERS)
-    talk = keep_user_talk(dialog)
+    talk = keep_user_talk(dialog, with_interruptions=True)
     return format_session_dialog(talk, transcript, USER_TALK_HEADER, PREVIOUS_DIALOG_MAX_CHARACTERS) if talk.turns or talk.unread else ""
 
 
@@ -376,7 +377,7 @@ def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool
 def write_talk_with_user(transcript: Path, talk_file: Path, previous_dialog: Path) -> bool:
     """Write the running session's talk with the user to talk_file, or remove that file if the session has read nothing that the user typed; return whether it is there."""
     dialog = read_session_dialog(transcript)
-    talk = keep_user_talk(replace(dialog, unread=[]))  # Claude Code still delivers what the session hasn't read
+    talk = keep_user_talk(replace(dialog, unread=[]), with_interruptions=True)  # Claude Code still delivers what the session hasn't read
     if talk.turns:
         earlier = previous_dialog if previous_dialog.exists() else None
         text = format_session_dialog(talk, transcript, OWN_TALK_HEADER, TALK_FILE_MAX_CHARACTERS, is_own_talk=True, previous_dialog=earlier)
